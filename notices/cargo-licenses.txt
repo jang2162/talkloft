@@ -7,7 +7,7 @@ Android library, grouped by license text.
 Source code for each crate listed here is available at https://crates.io/crates/<name>/<version>.
 
 Licenses:
-- MIT License (MIT): 399
+- MIT License (MIT): 407
 - Unicode License v3 (Unicode-3.0): 19
 - Apache License 2.0 (Apache-2.0): 11
 - Mozilla Public License 2.0 (MPL-2.0): 11
@@ -1842,6 +1842,7 @@ MIT License (MIT)
 
 Used by:
 - cfg-if 1.0.5
+- filetime 0.2.30
 - socket2 0.6.5
 
 Copyright (c) 2014 Alex Crichton
@@ -2482,6 +2483,7 @@ MIT License (MIT)
 
 Used by:
 - tempfile 3.27.0
+- xattr 1.6.1
 
 Copyright (c) 2015 Steven Allen
 
@@ -2834,6 +2836,7 @@ Used by:
 - futures-channel 0.3.34
 - futures-core 0.3.34
 - futures-io 0.3.34
+- futures-macro 0.3.34
 - futures-sink 0.3.34
 - futures-task 0.3.34
 - futures-util 0.3.34
@@ -4972,6 +4975,39 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
+- osakit 0.3.1
+
+Copyright (c) 2024 Marat Dulin
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+--------------------------------------------------------------------------------
+MIT License (MIT)
+
+Used by:
 - system-configuration-sys 0.6.0
 - system-configuration 0.7.0
 
@@ -5140,6 +5176,39 @@ Used by:
 - idna_adapter 1.2.2
 
 Copyright (c) The rust-url developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+--------------------------------------------------------------------------------
+MIT License (MIT)
+
+Used by:
+- tar 0.4.46
+
+Copyright (c) The tar-rs Project Contributors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -6391,6 +6460,7 @@ Used by:
 - jni-macros 0.22.4
 - jni-sys-macros 0.4.1
 - jni 0.22.4
+- minisign-verify 0.3.0
 - ndk-context 0.1.1
 - ndk-sys 0.6.0+11769913
 - ndk 0.9.0
@@ -6409,6 +6479,7 @@ Used by:
 - objc2-exception-helper 0.1.1
 - objc2-foundation 0.3.2
 - objc2-metal 0.3.2
+- objc2-osa-kit 0.3.2
 - objc2-quartz-core 0.3.2
 - objc2-web-kit 0.3.2
 - objc2 0.6.5
@@ -6423,6 +6494,7 @@ Used by:
 - tauri-plugin-dialog 2.8.3
 - tauri-plugin-fs 2.7.1
 - tauri-plugin-global-shortcut 2.4.1
+- tauri-plugin-updater 2.14.1
 - tauri-specta-macros 2.0.0-rc.25
 - tauri-specta 2.0.0-rc.25
 

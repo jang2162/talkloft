@@ -1789,6 +1789,27 @@ fn ui_language_writes_one_key_and_system_clears_it() {
     assert_eq!(runtime.ui().language, UiLanguage::System);
 }
 
+/// 업데이트 자동 확인(distribution.md 「자동 업데이트」): 처음에는 꺼짐이고, 켜면 `updates.auto_check: true` 하나를 쓰고,
+/// 끄면 그 키를 지운다(내장 기본값이 꺼짐이라 `false` 로 굳히지 않는다).
+#[test]
+fn auto_update_check_starts_off_and_writes_one_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    assert!(!runtime.assembly().config().config.updates.auto_check);
+
+    saved(edit(&runtime, ScreenEdit::SetAutoUpdateCheck { on: true }));
+    assert_eq!(
+        stored(&runtime),
+        with_key(&before, "updates.auto_check", Some(json!(true)))
+    );
+    assert!(runtime.assembly().config().config.updates.auto_check);
+
+    saved(edit(&runtime, ScreenEdit::SetAutoUpdateCheck { on: false }));
+    assert_eq!(stored(&runtime), before, "끄기: 키를 지운다");
+    assert!(!runtime.assembly().config().config.updates.auto_check);
+}
+
 /// 저장은 했지만 실행 중 구성을 만들지 못했으면 그 이유가 경고 줄로 실린다(설정 화면과 첫 실행 안내가 같이 쓴다).
 #[test]
 fn an_assembly_error_after_saving_is_a_warning_line() {

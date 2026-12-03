@@ -26,6 +26,7 @@ pub mod shell;
 pub mod stats;
 pub mod sync;
 pub mod ui_language;
+pub mod updater;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
@@ -149,6 +150,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             relay::relay_disconnect,
             about::about_view,
             about::license_notice,
+            updater::update_status,
+            updater::update_check,
+            updater::update_restart,
         ])
         .events(collect_events![
             events::PillState,
@@ -165,6 +169,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             content_debug::ContentDebugStatus,
             ui_language::UiLanguageChanged,
             sync::SyncChanged,
+            updater::UpdateChanged,
         ])
         // 설정 창 경로. 화면 라우터가 이 값을 쓴다(`events::route`).
         .constant("ROUTES", events::route::ROUTES)
@@ -184,7 +189,10 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
 
 pub fn run() {
     let builder = specta_builder();
-    let app = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    // 업데이터는 Rust 쪽 API 만 쓴다(`updater`). 화면에는 capability 권한을 열지 않는다.
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     // Secure Input 대체 등록(`shell::secure_input`). 화면에서는 쓰지 않아 권한(capabilities)을 열지 않는다.
     #[cfg(target_os = "macos")]
     let app = app.plugin(tauri_plugin_global_shortcut::Builder::new().build());
@@ -220,6 +228,11 @@ pub fn run() {
                         .dictation
                         .close_preview_on_exit(std::time::Duration::from_secs(1)),
                 );
+            }
+            // 받아 둔 업데이트를 설치한다(다음 시작부터 새 판, distribution.md 「자동 업데이트」). 받을 때 확인한 서명을
+            // 설치 직전에 한 번 더 확인한다. 실패하면 지금 판이 그대로 남고 로그에 까닭이 남는다.
+            if let Ok(services) = app.state::<shell::Shell>().services() {
+                let _ = services.updater.install_pending();
             }
             if let Some(logging) = shell::lock(&app.state::<shell::Shell>().logging).take() {
                 tracing::info!("app exiting");

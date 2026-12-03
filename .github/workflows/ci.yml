@@ -219,3 +219,6 @@ jobs:
       # (distribution.md 「라이선스 고지」). 다르면 `scripts/gen-licenses.sh` 로 다시 만들어 커밋한다.
       - run: scripts/gen-licenses.sh --check
       - run: scripts/tests/check-bundle-notices.sh
+      # 출시의 자동 업데이트 갈래: 비밀값이 없으면 건너뛰고, 일부만이면 실패하고, 시험 키로는 업데이터가 읽는 꼴의
+      # .app.tar.gz·.sig·latest.json 을 만드는지(distribution.md 「출시 빌드 과정」).
+      - run: scripts/tests/macos-updater-artifacts.sh

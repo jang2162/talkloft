@@ -241,7 +241,8 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
           </div>
           <small aria-hidden="true">{progress.text}</small>
         </div>
-        {current === "try_elsewhere" ? (
+        {/* 보이는 단계의 마지막(전체 안내는 「업데이트」, 빠진 항목만 묻는 안내는 「다른 앱에서 해 보기」)에서 마친다. */}
+        {next === null ? (
           <button type="button" onClick={() => void complete()}>
             {ob().finish}
           </button>
@@ -286,6 +287,8 @@ function Step({
       return <ProfilesStep />;
     case "try_elsewhere":
       return <TryElsewhereStep readiness={readiness} />;
+    case "updates":
+      return <UpdatesStep />;
   }
 }
 
@@ -839,6 +842,47 @@ function TryElsewhereStep({ readiness }: { readiness: Readiness | null }) {
       )}
       <h2>{ob().tryElsewhere.todos}</h2>
       <ReadinessList readiness={readiness} />
+    </>
+  );
+}
+
+/**
+ * 9단계 업데이트 자동 확인(distribution.md 「자동 업데이트」, D-25). 고르는 그 자리에서 설정 창 「정보」와 같은 쓰기
+ * (`set_auto_update_check`)로 저장한다. 처음 값은 꺼짐이고, 무엇이 어디로 가는지(GitHub 에 IP 가 보임)를 함께 보인다.
+ */
+function UpdatesStep() {
+  const text = t().about.update;
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void commands.updateStatus().then((r) => setOn(r.status === "ok" ? r.data.auto_check : false));
+  }, []);
+  const pick = (next: boolean) => {
+    const before = on;
+    setError(null);
+    setOn(next);
+    void commands.saveSetting({ kind: "set_auto_update_check", on: next }).then((r) => {
+      const shown = savedMessage(r.status === "ok" ? r.data : r);
+      if (shown.tone === "error") {
+        setOn(before);
+        setError(shown.text);
+      }
+    });
+  };
+  return (
+    <>
+      <p className="lede">{ob().updates.lede}</p>
+      <Group>
+        <Row label={text.auto} hint={text.autoHint}>
+          {on != null && <Switch label={text.auto} checked={on} onChange={pick} />}
+        </Row>
+      </Group>
+      <p className="hint">{text.manualHint}</p>
+      {error && (
+        <p className="tone-text tone-error" role="alert">
+          {ob().updates.saveFailed}: {error}
+        </p>
+      )}
     </>
   );
 }

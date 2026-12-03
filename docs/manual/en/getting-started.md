@@ -19,7 +19,7 @@ Talkloft runs from the menu bar. The settings window opens with the **Get Starte
 
 ## 2. Go through the setup steps
 
-The **Get Started** window has eight steps. You can skip any step and come back later. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
+The **Get Started** window has nine steps. You can skip any step and come back later. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
 
 To show the window in English or Korean, use **App language** in the top-right corner of the first step.
 
@@ -33,6 +33,7 @@ To show the window in English or Korean, use **App language** in the top-right c
 | **Cleanup Method** | Choose a local server (Ollama or LM Studio), an API key, or no cleanup. |
 | **Profiles** | Turn the built-in profiles on or off: **AI Coding Tools**, **Messenger**, and **Documents**. |
 | **Try It in Another App** | Dictate into another app, such as TextEdit. |
+| **Updates** | Choose whether Talkloft checks for new versions once a day. It is off unless you turn it on. See [Updates](#updates). |
 
 Expected result: after the last step, the readiness item in the menu bar menu shows **Ready**.
 
@@ -42,6 +43,22 @@ Talkloft needs Accessibility access for the global shortcut, for sending the pas
 
 > [!NOTE]
 > macOS sometimes does not apply an Accessibility permission to an app that is already running. If the step still shows the permission as off, press **Restart App**.
+
+## Updates
+
+Talkloft checks for a new version only when you ask it to:
+
+- **Check for updates automatically** on: once a day, Talkloft downloads the new-version info (`latest.json`) from GitHub Releases. GitHub sees your Mac's IP address when it does. Nothing else is sent.
+- Off (the default): Talkloft checks only when you press **Check for Updates** in **Settings > About**.
+
+You can change the choice in the **Updates** setup step or in **Settings > About**.
+
+When a new version is found, Talkloft downloads it in the background and checks its signature. A file whose signature does not match is not installed, and **Settings > About** shows the reason. The new version is applied the next time Talkloft starts: press **Restart Now** in **Settings > About**, or quit Talkloft from the menu bar and open it again. Talkloft does not offer **Restart Now** while you are recording, while a dictation is being processed, or while the preview panel is open.
+
+Expected result: after the restart, **Settings > About** shows the new version.
+
+> [!NOTE]
+> Automatic updates come only with signed and notarized releases. If you installed a build named `…_unsigned.dmg`, download the new `.dmg` from the [latest release](https://github.com/jang2162/talkloft/releases/latest) and replace the app instead.
 
 ## 3. Dictate into another app
 

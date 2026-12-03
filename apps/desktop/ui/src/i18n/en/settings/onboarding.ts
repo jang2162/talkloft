@@ -13,6 +13,7 @@ export const onboarding = {
     llm: "Cleanup Method",
     profiles: "Profiles",
     try_elsewhere: "Try It in Another App",
+    updates: "Updates",
   },
   stepDone: "Done",
   stepSkipped: "Skipped",
@@ -122,9 +123,13 @@ export const onboarding = {
     doubleTap: "Double-tap the shortcut to start recording, speak, then double-tap again to finish.",
     tapAfterHold: "Now tap the shortcut once to start recording, speak, then press it again to finish.",
   },
+  updates: {
+    lede: "Should Talkloft check for new versions on its own? You can change this later in Settings → About.",
+    saveFailed: "Couldn't save",
+  },
   tryElsewhere: {
     lede: "Click a text box in another app, like Notes or a messenger, then press the shortcut and speak. It's typed right into that app.",
-    inserted: "Typed. You can finish the setup now.",
+    inserted: "Typed. Press Next for the last step.",
     pill: "While recording, a small pill shows the profile in use and what was heard.",
     todos: "Still to Do",
   },

@@ -116,6 +116,8 @@ pub struct Services {
     /// 설정 바꾸기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
     /// 설정 감시와 쓰기 경로가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
     reload_lock: Mutex<()>,
+    /// 자동 업데이트(distribution.md 「자동 업데이트」). 받아 둔 새 판은 앱이 끝날 때 설치한다(`lib.rs` 의 `RunEvent::Exit`).
+    pub updater: Arc<crate::updater::UpdaterCore>,
 }
 
 /// 시작하지 못한 이유.
@@ -286,7 +288,32 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
     });
 
     let onboarding = OnboardingStore::for_runtime(&runtime);
+    let updater = crate::updater::UpdaterCore::new(crate::updater::CoreParts {
+        current_version: env!("CARGO_PKG_VERSION").to_owned(),
+        configured: crate::updater::configured_pubkey(app),
+        installable: std::env::current_exe()
+            .is_ok_and(|exe| crate::updater::runs_from_app_bundle(&exe)),
+        data_dir: runtime.paths().data_dir.clone(),
+        make: crate::updater::make_updater(app.clone()),
+        // 녹음·처리·미리보기 패널·플레이그라운드 녹음 중에는 재시작을 묻지 않는다.
+        busy: {
+            let dictation = Arc::downgrade(&dictation);
+            let playground_mic = Arc::downgrade(&playground_mic);
+            Box::new(move || {
+                dictation.upgrade().is_some_and(|d| d.is_busy())
+                    || playground_mic.upgrade().is_some_and(|m| m.is_recording())
+            })
+        },
+        changed: {
+            let app = app.clone();
+            Box::new(move || {
+                use tauri_specta::Event as _;
+                let _ = crate::updater::UpdateChanged.emit(&app);
+            })
+        },
+    });
     Ok(Arc::new(Services {
+        updater,
         app: app.clone(),
         meets_spec: model_setup::meets_recommended_spec(&model_setup::device_spec()),
         runtime,
@@ -357,6 +384,13 @@ impl Services {
                 this.tick();
                 tokio::time::sleep(TICK).await;
             }
+        });
+
+        // 자동 업데이트 확인: 설정 `updates.auto_check` 를 켰을 때만 하루 한 번 묻는다(구현 안내 규칙 11). 판정은 1분마다
+        // 설정과 상태 파일만 본다.
+        let runtime = Arc::clone(&self.runtime);
+        crate::updater::spawn_scheduler(Arc::clone(&self.updater), move || {
+            runtime.assembly().config().config.updates.auto_check
         });
 
         // 동기화(D-71 「언제 도는가」): 시간 맞추기만 1초마다 하고, 서버에는 그 때에만 묻는다. 연결하지 않았으면 묻지 않는다.

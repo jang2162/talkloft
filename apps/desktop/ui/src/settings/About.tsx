@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { type AboutView, commands, type NoticeId } from "../bindings";
+import { type AboutView, commands, events, type NoticeId, type UpdateView } from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
+import { savedMessage } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
-import { Group, Row } from "./ui";
+import { Group, Row, Switch } from "./ui";
+import { checkDisabled, lastCheckedText, restartPrompt, updateStatus } from "./updateLogic";
 
 /**
  * 「정보」(distribution.md 「라이선스 고지」): 앱 판과, 번들에 실린 라이선스 고지. 고지는 크므로(수백 KB) 「보기」를
@@ -18,8 +20,102 @@ export function About() {
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
+      <Updates />
       {view ? <AboutBody view={view} /> : <Loading />}
     </section>
+  );
+}
+
+/**
+ * 업데이트 상태를 읽고, 셸이 바뀌었다고 알리거나(`updateChanged`) 받아쓰기 상태가 바뀌면(재시작을 물어도 되는지) 다시
+ * 읽는다. 앱이 업데이터 없이 떴으면(설정을 읽지 못함 등) `null` 이다.
+ */
+export function useUpdateView(): [UpdateView | null, () => void] {
+  const [view, setView] = useState<UpdateView | null>(null);
+  const read = () => void commands.updateStatus().then((r) => setView(r.status === "ok" ? r.data : null));
+  useEffect(() => {
+    read();
+    const offs = [
+      events.updateChanged.listen(read),
+      events.pillState.listen(read),
+      events.previewPanelState.listen(read),
+      events.dictationFinished.listen(read),
+      events.configReloaded.listen(read),
+    ];
+    return () => offs.forEach((off) => void off.then((f) => f()));
+  }, []);
+  return [view, read];
+}
+
+/** 「업데이트」 묶음(distribution.md 「자동 업데이트」): 지금 판·마지막 확인·확인 단추·자동 확인·재시작. */
+function Updates() {
+  const [view, read] = useUpdateView();
+  if (!view) return null;
+  return <UpdatesBody view={view} onChanged={read} />;
+}
+
+export function UpdatesBody({ view, onChanged }: { view: UpdateView; onChanged: () => void }) {
+  const text = t().about.update;
+  const [error, setError] = useState<string | null>(null);
+  const status = updateStatus(view.phase);
+  const prompt = restartPrompt(view);
+  const check = () => {
+    setError(null);
+    void commands.updateCheck().then((r) => (r.status === "ok" ? onChanged() : setError(commandErrorText(r.error))));
+  };
+  const toggle = (on: boolean) => {
+    setError(null);
+    void commands.saveSetting({ kind: "set_auto_update_check", on }).then((r) => {
+      const shown = savedMessage(r.status === "ok" ? r.data : r);
+      if (shown.tone === "error") setError(shown.text);
+      onChanged();
+    });
+  };
+  const restart = () => {
+    setError(null);
+    void commands.updateRestart().then((r) => {
+      if (r.status === "error") {
+        setError(commandErrorText(r.error));
+        onChanged();
+      }
+    });
+  };
+  return (
+    <Group title={text.title}>
+      <Row label={text.current}>
+        <strong>{view.current_version}</strong>
+      </Row>
+      <Row
+        label={text.lastChecked}
+        hint={lastCheckedText(view.last_checked_ms)}
+        below={
+          <>
+            <p className={`tone-text tone-${status.tone}`} role={status.tone === "error" ? "alert" : "status"}>
+              {status.text}
+            </p>
+            {prompt === "waiting" && <p className="hint">{text.restartWaiting}</p>}
+            {error && (
+              <p className="tone-text tone-error" role="alert">
+                {error}
+              </p>
+            )}
+          </>
+        }
+      >
+        {prompt === "offer" ? (
+          <button type="button" onClick={restart}>
+            {text.restart}
+          </button>
+        ) : (
+          <button type="button" className="secondary" disabled={checkDisabled(view.phase)} onClick={check}>
+            {view.phase.kind === "checking" ? text.checking : text.check}
+          </button>
+        )}
+      </Row>
+      <Row label={text.auto} hint={view.auto_check ? text.autoHint : `${text.autoHint} ${text.manualHint}`}>
+        <Switch label={text.auto} checked={view.auto_check} onChange={toggle} />
+      </Row>
+    </Group>
   );
 }
 

@@ -14,6 +14,8 @@ export const home = {
   noText: "Nothing was transcribed",
   shortcuts: "Shortcuts",
   rerunWizard: "Run setup again",
+  updateReady: (version: string) => `Version ${version} is downloaded. Restart the app to apply it.`,
+  updateOpen: "View Update",
   exportSettings: "Export settings…",
   notReady: "Not ready to dictate yet",
   ready: "Ready to dictate",

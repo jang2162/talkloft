@@ -106,7 +106,7 @@ export function sectionOf(route: Route): Section {
   return route.section === "edit" ? "history" : route.section;
 }
 
-/** onboarding.md 「단계」 1~8. */
+/** onboarding.md 「단계」 1~9. */
 export const STEP_ORDER: OnboardingStep[] = [
   "intro",
   "permissions",
@@ -116,6 +116,7 @@ export const STEP_ORDER: OnboardingStep[] = [
   "llm",
   "profiles",
   "try_elsewhere",
+  "updates",
 ];
 
 /** 단계 이름(화면 언어). */
@@ -123,7 +124,10 @@ export function stepTitle(step: OnboardingStep): string {
   return t().onboarding.steps[step];
 }
 
-/** 보일 단계. 이미 있는 설정 DB로 처음 켠 경우(`missing_only`) 할 일이 있는 단계와 마지막 단계만. */
+/**
+ * 보일 단계. 이미 있는 설정 DB로 처음 켠 경우(`missing_only`) 할 일이 있는 단계와 「다른 앱에서 해 보기」만 — 업데이트
+ * 자동 확인은 묻지 않는다(기존 사용자는 꺼짐 그대로, 설정 창 「정보」에서 켠다).
+ */
 export function stepsToShow(state: OnboardingState | null, readiness: Readiness | null): OnboardingStep[] {
   if (state?.mode !== "missing_only") return STEP_ORDER;
   const todo = new Set(readiness?.todos.map((t) => t.step) ?? []);

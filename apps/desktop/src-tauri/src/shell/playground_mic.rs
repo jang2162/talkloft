@@ -183,6 +183,11 @@ impl PlaygroundMic {
     }
 
     /// 도는 녹음과 끝난 녹음을 버린다(화면을 떠남·설정 창을 닫음).
+    /// 플레이그라운드 녹음 중이다(업데이트 재시작을 묻지 않는 동안에 든다).
+    pub fn is_recording(&self) -> bool {
+        self.lock().active.is_some()
+    }
+
     pub fn discard(&self) {
         let mut state = self.lock();
         let active = state.active.take();

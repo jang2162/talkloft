@@ -189,7 +189,7 @@ impl OnboardingStore {
         Ok(self.state())
     }
 
-    /// 안내를 마쳤다(8단계 성공 또는 사용자가 닫음). 다시 실행은 [`OnboardingStore::restart`].
+    /// 안내를 마쳤다(마지막 단계의 「마치기」 또는 사용자가 닫음). 다시 실행은 [`OnboardingStore::restart`].
     pub fn complete(&self, now_ms: i64) -> io::Result<OnboardingState> {
         let mut file = self.load_for_update();
         file.completed = true;
@@ -205,7 +205,7 @@ impl OnboardingStore {
         OnboardingStep::ALL
             .into_iter()
             .find(|&step| file.status(step).is_none())
-            .unwrap_or(OnboardingStep::TryElsewhere)
+            .unwrap_or(OnboardingStep::Updates)
     }
 
     /// 「설정 도우미 다시 실행」. 설정은 건드리지 않고 진행 기록만 지운다. 사람이 다시 실행했으니 모든 단계를 보인다.
@@ -316,7 +316,7 @@ mod tests {
         for step in OnboardingStep::ALL {
             again.record(step, StepStatus::Done).unwrap();
         }
-        assert_eq!(again.resume_step(), OnboardingStep::TryElsewhere);
+        assert_eq!(again.resume_step(), OnboardingStep::Updates);
     }
 
     #[test]

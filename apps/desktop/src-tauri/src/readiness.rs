@@ -7,7 +7,7 @@ use talkloft_platform::PermissionState;
 
 use crate::model_setup::ModelProblem;
 
-/// 첫 실행 안내 단계(onboarding.md 「단계」 1~8).
+/// 첫 실행 안내 단계(onboarding.md 「단계」 1~9).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
 )]
@@ -29,10 +29,15 @@ pub enum OnboardingStep {
     Profiles,
     /// 8. 다른 앱에서 해 보기.
     TryElsewhere,
+    /// 9. 업데이트 자동 확인(D-25, distribution.md 「자동 업데이트」).
+    ///
+    /// 켜면 하루 한 번 GitHub 에서 새 판 정보를 받는다. 준비 상태의 할 일은 없고(건너뛰면 꺼짐 그대로), 빠진 항목만 묻는
+    /// 안내(`missing_only`)에는 나오지 않는다.
+    Updates,
 }
 
 impl OnboardingStep {
-    pub const ALL: [OnboardingStep; 8] = [
+    pub const ALL: [OnboardingStep; 9] = [
         Self::Intro,
         Self::Permissions,
         Self::Microphone,
@@ -41,6 +46,7 @@ impl OnboardingStep {
         Self::Llm,
         Self::Profiles,
         Self::TryElsewhere,
+        Self::Updates,
     ];
 }
 

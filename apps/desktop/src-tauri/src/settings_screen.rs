@@ -520,6 +520,11 @@ pub enum ScreenEdit {
     SetUiLanguage {
         language: String,
     },
+    /// 「업데이트 자동 확인」(`updates.auto_check`, distribution.md 「자동 업데이트」). 설정 창 「정보」와 첫 실행 안내가
+    /// 쓴다. 끄기는 키를 지운다 — 내장 기본값이 꺼짐이다.
+    SetAutoUpdateCheck {
+        on: bool,
+    },
     /// 「받아쓰기 언어」: 주 언어 팩(D-76). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다.
     SetPrimaryPack {
         id: String,
@@ -853,6 +858,13 @@ pub fn change_for(
                 }
             }
         }
+        ScreenEdit::SetAutoUpdateCheck { on } => {
+            if *on {
+                set(AUTO_UPDATE_CHECK_KEY, json!(true))
+            } else {
+                remove(AUTO_UPDATE_CHECK_KEY)
+            }
+        }
         ScreenEdit::SetPrimaryPack { id } => language::set_primary(&loaded.set, id)?,
         ScreenEdit::SetMixedLanguages { codes } => language::set_mixed(&loaded.set, codes)?,
         ScreenEdit::SetAutoDetect { on } => language::set_auto_detect(*on),
@@ -897,6 +909,7 @@ const TYPING_CPM_KEY: &str = "stats.typing_cpm";
 
 /// 홈의 「화면 언어」 칸.
 const UI_LANGUAGE_KEY: &str = "ui.language";
+const AUTO_UPDATE_CHECK_KEY: &str = "updates.auto_check";
 
 fn hotkey_path(action: HotkeyName) -> String {
     match action {

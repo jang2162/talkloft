@@ -15,9 +15,17 @@
 #     TALKLOFT_NOTARY_PROFILE          `xcrun notarytool store-credentials` 로 키체인에 넣은 프로필 이름
 #   TALKLOFT_RELEASE_KEYCHAIN          주면 인증서를 이 키체인 파일에서만 찾는다(검색 목록에 없는 임시 키체인으로 시험할 때).
 #   TALKLOFT_SKIP_NOTARIZATION=1       서명만 하고 공증하지 않는다(로컬에서 서명 흐름만 볼 때). 이름에 `unnotarized`.
-#   TALKLOFT_RELEASE_STEP              all(기본) | build | package. 출시 워크플로는 둘로 나눠 부른다: build 는 서명 값을
-#                                      읽지 않고 번들만 만들고(CLI 까지 넣는다), package 는 그 번들을 서명·공증해 dmg 로 묶는다.
-#                                      비밀값과 잠금이 풀린 키체인이 빌드(의존성 build.rs·tauri build) 동안 없게 하려는 나눔이다.
+#   TALKLOFT_RELEASE_STEP              all(기본) | build | package | updater. 출시 워크플로는 나눠 부른다: build 는 서명 값을
+#                                      읽지 않고 번들만 만들고(CLI 까지 넣는다), package 는 그 번들을 서명·공증해 dmg 로 묶고,
+#                                      updater 는 서명을 마친 번들로 자동 업데이트 산출물을 만든다. 비밀값과 잠금이 풀린 키체인이
+#                                      빌드(의존성 build.rs·tauri build) 동안 없고, 업데이터 비밀키는 그 단계에만 있게 하려는 나눔이다.
+#   자동 업데이트(updater 단계, all 은 package 뒤에 이어 돈다. scripts/macos-updater-artifacts.sh):
+#     TAURI_SIGNING_PRIVATE_KEY        업데이터 비밀키. 없으면 이 단계를 건너뛴다(latest.json 을 만들지 않는다).
+#     TAURI_SIGNING_PRIVATE_KEY_PASSWORD  그 키의 암호. 둘 중 하나만 있으면 실패한다.
+#     TALKLOFT_UPDATE_BASE_URL         .app.tar.gz 를 내려받을 주소의 앞부분. 기본은 이 판 태그의 GitHub Release
+#                                      (https://github.com/jang2162/talkloft/releases/download/v<판>).
+#     임시 서명(unsigned) 번들은 자동 업데이트로 내보내지 않는다(건너뛴다) — 받은 기존 사용자의 접근성·마이크 권한이
+#     풀린다. 인증서로 서명했는데 공증 표가 붙지 않은 번들은 실패한다(TALKLOFT_SKIP_NOTARIZATION=1 로 로컬에서 볼 때만 받는다).
 #   TALKLOFT_EXPECT_VERSION            주면 앱 버전(Cargo 작업 공간 버전)과 같은지 본다. 앞의 `v` 는 뗀다. 출시 워크플로가 태그로 넣는다.
 #
 # 결과: target/release/dist/Talkloft_<버전>_aarch64[_unsigned|_unnotarized].dmg 와 같은 이름의 .sha256
@@ -33,14 +41,23 @@ cd "$repo_root"
 
 step="${TALKLOFT_RELEASE_STEP:-all}"
 case "$step" in
-  all | build | package) ;;
+  all | build | package | updater) ;;
   *)
-    echo "error: TALKLOFT_RELEASE_STEP='$step' 는 all·build·package 중 하나여야 한다." >&2
+    echo "error: TALKLOFT_RELEASE_STEP='$step' 는 all·build·package·updater 중 하나여야 한다." >&2
     exit 1
     ;;
 esac
 
-if [[ "$step" != "package" && ! -x apps/desktop/ui/node_modules/.bin/tauri ]]; then
+# 업데이터 비밀값은 둘 다 있거나 둘 다 없어야 한다. 일부만 넣은 실수는 긴 빌드 전에 멈춘다.
+if [[ "$step" == "all" || "$step" == "updater" ]]; then
+  if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" && -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]] ||
+    [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" && -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]]; then
+    echo "error: TAURI_SIGNING_PRIVATE_KEY·TAURI_SIGNING_PRIVATE_KEY_PASSWORD 는 둘 다 있거나 둘 다 없어야 한다." >&2
+    exit 1
+  fi
+fi
+
+if [[ ( "$step" == "all" || "$step" == "build" ) && ! -x apps/desktop/ui/node_modules/.bin/tauri ]]; then
   echo "error: apps/desktop/ui/node_modules/.bin/tauri 가 없다. 먼저 저장소 루트에서 pnpm install 을 돌린다." >&2
   exit 1
 fi
@@ -58,7 +75,7 @@ export MACOSX_DEPLOYMENT_TARGET="$min_macos"
 # build 단계는 서명 값을 읽지 않는다. all 은 빌드 전에 골라 값이 틀렸으면 긴 빌드를 기다리지 않고 멈춘다.
 mode=build
 sign_with=""
-if [[ "$step" != "build" ]]; then
+if [[ "$step" == "all" || "$step" == "package" ]]; then
   identity="${TALKLOFT_RELEASE_SIGNING_IDENTITY:-}"
   notary_args=()
   if [[ -n "${TALKLOFT_NOTARY_PROFILE:-}" ]]; then
@@ -125,6 +142,40 @@ fi
 echo "release: version=$version step=$step mode=$mode min_macos=$min_macos"
 
 app="target/release/bundle/macos/Talkloft.app"
+dist="target/release/dist"
+
+# --- 자동 업데이트 산출물 -------------------------------------------------------
+# 서명을 마친 번들(공증 표까지 붙은 것)을 묶어 업데이터 키로 서명하고 latest.json 을 만든다. updater 단계는 이것만 하고,
+# all 은 dmg 뒤에 부른다.
+make_updater_artifacts() {
+  if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+    echo "updater: TAURI_SIGNING_PRIVATE_KEY 가 없어 자동 업데이트 산출물(.app.tar.gz·.sig·latest.json)을 만들지 않는다." >&2
+    return 0
+  fi
+  if [[ ! -x "$app/Contents/MacOS/talkloft-app" ]]; then
+    echo "error: $app 이 없다. 먼저 build·package 단계로 서명한 번들을 만든다." >&2
+    exit 1
+  fi
+  # `-dvv` 여야 한다: `-dv` 는 Authority 줄을 내지 않아 Developer ID 서명도 알아보지 못한다(scripts/codesign-kind.sh).
+  local info kind
+  info="$(codesign -dvv "$app" 2>&1 || true)"
+  kind="$(scripts/codesign-kind.sh <<<"$info")"
+  if [[ "$kind" != "developer_id" ]]; then
+    echo "warning: $app 이 Developer ID 로 서명되지 않아($kind) 자동 업데이트 산출물을 만들지 않는다." >&2
+    return 0
+  fi
+  if ! xcrun stapler validate "$app" >/dev/null 2>&1 && [[ "${TALKLOFT_SKIP_NOTARIZATION:-}" != "1" ]]; then
+    echo "error: $app 에 공증 표가 붙지 않았다. 공증하지 않은 번들은 자동 업데이트로 내보내지 않는다." >&2
+    exit 1
+  fi
+  scripts/macos-updater-artifacts.sh "$app" "$version" "$dist" \
+    "${TALKLOFT_UPDATE_BASE_URL:-https://github.com/jang2162/talkloft/releases/download/v$version}"
+}
+
+if [[ "$step" == "updater" ]]; then
+  make_updater_artifacts
+  exit 0
+fi
 
 # --- 빌드 -------------------------------------------------------------------
 if [[ "$step" != "package" ]]; then
@@ -237,7 +288,6 @@ case "$mode" in
   unnotarized) suffix="_unnotarized" ;;
   *) suffix="_unsigned" ;;
 esac
-dist="target/release/dist"
 mkdir -p "$dist"
 dmg="$dist/Talkloft_${version}_aarch64${suffix}.dmg"
 rm -f "$dmg" "$dmg.sha256"
@@ -268,3 +318,7 @@ fi
 rm -rf "$work"
 
 echo "built: $dmg (mode: $mode, signed with: $sign_with)"
+
+if [[ "$step" == "all" ]]; then
+  make_updater_artifacts
+fi

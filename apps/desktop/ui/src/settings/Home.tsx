@@ -8,6 +8,8 @@ import { Empty, ErrorState, go, Header, isMac, Loading, ReadinessList } from "./
 import { listenForStatsRefresh, type Summary } from "./statsLogic";
 import { Group, Icon, Row, Split, StatusDot } from "./ui";
 import { type SaveResult, useRowResults } from "./useScreen";
+import { useUpdateView } from "./About";
+import { homeUpdateNotice } from "./updateLogic";
 
 /** 홈에 보이는 최근 기록 수(D-68 「홈」). */
 const RECENT_COUNT = 3;
@@ -28,6 +30,7 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
     <section className="home">
       <Header title={text.title} />
       <StatusCardView readiness={readiness} screen={screen} recordKeys={recordKeys} />
+      <UpdateNotice />
 
       <Group title={text.today} action={<MoreLink href={hrefOf(ROUTES.stats)}>{text.seeStats}</MoreLink>}>
         {today.state === "loading" && <Loading label={text.countingToday} />}
@@ -297,4 +300,17 @@ function useMinuteClock(): number {
     return () => window.clearInterval(timer);
   }, []);
   return now;
+}
+
+/** 받아 둔 새 판 알림(distribution.md 「자동 업데이트」). 재시작은 「정보」에서 — 거기서 바쁜 동안은 묻지 않는다. */
+function UpdateNotice() {
+  const [view] = useUpdateView();
+  const notice = homeUpdateNotice(view);
+  if (!notice) return null;
+  return (
+    <p className="callout tone-ok" role="status">
+      {notice}{" "}
+      <a href={hrefOf(ROUTES.about)}>{t().home.updateOpen}</a>
+    </p>
+  );
 }

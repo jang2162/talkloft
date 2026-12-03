@@ -1,7 +1,8 @@
 name: Release
 
-# 태그 v0.x.y 를 밀면 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 → GitHub Release 초안.
-# 게시는 사람이 확인한 뒤 한다(distribution.md 「출시 빌드 과정」).
+# 태그 v0.x.y 를 밀면 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 → (서명·공증했고 업데이터 비밀값이 있으면)
+# 자동 업데이트 산출물·latest.json → GitHub Release 초안. 게시는 사람이 확인한 뒤 한다(distribution.md 「출시 빌드 과정」).
+# 앱은 게시된 최신 Release 의 latest.json 만 본다(releases/latest/download/latest.json) — 초안인 동안은 아무도 받지 않는다.
 on:
   push:
     tags: ["v0.*.*"]
@@ -40,6 +41,10 @@ jobs:
       # 비밀값은 그것을 쓰는 스텝의 env 에만 둔다. 잡 env 에 두면 pnpm install·서드파티 액션·의존성의 build.rs·
       # tauri build 가 모두 환경 변수로 본다. 여기서는 있는지만 출력으로 내보낸다(스텝 if 에서는 secrets 를 직접 못 본다).
       # 다섯 중 하나라도 있으면 다섯 다 있어야 한다. 일부만 넣은 실수가 조용히 unsigned 빌드가 되지 않게.
+      #
+      # 업데이터 비밀값(TAURI_SIGNING_PRIVATE_KEY·_PASSWORD)도 둘 다 있거나 둘 다 없어야 한다. 둘 다 있어도 macOS 서명이
+      # 꺼져 있으면(unsigned) 자동 업데이트 산출물을 만들지 않는다 — 임시 서명 앱을 자동 업데이트로 받은 기존 사용자는
+      # 접근성·마이크 권한이 풀린다. 그때 latest.json 이 없으므로 앱의 「업데이트 확인」은 「자동 업데이트 정보가 없다」를 보인다.
       - name: Check signing secrets
         id: secrets
         env:
@@ -48,6 +53,8 @@ jobs:
           MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           present=()
           missing=()
@@ -62,6 +69,19 @@ jobs:
           else
             echo "::error::서명 비밀값이 일부만 있다. 빠진 것: ${missing[*]}"
             exit 1
+          fi
+
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" && -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
+            echo "updater=false" >>"$GITHUB_OUTPUT"
+            echo "::warning::업데이터 비밀값이 없어 latest.json 을 올리지 않는다(자동 업데이트 없음)."
+          elif [[ -z "$TAURI_SIGNING_PRIVATE_KEY" || -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
+            echo "::error::업데이터 비밀값은 TAURI_SIGNING_PRIVATE_KEY·TAURI_SIGNING_PRIVATE_KEY_PASSWORD 둘 다 있어야 한다."
+            exit 1
+          elif [[ ${#present[@]} -eq 0 ]]; then
+            echo "updater=false" >>"$GITHUB_OUTPUT"
+            echo "::warning::macOS 서명 비밀값이 없어(unsigned) 자동 업데이트 산출물·latest.json 을 만들지 않는다."
+          else
+            echo "updater=true" >>"$GITHUB_OUTPUT"
           fi
 
       # 번들만 만든다. 이 스텝에는 비밀값도 키체인도 없다.
@@ -126,13 +146,30 @@ jobs:
           # 비밀값이 없으면 스크립트가 임시 서명으로 묶고 이름에 unsigned 를 붙인다.
           scripts/macos-release-build.sh
 
+      # 자동 업데이트 산출물: 서명·공증을 마친 번들을 .app.tar.gz 로 묶어 업데이터 키로 서명하고 latest.json 을 만든다.
+      # 업데이터 비밀키는 이 스텝 env 에만 있다(빌드·서명·공증 스텝은 보지 못한다).
+      - name: Updater artifacts
+        if: steps.secrets.outputs.updater == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TALKLOFT_RELEASE_STEP: updater
+          TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+          TALKLOFT_UPDATE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+        run: |
+          scripts/macos-release-build.sh
+          if [[ ! -s target/release/dist/latest.json ]]; then
+            echo "::error::업데이터 비밀값이 있는데 latest.json 이 만들어지지 않았다."
+            exit 1
+          fi
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           shopt -s nullglob
-          files=(target/release/dist/*.dmg target/release/dist/*.sha256)
+          files=(target/release/dist/*.dmg target/release/dist/*.sha256 target/release/dist/*.app.tar.gz target/release/dist/*.app.tar.gz.sig target/release/dist/latest.json)
           if [[ ${#files[@]} -eq 0 ]]; then
             echo "::error::target/release/dist 에 올릴 파일이 없다."
             exit 1
@@ -155,5 +192,5 @@ jobs:
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
           security delete-keychain "$RUNNER_TEMP/talkloft-signing.keychain-db" 2>/dev/null || true
 
-  # Windows x64 갈래(NSIS·서명)는 자리만 둔다. Windows 지원은 MVP 로드맵 뒤다(D-40).
-  # 자동 업데이트(latest.json·업데이터 서명)도 아직 만들지 않는다.
+  # Windows x64 갈래(NSIS·서명)는 자리만 둔다. Windows 지원은 MVP 로드맵 뒤다(D-40). 그때 latest.json 의
+  # platforms 에 windows-x86_64 를 더한다(지금은 darwin-aarch64 하나).

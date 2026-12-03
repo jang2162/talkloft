@@ -101,6 +101,9 @@ check "임시 서명은 adhoc" kind_is adhoc "$adhoc_dvv"
 check "Apple Development 인증서는 other" kind_is other "$apple_development_dvv"
 check "첫 Authority(잎)만 본다" kind_is other "$other_leaf_dvv"
 check "서명 없음·읽지 못함은 other" kind_is other "code object is not signed at all"
+# 출시 스크립트가 판정에 넘기는 것이 -dvv 출력인지(Developer ID 로 서명한 번들은 CI 에 없어 그 갈래를 직접 돌리지 못한다).
+uses_dvv() { grep -qF "codesign -dvv \"\$app\"" "$release" && ! grep -qF "codesign -dv \"\$app\"" "$release"; }
+check "출시 스크립트는 codesign -dvv 출력으로 판정한다" uses_dvv
 # 실제 codesign: 가짜 번들을 임시 서명하면 adhoc 이다.
 signed="$work/signed/Talkloft.app"
 mkdir -p "$(dirname "$signed")"

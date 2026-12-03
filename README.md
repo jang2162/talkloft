@@ -78,4 +78,4 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details. Code and models from other projects are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT License. See [LICENSE](LICENSE) for details. Code and models from other projects are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The app shows all bundled licenses under Settings → About.

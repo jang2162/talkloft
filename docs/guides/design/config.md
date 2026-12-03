@@ -95,7 +95,7 @@ logging:                   # 로그 (D-24)
   content_debug_until: null  # 내용 디버그 모드가 끝나는 시각(RFC 3339). 설정 창의 켜기·끄기 버튼이 쓴다
 
 updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
-  auto_check: false        # 첫 실행 안내에서 사용자가 정함
+  auto_check: false        # 첫 실행 안내 9단계·설정 창 「정보」에서 사용자가 정함. 켜면 하루 한 번 latest.json 확인
 
 ui:                        # 데스크톱 앱 화면 (D-70)
   language: system         # system | ko | en. system 이면 OS 선호 언어에서 ko·en 중 앞의 것, 둘 다 없으면 en

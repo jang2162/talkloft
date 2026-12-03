@@ -50,9 +50,13 @@ shasum -a 256 -c Talkloft_<version>_aarch64.dmg.sha256
 
 The check prints the file name followed by `OK`.
 
+### Updates
+
+Talkloft checks for a new version only when you ask it to. With **Check for updates automatically** on (the last step of **Get Started**, or **Settings > About**), it downloads only the new-version info (`latest.json`) from GitHub Releases once a day, and GitHub sees your Mac's IP address when it does. When it is off (the default), Talkloft checks only when you press **Check for Updates** in **Settings > About**. A new version is downloaded in the background, its signature is checked, and it is applied when Talkloft restarts. See [Getting started](docs/manual/en/getting-started.md#updates) and [Where your data goes](docs/manual/en/data-and-privacy.md).
+
 ## Quick Start
 
-1. Open Talkloft. The **Get Started** window opens and walks you through eight steps. Allow **Microphone** and **Accessibility** access, download the speech recognition model, and pick a cleanup method. If you choose **No LLM (dictionary replacements only)**, Talkloft types the transcript with only your dictionary replacements applied.
+1. Open Talkloft. The **Get Started** window opens and walks you through nine steps. Allow **Microphone** and **Accessibility** access, download the speech recognition model, and pick a cleanup method. If you choose **No LLM (dictionary replacements only)**, Talkloft types the transcript with only your dictionary replacements applied.
 2. Open any text field, for example a new TextEdit document. Hold the right <kbd>Option</kbd> key, speak, and release the key.
 3. A small recording pill appears below your text cursor and shows **Transcribing**, then **Cleaning up**. The cleaned-up text is then typed into the text field.
 

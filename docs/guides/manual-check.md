@@ -210,6 +210,7 @@ $TALKLOFT settings undo <기록 ID> --yes                             # 되돌�
 | 접근성 권한 | 손쉬운 사용에 Talkloft 를 켠 뒤 단축키·붙여넣기가 된다. 같은 판의 `.dmg` 로 덮어 설치하고 다시 띄워도 권한이 유지된다 |
 | CLI | 터미널에서 `/Applications/Talkloft.app/Contents/MacOS/talkloft --version` 이 앱 버전과 같고 Gatekeeper 가 막지 않는다(설정 창 「CLI 설치」는 아직 없다). 키체인 항목(API 키)을 앱과 CLI 가 함께 읽는지(D-21) |
 | 최소 macOS | 가능하면 13.4~14 대 컴퓨터(또는 가상 머신)에서 열어 받아쓰기 한 번. 13.4 아래에서는 Finder 가 「이 macOS 에서 열 수 없음」으로 막는다 |
+| 자동 업데이트 | 업데이터 비밀값을 넣은 서명·공증 판 두 개(예: v0.1.0 → v0.1.1)로 본다([배포](design/distribution.md) 「자동 업데이트」). Release 초안에 `.dmg` 와 함께 `Talkloft_<판>_aarch64.app.tar.gz`·`.sig`·`latest.json` 이 올라가 있다. 앞 판을 설치하고 설정 창 「정보」에서 「업데이트 확인」을 누르면 뒤 판을 받아 「받아 두었어요」와 「지금 재시작」이 보이고, 누르면 다시 열린 앱의 「정보」가 뒤 판이다. 받는 동안 녹음을 시작하면 「지금 재시작」이 사라졌다가 녹음·처리가 끝나면 다시 보인다. 업데이트 뒤에도 접근성·마이크 권한이 이어진다(같은 인증서). 「업데이트 자동 확인」을 끈 채 하루 넘게 두어도 `logs/` 에 `update check` 줄이 없다 |
 
 ## Windows
 

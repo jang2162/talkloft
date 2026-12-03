@@ -230,11 +230,14 @@ pub fn write(
     edit: Edit,
 ) -> Result<Written, WriteError> {
     let recorded = edit.recorded();
+    // 되돌리기는 이 기기가 전에 가졌던 값으로 돌아간다 — 규칙 전에 들어온 꼴 밖 릴레이 ID 도 되살릴 수 있다.
+    let guard_new_relay_ids = !matches!(edit, Edit::Undo(_));
     write_inner(
         store,
         device_id,
         platform,
         recorded,
+        guard_new_relay_ids,
         |w, _before| match edit {
             Edit::Screen(change)
             | Edit::Onboarding(change)
@@ -272,6 +275,7 @@ pub fn write_agent_apply(
         device_id,
         platform,
         Some(SettingsChangeSource::AgentApply),
+        true,
         |_, before| {
             let (change, parts) = make(before).map_err(WriteError::Rejected)?;
             let outside: Vec<&str> = parts
@@ -311,6 +315,7 @@ pub fn write_playground(
         device_id,
         platform,
         Some(SettingsChangeSource::Playground),
+        true,
         |_, before| {
             let change = make(before).map_err(WriteError::Rejected)?;
             let parts = parts_of(&change);
@@ -335,6 +340,7 @@ fn write_inner(
     device_id: DeviceId,
     platform: Platform,
     recorded: Option<SettingsChangeSource>,
+    guard_new_relay_ids: bool,
     make: impl FnOnce(
         &mut talkloft_store::SettingsWrite<'_>,
         &Settings,
@@ -350,6 +356,12 @@ fn write_inner(
         let mut after = before.clone();
         after.apply(&change)?;
         let loaded = LoadedSettings::check(after, platform).map_err(WriteError::Invalid)?;
+        if guard_new_relay_ids {
+            let problems = new_relay_id_problems(&before, &loaded.settings);
+            if !problems.is_empty() {
+                return Err(WriteError::Invalid(Diagnostics(problems)));
+            }
+        }
         let change = match recorded {
             Some(source) => {
                 let names: Vec<&str> = parts.iter().map(|part| part.name()).collect();
@@ -364,6 +376,45 @@ fn write_inner(
             change,
         })
     })
+}
+
+/// 이 쓰기로 **새로** 생기는 꼴 밖 릴레이 ID(config `relay_id_problem`)를 오류로 낸다(2026-12-03 이월 정리).
+///
+/// 설정 검증은 꼴 밖 ID 를 경고로만 낸다 — 이 규칙 전에 YAML 가져오기로 저장된 `Home`·`my.relay` 같은 ID 가 있는 설정
+/// DB 를 시작할 때 읽지 못하게 만들지 않으려는 것이다(relay-ffi-f 판단 기록). 그래서 막는 것은 바꾸기 전에 없던 ID 뿐이다:
+/// 이미 있던 꼴 밖 ID 는 그대로 읽고 쓰고(다른 칸을 바꿔도 걸리지 않는다), 가져오기·`talkloft settings set` 등으로 새로
+/// 들이는 것만 거절한다. 연결 화면(host `relay::connect`)은 같은 함수로 이미 거절한다. `pipeline` 은 기기 설정 몫(`config`
+/// 문서)이라 동기화로는 오지 않는다.
+fn new_relay_id_problems(before: &Settings, after: &Settings) -> Vec<Diagnostic> {
+    let relays = |settings: &Settings| -> Vec<String> {
+        settings
+            .config
+            .get("pipeline")
+            .and_then(|p| p.get("relays"))
+            .and_then(Value::as_object)
+            .map(|relays| relays.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    let known = relays(before);
+    relays(after)
+        .into_iter()
+        .filter(|id| !known.contains(id))
+        .filter_map(|id| {
+            let problem = talkloft_config::pipeline::relay_id_problem(&id)?;
+            Some(Diagnostic {
+                severity: talkloft_config::Severity::Error,
+                file: PathBuf::from(Part::Config.file_name()),
+                location: None,
+                path: talkloft_config::KeyPath::root()
+                    .key("pipeline")
+                    .key("relays")
+                    .key(id),
+                message: format!(
+                    "{problem}. 새 릴레이 ID 는 이 꼴이어야 한다(이미 저장된 ID 는 그대로 읽는다)"
+                ),
+            })
+        })
+        .collect()
 }
 
 /// 바꿀 것이 건드리는 몫. 변경 기록의 `kinds` 와 `before` 가 이 몫들이다.

@@ -1200,3 +1200,95 @@ fn ui_language_does_not_reach_the_dictation_settings() {
         talkloft_config::config_file::UiConfig::default()
     );
 }
+
+/// 꼴 밖 릴레이 ID 는 **새로** 들어올 때만 거절한다(2026-12-03 이월 정리, `new_relay_id_problems`). 이 규칙 전에 들어온
+/// ID 는 그대로 읽고(앱 시작), 다른 칸을 바꾸는 쓰기도 막지 않는다. 되돌리기는 전에 있던 ID 를 되살릴 수 있다.
+#[test]
+fn only_a_new_relay_id_outside_the_shape_is_refused() {
+    let relay = |id: &str| json!({ "base_url": "https://relay.example.ts.net", "token": format!("keychain:relay-{id}") });
+    let relay_ids = |path: &Path| -> Vec<String> {
+        stored(path)
+            .config
+            .get("pipeline")
+            .and_then(|p| p.get("relays"))
+            .and_then(Value::as_object)
+            .map(|r| r.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+
+    // 가져오기로 새로 들어오는 꼴 밖 ID: 아무것도 쓰지 않고 그 키에 오류.
+    let error = db
+        .write(Edit::Import(set_key("pipeline.relays.Home", relay("Home"))))
+        .unwrap_err();
+    let WriteError::Invalid(diagnostics) = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(diagnostics.0.len(), 1, "{diagnostics}");
+    assert_eq!(diagnostics.0[0].path.to_string(), "pipeline.relays.Home");
+    assert!(diagnostics.0[0].is_error());
+    assert!(relay_ids(&path).is_empty());
+    // 꼴 안의 새 ID 는 받는다.
+    db.write(Edit::Import(set_key("pipeline.relays.home", relay("home"))))
+        .unwrap();
+    assert_eq!(relay_ids(&path), ["home"]);
+
+    // 규칙 전에 들어온 ID 흉내: 검사 없이 쓴다.
+    let mut store = SettingsStore::open_existing(&path).unwrap();
+    let legacy = write_inner(
+        &mut store,
+        device(),
+        PLATFORM,
+        Some(SettingsChangeSource::Import),
+        false,
+        |_, _| {
+            let change = set_key("pipeline.relays.Old", relay("Old"));
+            let parts = parts_of(&change);
+            Ok((change, parts))
+        },
+    )
+    .unwrap();
+    drop(store);
+    // 앱 시작은 막지 않는다(경고만).
+    let reopened = open(&path);
+    assert!(
+        reopened
+            .loaded
+            .warnings
+            .iter()
+            .any(|w| w.path.to_string() == "pipeline.relays.Old"),
+        "{:?}",
+        reopened.loaded.warnings
+    );
+    let mut db = reopened.db;
+    // 이미 있는 꼴 밖 ID 가 있어도 다른 칸·같은 릴레이의 다른 칸을 바꾸는 쓰기는 지난다.
+    db.write(Edit::Import(set_key("vad.pause_ms", json!(450))))
+        .unwrap();
+    db.write(Edit::Screen(set_key(
+        "pipeline.relays.Old.timeout_ms",
+        json!(9000),
+    )))
+    .unwrap();
+    // 지운 뒤 되돌리면 전에 있던 ID 가 돌아온다.
+    let removed = db
+        .write(Edit::Import(Change::RemoveKey {
+            path: KeyPath::parse("pipeline.relays.Old"),
+        }))
+        .unwrap()
+        .change
+        .unwrap();
+    assert_eq!(relay_ids(&path), ["home"]);
+    db.write(Edit::Undo(removed.id)).unwrap();
+    assert_eq!(relay_ids(&path), ["Old", "home"]);
+    // 같은 ID 라도 한 번 지운 뒤 가져오기로 다시 들이면 새 ID 다.
+    assert!(legacy.change.is_some());
+    db.write(Edit::Import(Change::RemoveKey {
+        path: KeyPath::parse("pipeline.relays.Old"),
+    }))
+    .unwrap();
+    assert!(matches!(
+        db.write(Edit::Import(set_key("pipeline.relays.Old", relay("Old")))),
+        Err(WriteError::Invalid(_))
+    ));
+}

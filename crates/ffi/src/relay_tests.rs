@@ -675,15 +675,18 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
     use talkloft_host::settings::Edit;
 
     const ODD: &str = "My.Relay";
+    // 쓰기 경로는 새 꼴 밖 ID 를 거절한다(host `new_relay_id_problems`). 규칙 전에 들어온 ID 를 흉내 내려고 꼴 안의
+    // 자리표시 ID 로 쓴 뒤 설정 DB 의 본문을 직접 바꾼다.
+    const PLACEHOLDER: &str = "legacy-placeholder";
     let opened = open().await;
     let host = opened.core.host();
     let pipeline = KeyPath::root().key("pipeline");
     for (path, value) in [
         (
-            pipeline.key("relays").key(ODD),
-            json!({ "base_url": "https://relay.example.org", "token": "keychain:relay-My.Relay" }),
+            pipeline.key("relays").key(PLACEHOLDER),
+            json!({ "base_url": "https://relay.example.org", "token": format!("keychain:relay-{PLACEHOLDER}") }),
         ),
-        (pipeline.key("relay"), json!(ODD)),
+        (pipeline.key("relay"), json!(PLACEHOLDER)),
         (pipeline.key("mode"), json!("integrated")),
     ] {
         let written = host
@@ -691,6 +694,23 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
             .unwrap();
         assert!(written.outcome.applied);
     }
+    let conn = rusqlite::Connection::open(Path::new(&opened.data_dir).join("settings.db")).unwrap();
+    let renamed = conn
+        .execute(
+            "UPDATE settings_document SET body = replace(body, ?1, ?2) WHERE name = 'config'",
+            [PLACEHOLDER, ODD],
+        )
+        .unwrap();
+    assert_eq!(renamed, 1);
+    drop(conn);
+    // 새로 들이는 같은 꼴 밖 ID 는 쓰기 경로가 거절한다.
+    assert!(
+        host.write_settings(Edit::Import(Change::SetKey {
+            path: pipeline.key("relays").key("Other.Relay"),
+            value: json!({ "base_url": "https://relay.example.org", "token": "keychain:relay-Other.Relay" }),
+        }))
+        .is_err()
+    );
     opened
         .core
         .set_api_key("relay-My.Relay".into(), TOKEN.into())

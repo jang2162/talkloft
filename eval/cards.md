@@ -1,6 +1,6 @@
 # 녹음 의도 카드
 
-카드의 "의도"만 보고 평소처럼 말한다. 문장을 미리 만들지 않는다. 용어 힌트는 말 안에 자연스럽게 넣을 단어이고, 실제 프로젝트 이름이나 파일 이름으로 바꿔도 된다. 바꾸면 `manifest.yaml`의 `terms`도 맞춰 적는다.
+카드의 "의도"만 보고 평소처럼 말한다. 문장을 미리 만들지 않는다. 용어 힌트는 말 안에 자연스럽게 넣을 단어이고, 실제 프로젝트 이름이나 파일 이름으로 바꿔도 된다. 바꾸면 `eval/manifest.yaml`(저장소 밖 개인 파일, [README](README.md) 「매니페스트」)의 `terms`도 맞춰 적는다.
 
 - 기준 작업 환경: 프론트엔드(React, Next.js, TypeScript), 백엔드(Node.js, Java·Spring, Python), 인프라(Docker, Kubernetes, AWS, CI/CD)
 - AI 코딩 도구: 터미널의 Claude Code

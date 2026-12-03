@@ -1,7 +1,7 @@
 # 순서 1(앱에서 LLM 정리) 수동 확인 기록
 
 - 날: 2026-11-01
-- 대상: main `2e3df5d`(순서 1 병합 `5037479` 뒤 ruler 설정 커밋 하나)을 `scripts/macos-dev-build.sh`로 빌드하고 앞서 쓰던 앱과 같은 인증서(`Developer ID Application: byeonghyun jang`)로 서명한 개발 빌드
+- 대상: main `2e3df5d`(순서 1 병합 `5037479` 뒤 ruler 설정 커밋 하나)을 `scripts/macos-dev-build.sh`로 빌드하고 앞서 쓰던 앱과 같은 인증서(`Developer ID Application: …`)로 서명한 개발 빌드
 - 관련: [D-47](../../adr/d-47-feature-first-roadmap.md) 순서 1, [D-48](../../adr/d-48-llm-settings-screen.md), [설정](../../guides/design/config.md) 「설정 화면: 정리 방식(LLM)」, [첫 실행 안내](../../guides/design/onboarding.md) 「정리 방식(LLM)」
 
 사용자가 앞 다섯 항목(아래 「본 것」)을 본 뒤 나머지 확인을 넘기고 순서 2(앱별 프로필)로 가기로 했다. 넘긴 항목은 아래 「넘긴 것」에 남긴다.

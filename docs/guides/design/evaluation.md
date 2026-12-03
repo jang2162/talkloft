@@ -76,7 +76,7 @@ LLM 정리 단계는 STT 오류 일부를 되돌리므로, 최종 지표의 마�
 
 ## 매니페스트
 
-`eval/manifest.yaml`에 발화 정보를 모은다.
+`eval/manifest.yaml`에 발화 정보를 모은다. 이 파일은 사용자가 받아쓴 정답이라 저장소에 넣지 않는다([D-83](../../adr/d-83-private-eval-manifest.md), `.gitignore`). 저장소에는 형식을 보이는 합성 예시 `eval/manifest.example.yaml` 이 있고, 그것을 복사해 채운다. 파일이 없으면 `talkloft eval` 은 예시 위치를 알리고 멈춘다. 아래 예시의 문장은 형식을 보이려고 지은 것이다.
 
 ```yaml
 version: 1
@@ -211,13 +211,15 @@ flowchart LR
 
 | 경로 | 내용 | git |
 | --- | --- | --- |
-| `eval/manifest.yaml` | 발화 목록과 정답 | 포함 |
+| `eval/manifest.yaml` | 발화 목록과 정답(사용자가 받아쓴 글) | 제외(D-83). 기본 경로는 그대로 |
+| `eval/manifest.example.yaml` | 형식을 보이는 합성 예시 | 포함 |
+| `eval/fixtures/synthetic-manifest.yaml` | 동등 시험(ffi·host)이 읽는 합성 픽스처, 매니페스트 형식 | 포함 |
 | `eval/README.md` | 녹음·정답 작성 안내 | 포함 |
 | `eval/reports/` | 결정에 쓴 실행의 `summary.md` | 포함 |
 | 오디오 폴더 | WAV 파일 | 제외. 경로는 환경 변수 `TALKLOFT_EVAL_AUDIO`로 지정 |
 | `eval/results/`, `eval/cache/` | 실행 결과 전체와 STT 캐시 | 제외 |
 
-오디오는 내 목소리라 저장소에 넣지 않는다. 별도 개인 저장 공간에 두고 백업한다.
+오디오는 내 목소리라 저장소에 넣지 않는다. 매니페스트도 내가 말한 글이라 저장소에 넣지 않는다(D-83). 둘 다 별도 개인 저장 공간에 두고 백업한다.
 
 매니페스트 기본값 `eval/manifest.yaml`은 작업 폴더 기준이고, 결과·캐시 기본값은 매니페스트 폴더 기준(`results/`·`cache/`)이다. 다른 폴더에서 `--manifest`만 주고 돌려도 받아쓴 텍스트가 든 결과·캐시는 매니페스트 옆에 생긴다. 루트 `.gitignore`는 `eval/results/`·`eval/cache/`만 가리므로, eval은 결과 폴더와 캐시 폴더의 최상위(`--results-dir`·`--cache-dir`로 준 경로 포함)를 만들거나 쓸 때 그 안에 `.gitignore`(`*` 한 줄)가 없으면 만든다. 매니페스트를 하위 폴더(`eval/sets/`)나 저장소 루트에 두어도 결과·캐시가 `git status`에 뜨지 않는다. 이미 있는 `.gitignore`는 건드리지 않는다. 이 보호는 git 저장소 안에서만 뜻이 있다. 결과·캐시를 저장소 밖에 두면 그 자리의 백업·동기화 도구가 받아쓴 텍스트를 가져갈 수 있다. `compare`는 쓰지 않고 읽기만 하므로 실행 이름을 작업 폴더 기준 `--results-dir`(기본 `eval/results`)에서 찾는다. 실행 방법은 [eval/README.md](../../../eval/README.md) 「실행」에 있다.
 

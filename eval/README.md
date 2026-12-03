@@ -7,10 +7,23 @@
 | 파일 | 내용 |
 | --- | --- |
 | [`cards.md`](cards.md) | 녹음할 때 보는 의도 카드 50장 |
-| [`manifest.yaml`](manifest.yaml) | 발화별 정답과 메타데이터 |
-| `reports/` | 결정에 쓴 실행 요약 |
+| `manifest.yaml` | 발화별 정답과 메타데이터. 저장소에 없다(아래 「매니페스트」) |
+| [`manifest.example.yaml`](manifest.example.yaml) | 매니페스트 형식을 보이는 합성 예시 |
+| [`fixtures/synthetic-manifest.yaml`](fixtures/synthetic-manifest.yaml) | 동등 시험(ffi·host)이 읽는 합성 픽스처. 평가 세트가 아니다 |
+| `reports/` | 결정에 쓴 실행 요약(발화 ID 와 지표만) |
 
 오디오(WAV)는 저장소에 넣지 않는다. 별도 개인 저장 공간에 두고 `TALKLOFT_EVAL_AUDIO` 환경 변수로 경로를 지정한다.
+
+## 매니페스트
+
+정답이 든 매니페스트 `eval/manifest.yaml` 도 저장소에 넣지 않는다. 녹음한 사람이 말한 글이기 때문이다([D-83](../docs/adr/d-83-private-eval-manifest.md)). 그 경로는 `.gitignore` 에 있어 그 자리에 두고 써도 커밋 대상에 뜨지 않는다.
+
+1. [`manifest.example.yaml`](manifest.example.yaml) 을 `eval/manifest.yaml` 로 복사한다. 예시의 문장은 형식을 보이려고 지은 것이다.
+2. 예시 항목을 지우고 `cards.md` 의 카드마다 항목을 하나씩 카드 순서대로 둔다. `id`·`category`·`profile`·`split` 은 카드를 따르고, `audio.builtin` 은 `<id>.builtin.wav` 다.
+3. 녹음한 뒤 아래 「정답 작성」대로 채운다. 별도 개인 저장 공간에 오디오와 함께 백업한다.
+4. 카드와 맞는지 `cargo test -p talkloft-eval --test manifest -- --ignored private_manifest` 로 본다.
+
+다른 자리에 두면 `--manifest <경로>` 로 준다. 기본 자리에도 없고 `--manifest` 도 주지 않으면 `talkloft eval` 은 이 안내를 가리키며 멈춘다.
 
 ## 녹음
 
@@ -22,7 +35,7 @@
 
 ## 정답 작성
 
-녹음을 들으며 `manifest.yaml`에 발화마다 적는다.
+녹음을 들으며 `eval/manifest.yaml`(저장소 밖 개인 파일)에 발화마다 적는다.
 
 - `verbatim`: 말한 그대로. 필러, 반복, 고치기 전 표현 모두 포함. 영어 용어는 영어 철자로 적는다(말한 "리액트" → `React`).
 - `expected`: 그 프로필 스타일로 실제로 입력되길 원하는 최종 텍스트.

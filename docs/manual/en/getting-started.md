@@ -1,0 +1,71 @@
+# Getting started
+
+Install Talkloft, finish the setup steps, and dictate your first sentence into another app. This guide is for people using Talkloft for the first time on a Mac.
+
+## Before you start
+
+- A Mac with Apple Silicon and macOS 13.4 or later.
+- 16 GB of memory or more. To run a cleanup model on the same Mac as well, 24 GB or more is recommended.
+- About 2.2 GB of free disk space for the default speech recognition model.
+- A network connection for the model download. Dictation itself works offline with the on-device model.
+
+## 1. Install the app
+
+1. Download `Talkloft_<version>_aarch64.dmg` from the [latest release](https://github.com/jang2162/talkloft/releases/latest).
+2. Open the `.dmg` file and drag **Talkloft** to the **Applications** folder.
+3. Open Talkloft from the **Applications** folder.
+
+Talkloft runs from the menu bar. The settings window opens with the **Get Started** steps.
+
+## 2. Go through the setup steps
+
+The **Get Started** window has eight steps. You can skip any step and come back later. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
+
+To show the window in English or Korean, use **App language** in the top-right corner of the first step.
+
+| Step | What you do |
+| --- | --- |
+| **Where Your Data Goes** | Read what stays on your Mac and what can leave it. See [Where your data goes](data-and-privacy.md). |
+| **Permissions** | Allow **Microphone** and **Accessibility**. Talkloft asks for no other permissions. |
+| **Microphone** | Pick the recording device and check that the level bars move when you speak. |
+| **Speech Recognition Model** | Download the recommended model. You can go on to the next steps while it downloads. |
+| **Shortcut Practice** | Dictate into the text box in the window. You can also change the record shortcut here. |
+| **Cleanup Method** | Choose a local server (Ollama or LM Studio), an API key, or no cleanup. |
+| **Profiles** | Turn the built-in profiles on or off: **AI Coding Tools**, **Messenger**, and **Documents**. |
+| **Try It in Another App** | Dictate into another app, such as TextEdit. |
+
+Expected result: after the last step, the readiness item in the menu bar menu shows **Ready**.
+
+### Accessibility permission
+
+Talkloft needs Accessibility access for the global shortcut, for sending the paste keys, and for reading the window title and cursor position. When you press **Open Settings**, turn on **Talkloft** in **System Settings > Privacy & Security > Accessibility**. The setup window notices the change and moves on.
+
+> [!NOTE]
+> macOS sometimes does not apply an Accessibility permission to an app that is already running. If the step still shows the permission as off, press **Restart App**.
+
+## 3. Dictate into another app
+
+1. Open a text field in any app, for example a new TextEdit document.
+2. Hold the right <kbd>Option</kbd> key, say a sentence, and release the key.
+3. Watch the recording pill below your text cursor. It shows **Recording**, then **Transcribing** and **Cleaning up**.
+
+Expected result: the cleaned-up text is typed into the text field.
+
+The record shortcut uses the **hybrid** mode by default:
+
+- Hold the key for 0.5 seconds or longer to record while you hold it. Releasing the key stops recording.
+- Tap the key to start recording hands-free. Tap it again to stop.
+- Press <kbd>Esc</kbd> while recording or processing to cancel. Nothing is typed.
+
+You can change the shortcut and the mode in **General > Input**.
+
+## If the text does not appear
+
+- Talkloft types the text only if the app where you started recording is still in front. If you switched apps, the text stays on the clipboard and the recording pill tells you so.
+- For other problems, see [Troubleshooting](troubleshooting.md).
+
+## Next steps
+
+- [Choose where speech recognition and cleanup run](how-to/choose-where-it-runs.md)
+- [Set up profiles for your apps](how-to/set-up-profiles.md)
+- [Review text before it is typed](how-to/review-before-typing.md)

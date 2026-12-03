@@ -110,7 +110,7 @@ talkloft packs show packs/<id> --mixed <code>
 talkloft prompt show --pack packs/<id> --mixed <code> --layers
 ```
 
-`packs show` prints the metadata and the layered result. `prompt show --pack` prints the full cleanup prompt the app would send. It reads the settings database of an installed app but does not write to it. Without a settings database it fails. In that case, read `packs/<id>/prompt-snapshot.txt` instead (see [Check it locally](#4-check-it-locally)).
+`packs show` prints the metadata and the layered result. `prompt show --pack` prints the full cleanup prompt the app would send. It reads the settings database of an installed app but does not write to it. Without a settings database it fails. In that case, read `packs/<id>/prompt-snapshot.txt` instead (see [Check it locally](../CONTRIBUTING.md#4-check-it-locally) in `CONTRIBUTING.md`).
 
 ```bash
 talkloft packs schema --output packs/pack.schema.json
@@ -120,71 +120,7 @@ Writes the JSON Schema. You only need this when the pack format changes in code.
 
 ## Contributing a language pack
 
-This section will move to `CONTRIBUTING.md` once that file exists.
-
-### 1. Open an issue first
-
-Describe how dictation works in your language:
-
-- Does it put spaces between words?
-- Does it attach particles or endings to words, like Korean or Turkish?
-- Does it have a formality system, like Korean speech levels?
-- Which languages do speakers often mix in?
-
-The built-in methods are `ko_particles`, `ko_speech_levels`, and `none`. If your language needs a different method, the pack needs a code contribution as well. The issue is where we decide that.
-
-### 2. Create the pack
-
-Use the English pack as the starting point. It has no attached endings, no formality system, and no mixed section.
-
-```bash
-mkdir -p packs/<id>/eval/reports
-cp packs/en/pack.yaml packs/<id>/pack.yaml
-```
-
-Then edit `packs/<id>/pack.yaml`:
-
-1. Set `id`, the three `name` values, `stt.language`, and `revision: 1` with one changelog line.
-2. Set `status: experimental` until a human-recorded evaluation exists.
-3. Rewrite `prompt.rules` for your language. Write the rules in English and the examples in your language. The English pack's five lines show the slots: meaning and formality, fillers, self-corrections, capitalization and punctuation, technical terms.
-4. Keep at least two `common` examples where the speaker asks a question or makes a request and the output only cleans it up. They teach the model not to answer dictation.
-5. Add vocabulary and replacements for words the STT engine gets wrong. Add `tests.replacements` cases, including inputs that must stay unchanged.
-6. Put lines that only apply when another language is mixed in under `mixed.<code>`, not in the base section.
-
-Never write rules that ask the model to answer, translate, or summarize. The cleanup prompt only cleans dictation.
-
-### 3. Register it in the app
-
-Add the pack to `BUNDLED_SOURCES` in [`crates/config/src/packs.rs`](../crates/config/src/packs.rs), keeping `id` order. CI fails if a directory here is not bundled.
-
-### 4. Check it locally
-
-```bash
-talkloft packs check packs/<id> --license MIT
-talkloft packs test packs/<id>
-TALKLOFT_WRITE_PACK_SNAPSHOTS=1 cargo test -p talkloft-core --test language_packs
-```
-
-The last command writes `packs/<id>/prompt-snapshot.txt`: the cleanup prompt for every mixed-language choice and built-in style. Read it, then commit it with the pack. Reviewers see prompt changes in that file's diff.
-
-### 5. Evaluate and report
-
-Write intent cards in `packs/<id>/eval/cards.md` and expected transcripts in `packs/<id>/eval/manifest.yaml`. The English set in [`en/eval/`](en/eval/) is a working example. Copy its `config/` folder too: it is a fresh settings set with the LLM chain left empty, so every contributor runs the same conditions. Keep audio outside the repository. Then run:
-
-```bash
-talkloft eval --manifest packs/<id>/eval/manifest.yaml --audio-dir <audio folder> \
-  --config-dir packs/<id>/eval/config --pack packs/<id>
-```
-
-Commit only the run's `summary.md` to `packs/<id>/eval/reports/`. Never commit `items.jsonl` or audio, because they contain what was said. State in the report whether the audio is synthetic (for example macOS `say`) or human speech. A pack becomes `stable` after an evaluation with human recordings.
-
-### 6. Write the pack README
-
-`packs/<id>/README.md` covers the language's dictation traits, where dictionary entries came from, and known limits. See [`en/README.md`](en/README.md).
-
-### 7. Review
-
-A pull request that adds a pack or changes its prompt rules needs a review from a speaker of that language. Maintainers may not read it. The reviewer checks that no rule asks for anything beyond cleanup, such as answering, translating, or summarizing.
+The steps for adding a new language, from the first issue to the review, are in [Language packs in CONTRIBUTING.md](../CONTRIBUTING.md#language-packs).
 
 ## Changing an existing pack
 

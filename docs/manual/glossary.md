@@ -1,0 +1,27 @@
+# Glossary
+
+English source terms and the Korean terms used in the Korean manual. Names shown in the app follow the app's own Korean screen text.
+
+| English | 한국어 | Note |
+| --- | --- | --- |
+| dictation | 받아쓰기 | |
+| speech recognition (STT) | 음성 인식(STT) | |
+| cleanup | 정리 | The LLM stage after speech recognition |
+| language model (LLM) | 언어 모델(LLM) | |
+| dictionary replacement | 사전 치환 | |
+| profile | 프로필 | |
+| record shortcut | 녹음 단축키 | |
+| recording pill | 녹음 알약 | The small window shown while recording |
+| preview panel | 미리보기 패널 | |
+| selected text | 선택 텍스트 | |
+| playground | 플레이그라운드 | |
+| language pack | 언어 팩 | |
+| dictation language | 받아쓰기 언어 | |
+| app language | 화면 언어 | |
+| sync server | 동기화 서버 | |
+| model relay | 모델 릴레이 | |
+| integrated processing | 통합 처리 | |
+| invite link | 초대 링크 | |
+| link code | 연결 코드 | |
+| recovery passphrase | 복구 암호문구 | |
+| menu bar menu | 메뉴 막대 메뉴 | |

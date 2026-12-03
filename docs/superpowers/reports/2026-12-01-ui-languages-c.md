@@ -43,7 +43,7 @@
 
 **실제 데이터 폴더를 쓰지 않았다.** 실제 설정 DB 가 스키마 판 1 이고 이 빌드는 3 을 기대해, 이 빌드를 실제 폴더로 띄우면 사용자의 설정 DB 를 판 올리기 한다. 그래서 실제 `settings.db`·`talkloft.db` 를 `VACUUM INTO` 로 scratchpad 에 복사하고, 가짜 `HOME`(`<scratchpad>/home/Library/Application Support/talkloft/data`)에 그 사본·`onboarding.json`·`device_id` 를 두고 모델 폴더만 실제 폴더로 링크했다. 앱은 `HOME=<가짜> …/talkloft-app` 으로 띄웠다(데이터 폴더가 `HOME` 에서 정해진다, `runtime::paths::data_dir`). 시험 설정은 그 사본에만 가져오기로 넣었다: 녹음 키 `ctrl+option+shift+r`(토글 — 실제 설정의 `fn` 은 합성 키로 눌리지 않는다), `ui.language` `en`→`ko`, 미리보기 회차에만 `messenger` 출력 `preview`.
 
-스크린샷(알약·패널 둘레만 잘라 남김, 사람의 다른 창은 잘라 냄)은 `/private/tmp/claude-501/-Users-jang2162-Projects-Personal--worktrees-talkloft-ui-i18n-c/4dc6cd7a-c547-4b89-aa05-cf0dc177f56c/scratchpad/shots/` 에 있다. 본 것:
+스크린샷(알약·패널 둘레만 잘라 남김, 사람의 다른 창은 잘라 냄)은 그 워커 세션의 scratchpad(`shots/`, 저장소 밖 임시 폴더라 지금은 없을 수 있다) 에 있다. 본 것:
 
 | 언어 | 상태 | 본 것 | 파일 |
 | --- | --- | --- | --- |

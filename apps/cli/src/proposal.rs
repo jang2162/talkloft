@@ -50,7 +50,7 @@ pub struct ProposeOptions {
     /// 회귀 확인에 다시 돌릴 트레이스: `compare --traces` 와 같은 문법. 빈 문자열(기본)은 최근 20개
     #[arg(long, default_value = "")]
     traces: String,
-    /// 평가 세트 매니페스트(답변 함정 범주의 dev 항목을 함께 돌린다). 없으면 작업 폴더의 eval/manifest.yaml, 그것도
+    /// 평가 세트 매니페스트(답변 함정 범주의 dev 항목을 함께 돌린다). 없으면 작업 폴더의 eval/manifest.yaml(저장소 밖 개인 파일), 그것도
     /// 없으면 건너뛴다
     #[arg(long)]
     eval_manifest: Option<PathBuf>,
@@ -512,7 +512,7 @@ fn load_probes(given: Option<&Path>) -> Result<(Vec<Probe>, EvalSet)> {
                 return Ok((
                     Vec::new(),
                     EvalSet::Skipped(format!(
-                        "{DEFAULT_MANIFEST} 가 없다. `--eval-manifest` 로 준다"
+                        "{DEFAULT_MANIFEST} 가 없다(개인 평가 세트는 저장소에 없다, D-83). `--eval-manifest` 로 준다"
                     )),
                 ));
             }

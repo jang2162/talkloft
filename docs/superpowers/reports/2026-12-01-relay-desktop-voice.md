@@ -72,9 +72,9 @@ M4 는 흐름 시험(`the_selection_context_rides_in_the_bundle_of_the_deferred_
 
 - **데이터:** 실제 `settings.db`(판 1)·`talkloft.db` 를 `VACUUM INTO` 로 가짜 `HOME` 의 데이터 폴더에 복사하고 `onboarding.json`·`device_id` 를 두고 모델 폴더만 링크했다(D-70 C 와 같은 방법). 사본에만 가져오기로 녹음 키 `ctrl+option+shift+r`(토글)과 `pipeline: { mode: integrated, relay: vtest, relays.vtest: { base_url: http://127.0.0.1:47812, token: keychain:relay-vtest } }` 를 넣었다.
 - **릴레이:** 이 워크트리의 `talkloft-relay` 를 `127.0.0.1:47812`(데이터 폴더 scratchpad, `token create --name mac-voice-test`), 업스트림은 파이썬 가짜 HTTP 서버 `127.0.0.1:47811`(STT 는 고정 글, LLM 준비 운전 `max_tokens: 1` 은 6초 늦게 답함, 본문을 남기지 않음).
-- **키체인(겪은 것):** 처음에 토큰을 실제 로그인 키체인(`talkloft`/`relay-vtest`, `-A`)에 넣고 가짜 `HOME` 에 실제 `~/Library/Keychains` 를 링크했더니 CLI 가 「로그인 키체인 암호」를 묻는 대화상자를 띄웠다. 암호를 넣지 않고 「거부」로 닫고(두 번), 실제 키체인의 그 항목을 지우고 링크를 걷었다. 대신 가짜 `HOME` 안에 시험 키체인(`vtest.keychain-db`, 암호 아는 것)을 만들고 `login.keychain-db` 로 링크해 기본 키체인으로 잡고, 항목의 부분 목록에 서명 팀 ID(`teamid:7M5CDA7V54`)를 넣자 대화상자 없이 읽혔다(`talkloft relay check vtest`: 연결됨, 업스트림 둘 up). 실제 사용자 키체인 목록·기본 키체인은 처음과 같다(끝에 확인).
+- **키체인(겪은 것):** 처음에 토큰을 실제 로그인 키체인(`talkloft`/`relay-vtest`, `-A`)에 넣고 가짜 `HOME` 에 실제 `~/Library/Keychains` 를 링크했더니 CLI 가 「로그인 키체인 암호」를 묻는 대화상자를 띄웠다. 암호를 넣지 않고 「거부」로 닫고(두 번), 실제 키체인의 그 항목을 지우고 링크를 걷었다. 대신 가짜 `HOME` 안에 시험 키체인(`vtest.keychain-db`, 암호 아는 것)을 만들고 `login.keychain-db` 로 링크해 기본 키체인으로 잡고, 항목의 부분 목록에 서명 팀 ID(`teamid:<팀 ID>`)를 넣자 대화상자 없이 읽혔다(`talkloft relay check vtest`: 연결됨, 업스트림 둘 up). 실제 사용자 키체인 목록·기본 키체인은 처음과 같다(끝에 확인).
 
-스크린샷(알약 둘레만 잘라 남김, 사람의 다른 창이 든 전체 화면은 지웠다)은 `/private/tmp/claude-501/-Users-jang2162-Projects-Personal--worktrees-talkloft-relay-desktop-voice/d34b3e31-9baf-404b-a88e-3411f25325fd/scratchpad/shots/` 에 있다.
+스크린샷(알약 둘레만 잘라 남김, 사람의 다른 창이 든 전체 화면은 지웠다)은 그 워커 세션의 scratchpad(`shots/`, 저장소 밖 임시 폴더라 지금은 없을 수 있다) 에 있다.
 
 | 확인 | 본 것 | 파일 |
 | --- | --- | --- |

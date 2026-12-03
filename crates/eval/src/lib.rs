@@ -2,7 +2,7 @@
 //!
 //! 진입점:
 //!
-//! - [`Manifest::load`]: `eval/manifest.yaml` 읽기.
+//! - [`Manifest::load`]: 매니페스트 읽기(기본 자리 `eval/manifest.yaml` 은 저장소 밖 개인 파일, 예시는 `eval/manifest.example.yaml` — D-83).
 //! - [`read_stage_outputs`] → [`score_outputs`]: 단계별 출력(JSONL)을 정답과 맞대어 채점한다.
 //! - [`Summary::from_items`] → [`write_run`]: `items.jsonl`·`summary.md` 쓰기.
 //! - [`read_items_jsonl`] → [`compare`]: 두 실행 비교.

@@ -125,7 +125,7 @@ pub(crate) fn list() -> Value {
             json!({
                 "patch": { "type": "object", "description": "변경안(patch.yaml 과 같은 모양): rules{add,append}, styles, profiles{<id>:{instructions}}, examples{add}, dictionary{vocabulary{add}, replacements{add}}" },
                 "traces": traces_query,
-                "eval_manifest": { "type": "string", "description": "평가 세트 매니페스트 경로. 없으면 작업 폴더의 eval/manifest.yaml, 그것도 없으면 건너뛴다" },
+                "eval_manifest": { "type": "string", "description": "평가 세트 매니페스트 경로. 없으면 작업 폴더의 eval/manifest.yaml(저장소에 없는 개인 파일), 그것도 없으면 건너뛴다" },
                 "confirm_calls": confirm_calls
             }),
             &["patch"]

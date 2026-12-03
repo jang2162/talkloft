@@ -274,7 +274,7 @@ flowchart LR
 
 ### 동등 시험
 
-`crates/host/tests/relay_parity.rs` 가 D-72 「결과가 같은지」의 결정적 단계 꼴로 본다. 같은 가짜 업스트림(wiremock: STT 는 매니페스트 `verbatim`, LLM 은 `expected`, 세 발화에 하나는 정답을 네 번 되풀이해 출력 검사에 걸리게, 시험 사전에 매니페스트 몇 발화에 걸리는 치환 `Next.js`→`NextJS`·`pnpm`→`PNPM` 을 더해 치환 단계도 견주게)을 (1) 기기 단계별(데스크톱 받아쓰기와 같은 STT 체인 → 치환 → `Cleaner::new` 정리)과 (2) 루프백 임의 포트에 띄운 실제 릴레이(`talkloft-relay` 라이브러리, 임시 데이터 폴더)를 거친 통합 처리(host 의 `integrated_pipeline`)로 돌려 **최종 글·`prompt_version_id`(릴레이가 돌려준 것과 기기가 기록에 쓰는 것)·출력 검사 판정**과 업스트림이 받은 STT 요청 칸(오디오 밖)·LLM 요청 본문이 같은지 본다. 조각은 하나(VAD 없음)다. 매니페스트 50발화에서 통과 32·걸림 14·정리 안 함 4(짧은 발화)였고(2026-11-26), 치환이 LLM 요청에 걸린 발화는 4개였다(2026-11-28). 실패 메시지에는 발화 ID 와 칸 이름만 싣는다.
+`crates/host/tests/relay_parity.rs` 가 D-72 「결과가 같은지」의 결정적 단계 꼴로 본다. 같은 가짜 업스트림(wiremock: STT 는 합성 시험 픽스처 `eval/fixtures/synthetic-manifest.yaml`(매니페스트 형식, [D-83](../../adr/d-83-private-eval-manifest.md))의 `verbatim`, LLM 은 `expected`, 세 발화에 하나는 정답을 네 번 되풀이해 출력 검사에 걸리게, 시험 사전에 픽스처 몇 발화에 걸리는 치환 `Next.js`→`NextJS`·`pnpm`→`PNPM` 을 더해 치환 단계도 견주게)을 (1) 기기 단계별(데스크톱 받아쓰기와 같은 STT 체인 → 치환 → `Cleaner::new` 정리)과 (2) 루프백 임의 포트에 띄운 실제 릴레이(`talkloft-relay` 라이브러리, 임시 데이터 폴더)를 거친 통합 처리(host 의 `integrated_pipeline`)로 돌려 **최종 글·`prompt_version_id`(릴레이가 돌려준 것과 기기가 기록에 쓰는 것)·출력 검사 판정**과 업스트림이 받은 STT 요청 칸(오디오 밖)·LLM 요청 본문이 같은지 본다. 조각은 하나(VAD 없음)다. 매니페스트 50발화에서 통과 32·걸림 14·정리 안 함 4(짧은 발화)였고(2026-11-26), 치환이 LLM 요청에 걸린 발화는 4개였다(2026-11-28). 실패 메시지에는 발화 ID 와 칸 이름만 싣는다.
 
 ## 릴레이 서버
 

@@ -23,7 +23,7 @@ The base section has one term, `talkloft`, and one replacement (톡 로프트 �
 
 ## Evaluation
 
-The Korean evaluation set is the repository's top-level [`eval/`](../../eval/) folder: cards in [`eval/cards.md`](../../eval/cards.md), expected transcripts in [`eval/manifest.yaml`](../../eval/manifest.yaml), and reports in [`eval/reports/`](../../eval/reports/). It stays there so that paths in earlier reports and decision records still work. [`eval/README.md`](eval/README.md) points to it.
+The Korean evaluation set is the repository's top-level [`eval/`](../../eval/) folder: cards in [`eval/cards.md`](../../eval/cards.md), a synthetic manifest example in [`eval/manifest.example.yaml`](../../eval/manifest.example.yaml), and reports in [`eval/reports/`](../../eval/reports/). The expected transcripts (`eval/manifest.yaml`) are the maintainer's own speech and are not in the repository ([D-83](../../docs/adr/d-83-private-eval-manifest.md)), so others cannot rerun this set. It stays there so that paths in earlier reports and decision records still work. [`eval/README.md`](eval/README.md) points to it.
 
 Revision 1 was not evaluated separately. Because its prompt is byte-identical to phase 1, the phase 1 evaluations still apply.
 

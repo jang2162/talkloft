@@ -85,7 +85,8 @@ CI also builds the sync server and relay Docker images, and builds and tests the
 - Decisions are recorded in [`docs/adr/`](docs/adr/readme.md), one file per decision (`d-NN-<topic>.md`) and one line in the decision log table. A confirmed decision is never rewritten. A new decision supplements or replaces it.
 - Design and decision documents are written in Korean. Diagrams use Mermaid.
 - User documentation lives in [`docs/manual/`](docs/manual/README.md). English is the source and Korean is a translation with the same file names. Update both in the same pull request, or open an issue labeled `translation`.
-- Never commit recordings of a human voice, including evaluation audio.
+- Never commit recordings of a human voice, including evaluation audio. Do not commit transcripts of your own dictation either: the Korean evaluation manifest `eval/manifest.yaml` is ignored by git and tests read the synthetic fixture `eval/fixtures/synthetic-manifest.yaml` instead.
+- Agent instruction files (`.ruler/`, `.guideline/`, `guideline.json`, and the generated `AGENTS.md`) are managed by the maintainers with the `guideline` tool, whose server is private. External contributors do not need to run `guideline update` or the guideline skills. `pnpm install` runs `guideline apply`, which works offline.
 
 ## Pull requests
 
@@ -144,7 +145,7 @@ The last command writes `packs/<id>/prompt-snapshot.txt`: the cleanup prompt for
 
 ### 5. Evaluate and report
 
-Write intent cards in `packs/<id>/eval/cards.md` and expected transcripts in `packs/<id>/eval/manifest.yaml`. The English set in [`en/eval/`](packs/en/eval/) is a working example. Copy its `config/` folder too: it is a fresh settings set with the LLM chain left empty, so every contributor runs the same conditions. Keep audio outside the repository. Then run:
+Write intent cards in `packs/<id>/eval/cards.md` and expected transcripts in `packs/<id>/eval/manifest.yaml`. The manifest is committed, so it is public: write only sentences you are willing to publish, such as text read by a synthetic voice. The English set in [`en/eval/`](packs/en/eval/) is a working example. The format is shown in [`eval/manifest.example.yaml`](eval/manifest.example.yaml). The Korean set's transcripts are the maintainer's own speech and stay outside the repository ([D-83](docs/adr/d-83-private-eval-manifest.md)). Copy its `config/` folder too: it is a fresh settings set with the LLM chain left empty, so every contributor runs the same conditions. Keep audio outside the repository. Then run:
 
 ```bash
 talkloft eval --manifest packs/<id>/eval/manifest.yaml --audio-dir <audio folder> \

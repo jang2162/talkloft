@@ -1,0 +1,59 @@
+# Where your data goes
+
+This page lists what Talkloft keeps on your Mac and what it sends, for each setup you can choose. It is for anyone who wants to check before speaking into the app.
+
+## What stays on your Mac
+
+| Data | Where it is kept |
+| --- | --- |
+| Your voice | In memory only, while it is processed. Talkloft does not write recordings to disk unless you turn on the setting `history.keep_recent_audio`, which keeps recent recordings for the playground. |
+| Dictation history and corrections | `~/Library/Application Support/talkloft/data/talkloft.db`. History is kept until you delete it. |
+| Settings, profiles, and dictionary | `~/Library/Application Support/talkloft/data/settings.db` |
+| API keys, sync keys, and relay tokens | The macOS Keychain. Settings hold only a reference such as `keychain:anthropic`. |
+| Logs | `~/Library/Application Support/talkloft/data/logs/`. Logs hold IDs, timings, and error types, not what you said. |
+| Content debug logs | Only while you turn on **Content debug mode** on the **Troubleshooting** screen: dictated text is written to `logs/content-YYYYMMDD.log`. The mode turns off after 1 or 24 hours, and the file is deleted 24 hours after it turns off. |
+| Playground results | `~/Library/Application Support/talkloft/data/playground/runs/`. Each playground run keeps its input and results there. |
+| Stats | Calculated from the local history. Nothing is sent anywhere. |
+
+When you start recording with text selected, the history keeps that selected text with the dictation. The setting `history.store_context: false` keeps only its length and a hash.
+
+## When Talkloft uses the network
+
+Talkloft uses the network only for work you asked for:
+
+- Downloading a speech recognition model you chose.
+- Calling the speech recognition and cleanup providers you configured.
+- Checking an API key or a server connection when you press the button.
+- Talking to the relay or the sync server you connected.
+
+Talkloft does not send usage data or analytics. It does not check in the background whether your servers are up.
+
+## What each setup sends
+
+| Setup | What leaves your Mac | Where it goes |
+| --- | --- | --- |
+| On-device speech recognition | Nothing | — |
+| Cleanup on a local server (Ollama, LM Studio) | Transcribed text, dictionary terms, profile instructions, and selected text used as context | The server address you entered. On `localhost`, nothing leaves your Mac. |
+| Cleanup through an API (Anthropic or an OpenAI-compatible API) | The same as the line above. Not your voice. | That company |
+| Speech recognition on your own server | Audio of each spoken chunk, and the end of the text transcribed so far (up to 120 characters) as context. Dictionary terms too, if `vocabulary: true` is set for that server. | The server address you entered |
+| Cloud speech recognition: Deepgram | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | Deepgram. Talkloft asks Deepgram not to use it for model training. |
+| Cloud speech recognition: ElevenLabs | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | ElevenLabs. No-retention mode is available only on ElevenLabs enterprise plans. |
+| Model relay | Audio, transcribed text, dictionary, profile tone and instructions, your prompt rules, and selected text used as context | Your relay. The relay keeps them in memory only and passes them to the servers in its own settings. |
+| Sync server | Encrypted profiles, dictionary, and prompt rules. Dictation history only if you turn it on. | Your sync server. The server stores only ciphertext and cannot read the content or the item names. |
+
+The settings screens show the same information next to each choice. For example, the **Cleanup** tab names the host that receives the transcribed text.
+
+## What is never synced
+
+- Your voice and API keys.
+- Device settings: shortcuts, microphone, and the speech recognition and cleanup servers.
+- The selected text and processing details stored with each dictation.
+
+> [!WARNING]
+> Sync is not a backup. If you lose every device and did not set a recovery passphrase, nobody can open the data on the sync server. Each device keeps its own local copy.
+
+## Next steps
+
+- [Choose where speech recognition and cleanup run](how-to/choose-where-it-runs.md)
+- [Sync settings with your own server](how-to/self-host-sync.md)
+- [Run a model relay](how-to/self-host-relay.md)

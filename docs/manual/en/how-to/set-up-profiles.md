@@ -12,7 +12,7 @@ When you press the record shortcut, Talkloft looks at the app in front:
 
 The profile is chosen when recording starts. Switching apps while you speak does not change it. The recording pill shows the profile name.
 
-Talkloft comes with three profiles: **AI Coding Tools**, **Messenger**, and **Documents**.
+Talkloft comes with three profiles: **AI Coding Tools**, **Messenger**, and **Documents**. **Messenger** is the default profile, so apps that match no other profile are cleaned up in its casual style. **AI Coding Tools** has its own shortcut, the right <kbd>Command</kbd> key, which records with that profile in any app.
 
 ## Edit a profile
 

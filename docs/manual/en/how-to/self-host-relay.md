@@ -2,7 +2,7 @@
 
 Run the Talkloft model relay next to your speech recognition and LLM servers, so each dictation is processed there in one round trip. This guide is for people who already run their own inference servers, such as a whisper server and Ollama.
 
-The relay does not run models and does not need a GPU. It receives the compressed audio of each spoken chunk and the settings for that dictation, then runs speech recognition, dictionary replacements, and cleanup against the servers listed in its own settings. If the relay cannot be reached, your Mac processes that dictation step by step as usual.
+The relay does not run models and does not need a GPU. It receives the compressed audio of each spoken chunk and the settings for that dictation. It then runs speech recognition, dictionary replacements, and cleanup on the servers in its own settings. If the relay cannot be reached, your Mac processes that dictation step by step as usual.
 
 > [!NOTE]
 > The relay sees what you say in plain text: the audio, the transcribed text, your dictionary, profile instructions, and selected text used as context. It keeps them in memory only, never writes them to disk, and does not log them. Run it on a machine you trust.
@@ -34,6 +34,8 @@ The relay is the `relay` service in the same `compose.yaml` as the sync server:
 export TALKLOFT_RELAY_PUBLIC_URL=https://relay.example.com
 docker compose --profile relay up -d --build
 ```
+
+This also starts the sync server. To run only the relay, add the service name: `docker compose --profile relay up -d --build relay`.
 
 The relay listens on port `8790`, opened only on `127.0.0.1` in the example. After editing `relay.yaml`, reload it without a restart:
 

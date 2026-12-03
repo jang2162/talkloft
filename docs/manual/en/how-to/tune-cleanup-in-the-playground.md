@@ -13,7 +13,7 @@ The playground does not change your settings while you experiment. Only **Save a
    - **Past dictation**: pick one from your history. It runs from speech recognition if its audio was kept, otherwise from the dictionary stage.
    - **Text**: type text. It runs from the dictionary stage.
 
-Playground runs are not added to your history. They do not type into other apps or touch the clipboard.
+Playground runs are not added to your history. They do not type into other apps or touch the clipboard. Each run's input and results are kept in `~/Library/Application Support/talkloft/data/playground/runs/`.
 
 ## 2. Change values and rerun
 
@@ -37,7 +37,7 @@ Saving is recorded in the change log as "Playground". You can undo it from the l
 
 ## Work with an AI agent
 
-The `talkloft` command-line tool and its MCP server open the same traces and reruns to agents such as Claude Code. Run `talkloft --help` for the commands. The command-line tool is inside the app at `/Applications/Talkloft.app/Contents/MacOS/talkloft`.
+The `talkloft` command-line tool and its MCP server open the same traces and reruns to agents such as Claude Code. Run `talkloft --help` for the commands. The command-line tool prints Korean text for now; only the desktop app's interface is translated. The command-line tool is inside the app at `/Applications/Talkloft.app/Contents/MacOS/talkloft`.
 
 ## Next steps
 

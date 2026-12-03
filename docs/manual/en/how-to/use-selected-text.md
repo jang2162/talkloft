@@ -37,7 +37,7 @@ Talkloft does not read the selection:
 
 - In password fields.
 - While macOS Secure Input is on.
-- In apps on the profile's exclusion list, which includes password managers by default.
+- In apps on the exclusion list (`context.exclude_apps`), which holds password managers by default.
 
 A selection longer than 4,000 characters is shortened in the middle in context mode. In command mode, Talkloft does not start and tells you why.
 

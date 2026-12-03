@@ -39,7 +39,7 @@ Open **General > Cleanup** and pick a method:
 
 - For your own server, press **Find** to look for Ollama (`localhost:11434`) and LM Studio (`localhost:1234`), then choose a model. The recommended local model is Gemma 4 E4B (`gemma4:e4b` in Ollama).
 - For the API, enter your Anthropic **API key**. The default model is Claude Haiku 5.5.
-- To use OpenAI, Gemini, OpenRouter, or another OpenAI-compatible API, export your settings from **Import & Export**, add the provider to `config.yaml`, and import the file again.
+- OpenAI, Gemini, OpenRouter, and other OpenAI-compatible APIs are set up through a file. Export your settings from **Import & Export**, add the provider to `config.yaml`, and import the file again.
 
 If every cleanup provider fails, Talkloft still types the uncleaned transcript. Your words are not lost.
 

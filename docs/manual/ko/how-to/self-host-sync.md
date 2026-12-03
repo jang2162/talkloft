@@ -48,13 +48,25 @@ docker compose exec sync-server talkloft-sync-server invite create --note "my la
 > [!WARNING]
 > 연결 코드에는 동기화 키가 들어 있습니다. 남에게 보이지 마세요.
 
+## 모든 기기를 잃었을 때 되찾기
+
+처음 연결할 때 정한 복구 암호문구가 필요합니다.
+
+1. 서버에서 `account list` 로 계정 ID 를 찾고 복구 초대를 만듭니다.
+
+   ```bash
+   docker compose exec sync-server talkloft-sync-server invite create --recover <account id>
+   ```
+
+2. 새 Mac 에서 **동기화** 를 엽니다. **복구 초대로 되찾기** 에 **복구 초대 링크** 를 붙여 넣고 **복구 암호문구** 를 넣은 뒤 **되찾기** 를 누릅니다.
+
 ## 서버를 안전하게 돌리기
 
 - 데이터 볼륨은 백업하되, **서버를 백업이나 스냅숏에서 되돌리지 마세요.** 기기는 서버의 순번이 늘기만 한다고 믿습니다. 서버 데이터를 잃었거나 되돌렸으면 `talkloft-sync-server account delete <id> --yes` 로 계정을 지우고 새 초대로 다시 연결하세요. 각 기기에는 자기 값이 그대로 있습니다.
 - 서버를 옮길 때는 서버를 멈추고 `sync.db` 를 `-wal`·`-shm` 파일과 함께 복사합니다.
 - 잃은 기기는 **동기화** 화면의 **기기** 목록에서 해제합니다.
 
-그 밖의 서버 명령: `invite list`, `invite delete <id>`, `account list`, `device list`. `docker compose exec sync-server talkloft-sync-server <command>` 로 부릅니다.
+그 밖의 서버 명령: `invite create --recover <account id>`, `invite list`, `invite delete <id>`, `account list`, `device list`. `docker compose exec sync-server talkloft-sync-server <command>` 로 부릅니다.
 
 ## 다음 문서
 

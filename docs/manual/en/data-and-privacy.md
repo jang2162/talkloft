@@ -11,6 +11,8 @@ This page lists what Talkloft keeps on your Mac and what it sends, for each setu
 | Settings, profiles, and dictionary | `~/Library/Application Support/talkloft/data/settings.db` |
 | API keys, sync keys, and relay tokens | The macOS Keychain. Settings hold only a reference such as `keychain:anthropic`. |
 | Logs | `~/Library/Application Support/talkloft/data/logs/`. Logs hold IDs, timings, and error types, not what you said. |
+| Content debug logs | Only while you turn on **Content debug mode** on the **Troubleshooting** screen: dictated text is written to `logs/content-YYYYMMDD.log`. The mode turns off after 1 or 24 hours, and the file is deleted 24 hours after it turns off. |
+| Playground results | `~/Library/Application Support/talkloft/data/playground/runs/`. Each playground run keeps its input and results there. |
 | Stats | Calculated from the local history. Nothing is sent anywhere. |
 
 When you start recording with text selected, the history keeps that selected text with the dictation. The setting `history.store_context: false` keeps only its length and a hash.
@@ -33,9 +35,9 @@ Talkloft does not send usage data or analytics. It does not check in the backgro
 | On-device speech recognition | Nothing | — |
 | Cleanup on a local server (Ollama, LM Studio) | Transcribed text, dictionary terms, profile instructions, and selected text used as context | The server address you entered. On `localhost`, nothing leaves your Mac. |
 | Cleanup through an API (Anthropic or an OpenAI-compatible API) | The same as the line above. Not your voice. | That company |
-| Speech recognition on your own server | Audio of each spoken chunk | The server address you entered |
-| Cloud speech recognition: Deepgram | Audio of each spoken chunk | Deepgram. Talkloft asks Deepgram not to use it for model training. |
-| Cloud speech recognition: ElevenLabs | Audio of each spoken chunk | ElevenLabs. No-retention mode is available only on ElevenLabs enterprise plans. |
+| Speech recognition on your own server | Audio of each spoken chunk, and the end of the text transcribed so far (up to 120 characters) as context. Dictionary terms too, if `vocabulary: true` is set for that server. | The server address you entered |
+| Cloud speech recognition: Deepgram | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | Deepgram. Talkloft asks Deepgram not to use it for model training. |
+| Cloud speech recognition: ElevenLabs | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | ElevenLabs. No-retention mode is available only on ElevenLabs enterprise plans. |
 | Model relay | Audio, transcribed text, dictionary, profile tone and instructions, your prompt rules, and selected text used as context | Your relay. The relay keeps them in memory only and passes them to the servers in its own settings. |
 | Sync server | Encrypted profiles, dictionary, and prompt rules. Dictation history only if you turn it on. | Your sync server. The server stores only ciphertext and cannot read the content or the item names. |
 

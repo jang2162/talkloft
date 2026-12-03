@@ -5,21 +5,15 @@
 <p align="center">Speak, and polished text lands at your cursor. You choose where it runs: your device, your server, or your own API keys.</p>
 
 <!--
-Screenshot slot (docs/guideline/public-docs/01-images.md). Not captured yet: the app name may change before release.
-When the name is settled, capture the English UI and replace this comment with:
-
+Screenshot slot: docs/manual/images/preview-panel.png (English UI), not captured yet.
 <p align="center">
   <img src="docs/manual/images/preview-panel.png" width="700" alt="The preview panel showing a cleaned-up Korean sentence with one changed word highlighted, above the Insert and Edit keys">
 </p>
-
-Shot list: docs/superpowers/reports/2026-12-03-readme.md, "Screenshots".
 -->
 
 ## Overview
 
-Developers who think in Korean often speak a mix of Korean and English technical terms: "main 브랜치에 push 하고 PR 올려 줘". General dictation tools mangle the English terms or rewrite the speaker's tone. Talkloft transcribes your speech, fixes terms with your own dictionary, and cleans up the text with a language model that is told to keep your words and tone. It then types the result into the app in front of you.
-
-Everything runs on your Mac by default. You can move speech recognition or cleanup to your own server, or to a cloud API with your own key. Talkloft is for people on Apple Silicon Macs who write prompts, messages, and documents in Korean mixed with English.
+Developers who think in Korean often mix in English technical terms: "main 브랜치에 push 하고 PR 올려 줘". General dictation tools mangle those terms or rewrite your tone. Talkloft transcribes your speech, fixes terms with your dictionary, and has a language model clean up the text while keeping your words and tone. Everything runs on your Mac by default, and you can move either stage to your own server or a cloud API. Talkloft is for people on Apple Silicon Macs who write prompts, messages, and documents in Korean mixed with English.
 
 ## Features
 
@@ -58,7 +52,7 @@ The check prints the file name followed by `OK`.
 
 ## Quick Start
 
-1. Open Talkloft. The **Get Started** window opens and walks you through eight steps. Allow **Microphone** and **Accessibility** access, download the speech recognition model, and pick a cleanup method. Without a cleanup method, Talkloft types the transcript with only your dictionary replacements applied.
+1. Open Talkloft. The **Get Started** window opens and walks you through eight steps. Allow **Microphone** and **Accessibility** access, download the speech recognition model, and pick a cleanup method. If you choose **No LLM (dictionary replacements only)**, Talkloft types the transcript with only your dictionary replacements applied.
 2. Open any text field, for example a new TextEdit document. Hold the right <kbd>Option</kbd> key, speak, and release the key.
 3. A small recording pill appears below your text cursor and shows **Transcribing**, then **Cleaning up**. The cleaned-up text is then typed into the text field.
 

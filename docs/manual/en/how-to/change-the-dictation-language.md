@@ -2,7 +2,7 @@
 
 Tell Talkloft which language you speak, so speech recognition and cleanup follow that language. This guide is for people who dictate in English, or who want to load a language pack from a file.
 
-The dictation language is separate from the app language. The app language only changes the settings window and the recording pill.
+The dictation language is separate from the app language. The app language changes the text of the desktop app: the settings window, the recording pill, the preview panel, the menu bar menu and its warnings, file dialog titles, and the macOS permission prompts. It does not change the cleanup prompt or the command-line tool.
 
 ## Pick the dictation language
 
@@ -33,7 +33,7 @@ Import packs with the `talkloft` command-line tool:
 /Applications/Talkloft.app/Contents/MacOS/talkloft packs import <path to pack.yaml>
 ```
 
-The command shows the pack's details and the full rules it adds to the cleanup prompt. Read them, then run the same command with `--yes` to import. An imported pack is used only after you choose it as the dictation language.
+The command shows the pack's details and the full rules it adds to the cleanup prompt. Read them, then run the same command with `--yes` to import. The command-line tool prints Korean text for now; only the desktop app's interface is translated. An imported pack is used only after you choose it as the dictation language.
 
 To write a pack for a new language, see [Language packs in CONTRIBUTING.md](../../../../CONTRIBUTING.md#language-packs).
 

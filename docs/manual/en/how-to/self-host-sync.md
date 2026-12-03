@@ -47,13 +47,25 @@ The command prints an invite link once. Copy it.
 > [!WARNING]
 > The link code contains the sync key. Do not share it.
 
+## Recover after losing every device
+
+You need the recovery passphrase you set when you first connected.
+
+1. On the server, find the account ID with `account list`, then create a recovery invite:
+
+   ```bash
+   docker compose exec sync-server talkloft-sync-server invite create --recover <account id>
+   ```
+
+2. On the new Mac, open **Sync**. Under **Recover with a recovery invite**, paste the **Recovery invite link**, enter the **Recovery passphrase**, and press **Recover**.
+
 ## Run the server safely
 
 - Back up the data volume, but **do not restore the server from a backup or snapshot**. Devices expect the server's sequence numbers to only go up. If you lost or rolled back the server data, delete the account with `talkloft-sync-server account delete <id> --yes` and connect again with a new invite. Each device still has its own values.
 - To move the server, stop it and copy `sync.db` together with its `-wal` and `-shm` files.
 - To remove a lost device, use the **Devices** list on the **Sync** screen.
 
-Other server commands: `invite list`, `invite delete <id>`, `account list`, and `device list`. Run them with `docker compose exec sync-server talkloft-sync-server <command>`.
+Other server commands: `invite create --recover <account id>`, `invite list`, `invite delete <id>`, `account list`, and `device list`. Run them with `docker compose exec sync-server talkloft-sync-server <command>`.
 
 ## Next steps
 

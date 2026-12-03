@@ -6,7 +6,7 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 
 **Cause:** macOS sometimes does not apply an Accessibility permission to an app that is already running.
 
-**Fix:** Press **Restart App** in the setup window, or quit Talkloft from the menu bar menu and open it again. If it still does not work, open **System Settings > Privacy & Security > Accessibility**, remove the old **Talkloft** entry with the minus button, and turn Talkloft on again.
+**Fix:** Press **Restart App** in the setup window, or quit Talkloft from the menu bar menu and open it again. If it still does not work, open **System Settings > Privacy & Security > Accessibility**. Remove the old **Talkloft** entry with the minus button, and turn Talkloft on again.
 
 ## Nothing is recorded, or the microphone level stays flat
 
@@ -25,7 +25,7 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 
 ## The shortcut stops working in some apps
 
-**Cause:** Some apps turn on macOS Secure Input, for example in password fields and some terminals. While it is on, apps cannot see key presses. The menu bar menu shows a warning line with the name of the app that holds Secure Input.
+**Cause:** Some apps turn on macOS Secure Input, for example in password fields and some terminals. While it is on, apps cannot see key presses. If a shortcut cannot work around it, the menu bar menu shows a warning line with the name of the app that holds Secure Input.
 
 **Fix:** Leave the password field or close the app that holds Secure Input. Talkloft keeps a regular key combination, such as <kbd>Control</kbd><kbd>Option</kbd><kbd>Space</kbd>, working through Secure Input. A single modifier key such as the right <kbd>Option</kbd> does not, so set a combination if you dictate in such apps often.
 

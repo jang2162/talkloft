@@ -36,6 +36,8 @@ export TALKLOFT_RELAY_PUBLIC_URL=https://relay.example.com
 docker compose --profile relay up -d --build
 ```
 
+이 명령은 동기화 서버도 함께 띄웁니다. 릴레이만 띄우려면 끝에 서비스 이름을 붙이세요: `docker compose --profile relay up -d --build relay`.
+
 릴레이는 `8790` 포트로 듣고, 예시는 `127.0.0.1` 에만 엽니다. `relay.yaml` 을 고친 뒤에는 다시 시작하지 않고 다시 읽게 합니다.
 
 ```bash

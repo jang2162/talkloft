@@ -2,7 +2,7 @@
 
 Thank you for helping. This guide covers the development setup, the checks CI runs, the documentation rules, and how to contribute a language pack.
 
-Talkloft is a Rust workspace with a Tauri desktop app (React UI), a command-line tool, a sync server, a model relay, and an Android app. Read [AGENTS.md](AGENTS.md) and the [implementation guide](docs/guides/implementation-guide.md) before you change code. The implementation guide lists the rules that must not be broken, such as never logging dictated text and never writing audio to disk.
+Talkloft is a Rust workspace with a Tauri desktop app (React UI), a command-line tool, a sync server, a model relay, and an Android app. Read the [implementation guide](docs/guides/implementation-guide.md) and the design document for the area you change ([`docs/guides/design/`](docs/guides/design/)) before you change code. The implementation guide lists the rules that must not be broken, such as never logging dictated text and never writing audio to disk.
 
 ## Development setup
 
@@ -68,7 +68,16 @@ Generated files are checked against their sources. Never edit them by hand. Rege
 | `packs/pack.schema.json` | `talkloft packs schema --output packs/pack.schema.json` |
 | `packs/<id>/prompt-snapshot.txt` | `TALKLOFT_WRITE_PACK_SNAPSHOTS=1 cargo test -p talkloft-core --test language_packs` |
 
-CI also checks forbidden dependencies (`scripts/check-forbidden-deps.sh`), builds the sync server and relay Docker images, and builds and tests the Android app.
+CI also runs these checks. Run the ones that match your change:
+
+| Check | Command |
+| --- | --- |
+| Forbidden dependencies of `core` and `platform` | `scripts/check-forbidden-deps.sh` |
+| The audio crate builds without capture (Android) | `cargo check -p talkloft-audio --no-default-features --all-targets` |
+| Generated Kotlin bindings carry no dictated text as a plain `String` | `scripts/check-ffi-sensitive.sh` |
+| A changed `pack.yaml` raised its `revision` by 1 | `scripts/check-pack-revisions.sh <base commit>` |
+
+CI also builds the sync server and relay Docker images, and builds and tests the Android app.
 
 ## Documentation and decisions
 
@@ -86,7 +95,7 @@ CI also checks forbidden dependencies (`scripts/check-forbidden-deps.sh`), build
 
 ## Language packs
 
-A language pack teaches Talkloft how to clean up dictation in one language. The format, the limits, and the `talkloft packs` commands are described in [packs/README.md](packs/README.md). Build the command-line tool with `cargo build -p talkloft` to run the commands below. To add a new language, follow these steps.
+A language pack teaches Talkloft how to clean up dictation in one language. The format, the limits, and the `talkloft packs` commands are described in [packs/README.md](packs/README.md). Build the command-line tool with `cargo build -p talkloft`. The binary is `target/debug/talkloft`, and the commands below call it `talkloft`. The command-line tool prints Korean text for now; only the desktop app's interface is translated. To add a new language, follow these steps.
 
 ### 1. Open an issue first
 

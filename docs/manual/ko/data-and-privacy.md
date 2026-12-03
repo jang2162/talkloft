@@ -12,6 +12,8 @@
 | 설정, 프로필, 사전 | `~/Library/Application Support/talkloft/data/settings.db` |
 | API 키, 동기화 키, 릴레이 토큰 | macOS 키체인. 설정에는 `keychain:anthropic` 같은 참조만 둡니다. |
 | 로그 | `~/Library/Application Support/talkloft/data/logs/`. 로그에는 ID, 걸린 시간, 오류 종류만 있고 말한 내용은 없습니다. |
+| 내용 디버그 로그 | **문제 해결** 화면의 **내용 디버그 모드** 를 켠 동안만 받아쓴 글을 `logs/content-YYYYMMDD.log` 에 씁니다. 모드는 1시간이나 24시간 뒤 꺼지고, 파일은 꺼진 뒤 24시간에 지웁니다. |
+| 플레이그라운드 결과 | `~/Library/Application Support/talkloft/data/playground/runs/`. 플레이그라운드 실행마다 입력과 결과가 여기에 남습니다. |
 | 통계 | 로컬 기록으로 계산합니다. 어디로도 보내지 않습니다. |
 
 텍스트를 선택한 채 녹음을 시작하면, 기록은 그 선택 텍스트를 받아쓰기와 함께 둡니다. 설정 `history.store_context: false` 이면 길이와 해시만 둡니다.
@@ -34,9 +36,9 @@ Talkloft 는 사용 기록이나 분석 데이터를 보내지 않습니다. 서
 | 기기 음성 인식 | 없음 | — |
 | 로컬 서버(Ollama, LM Studio)로 정리 | 받아쓴 글, 사전 용어, 프로필 지시문, 맥락으로 쓴 선택 텍스트 | 넣은 서버 주소. `localhost` 면 Mac 밖으로 나가지 않습니다. |
 | API(Anthropic 또는 OpenAI 호환 API)로 정리 | 위 줄과 같습니다. 목소리는 가지 않습니다. | 그 회사 |
-| 내 서버에서 음성 인식 | 말한 조각마다의 오디오 | 넣은 서버 주소 |
-| 클라우드 음성 인식: Deepgram | 말한 조각마다의 오디오 | Deepgram. Talkloft 는 Deepgram 에 모델 학습에 쓰지 말라고 요청합니다. |
-| 클라우드 음성 인식: ElevenLabs | 말한 조각마다의 오디오 | ElevenLabs. 무보존 모드는 ElevenLabs 기업 요금제에서만 쓸 수 있습니다. |
+| 내 서버에서 음성 인식 | 말한 조각마다의 오디오, 그리고 맥락으로 지금까지 받아쓴 글의 끝(120자까지). 그 서버에 `vocabulary: true` 를 두었으면 사전 용어도. | 넣은 서버 주소 |
+| 클라우드 음성 인식: Deepgram | 말한 조각마다의 오디오. `vocabulary: true` 를 두었으면 사전 용어도. | Deepgram. Talkloft 는 Deepgram 에 모델 학습에 쓰지 말라고 요청합니다. |
+| 클라우드 음성 인식: ElevenLabs | 말한 조각마다의 오디오. `vocabulary: true` 를 두었으면 사전 용어도. | ElevenLabs. 무보존 모드는 ElevenLabs 기업 요금제에서만 쓸 수 있습니다. |
 | 모델 릴레이 | 오디오, 받아쓴 글, 사전, 프로필 말투와 지시문, 내 프롬프트 지침, 맥락으로 쓴 선택 텍스트 | 내 릴레이. 릴레이는 이것을 메모리에만 두고, 릴레이 설정에 적힌 서버로 넘깁니다. |
 | 동기화 서버 | 암호화한 프로필, 사전, 프롬프트 지침. 받아쓰기 기록은 켰을 때만. | 내 동기화 서버. 서버는 암호문만 저장하고 내용도 항목 이름도 읽지 못합니다. |
 

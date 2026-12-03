@@ -11,7 +11,7 @@ import {
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
-import { changeSourceLabel, exportConflicts, partLabel, previewSummary } from "./screen";
+import { changeSourceLabel, exportConflicts, fieldErrorMessage, partLabel, previewSummary } from "./screen";
 import { Empty, ErrorState, Header, Loading } from "./shared";
 import { SaveNote, type SaveResult } from "./useScreen";
 
@@ -80,7 +80,8 @@ function ImportPanel({ onWritten }: { onWritten: () => void }) {
       setBusy(false);
       if (r.status === "error") setProblem([commandErrorText(r.error)]);
       else if (r.data?.status === "ready") setPreview(r.data);
-      else if (r.data?.status === "rejected") setProblem(r.data.messages);
+      // 코드가 있는 거절(새 꼴 밖 릴레이 ID 등)은 지금 화면 언어로, 나머지는 진단 줄 그대로.
+      else if (r.data?.status === "rejected") setProblem([...r.data.errors.map(fieldErrorMessage), ...r.data.messages]);
     });
   };
   const confirm = (token: number) => {

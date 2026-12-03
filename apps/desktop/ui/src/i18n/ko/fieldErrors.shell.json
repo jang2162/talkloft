@@ -254,6 +254,13 @@
   },
   {
     "code": {
+      "id": "Home",
+      "kind": "new_relay_id"
+    },
+    "message": "가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다: `pipeline.relays.Home`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다"
+  },
+  {
+    "code": {
       "kind": "relay_uri_scheme"
     },
     "message": "연결 링크는 `talkloft-relay:` 로 시작한다"

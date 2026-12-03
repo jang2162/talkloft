@@ -78,7 +78,7 @@ test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫�
   assert.equal(fieldErrorText({ part: "config", path: "", message: "키 경로가 아니다" }), "키 경로가 아니다");
 });
 
-test("칸 거절 코드: 한국어 사전은 37개 모두 셸 문장과 같다", () => {
+test("칸 거절 코드: 한국어 사전은 47개 모두 셸 문장과 같다", () => {
   // 셸 `field_error.rs` 의 `shell_sentences_match_the_committed_list` 가 이 파일이 셸 문장과 같은지 본다.
   const shell: { code: FieldErrorCode; message: string }[] = JSON.parse(
     readFileSync(new URL("../i18n/ko/fieldErrors.shell.json", import.meta.url), "utf8"),
@@ -117,6 +117,12 @@ test("칸 거절 코드: 영어 화면은 영어, 코드가 없으면 셸 문장
       { kind: "mouse_button" },
       "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다",
       "The left and right mouse buttons can't be always-on shortcuts without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count)",
+    ],
+    // 가져오기의 새 꼴 밖 릴레이 ID: 키와 할 일(ID 를 꼴 안으로 바꿔 다시 가져오기)을 두 언어로 말한다.
+    [
+      { kind: "new_relay_id", id: "My.Relay" },
+      "가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다: `pipeline.relays.My.Relay`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다",
+      "Nothing was imported: the relay ID in `pipeline.relays.My.Relay` is not 1–32 lowercase letters, digits, `-` or `_`. Change that ID in the file you import (for example to `home`) and import again",
     ],
   ];
   const error = (code: FieldErrorCode | null, message = "셸 문장"): FieldError => ({ part: "config", path: "ui.language", message, code });

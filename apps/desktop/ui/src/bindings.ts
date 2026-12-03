@@ -230,8 +230,11 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	prepareSettingsImport: (folder: boolean, merge: boolean) => typedError<{
 	status: "ready",
 } & ImportPreview | 
-/**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
-{ status: "rejected"; messages: string[] } | null, CommandError>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
+/**
+ *  읽기·검증에 실패했다. `messages` 는 오류 위치(파일·줄·키 경로)가 붙은 진단 줄, `errors` 는 화면이 지금 언어로
+ *  보일 코드가 있는 거절(새 꼴 밖 릴레이 ID, `pipeline.relays.<id>`)이다. 둘 다 있으면 둘 다 보인다.
+ */
+{ status: "rejected"; messages: string[]; errors: FieldError[] } | null, CommandError>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
 	/**  미리보기를 확인하면 쓴다. 쓰기 경로가 지금 행을 다시 읽어 얹으므로 그사이 CLI 가 쓴 값을 덮어 잃지 않는다. */
 	applySettingsImport: (token: number) => typedError<Saved, CommandError>(__TAURI_INVOKE("apply_settings_import", { token })),
 	/**  변경 기록(가져오기·에이전트 적용·플레이그라운드 저장·되돌리기), 새 것부터. */
@@ -753,6 +756,11 @@ export type FieldErrorCode =
 { kind: "no_relay" } | 
 /**  릴레이 ID 가 꼴 밖이다(config `relay_id_problem`). 가져오기로 들어온 ID 로 다시 연결할 때 난다. */
 { kind: "relay_id" } | 
+/**
+ *  가져오기 등으로 **새로** 들어오는 릴레이 ID 가 꼴 밖이라 쓰기 경로가 거절했다(host `new_relay_id_problems`).
+ *  `id` 는 그 ID(키 `pipeline.relays.<id>`). 사람이 할 일은 파일에서 ID 를 꼴 안으로 바꿔 다시 가져오는 것이다.
+ */
+{ kind: "new_relay_id"; id: string } | 
 /**  연결 링크가 `talkloft-relay:` 로 시작하지 않는다. */
 { kind: "relay_uri_scheme" } | 
 /**  연결 링크의 판 번호를 읽지 못했다. */
@@ -903,8 +911,11 @@ export type ImportFailed = {
 export type ImportPrepared = {
 	status: "ready",
 } & ImportPreview | 
-/**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
-{ status: "rejected"; messages: string[] };
+/**
+ *  읽기·검증에 실패했다. `messages` 는 오류 위치(파일·줄·키 경로)가 붙은 진단 줄, `errors` 는 화면이 지금 언어로
+ *  보일 코드가 있는 거절(새 꼴 밖 릴레이 ID, `pipeline.relays.<id>`)이다. 둘 다 있으면 둘 다 보인다.
+ */
+{ status: "rejected"; messages: string[]; errors: FieldError[] };
 
 export type ImportPreview = {
 	/**  확인할 때 돌려줄 표. 미리보기를 다시 만들면 앞 표는 쓸 수 없다. */

@@ -1349,6 +1349,75 @@ fn an_import_is_previewed_then_written_and_can_be_undone() {
     assert_eq!(change_view(&history[0], &TimeZone::UTC).source, "undo");
 }
 
+/// 꼴 밖 릴레이 ID 가 든 백업 YAML 을 새 기기(처음 값의 설정 DB)로 가져오면 가져오기 전체를 거절한다. 미리보기가 먼저
+/// 그 키(`pipeline.relays.<id>`)와 할 일을 코드(`new_relay_id`)로 알리고, 미리보기를 건너뛴 쓰기도 같은 코드로 거절한다.
+#[test]
+fn a_backup_with_a_relay_id_outside_the_shape_is_refused_with_its_key_and_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    // 지금 설정에 꼴 밖 ID 의 릴레이만 더한 백업(JSON 은 YAML 이다).
+    let backup = |id: &str| {
+        let mut config = before.config.clone();
+        config.entry("version").or_insert(json!(1));
+        config.insert(
+            "pipeline".into(),
+            json!({ "relays": { id: { "base_url": "https://relay.example.ts.net", "token": format!("keychain:relay-{id}") } } }),
+        );
+        serde_json::to_string_pretty(&config).unwrap()
+    };
+    let file = dir.path().join("config.yaml");
+    fs::write(&file, backup("My.Relay")).unwrap();
+
+    let rejected =
+        prepare_import(std::slice::from_ref(&file), false, &before, Platform::MacOs).unwrap_err();
+    assert!(rejected.messages.is_empty(), "{rejected:?}");
+    assert_eq!(rejected.errors.len(), 1, "{rejected:?}");
+    let error = &rejected.errors[0];
+    assert_eq!(error.path, r#"pipeline.relays["My.Relay"]"#);
+    assert_eq!(
+        error.code,
+        Some(FieldErrorCode::NewRelayId {
+            id: "My.Relay".into()
+        })
+    );
+    assert!(
+        error.message.contains("`pipeline.relays.My.Relay`"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("다시 가져온다"), "{}", error.message);
+
+    // 미리보기를 건너뛰어도(그사이 바뀐 등) 쓰기 경로가 같은 코드로 거절하고 아무것도 쓰지 않는다.
+    let mut forced = before.clone();
+    forced.config.insert(
+        "pipeline".into(),
+        json!({ "relays": { "My.Relay": { "base_url": "https://relay.example.ts.net", "token": "keychain:relay-My.Relay" } } }),
+    );
+    let saved = save(
+        |edit| runtime.write_settings(edit),
+        Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+            forced.config.clone(),
+        )])),
+        || unreachable!("거절되면 화면 값을 다시 읽지 않는다"),
+    )
+    .unwrap();
+    let Saved::Rejected { errors } = saved else {
+        panic!("{saved:?}");
+    };
+    assert_eq!(
+        errors.iter().map(|e| e.code.clone()).collect::<Vec<_>>(),
+        [Some(FieldErrorCode::NewRelayId {
+            id: "My.Relay".into()
+        })]
+    );
+    assert_eq!(stored(&runtime), before);
+
+    // 꼴 안의 ID 로 고친 파일은 미리보기를 지난다.
+    fs::write(&file, backup("my-relay")).unwrap();
+    prepare_import(std::slice::from_ref(&file), false, &before, Platform::MacOs).unwrap();
+}
+
 #[test]
 fn an_import_that_fails_validation_shows_where_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -1357,15 +1426,17 @@ fn an_import_that_fails_validation_shows_where_and_changes_nothing() {
     let file = dir.path().join("config.yaml");
     fs::write(&file, "version: 1\nstt:\n  default: nowhere\n").unwrap();
 
-    let messages =
-        prepare_import(std::slice::from_ref(&file), false, &before, Platform::MacOs).unwrap_err();
+    let messages = prepare_import(std::slice::from_ref(&file), false, &before, Platform::MacOs)
+        .unwrap_err()
+        .messages;
     assert!(
         messages.iter().any(|m| m.contains("config.yaml")),
         "{messages:?}"
     );
     // 합치기는 프로필과 사전만.
-    let messages =
-        prepare_import(std::slice::from_ref(&file), true, &before, Platform::MacOs).unwrap_err();
+    let messages = prepare_import(std::slice::from_ref(&file), true, &before, Platform::MacOs)
+        .unwrap_err()
+        .messages;
     assert!(!messages.is_empty());
     assert_eq!(stored(&runtime), before);
 }

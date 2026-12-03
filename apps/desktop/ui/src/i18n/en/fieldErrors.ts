@@ -43,6 +43,8 @@ export const fieldErrors = {
   pack_item_gone: "The pack no longer has that entry (the pack may have changed)",
   no_relay: "Connect a relay first",
   relay_id: "A relay ID is 1–32 lowercase letters, digits, `-` or `_`",
+  new_relay_id: (id: string) =>
+    `Nothing was imported: the relay ID in \`pipeline.relays.${id}\` is not 1–32 lowercase letters, digits, \`-\` or \`_\`. Change that ID in the file you import (for example to \`home\`) and import again`,
   relay_uri_scheme: "A connection link starts with `talkloft-relay:`",
   relay_uri_version: "Couldn't read the connection link's version",
   relay_uri_newer: "This connection link is from a newer version (update the app)",

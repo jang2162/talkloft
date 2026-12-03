@@ -385,7 +385,36 @@ fn write_inner(
 /// 이미 있던 꼴 밖 ID 는 그대로 읽고 쓰고(다른 칸을 바꿔도 걸리지 않는다), 가져오기·`talkloft settings set` 등으로 새로
 /// 들이는 것만 거절한다. 연결 화면(host `relay::connect`)은 같은 함수로 이미 거절한다. `pipeline` 은 기기 설정 몫(`config`
 /// 문서)이라 동기화로는 오지 않는다.
-fn new_relay_id_problems(before: &Settings, after: &Settings) -> Vec<Diagnostic> {
+pub fn new_relay_id_problems(before: &Settings, after: &Settings) -> Vec<Diagnostic> {
+    new_out_of_shape_relay_ids(before, after)
+        .into_iter()
+        .map(|id| Diagnostic {
+            severity: talkloft_config::Severity::Error,
+            file: PathBuf::from(Part::Config.file_name()),
+            location: None,
+            path: talkloft_config::KeyPath::root()
+                .key("pipeline")
+                .key("relays")
+                .key(id.clone()),
+            message: new_relay_id_message(&id),
+        })
+        .collect()
+}
+
+/// [`new_relay_id_problems`] 의 문장 앞부분. 화면이 이 문장으로 시작하는 진단을 코드(`new_relay_id`)로 바꿔 지금 화면
+/// 언어로 보인다.
+pub const NEW_RELAY_ID_REFUSAL: &str =
+    "가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다";
+
+/// 거절 문장: 어느 키인지와 사람이 할 일(ID 를 꼴 안으로 바꿔 다시 가져오기).
+pub fn new_relay_id_message(id: &str) -> String {
+    format!(
+        "{NEW_RELAY_ID_REFUSAL}: `pipeline.relays.{id}`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다"
+    )
+}
+
+/// 바꾸기 전에 없던 꼴 밖 릴레이 ID(`pipeline.relays` 의 키, 바꾼 뒤 순서).
+pub fn new_out_of_shape_relay_ids(before: &Settings, after: &Settings) -> Vec<String> {
     let relays = |settings: &Settings| -> Vec<String> {
         settings
             .config
@@ -399,21 +428,7 @@ fn new_relay_id_problems(before: &Settings, after: &Settings) -> Vec<Diagnostic>
     relays(after)
         .into_iter()
         .filter(|id| !known.contains(id))
-        .filter_map(|id| {
-            let problem = talkloft_config::pipeline::relay_id_problem(&id)?;
-            Some(Diagnostic {
-                severity: talkloft_config::Severity::Error,
-                file: PathBuf::from(Part::Config.file_name()),
-                location: None,
-                path: talkloft_config::KeyPath::root()
-                    .key("pipeline")
-                    .key("relays")
-                    .key(id),
-                message: format!(
-                    "{problem}. 새 릴레이 ID 는 이 꼴이어야 한다(이미 저장된 ID 는 그대로 읽는다)"
-                ),
-            })
-        })
+        .filter(|id| talkloft_config::pipeline::relay_id_problem(id).is_some())
         .collect()
 }
 

@@ -525,7 +525,10 @@ pub async fn prepare_settings_import(
             merge,
             token: pending.hold_import(imported.change),
         }),
-        Err(messages) => ImportPrepared::Rejected { messages },
+        Err(rejected) => ImportPrepared::Rejected {
+            messages: rejected.messages,
+            errors: rejected.errors,
+        },
     }))
 }
 

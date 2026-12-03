@@ -65,3 +65,35 @@
 ## 띄운 것 / 끈 것
 
 없다. 앱·서버·데몬을 띄우지 않았다(시험 안의 가짜 서버와 릴레이는 시험이 끝날 때 함께 끝난다).
+
+## 리뷰 뒤 고친 것
+
+리뷰 판정(고친 뒤 병합)에 따라 셋을 고쳤다.
+
+1. **말투 시험의 실제 발화 꼴 문장.** `crates/eval/tests/tone.rs` 의 짝 짓기 시험(조각 합침·연결 말·목록 나누기·한 문장 나누기·말투 바뀜)과 `crates/core/src/tone/tests.rs` 의 같은 갈래 문장은 평가에서 걸린 발화를 줄여 만든 것이라 개인 매니페스트와 겹쳤다. 새로 지은 문장으로 바꾸고 「걸린 발화를 줄여 만든 꼴」 주석을 「그 꼴을 본떠 새로 지은 문장」으로 고쳤다.
+    - **시험 힘:** 두 파일의 `tone_retention_of`·`tone_unpaired_of`·`kept` 호출 21쌍을 옛 문장과 새 문장으로 각각 돌려(임시 시험, 커밋하지 않고 지움) 문장별 말투 등급·연결 말 여부·짝 짓기 결과·유지율·짝 없는 수를 견줬다. 21쌍 모두 같았다. 「순서대로면 2/4」 같은 주석의 전제(문장별 등급)도 그대로다.
+2. **`.gitignore`:** 블록 밖 규칙을 `/eval/*.yaml`·`!/eval/manifest.example.yaml`·`/eval/*.durations-tmp`(`eval durations --write` 의 임시 파일 `manifest.yaml.durations-tmp`)·`/eval/*.bak` 으로 넓혔다. `git check-ignore --no-index` 로 `eval/manifest.yaml`·`.durations-tmp`·`.yaml.bak`·`.bak`·다른 `eval/*.yaml` 은 가려지고 `eval/manifest.example.yaml`·`eval/fixtures/synthetic-manifest.yaml`·`eval/cards.md` 는 가려지지 않음을 확인했다.
+3. **`CHANGELOG.md`:** 녹음 알약은 텍스트 커서 아래, 앱이 커서 위치를 내주지 않으면 화면 아래 가운데에 뜬다고 고쳤다(`manual-check.md` 「녹음 알약」).
+
+### 겹침 대조
+
+저장소 밖 백업의 `verbatim`·`expected` 와 `git ls-files` 전체(1142파일)를 기계로 견줬다. 기준은 공백을 정규화한 줄 일치, 20자 이상 공통 부분 문자열, 한글 8자 이상이 든 12자 공통 부분 문자열이다(줄 전체와 그 안의 따옴표 문자열 각각). 출력에는 파일·줄·길이·발화 ID 만 찍었고 글은 이 기록에 옮기지 않는다.
+
+| | 겹친 줄 |
+| --- | --- |
+| 이 고침 전 | 45 |
+| 이 고침 뒤 | 32 |
+| 그 가운데 말투 시험 두 파일 | 13 → 0 |
+
+남은 32줄은 셋으로 갈린다. 지우지 않았다.
+
+- **녹음 카드의 문구(`eval/cards.md` 8줄).** 사람이 카드의 의도·용어 힌트를 보고 말했으므로 카드 문구가 발화에 그대로 들어간다. 카드는 D-83 이 저장소에 두기로 한 것이다.
+- **영어 용어 이름(12줄).** `React Testing Library`·`Next.js App Router`·`race condition` 같은 낱말 묶음이 카드 힌트와 STT·용어 시험, 영어 팩 카드·매니페스트, 기록 하나에 나온다. 한글이 2자 이하다.
+- **설계 예시와 짧은 낱말(12줄).** 정리 프롬프트의 예시 문장(`packs/ko/pack.yaml` 과 그 스냅숏 6줄, `cleanup-prompt.md`, core cleaner 시험)에 12자가 겹치고(한 줄짜리 흔한 요청 꼴), `over_restoration` 시험의 카드 꼴 문장, 4~5자 낱말 줄(`config.md`·`replace` 시험)이 줄 일치로 잡혔다. 프롬프트 예시는 D-12 설계에서 녹음 전에 쓴 것이다.
+
+옛 말투 문장으로 되돌려 같은 대조를 돌리면 다시 45줄이 나온다(대조가 그 겹침을 잡는다). 되돌린 파일은 `git checkout HEAD --` 로 복구했다.
+
+### 검증(리뷰 뒤)
+
+- `cargo fmt --all --check` 통과. `cargo clippy --workspace --all-targets -- -D warnings` 경고 0.
+- `cargo test --workspace --no-fail-fast`: 통과 2485 · 실패 0 · 무시 67(106개 시험 실행 파일). 바꾼 시험은 이름으로 실행을 확인했다: eval `tone` 5개(`merged_stt_fragments_keep_tone` 등), core `tone::tests` 19개(`continuing_fragments_are_skipped` 등).

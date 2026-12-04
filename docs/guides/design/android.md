@@ -63,7 +63,7 @@ flowchart TB
 
 | 도구 | 판 고정 | 자리 |
 | --- | --- | --- |
-| JDK | `temurin-21.0.12+101.0.LTS` | `mise.toml` (`java`) |
+| JDK | `temurin-21.0.12.1+1.0.LTS` | `mise.toml` (`java`) |
 | Kotlin | 2.4.21 | `gradle/libs.versions.toml` (`kotlin`). `mise.toml` 에 두지 않는다(D-77) |
 | Gradle | 9.8.2 | `gradle/wrapper/gradle-wrapper.properties` (SHA-256) |
 | Android SDK | `platforms;android-36.1`, `build-tools` 는 AGP 기본 | `sdkmanager` 판 번호. 개발 기기와 CI 이미지의 SDK 를 쓴다 (`ANDROID_HOME` 또는 `local.properties` 의 `sdk.dir`) |

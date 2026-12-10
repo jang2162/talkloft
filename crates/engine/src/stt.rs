@@ -611,7 +611,7 @@ const MIN_ECHO_TERMS: usize = 3;
 /// D-43·D-65: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일
 /// 수 있다). 지울 것이 없으면 `None`.
 ///
-/// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.3.1
+/// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.6.0
 /// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 목록을 받아쓴 발화 앞에 내는
 /// 일이 있다. `vocabulary` 의 앞 `context_terms` 개는 선택 텍스트에서 뽑은 용어(D-20)이고 나머지는 사전 용어다.
 ///

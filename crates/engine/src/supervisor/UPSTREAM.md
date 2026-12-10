@@ -21,7 +21,7 @@ git diff "$(git log --format=%H -1 --grep 'Import Handy engine_supervisor verbat
 
 ## 왜 이 커밋인가
 
-이 커밋은 `transcribe-cpp` 0.3.1과 `vad-rs`를 쓰고, `engine_supervisor`가 들어온 `c8262ab`(2026-10-07) 뒤이자 transcribe-cpp 0.4.0으로 올린 `1b011a1`(2026-10-12) 바로 앞이다. 그 뒤 Handy는 녹음을 `handy-recorder` 크레이트로, VAD를 transcribe-cpp 0.4.0으로 옮겼는데(`a42131d`, `3985508`), 확정 설계(`transcribe-cpp = "=0.3.1"`, D-04·D-21)와 맞지 않는다. `talkloft-audio`도 같은 커밋에서 가져온다.
+이 커밋은 `transcribe-cpp` 0.3.1과 `vad-rs`를 쓰고, `engine_supervisor`가 들어온 `c8262ab`(2026-10-07) 뒤이자 transcribe-cpp 0.4.0으로 올린 `1b011a1`(2026-10-12) 바로 앞이다. 그 뒤 Handy는 녹음을 `handy-recorder` 크레이트로, VAD를 transcribe-cpp 0.4.0으로 옮겼는데(`a42131d`, `3985508`), 녹음 모듈을 Handy 에서 복사해 두고(`talkloft-audio`) VAD 를 커밋 고정 `vad-rs` 로 쓰는 설계(D-04·D-21)와 맞지 않는다. `talkloft-audio`도 같은 커밋에서 가져온다.
 
 `53db4cb`(2026-10-14) 판과의 `engine_supervisor` 차이는 `worker.rs` 한 곳뿐이다: transcribe-cpp 0.4.0에서 `Model::capabilities()`가 `Result`를 돌려주게 되어 `.map_err(...)?`가 붙었다.
 
@@ -54,4 +54,4 @@ git -C <Handy 클론> log --oneline 48a3d8e9ee456c1c6a3b7223779271c457890b4d..ma
   src-tauri/src/engine_supervisor src-tauri/src/memory.rs
 ```
 
-transcribe-cpp 는 0.6.0 이다([D-84](../../../../docs/adr/d-84-cohere-transcribe2.md)). 원본의 0.4 대응(`1b011a1`)과 그 뒤 판 대응은 들이지 않았고, 깨진 API 만 위 「바꾼 점」 표의 `worker.rs` 줄대로 맞췄다. 판을 다시 바꾸는 것은 D-04·D-21의 고정 버전을 바꾸는 결정이다.
+transcribe-cpp 는 0.6.0 이다([D-84](../../../../docs/adr/d-84-cohere-transcribe2.md)). 원본의 0.4 대응(`1b011a1`)과 그 뒤 판 대응은 들이지 않는다. 깨진 API 는 위 「바꾼 점」 표의 `worker.rs` 줄대로 맞춘다. 판을 다시 바꾸는 것은 D-04·D-21의 고정 버전을 바꾸는 결정이다.

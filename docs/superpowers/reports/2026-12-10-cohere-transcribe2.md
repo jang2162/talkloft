@@ -29,14 +29,14 @@
 - 설정: D-05 실행의 `config.snapshot.yaml` 에 있던 `profiles.yaml`·`dictionary.yaml`·`prompts/` 를 그대로 쓰고(지금 앱 설정에는 `document` 프로필이 없어 매니페스트가 읽히지 않는다), `config.yaml` 은 지금 앱 설정을 내보내 `stt`(`mode: local`, `language: ko`, 제공자)와 `llm.chain: []` 만 바꿨다. 사전 용어 5개, 치환 4개다. 한국어 팩의 사전 항목은 모두 이 사전에 이미 있어 합친 사전이 D-05 와 같다.
 - 매니페스트는 최상위 체크아웃의 개인 파일을 이 워크트리의 `eval/manifest.yaml`(gitignore)로 복사했다. 오디오는 `~/talkloft-eval-audio`, Silero 는 설치된 앱 번들의 파일(sha256 이 models.md 의 값과 같음)을 `TALKLOFT_SILERO_MODEL` 로 줬다.
 - 디버그 빌드 CLI, M5 Pro 48GB, Metal. 실시간 실행은 하나씩 차례로 돌렸고 그동안 다른 빌드·시험을 돌리지 않았다.
-- 메모리: 실시간 실행 동안 1초마다 `footprint --pid <워커> -f bytes` 의 `phys_footprint_peak` 를 읽었다. 꼬리 지연은 D-84 「근거」의 방법으로 셌다(`summary.md` 의 「꼬리 지연」 줄은 LLM 단계까지의 값이라 몇 ms 다르다).
+- 메모리: 실시간 실행 동안 1초마다 `footprint --pid <워커> -f bytes` 의 `phys_footprint_peak` 를 읽었다. 꼬리 지연은 D-84 「근거」의 방법(`stt_tail_ms` 를 정렬해 0부터 센 `n × p` 번째, 40발화면 21번째·37번째)으로 셌다. `summary.md` 의 「꼬리 지연」 줄은 최근접 순위(20번째·36번째)라 다르다(예: CPU Nano p90 574 대 359 ms). 그 줄이 읽는 `tail_latency_ms` 는 `stt_tail_ms` 보다 0~5 ms 길 뿐이라 차이는 거의 순위 방식에서 온다. 두 방식 모두에서 CPU 의 Nano 가 whisper-small 보다 짧다(p90 574 대 662, 359 대 653 ms).
 
 ## 잰 값
 
 표 꼴과 다시 재는 법은 D-84 「근거」에 있다. 여기에는 결정 문서에 없는 값만 더한다.
 
 - 옛 Cohere Transcribe(03-2026)를 0.6.0 으로 돌린 fast 결과는 D-05 와 같다(STT CER 466/1607, 한국어 범주 18.1%, 용어 10/44 / 10/44). 그 계열(`cohere`)에도 회귀가 없다.
-- whisper-small 은 fast 32.3%(519/1607), 실시간 32.5%(523/1607)로 실시간이 4편집 많다. 다른 모델은 fast 와 실시간이 같았다(CPU 의 Nano 는 1편집 적음).
+- whisper-small 은 fast 32.3%(519/1607), 실시간 32.5%(523/1607)로 실시간이 4편집 많다. 다른 모델은 fast 와 실시간이 같았다. CPU 실시간은 GPU fast 와 견주어 Nano 가 1편집 적고(441/1607), whisper-small 이 30편집 많다(549/1607).
 - 조각 처리 비율(조각 STT 시간 / 조각 길이)의 최대: GPU 에서는 모든 모델이 낮고, CPU 로만 돌린 Nano 0.64, whisper-small 0.85 다(1 이하라 실시간을 따라간다).
 
 ### 한국어 범주에서 오류가 큰 발화의 종류
@@ -85,6 +85,7 @@
 
 - **`clean` 출력 방식은 재지 못했다.** 지금 코드는 `RunOptions::transcript_style` 을 늘 기본값(모델 파일의 `verbatim`)으로 보낸다. 재려면 제공자나 프로필 STT 칸에 출력 방식 설정 키를 넣고 엔진 요청까지 이어야 한다. 제품 코드라 넣지 않았다.
 - LLM 정리까지 붙인 최종 지표(Nano 대 whisper-small, 2B 대 Qwen)는 재지 않았다. 범위가 STT 단계다.
+- 영어 정확도는 재지 않았다. 저사양 추천(`low_spec`)은 언어 팩과 상관없이 하나라 영어 팩 사용자에게도 Nano 를 권하게 되는데, 근거는 한국어 `dev` 세트뿐이다(D-84 「대가」·「확인할 것」).
 - 저사양 기기(16GB 미만 Apple Silicon, GPU 없는 기기)에서는 재지 않았다. CPU 표는 M5 Pro 의 CPU 다.
 - Qwen 회귀의 글자 차이와 정점 감소가 ggml 갱신과 인코더 재구성 중 어느 쪽에서 왔는지 가르지 않았다.
 - 0.3.1 의 Whisper 실시간과 Whisper 용어 프롬프트 꼴 변경의 영향(D-39 의 대조)은 재지 않았다.

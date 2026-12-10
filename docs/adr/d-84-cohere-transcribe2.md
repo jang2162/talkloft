@@ -68,7 +68,7 @@ Cohere 가 `cohere-transcribe-2.0`(2.1B)과 `cohere-transcribe-2.0-nano`(456M)�
 
 - 설정: `talkloft settings export --output <폴더>`(실제 설정 DB 는 `--db` 로 읽기 전용, `--data-dir` 은 임시 폴더)로 몫 파일을 만들고, `config.yaml` 의 `stt` 를 `mode: local`, `language: ko`(자동 감지는 `null`, `ai_coding` 프로필의 `stt.language` 도 지운다)로, `llm.chain` 과 프로필의 `llm.chain` 을 `[]` 로 둔다. 카탈로그 밖 모델은 `stt.providers.<ID>` 에 `model_path` 로, CPU 는 `device: cpu` 로 넣는다. 받은 파일은 `handy-computer/<모델>-gguf` 의 Q8_0 이다(2B 리비전 `c5ee570b152bafdede71a08da15a10526d889209`, sha256 `5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca`, 2,352,361,856 바이트. Nano 리비전 `e964315c3683c5c767418452ccce0819f455ac11`, sha256 `2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89`, 527,797,280 바이트).
 - 실행: 실제 데이터 폴더를 건드리지 않게 `HOME` 을 임시 폴더로 두고(eval/README.md 「실행」) `talkloft eval --config-dir <폴더> --stt <제공자 ID> --no-cache --run-id <이름>`(fast), 같은 인자에 `--realtime`(꼬리 지연·메모리). 번들 밖 CLI 라 `TALKLOFT_SILERO_MODEL` 을 준다.
-- 표의 STT CER·용어 정확도는 fast 실행 `items.jsonl` 의 `metrics.stt_cer`·`term_accuracy.stt`·`term_accuracy.replaced` 를 발화마다 더한 것이다(`summary.md` 「지표」와 같다). CPU 표는 실시간 실행의 값이다(fast 와 1글자 차이). 범주별 CER 과 꼬리 지연은 D-05 「근거」의 방법(한국어 범주 = `messenger`·`document`·`loanword`·`self_correction`·`short`·`long`, 꼬리 지연은 `run.stt.stt_tail_ms` 를 정렬해 `n × p` 번째)이다. 조각 처리 비율은 실시간 실행 조각의 `stt_ms / (end_ms − start_ms)` 다.
+- 표의 STT CER·용어 정확도는 fast 실행 `items.jsonl` 의 `metrics.stt_cer`·`term_accuracy.stt`·`term_accuracy.replaced` 를 발화마다 더한 것이다(`summary.md` 「지표」와 같다). CPU 표는 실시간 실행의 값이다. GPU fast 와 견주면 Nano 는 CPU 가 1편집 적고(441 대 442/1607), whisper-small 은 CPU 가 30편집 많다(549 대 519/1607). 범주별 CER 과 꼬리 지연은 D-05 「근거」의 방법(한국어 범주 = `messenger`·`document`·`loanword`·`self_correction`·`short`·`long`, 꼬리 지연은 `run.stt.stt_tail_ms` 를 정렬해 `n × p` 번째를 0부터 세고 내림해 읽는다. 40발화면 p50 은 21번째, p90 은 37번째)이다. `summary.md` 의 「꼬리 지연」 줄은 발화 꼬리 지연 `tail_latency_ms` 를 최근접 순위(`ceil(p × n)` 번째, 40발화면 20번째·36번째)로 읽어 이 표와 다르다(예: Qwen 0.6.0 p90 423 대 395 ms, CPU Nano p90 574 대 359 ms). 차이는 거의 순위 방식에서 온다. LLM 체인이 비어 있어 `tail_latency_ms` 는 `stt_tail_ms` 보다 0~5 ms 길 뿐이다. 조각 처리 비율은 실시간 실행 조각의 `stt_ms / (end_ms − start_ms)` 다.
 - STT 워커 정점은 실시간 실행 동안 1초마다 `footprint --pid <워커> -f bytes` 의 `phys_footprint_peak` 를 읽은 최댓값이다(D-46 과 같은 값, 디버그 빌드).
 - 이 결정에 쓴 요약은 [`eval/reports/`](../../eval/reports/) 의 `d84-*.md` 다.
 
@@ -90,6 +90,7 @@ Cohere 가 `cohere-transcribe-2.0`(2.1B)과 `cohere-transcribe-2.0-nano`(456M)�
 - Nano 를 카탈로그에 넣으려면 생성기(`crates/engine/catalog/generate.py`)를 고쳐야 한다. 지금 Handy 카탈로그(`fd9136726a43335ddb85d4536212df582c2a6f4a`)는 형식이 바뀌었고(`files` 가 양자화를 키로 한 사전, 크기 칸 `size`), 그 커밋의 whisper-large-v3-turbo 항목은 리비전·sha256 이 지금 카탈로그와 다르다. 카탈로그를 통째로 새 커밋으로 만들면 whisper-large-v3-turbo 를 받아 둔 사용자가 다시 받아야 하므로, Nano 항목만 새 카탈로그에서 가져와야 한다. Nano 의 리비전·sha256 은 위 「다시 재는 법」의 값과 같다. 계열 `cohere_v2` 의 기능은 용어·문맥 프롬프트 모두 거짓이다.
 - 언어를 자동 감지로 둔 사용자는 짧은 발화가 일본어·한자로 받아써지는 일을 겪을 수 있다.
 - 엔진 0.6.0 에서 Qwen3-ASR 의 출력이 0.3.1 과 한 발화에서 한 글자 다르다. 평가 STT 캐시는 엔진 판이 키에 들어 있어 다시 전사한다.
+- 저사양 추천은 언어 팩과 상관없이 하나다. `low_spec` 은 카탈로그의 전역 값이고(`model_setup::low_spec_model`), 언어 팩의 `stt.recommended_models` 는 안내로만 보인다(D-76). 근거는 한국어 `dev` 세트뿐이라 영어 팩 사용자에게 추천하는 Nano 의 영어 정확도는 재지 않았다. Cohere Transcribe 2 는 14개 언어만 받으므로, 그 밖의 언어 팩이 기여되면 그 팩 사용자에게 받아쓰지 못하는 모델을 추천한다.
 - 측정은 M5 Pro 한 대다. 저사양 기기(16GB 미만, GPU 없는 기기)의 실제 지연은 재지 않았다.
 
 ## 확인할 것
@@ -97,6 +98,7 @@ Cohere 가 `cohere-transcribe-2.0`(2.1B)과 `cohere-transcribe-2.0-nano`(456M)�
 - 확정 뒤 구현: 생성기와 카탈로그(Nano 항목, `recommended` 옮기기), 시험 `recommended_follows_d44`(`talkloft-engine`) 갱신, `models.md` 「카탈로그」 표, `onboarding.md` 「STT 모델 추천」의 저사양 줄.
 - LLM 정리까지 붙인 최종 지표를 Nano 와 whisper-small 로 견준다(STT 캐시를 다시 쓰므로 LLM 만 돌린다). 저사양 기기는 API LLM 이나 LLM 없이 쓰는 경우가 많다(D-46).
 - 저사양 기기(8GB Apple Silicon 등)에서 Nano 의 꼬리 지연과 메모리.
+- 영어 평가 세트(`packs/en/eval`)로 Nano 와 whisper-small 을 같은 조건으로 견준다. Nano 가 영어에서 뒤지면 저사양 추천을 언어 팩별로 나누는 길을 함께 본다. Cohere 가 받지 않는 언어의 팩이 기여될 때도 같은 길이 필요하다.
 - `clean` 출력 방식: 설정 키를 넣는다면 `verbatim` 과 같은 조건으로 재 본다. 필러를 덜 받아쓰면 LLM 없이 쓰는 경우(`raw`)에 도움이 될 수 있다.
 - 모델 파일 매핑(0.6.0 기본값)으로 바꿀지: 워커 정점·첫 올리기 시간을 재고 따로 정한다.
 - D-39 「확인할 것」: Whisper 의 용어 프롬프트 꼴이 바뀌었다(`" Glossary: "` → `" "`). Whisper 에 용어를 다시 넘길지는 D-39 의 대조를 다시 재야 정할 수 있다(이번 범위 밖).

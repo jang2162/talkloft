@@ -54,4 +54,4 @@ git -C <Handy 클론> log --oneline 48a3d8e9ee456c1c6a3b7223779271c457890b4d..ma
   src-tauri/src/engine_supervisor src-tauri/src/memory.rs
 ```
 
-transcribe-cpp 는 0.6.0 이다([D-84](../../../../docs/adr/d-84-cohere-transcribe2.md)). 원본의 0.4 대응(`1b011a1`)과 그 뒤 판 대응은 들이지 않는다. 깨진 API 는 위 「바꾼 점」 표의 `worker.rs` 줄대로 맞춘다. 판을 다시 바꾸는 것은 D-04·D-21의 고정 버전을 바꾸는 결정이다.
+transcribe-cpp 는 0.6.0 이다([D-84](../../../../docs/adr/d-84-cohere-transcribe2.md) 3, 확정). 원본의 0.4 대응(`1b011a1`)과 그 뒤 판 대응은 들이지 않는다. 깨진 API 는 위 「바꾼 점」 표의 `worker.rs` 줄대로 맞춘다. 판을 다시 바꾸는 것은 D-84 3(D-04·D-21 의 고정 판을 보완한 항목)을 바꾸는 결정이다.

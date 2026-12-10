@@ -39,7 +39,7 @@
 | 13 | `talkloft` CLI의 `--json` 출력과 `talkloft mcp`의 표준 출력은 기계용이다. 로그나 안내 문구를 섞지 않는다 | [D-17](../adr/d-17-playground.md), [D-24](../adr/d-24-logging.md) |
 | 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17). 설정 DB의 행은 D-09의 자연 키(프로필 `id`, 치환 `match`, 용어, 문서 이름)가 기본 키이고, 이 기기의 변경 기록(`settings_change`)은 오래된 것을 실제로 지운다(D-27) | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md), [D-27](../adr/d-27-settings-store.md) |
 | 15 | Handy에서 가져온 코드는 `UPSTREAM.md`(원본 경로·커밋·변경점)와 저작권 고지를 함께 둔다 | [D-04](../adr/d-04-handy-reuse.md), [D-21](../adr/d-21-workspace.md) |
-| 16 | 공통 의존성 버전은 워크스페이스 루트에서 고정한다(`transcribe-cpp =0.6.0` 등, [D-84](../adr/d-84-cohere-transcribe2.md)) | [D-21](../adr/d-21-workspace.md) |
+| 16 | 공통 의존성 버전은 워크스페이스 루트에서 고정한다(`transcribe-cpp =0.6.0` 등, [D-84](../adr/d-84-cohere-transcribe2.md) 3, 확정) | [D-21](../adr/d-21-workspace.md) |
 
 ## 1단계 작업과 완료 조건
 
@@ -89,7 +89,7 @@
 | (Windows 지원 단계) Windows GPU: Vulkan 기본, CUDA 비교 | 같은 평가 세트로 꼬리 지연 비교 | [D-04](../adr/d-04-handy-reuse.md) |
 | 카카오톡·Discord 번들 ID | `osascript -e 'id of app "KakaoTalk"'` 등 | [config](design/config.md#profilesyaml) |
 | `vad-rs` Handy 포크 커밋 고정 | 가져올 때 커밋 해시를 `Cargo.toml`과 `UPSTREAM.md`에 기록 | [D-04](../adr/d-04-handy-reuse.md) |
-| Handy 최신 녹음 구조(`handy-recorder` + transcribe.cpp 0.4의 Silero VAD)로 옮길지 | 녹음·VAD 는 Handy `48a3d8e` 의 구조(`vad-rs` Silero)에 고정한다. transcribe-cpp 는 0.6.0 이지만([D-84](../adr/d-84-cohere-transcribe2.md)) 그 판의 Silero VAD 는 쓰지 않아 D-13 결과는 그대로다. 옮기려면 VAD 가 바뀌므로 D-13 비교를 다시 잰다 | [D-04](../adr/d-04-handy-reuse.md), [workspace](design/workspace.md#가져온-코드-관리-d-04) |
+| Handy 최신 녹음 구조(`handy-recorder` + transcribe.cpp 0.4의 Silero VAD)로 옮길지 | 녹음·VAD 는 Handy `48a3d8e` 의 구조(`vad-rs` Silero)에 고정한다. transcribe-cpp 는 0.6.0 이지만([D-84](../adr/d-84-cohere-transcribe2.md) 3, 확정) 그 판의 Silero VAD 는 쓰지 않아 D-13 결과는 그대로다. 옮기려면 VAD 가 바뀌므로 D-13 비교를 다시 잰다 | [D-04](../adr/d-04-handy-reuse.md), [workspace](design/workspace.md#가져온-코드-관리-d-04) |
 | 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지 | 서명 후 두 번 빌드해 권한 화면 확인. 안 되면 무료 Apple Development 인증서 | [D-25](../adr/d-25-distribution.md) |
 | 접근성 권한을 켠 뒤 단축키가 재시작 없이 등록되는지 | 첫 실행 안내에서 확인, 안 되면 재시작 버튼 | [onboarding](design/onboarding.md#권한-macos) |
 | 로컬 소형 LLM에서 템플릿 길이 영향 | 평가 세트로 축약 템플릿과 비교 | [cleanup-prompt](design/cleanup-prompt.md#평가로-조정할-것) |

@@ -1,17 +1,19 @@
 # D-84 Cohere Transcribe 2: Nano 를 저사양 추천으로, 2B 는 넣지 않고, transcribe-cpp 는 0.6.0
 
-- 상태: 제안 (2026-12-10). 사용자가 확정하기 전에는 카탈로그(`crates/engine/catalog/catalog.json`)와 기본 STT(`stt.default`)를 바꾸지 않는다. 엔진 올리기(제안 3)는 이 문서와 함께 커밋돼 있다. [D-47](d-47-feature-first-roadmap.md) 순서 7(정확도 작업)을 이 범위로만 다시 연 사용자 결정으로 쟀다. 확정되면 [D-04](d-04-handy-reuse.md)·[D-21](d-21-workspace.md)의 `transcribe-cpp` 고정 판(0.3.1)과 [D-44](d-44-stt-default-qwen3-asr.md)의 저사양 추천(whisper-small)을 보완하고, [D-05](d-05-stt-model.md)·D-44 「확인할 것」의 「transcribe-cpp를 올릴 때 이 비교를 다시 잰다」를 채운다.
+- 상태: 항목마다 다르다. **3(`transcribe-cpp`·`transcribe-cpp-sys` `=0.6.0` 고정)은 확정 (2026-12-10, 사용자 결정)**이다. [D-04](d-04-handy-reuse.md)의 `transcribe-cpp` 고정 판(0.3.1)과 [D-21](d-21-workspace.md) 설계(workspace.md 「공통 규칙」, 구현 안내 규칙 16)의 `=0.3.1` 고정을 보완한다. 두 결정 가운데 엔진 판만 이 항목으로 대체하고 나머지는 그대로다. 3 으로 [D-05](d-05-stt-model.md)·[D-44](d-44-stt-default-qwen3-asr.md) 「확인할 것」의 「transcribe-cpp를 올릴 때 이 비교를 다시 잰다」를 채운다(아래 「근거」의 회귀 확인). **1(Nano 를 카탈로그에 넣고 저사양 추천을 옮김)·2(2B 는 넣지 않음)·4(기본 STT 는 그대로)는 제안 (2026-12-10)**이다. 사용자가 확정하기 전에는 카탈로그(`crates/engine/catalog/catalog.json`)와 기본 STT(`stt.default`)를 바꾸지 않는다. 1·2 가 확정되면 D-44 의 저사양 추천(whisper-small)을 보완한다. [D-47](d-47-feature-first-roadmap.md) 순서 7(정확도 작업)을 이 범위로만 다시 연 사용자 결정으로 쟀다.
 - 설계: [docs/guides/design/models.md](../guides/design/models.md) 「카탈로그」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md) 「STT 모델 추천」, [docs/guides/design/workspace.md](../guides/design/workspace.md) 「공통 규칙」
 - 판단 기록: [2026-12-10 Cohere Transcribe 2 평가](../superpowers/reports/2026-12-10-cohere-transcribe2.md)
 
 Cohere 가 `cohere-transcribe-2.0`(2.1B)과 `cohere-transcribe-2.0-nano`(456M)를 Apache 2.0 오픈 웨이트로 냈다. 한국어를 포함한 14개 언어를 받고 언어 자동 감지가 있다. 용어 목록(`vocabulary`)·문맥 프롬프트는 받지 않는다. 출력 방식은 `verbatim`(말한 그대로, 두 모델 파일의 기본값)과 `clean` 둘이다. transcribe.cpp 는 0.6.0(`src/arch/cohere_v2/`)부터 이 계열을 올린다. 그래서 엔진을 0.3.1 에서 0.6.0 으로 올렸고, 올리기 전후의 회귀와 두 모델을 D-05 와 같은 조건으로 쟀다.
 
-## 제안
+## 결정과 제안
 
-1. **Cohere Transcribe 2 Nano 를 카탈로그에 넣고, 저사양 추천(`recommended: low_spec`)을 whisper-small 에서 Nano 로 옮긴다.** whisper-small 은 카탈로그에 남기고 `recommended` 를 비운다. 기본 양자화는 다른 모델처럼 `Q8_0` 이다. 첫 실행 안내의 저사양 추천(D-46 최소 사양 미만)이 Nano 가 된다. 이미 저장된 설정은 바꾸지 않는다([D-27](d-27-settings-store.md)).
-2. **Cohere Transcribe 2(2B)는 카탈로그에 넣지 않는다.** 카탈로그 밖 모델 파일(`model_path`, [D-22](d-22-models.md))로는 쓸 수 있다.
-3. **`transcribe-cpp`·`transcribe-cpp-sys` 는 `=0.6.0` 으로 고정한다.** 모델 파일은 0.3.1 처럼 메모리에 복사해 올린다(`ModelOptions::no_mmap: true`). 0.6.0 의 기본값인 파일 매핑으로 바꾸는 것은 이 결정에 넣지 않는다.
-4. 기본 STT 는 그대로 Qwen3-ASR-1.7B 다(D-44).
+3 은 확정, 1·2·4 는 제안이다(위 「상태」).
+
+1. (제안) **Cohere Transcribe 2 Nano 를 카탈로그에 넣고, 저사양 추천(`recommended: low_spec`)을 whisper-small 에서 Nano 로 옮긴다.** whisper-small 은 카탈로그에 남기고 `recommended` 를 비운다. 기본 양자화는 다른 모델처럼 `Q8_0` 이다. 첫 실행 안내의 저사양 추천(D-46 최소 사양 미만)이 Nano 가 된다. 이미 저장된 설정은 바꾸지 않는다([D-27](d-27-settings-store.md)).
+2. (제안) **Cohere Transcribe 2(2B)는 카탈로그에 넣지 않는다.** 카탈로그 밖 모델 파일(`model_path`, [D-22](d-22-models.md))로는 쓸 수 있다.
+3. (확정, 2026-12-10) **`transcribe-cpp`·`transcribe-cpp-sys` 는 `=0.6.0` 으로 고정한다.** 모델 파일은 0.3.1 처럼 메모리에 복사해 올린다(`ModelOptions::no_mmap: true`). 0.6.0 의 기본값인 파일 매핑으로 바꾸는 것은 이 결정에 넣지 않는다.
+4. (제안) 기본 STT 는 그대로 Qwen3-ASR-1.7B 다(D-44).
 
 ## 근거
 
@@ -95,7 +97,7 @@ Cohere 가 `cohere-transcribe-2.0`(2.1B)과 `cohere-transcribe-2.0-nano`(456M)�
 
 ## 확인할 것
 
-- 확정 뒤 구현: 생성기와 카탈로그(Nano 항목, `recommended` 옮기기), 시험 `recommended_follows_d44`(`talkloft-engine`) 갱신, `models.md` 「카탈로그」 표, `onboarding.md` 「STT 모델 추천」의 저사양 줄.
+- 1·2 가 확정된 뒤 구현: 생성기와 카탈로그(Nano 항목, `recommended` 옮기기), 시험 `recommended_follows_d44`(`talkloft-engine`) 갱신, `models.md` 「카탈로그」 표, `onboarding.md` 「STT 모델 추천」의 저사양 줄.
 - LLM 정리까지 붙인 최종 지표를 Nano 와 whisper-small 로 견준다(STT 캐시를 다시 쓰므로 LLM 만 돌린다). 저사양 기기는 API LLM 이나 LLM 없이 쓰는 경우가 많다(D-46).
 - 저사양 기기(8GB Apple Silicon 등)에서 Nano 의 꼬리 지연과 메모리.
 - 영어 평가 세트(`packs/en/eval`)로 Nano 와 whisper-small 을 같은 조건으로 견준다. Nano 가 영어에서 뒤지면 저사양 추천을 언어 팩별로 나누는 길을 함께 본다. Cohere 가 받지 않는 언어의 팩이 기여될 때도 같은 길이 필요하다.

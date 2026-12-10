@@ -1,6 +1,6 @@
 # 2026-12-10 Cohere Transcribe 2 평가 — transcribe-cpp 0.6.0 과 두 모델
 
-- 결정: [D-84](../../adr/d-84-cohere-transcribe2.md)(제안). 사용자 결정으로 [D-47](../../adr/d-47-feature-first-roadmap.md) 순서 7(정확도 작업)을 이 범위로만 다시 열었다. 무음 트랙([D-53](../../adr/d-53-two-track-roadmap.md) 「두 트랙이 부딪히지 않게」): 실제 앱을 띄우지 않았고, 실제 데이터 폴더에는 쓰지 않았다(설정 DB 는 `settings export --db` 로 읽기만, 모델은 임시 `HOME` 에 링크).
+- 결정: [D-84](../../adr/d-84-cohere-transcribe2.md). 3(엔진 판 `=0.6.0`)은 사용자가 확정했고(2026-12-10), 1·2·4(카탈로그)는 제안이다. 사용자 결정으로 [D-47](../../adr/d-47-feature-first-roadmap.md) 순서 7(정확도 작업)을 이 범위로만 다시 열었다. 무음 트랙([D-53](../../adr/d-53-two-track-roadmap.md) 「두 트랙이 부딪히지 않게」): 실제 앱을 띄우지 않았고, 실제 데이터 폴더에는 쓰지 않았다(설정 DB 는 `settings export --db` 로 읽기만, 모델은 임시 `HOME` 에 링크).
 - 이 기록에는 사용자 발화 글과 STT 출력을 적지 않는다. 발화는 ID 와 오류 종류로만 적는다([D-83](../../adr/d-83-private-eval-manifest.md)).
 
 ## 한 것

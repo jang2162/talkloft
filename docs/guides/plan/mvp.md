@@ -189,7 +189,7 @@ profiles:
 
 | 부품 | 용도 | 사용 방식 |
 | --- | --- | --- |
-| `transcribe-cpp` 0.3.1 | Whisper·Qwen3-ASR 등 GGUF 로컬 STT | crates.io 버전 고정. macOS `metal`, Windows `vulkan` |
+| `transcribe-cpp` 0.6.0 | Whisper·Qwen3-ASR 등 GGUF 로컬 STT | crates.io 버전 고정. macOS `metal`, Windows `vulkan` |
 | `handy-keys` 0.3.4 | 전역 단축키 | crates.io |
 | `vad-rs` (Silero) | VAD, 스트리밍 조각 분리 | Handy 포크를 커밋 고정 git 의존 |
 | `earshot` 1.2.2 | 대체 VAD | crates.io, 평가 세트로 Silero와 비교 |

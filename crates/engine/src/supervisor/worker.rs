@@ -293,13 +293,27 @@ fn load(
     };
 
     inject_fault("load", backend != Backend::Cpu);
-    let model = Model::load_with(path, &ModelOptions { backend, device })
-        .map_err(|e| format!("Failed to load model: {e}"))?;
+    // `no_mmap: true` keeps the 0.3.x load: the weights are copied into memory.
+    // Mapping the file (the 0.6 default) changes the worker's memory footprint
+    // that D-46 measured, so switching to it is a decision of its own (D-84).
+    let model = Model::load_with(
+        path,
+        &ModelOptions {
+            backend,
+            device,
+            no_mmap: true,
+            metadata_only: false,
+        },
+    )
+    .map_err(|e| format!("Failed to load model: {e}"))?;
     let session = model
         .session()
         .map_err(|e| format!("Failed to create session: {e}"))?;
     let bound = model.device().ok().map(|d| DeviceInfo::from_device(&d));
     let backend_name = model.backend();
+    let capabilities = model
+        .capabilities()
+        .map_err(|e| format!("Failed to read model capabilities: {e}"))?;
     let info = LoadedInfo {
         arch: model.arch(),
         variant: model.variant(),
@@ -312,7 +326,7 @@ fn load(
             .as_ref()
             .map(|d| d.label().to_string())
             .unwrap_or_else(|| "unknown".to_string()),
-        capabilities: model.capabilities(),
+        capabilities,
         supports_initial_prompt: model.supports(Feature::InitialPrompt),
         supports_vocabulary: model.supports(Feature::Vocabulary),
         supports_context_prompt: model.supports(Feature::ContextPrompt),

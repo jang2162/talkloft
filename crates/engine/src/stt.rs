@@ -523,8 +523,9 @@ fn provider_error(error: EngineError, sensitive: &[String]) -> ProviderError {
 
 /// transcribe.cpp 가 보고한 기능(`arch` 는 모델 계열 이름)을 체인에 알리는 기능으로.
 ///
-/// Whisper 에는 용어 목록을 넘기지 않는다(D-39). transcribe.cpp 는 용어를 ` Glossary: React, …` 로 만들어 앞 문맥
-/// 자리(`<|startofprev|>`)에 넣는데, Whisper 가 그 `Glossary` 를 받아쓰거나 한국어 발화를 다른 언어로 낸다.
+/// Whisper 에는 용어 목록을 넘기지 않는다(D-39). transcribe.cpp 0.3.1 은 용어를 ` Glossary: React, …` 로 만들어 앞
+/// 문맥 자리(`<|startofprev|>`)에 넣었고, Whisper 가 그 `Glossary` 를 받아쓰거나 한국어 발화를 다른 언어로 냈다.
+/// 0.6.0 은 머리 없이 ` React, …` 로 싣지만, D-39 의 대조를 다시 재기 전에는 넘기지 않는다(D-84 「확인할 것」).
 /// 문맥 프롬프트는 그대로 넘긴다. Qwen3-ASR 에는 용어를 넘긴다 — 평가에서 용어 정확도 이득이 있었고, 통째로 받아쓴
 /// 용어 목록은 [`strip_vocabulary_echo`] 가 지운다(D-43).
 fn stt_capabilities(arch: &str, vocabulary: bool, context_prompt: bool) -> SttCapabilities {
@@ -611,7 +612,7 @@ const MIN_ECHO_TERMS: usize = 3;
 /// D-43·D-65: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일
 /// 수 있다). 지울 것이 없으면 `None`.
 ///
-/// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.3.1
+/// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.6.0
 /// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 목록을 받아쓴 발화 앞에 내는
 /// 일이 있다. `vocabulary` 의 앞 `context_terms` 개는 선택 텍스트에서 뽑은 용어(D-20)이고 나머지는 사전 용어다.
 ///

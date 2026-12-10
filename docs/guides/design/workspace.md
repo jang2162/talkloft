@@ -277,7 +277,7 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 ## 공통 규칙
 
 - Rust 에디션: 새 크레이트는 2024, 가져온 코드가 있는 크레이트(`audio`, `engine`, `platform`)는 원본과 같은 2021.
-- 공통 의존성 버전은 워크스페이스 루트 `[workspace.dependencies]`에 한 번만 적는다. 고정할 것: `transcribe-cpp = "=0.3.1"`, `handy-keys = "0.3.4"`, `cpal = "0.16"`, `rubato = "0.16"`, `vad-rs`(git, 커밋 고정).
+- 공통 의존성 버전은 워크스페이스 루트 `[workspace.dependencies]`에 한 번만 적는다. 고정할 것: `transcribe-cpp`·`transcribe-cpp-sys` `"=0.6.0"`([D-84](../../adr/d-84-cohere-transcribe2.md) 3, 확정. D-04·D-21 의 `=0.3.1` 을 보완. 모델 파일은 매핑하지 않고 메모리에 복사해 올린다), `handy-keys = "0.3.4"`, `cpal = "0.16"`, `rubato = "0.16"`, `vad-rs`(git, 커밋 고정).
 - GPU 백엔드 기능은 `talkloft-engine`의 대상별 의존성으로 켠다: macOS `metal`, Windows x86_64 `vulkan`(+ 선택 기능 `cuda`).
 - `talkloft-engine` 빌드(transcribe-cpp-sys)에는 cmake 실행 파일이 필요하다. 버전은 `mise.toml`이 고정한다. Windows 빌드에는 Vulkan SDK도 필요하다.
 - `vad-rs`는 빌드 때 `ort-sys` 빌드 스크립트가 ONNX Runtime 바이너리를 내려받는다. 오프라인 빌드·배포 패키지를 만들 때 이 파일이 필요하다.

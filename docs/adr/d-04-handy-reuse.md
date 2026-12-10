@@ -1,6 +1,6 @@
 # D-04 Handy 부품 사용 방식
 
-- 상태: 확정 (2026-10-09). [D-39](d-39-whisper-no-stt-vocabulary.md)에서 보완(Whisper에는 STT 용어 목록을 넘기지 않는다. 「다른 결정에 주는 영향」의 D-12·D-13 줄)
+- 상태: 확정 (2026-10-09). [D-39](d-39-whisper-no-stt-vocabulary.md)에서 보완(Whisper에는 STT 용어 목록을 넘기지 않는다. 「다른 결정에 주는 영향」의 D-12·D-13 줄). [D-84](d-84-cohere-transcribe2.md) 3에서 보완(`transcribe-cpp`·`transcribe-cpp-sys` 고정 판은 `=0.6.0`. 아래 표의 0.3.1 은 이 결정 때의 판이다)
 - 조사 기준: Handy main 브랜치(`Cargo.toml` 기준 v0.9.8), crates.io API, 2026-10-09
 
 ## 결정

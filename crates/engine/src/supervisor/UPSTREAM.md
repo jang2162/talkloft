@@ -21,7 +21,7 @@ git diff "$(git log --format=%H -1 --grep 'Import Handy engine_supervisor verbat
 
 ## 왜 이 커밋인가
 
-이 커밋은 `transcribe-cpp` 0.3.1과 `vad-rs`를 쓰고, `engine_supervisor`가 들어온 `c8262ab`(2026-10-07) 뒤이자 transcribe-cpp 0.4.0으로 올린 `1b011a1`(2026-10-12) 바로 앞이다. 그 뒤 Handy는 녹음을 `handy-recorder` 크레이트로, VAD를 transcribe-cpp 0.4.0으로 옮겼는데(`a42131d`, `3985508`), 확정 설계(`transcribe-cpp = "=0.3.1"`, D-04·D-21)와 맞지 않는다. `talkloft-audio`도 같은 커밋에서 가져온다.
+이 커밋은 `transcribe-cpp` 0.3.1과 `vad-rs`를 쓰고, `engine_supervisor`가 들어온 `c8262ab`(2026-10-07) 뒤이자 transcribe-cpp 0.4.0으로 올린 `1b011a1`(2026-10-12) 바로 앞이다. 그 뒤 Handy는 녹음을 `handy-recorder` 크레이트로, VAD를 transcribe-cpp 0.4.0으로 옮겼는데(`a42131d`, `3985508`), 녹음 모듈을 Handy 에서 복사해 두고(`talkloft-audio`) VAD 를 커밋 고정 `vad-rs` 로 쓰는 설계(D-04·D-21)와 맞지 않는다. `talkloft-audio`도 같은 커밋에서 가져온다.
 
 `53db4cb`(2026-10-14) 판과의 `engine_supervisor` 차이는 `worker.rs` 한 곳뿐이다: transcribe-cpp 0.4.0에서 `Model::capabilities()`가 `Result`를 돌려주게 되어 `.map_err(...)?`가 붙었다.
 
@@ -42,6 +42,7 @@ git diff "$(git log --format=%H -1 --grep 'Import Handy engine_supervisor verbat
 | `supervisor.rs` | 워커 환경에서 `TRANSCRIBE_DUMP_DIR`와 `TRANSCRIBE_*DUMP*` 이름을 모두 지움(`remove_dump_variables`). 명시한 `worker_env`보다 뒤에 적용 | transcribe.cpp는 `TRANSCRIBE_DUMP_DIR`가 있으면 릴리스 빌드에서도 mel 입력 등 오디오에서 나온 텐서를 파일로 쓴다. 규칙 4 |
 | `supervisor.rs` | `SupervisorOptions { gpu_allowed, worker_env }`와 `EngineSupervisor::with_options`. `Worker::spawn`이 환경과 가리개를 받음 | 통합 시험이 프로세스 환경을 건드리지 않고 자기 워커에만 결함을 주입하려고. `new(gpu_allowed)`는 그대로 |
 | `supervisor.rs`, `mod.rs` | `TranscribeTicket`·`EngineSupervisor::ticket`·`transcribe_with`. 표를 잡은 뒤의 취소는 그 전사를 멈춘다(보내기 전에 온 취소도). 표에 모델(`LoadSpec`)이 있으면 지금 올라간 모델과 경로가 다를 때 그 모델로 바꿔 올린 뒤 전사한다(`runs_another_model`). 취소 확인이 모델 바꾸기보다 먼저다. `transcribe` 는 지금 잡은 모델 없는 표로 부른다. 시험 `a_ticket_sees_a_cancel_that_came_before_the_call`·`another_model_is_told_apart_by_path` | `TranscribeCppStt` 가 블로킹 작업을 띄우기 전·후에 온 취소를 놓치지 않게, 그리고 다른 프로필 모델이 올라간 뒤 앞 핸들의 전사가 그 모델로 돌지 않게(models.md 「올리기와 준비 운전」) |
+| `worker.rs` | transcribe-cpp 0.6.0 의 API: `Model::capabilities()` 가 `Result` 라 `.map_err(...)?`(실패하면 올리기 오류), `ModelOptions` 의 새 칸은 `no_mmap: true`·`metadata_only: false` | `no_mmap: true` 는 0.3.x 처럼 가중치를 메모리에 복사한다. 0.6 의 기본(파일 매핑)은 워커 메모리 계산이 달라지는 동작 변경이라 따로 정한다([D-84](../../../../docs/adr/d-84-cohere-transcribe2.md)) |
 | `supervisor.rs` | 사용자에게 보이는 문구의 `Handy` → `talkloft`, 시험 환경 변수 `HANDY_*` → `TALKLOFT_*`, 시험의 WAV 읽기를 `hound`로 | 이름. 원본 시험은 Handy `audio_toolkit`의 WAV 읽기를 쓴다 |
 
 녹음 오디오를 디스크에 쓰는 코드는 원본에 없다(규칙 4). 네이티브 쪽 텐서 덤프는 위 표의 환경 변수 제거로 막는다. 결함 주입의 표식 파일(`TALKLOFT_WORKER_FAULT_ONCE`)은 디버그 빌드에서만 컴파일된다.
@@ -53,4 +54,4 @@ git -C <Handy 클론> log --oneline 48a3d8e9ee456c1c6a3b7223779271c457890b4d..ma
   src-tauri/src/engine_supervisor src-tauri/src/memory.rs
 ```
 
-transcribe-cpp를 0.4 이상으로 올리기 전에는 원본의 0.4 대응(`1b011a1`)을 그대로 들이지 않는다. 올리는 것은 D-04·D-21의 고정 버전을 바꾸는 결정이다.
+transcribe-cpp 는 0.6.0 이다([D-84](../../../../docs/adr/d-84-cohere-transcribe2.md) 3, 확정). 원본의 0.4 대응(`1b011a1`)과 그 뒤 판 대응은 들이지 않는다. 깨진 API 는 위 「바꾼 점」 표의 `worker.rs` 줄대로 맞춘다. 판을 다시 바꾸는 것은 D-84 3(D-04·D-21 의 고정 판을 보완한 항목)을 바꾸는 결정이다.

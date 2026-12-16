@@ -54,6 +54,19 @@ test("영어 사전에는 한국어가 남지 않는다", () => {
   assert.deepEqual(left, []);
 });
 
+// 목록 이름은 macOS 판마다 달라 한 이름만 대면 다른 판의 사용자는 목록을 못 찾고, 그러면 단축키·붙여넣기가 모두 막힌다.
+// 판마다의 이름과 다시 재는 방법은 docs/guides/design/onboarding.md 「권한 (macOS)」.
+test("접근성 안내는 판마다 다른 목록 이름을 함께 대고, 그 목록을 여는 버튼 이름을 가리킨다", () => {
+  for (const [code, names] of [
+    ["ko", ["손쉬운 사용", "기기 제어 및 데이터 접근"]],
+    ["en", ["Accessibility", "Device Control and Data Access"]],
+  ] as const) {
+    const ob = messagesOf(code).onboarding;
+    for (const name of names) assert.ok(ob.permissions.accessibilityHint.includes(name), `${code}: ${name}`);
+    assert.ok(ob.permissions.accessibilityHint.includes(ob.openSettings), `${code}: ${ob.openSettings}`);
+  }
+});
+
 test("코드 값 표는 lookup 으로 찾고, 표에 없는 값·상속 이름은 undefined 다", () => {
   const modes = messagesOf("en").prefs.modes;
   assert.equal(lookup(modes, "toggle"), "Press once to start, again to stop");

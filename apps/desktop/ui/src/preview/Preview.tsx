@@ -24,6 +24,7 @@ import {
   clampIndex,
   ESCAPE_SETTLE_MS,
   editTarget,
+  type EditState,
   headLine,
   type KeyCap,
   keyCaps,
@@ -36,7 +37,9 @@ import {
   panelKeyUp,
   SpaceHold,
   segmentBusyText,
+  segmentClick,
   selectedAfterChange,
+  startEdit,
   summaryLines,
   waitingText,
   wordDiff,
@@ -59,6 +62,8 @@ export function Preview() {
   const [selected, setSelected] = useState(0);
   const [mode, setMode] = useState<PanelMode>("browse");
   const [draft, setDraft] = useState("");
+  // 편집 칸을 열 때 채운 글. 다른 조각을 누를 때 고쳤는지 가른다(`segmentClick`).
+  const [editedFrom, setEditedFrom] = useState("");
   const [info, setInfo] = useState(false);
   // `?` 모든 키 겹침(D-68). 다른 조작을 하면 닫는다 — 그 조작으로 상태가 바뀌면 겹친 목록이 낡는다.
   const [help, setHelp] = useState(false);
@@ -138,6 +143,8 @@ export function Preview() {
   // 루트는 `view` 가 있을 때만 그려진다. 그래서 포커스는 연 뒤 그려진 다음(이 effect)에 준다 — `load` 안에서
   // `root.current` 는 아직 `null` 이다.
   const open = view !== null;
+  // 열린 편집 칸. 아래 포커스와 조합 추적이 이것을 따른다.
+  const editing = editTarget(mode, selected);
   useEffect(() => {
     if (!open) return;
     if (mode === "edit_segment" || mode === "edit_all") {
@@ -151,7 +158,10 @@ export function Preview() {
     // (실제 앱 확인 2회차). 키 처리는 포커스에 기대지 않는다(`panelKey` 의 `ask_target`).
     if (mode === "ask_target") askButtons.current[askChoice]?.focus();
     else root.current?.focus();
-  }, [open, mode, askChoice]);
+    // `editing`: 고치는 중 다른 조각을 클릭하면 `mode` 는 그대로이고 편집 칸만 새 조각에 새로 그려진다. 이것이 없으면 새
+    // 편집 칸이 포커스도 입력 문맥(`previewEditorFocused`)도 받지 못한다. `selected` 가 아닌 것은 보기 중 `↑↓` 로 고른
+    // 조각이 바뀔 때마다 루트에 포커스를 다시 주지 않으려는 것이다(보기·묻기에서 `editing` 은 늘 `null`).
+  }, [open, mode, askChoice, editing]);
 
   const fail = (e: CommandError) => setError(e);
 
@@ -178,7 +188,6 @@ export function Preview() {
   }
   // 편집 칸이 바뀌면(접힘·다른 줄·전체 편집) 그 전 편집 칸의 조합을 버린다. 조합 중 편집 칸이 사라지면
   // `compositionend` 가 오지 않을 수 있다.
-  const editing = editTarget(mode, selected);
   useEffect(() => composition.current.editing(editing), [editing]);
 
   const apply = (op: PreviewOp, after?: () => void) => {
@@ -190,6 +199,25 @@ export function Preview() {
         after?.();
       } else fail(r.error);
     });
+  };
+
+  const setEdit = (next: EditState) => {
+    setSelected(next.selected);
+    setMode(next.mode);
+    setDraft(next.draft);
+    setEditedFrom(next.editedFrom);
+  };
+
+  // 조각 클릭. 다른 조각을 고치는 중이면 그 글을 먼저 확정하고, 확정이 실패하면 고치던 조각에 남는다.
+  const clickSegment = (index: number) => {
+    if (!view || view.busy) return;
+    const { next, commit } = segmentClick({ mode, selected, draft, editedFrom }, index, view.segments, view.whole);
+    const go = () => {
+      setEdit(next);
+      void commands.previewApply({ op: "select", index: next.selected });
+    };
+    if (commit) apply({ op: "edit", ...commit }, go);
+    else go();
   };
 
   const submit = (enter: boolean, target: PreviewTarget | null) => {
@@ -238,12 +266,10 @@ export function Preview() {
         break;
       case "edit":
         if (!segment) return;
-        setDraft(segment.text || segment.original);
-        setMode(view.whole ? "edit_all" : "edit_segment");
+        setEdit(startEdit(view.segments, selected, view.whole));
         break;
       case "edit_all":
-        setDraft(view.text);
-        setMode("edit_all");
+        setEdit({ mode: "edit_all", selected, draft: view.text, editedFrom: view.text });
         break;
       case "revert":
         apply({ op: "revert", index: selected });
@@ -410,15 +436,7 @@ export function Preview() {
             <li
               key={i}
               className={`preview-segment${isSelected ? " selected" : ""}${deleted ? " deleted" : ""}`}
-              onClick={() => {
-                if (view.busy) return;
-                setSelected(i);
-                void commands.previewApply({ op: "select", index: i });
-                if (mode === "browse") {
-                  setDraft(segment.text || segment.original);
-                  setMode(view.whole ? "edit_all" : "edit_segment");
-                }
-              }}
+              onClick={() => clickSegment(i)}
             >
               <span className="preview-index">{i + 1}</span>
               <div className="preview-body">

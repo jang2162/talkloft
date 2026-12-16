@@ -397,6 +397,7 @@ export function startEdit(segments: readonly Pick<PreviewSegment, "text" | "orig
  * 자신(편집 칸 안의 클릭)은 아무것도 바꾸지 않는다. 대상 묻기 중에는 고르기만 한다.
  *
  * 열 때 그대로인 글을 확정하지 않는 것은 지운 조각 때문이다 — 지운 조각은 원문으로 열리므로 그대로 확정하면 되살아난다.
+ * 앞뒤 공백만 다른 글도 그대로로 본다. core(`PreviewDraft::edit`)가 앞뒤 공백을 떼고 고치므로 공백만 더한 원문도 되살린다.
  */
 export function segmentClick(
   state: EditState,
@@ -409,7 +410,7 @@ export function segmentClick(
       return { next: startEdit(segments, index, whole), commit: null };
     case "edit_segment": {
       if (index === state.selected) return { next: state, commit: null };
-      const commit = state.draft === state.editedFrom ? null : { index: state.selected, text: state.draft };
+      const commit = state.draft.trim() === state.editedFrom.trim() ? null : { index: state.selected, text: state.draft };
       return { next: startEdit(segments, index, whole), commit };
     }
     case "ask_target":

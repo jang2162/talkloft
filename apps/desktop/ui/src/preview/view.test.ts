@@ -937,6 +937,9 @@ test("고치지 않은 채 다른 조각을 누르면 확정을 보내지 않는
   const click = segmentClick(deleted, 0, pieces, false);
   assert.equal(click.commit, null);
   assert.equal(click.next.draft, "첫째.");
+  // 앞뒤 공백만 더한 것도 그대로다 — core 가 공백을 떼고 확정하므로 보내면 원문으로 되살아난다.
+  assert.equal(segmentClick({ ...deleted, draft: "지운 넷째. " }, 0, pieces, false).commit, null);
+  assert.equal(segmentClick({ ...deleted, draft: "\n 지운 넷째." }, 0, pieces, false).commit, null);
   // 글을 비웠으면 확정한다(비운 조각은 지운 것이다, core `PreviewDraft::edit`).
   assert.deepEqual(segmentClick({ ...editingSecond, draft: "" }, 0, pieces, false).commit, { index: 1, text: "" });
 });
@@ -959,4 +962,12 @@ test("키보드로 줄을 옮기면 편집 칸은 새 조각의 글로 열린다
   assert.deepEqual(panelKey(key({ key: "e", code: "KeyE" }), "browse"), { kind: "edit" });
   assert.deepEqual(startEdit(pieces, 2, false), { mode: "edit_segment", selected: 2, draft: "셋째.", editedFrom: "셋째." });
   assert.equal(startEdit(pieces, 3, false).draft, "지운 넷째.");
+});
+
+test("편집 칸 이름은 고치는 조각이 바뀔 때만 달라진다(포커스 effect 가 기댄다)", () => {
+  // 고치는 중 다른 조각을 클릭하면 모드는 그대로라 편집 칸 이름이 달라져야 새 편집 칸에 포커스가 간다.
+  const click = segmentClick(editingSecond, 2, pieces, false).next;
+  assert.notEqual(editTarget(click.mode, click.selected), editTarget(editingSecond.mode, editingSecond.selected));
+  // 보기 중 ↑↓ 로 고른 조각이 바뀌어도 같다 — 루트에 포커스를 다시 주지 않는다.
+  assert.equal(editTarget("browse", 1), editTarget("browse", 2));
 });

@@ -143,6 +143,8 @@ export function Preview() {
   // 루트는 `view` 가 있을 때만 그려진다. 그래서 포커스는 연 뒤 그려진 다음(이 effect)에 준다 — `load` 안에서
   // `root.current` 는 아직 `null` 이다.
   const open = view !== null;
+  // 열린 편집 칸. 아래 포커스와 조합 추적이 이것을 따른다.
+  const editing = editTarget(mode, selected);
   useEffect(() => {
     if (!open) return;
     if (mode === "edit_segment" || mode === "edit_all") {
@@ -156,7 +158,10 @@ export function Preview() {
     // (실제 앱 확인 2회차). 키 처리는 포커스에 기대지 않는다(`panelKey` 의 `ask_target`).
     if (mode === "ask_target") askButtons.current[askChoice]?.focus();
     else root.current?.focus();
-  }, [open, mode, askChoice]);
+    // `editing`: 고치는 중 다른 조각을 클릭하면 `mode` 는 그대로이고 편집 칸만 새 조각에 새로 그려진다. 이것이 없으면 새
+    // 편집 칸이 포커스도 입력 문맥(`previewEditorFocused`)도 받지 못한다. `selected` 가 아닌 것은 보기 중 `↑↓` 로 고른
+    // 조각이 바뀔 때마다 루트에 포커스를 다시 주지 않으려는 것이다(보기·묻기에서 `editing` 은 늘 `null`).
+  }, [open, mode, askChoice, editing]);
 
   const fail = (e: CommandError) => setError(e);
 
@@ -183,7 +188,6 @@ export function Preview() {
   }
   // 편집 칸이 바뀌면(접힘·다른 줄·전체 편집) 그 전 편집 칸의 조합을 버린다. 조합 중 편집 칸이 사라지면
   // `compositionend` 가 오지 않을 수 있다.
-  const editing = editTarget(mode, selected);
   useEffect(() => composition.current.editing(editing), [editing]);
 
   const apply = (op: PreviewOp, after?: () => void) => {

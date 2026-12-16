@@ -72,7 +72,7 @@ export const onboarding = {
     accessibility: "접근성",
     accessibilityReason: "전역 단축키, 붙여넣기 키 보내기, 창 제목, 텍스트 커서 위치",
     accessibilityHint:
-      "「설정 열기」를 누르면 열리는 목록에서 Talkloft 를 켜면 이 화면이 알아채고 다음 단계로 가요. 목록 이름은 macOS 판마다 달라요(「손쉬운 사용」, 「기기 제어 및 데이터 접근」 등).",
+      "「설정 열기」로 열리는 목록에서 Talkloft 를 켜면 저절로 다음 단계로 가요. 목록 이름은 macOS 판마다 달라요(「손쉬운 사용」, 「기기 제어 및 데이터 접근」 등).",
     stillOff: "켰는데도 그대로면 앱을 다시 시작해야 반영돼요.",
     restartNeeded: "권한은 켜졌지만 앱을 다시 시작해야 단축키가 켜져요.",
     allowed: "허용됨",

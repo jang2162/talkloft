@@ -54,9 +54,8 @@ test("영어 사전에는 한국어가 남지 않는다", () => {
   assert.deepEqual(left, []);
 });
 
-// 시스템 설정의 접근성 목록 이름은 macOS 판마다 다르다. 27.2 의 개인정보 보호 및 보안 확장(`SecurityPrivacyExtension.appex`
-// `Localizable.loctable` 의 `ACCESSIBILITY` 키)은 「기기 제어 및 데이터 접근」·「Device Control and Data Access」다. 한 이름만
-// 대면 다른 판의 사용자는 목록을 못 찾고, 그러면 단축키·붙여넣기가 모두 막힌다.
+// 목록 이름은 macOS 판마다 달라 한 이름만 대면 다른 판의 사용자는 목록을 못 찾고, 그러면 단축키·붙여넣기가 모두 막힌다.
+// 판마다의 이름과 다시 재는 방법은 docs/guides/design/onboarding.md 「권한 (macOS)」.
 test("접근성 안내는 판마다 다른 목록 이름을 함께 대고, 그 목록을 여는 버튼 이름을 가리킨다", () => {
   for (const [code, names] of [
     ["ko", ["손쉬운 사용", "기기 제어 및 데이터 접근"]],

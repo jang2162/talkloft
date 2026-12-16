@@ -59,6 +59,14 @@
     <string name="kb_preview_original">Original</string>
     <string name="kb_preview_changed">Changed</string>
     <string name="kb_preview_toggle">Switch between the cleaned sentence and what you said</string>
+    <!-- 화면 읽기가 읽는 이름(기호 글자 대신). D-75 「키보드 모양」 -->
+    <string name="kb_switch_name">Switch keyboard</string>
+    <string name="kb_backspace_name">Delete</string>
+    <string name="kb_enter_name">Enter</string>
+    <string name="kb_cancel_name">Cancel dictation</string>
+    <string name="kb_mic_start">Start dictation</string>
+    <string name="kb_mic_stop">Stop dictation</string>
+    <string name="kb_state_listening_name">Listening</string>
 
     <!-- 앱 화면(D-75 작업 D) -->
     <string name="nav_back">← Back</string>

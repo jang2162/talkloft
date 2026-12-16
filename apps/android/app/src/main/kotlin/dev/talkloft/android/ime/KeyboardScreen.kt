@@ -40,10 +40,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.talkloft.android.R
@@ -136,7 +143,8 @@ private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp
             Text(
                 stringResource(noticeText(notice)),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
+                // 알림(넣지 못함·권한 등)은 화면을 보지 않는 사람에게도 나타날 때 읽힌다.
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (notice.openApp) TextButton(onClick = onOpenApp) { Text(stringResource(R.string.kb_open_app)) }
         }
@@ -161,6 +169,12 @@ private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp
 @Composable
 private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> Long, modifier: Modifier) {
     val micLabel = stringResource(R.string.kb_mic)
+    // 화면 읽기의 클릭은 짧은 탭이다(`micClick`). 처리 중의 클릭은 「아직 처리하고 있어요」 알림이라 동작 이름을 붙이지 않는다.
+    val micAction = when {
+        ui.phase == Phase.IDLE -> stringResource(R.string.kb_mic_start)
+        ui.phase.recording && ui.handsFree -> stringResource(R.string.kb_mic_stop)
+        else -> null
+    }
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         val disabled = ui.passwordField
         val ring = if (ui.phase.recording) 4.dp + (ui.level.coerceIn(0f, 1f) * 20).dp else 0.dp
@@ -171,7 +185,18 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
                 .border(ring, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape)
                 .clip(CircleShape)
                 .background(if (disabled) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary)
-                .semantics { contentDescription = micLabel }
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = micLabel
+                    if (disabled) {
+                        disabled()
+                    } else {
+                        onClick(micAction) {
+                            controller.micClick()
+                            true
+                        }
+                    }
+                }
                 .pointerInput(disabled) {
                     if (disabled) return@pointerInput
                     awaitEachGesture {
@@ -184,10 +209,17 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
         ) {
             Text("🎤", style = MaterialTheme.typography.headlineMedium)
         }
+        val status = statusText(ui, now)
+        // 지난 시간은 매초 바뀌므로 읽을 이름에서 뺀다 — 넣으면 정중한 라이브 영역이 매초 다시 읽힌다. 쉬는 때의 안내 글은
+        // 받아쓰기가 끝날 때마다 읽히지 않게 라이브 영역에서 뺀다.
+        val statusName = if (ui.phase == Phase.LISTENING) stringResource(R.string.kb_state_listening_name) else status
         Text(
-            text = statusText(ui, now),
+            text = status,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = 6.dp).clearAndSetSemantics {
+                contentDescription = statusName
+                if (ui.phase != Phase.IDLE) liveRegion = LiveRegionMode.Polite
+            },
         )
     }
 }
@@ -285,46 +317,70 @@ private fun statusText(ui: KeyboardUi, now: () -> Long): String {
 private fun BottomRow(ui: KeyboardUi, controller: KeyboardController, onSwitchKeyboard: () -> Unit) {
     val scope = rememberCoroutineScope()
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Key(stringResource(R.string.kb_switch), onClick = onSwitchKeyboard)
-        Key(stringResource(R.string.kb_space), onClick = controller::space, modifier = Modifier.weight(1f))
-        // 지우기는 길게 누르면 반복한다.
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.keyStyle().pointerInput(Unit) {
-                detectTapGestures(onPress = {
-                    val repeat = scope.launch {
+        Key(stringResource(R.string.kb_switch), stringResource(R.string.kb_switch_name), onClick = onSwitchKeyboard)
+        Key(
+            stringResource(R.string.kb_space),
+            stringResource(R.string.kb_space),
+            onClick = controller::space,
+            modifier = Modifier.weight(1f),
+        )
+        // 지우기는 길게 누르면 0.4초 뒤 60 ms 마다 반복한다. 화면 읽기의 클릭은 한 글자다.
+        Key(stringResource(R.string.kb_backspace), stringResource(R.string.kb_backspace_name), onClick = controller::backspace) {
+            detectTapGestures(onPress = {
+                val repeat = scope.launch {
+                    controller.backspace()
+                    delay(400)
+                    while (true) {
                         controller.backspace()
-                        delay(400)
-                        while (true) {
-                            controller.backspace()
-                            delay(60)
-                        }
+                        delay(60)
                     }
-                    tryAwaitRelease()
-                    repeat.cancel()
-                })
-            },
-        ) { Text(stringResource(R.string.kb_backspace)) }
-        Key(stringResource(R.string.kb_enter), onClick = controller::enter)
-        if (ui.phase.recording) Key(stringResource(R.string.kb_cancel), onClick = controller::cancel)
+                }
+                tryAwaitRelease()
+                repeat.cancel()
+            })
+        }
+        // 띠가 열린 동안 ↵ 는 「넣기」라(D-85) 화면 읽기에도 그 이름으로 읽힌다.
+        val enterName = stringResource(if (ui.preview != null) R.string.kb_preview_insert else R.string.kb_enter_name)
+        Key(stringResource(R.string.kb_enter), enterName, onClick = controller::enter)
+        if (ui.phase.recording) {
+            Key(stringResource(R.string.kb_cancel), stringResource(R.string.kb_cancel_name), onClick = controller::cancel)
+        }
     }
 }
 
+/**
+ * 아래 줄 키 하나. [name] 은 화면 읽기가 읽는 이름이다(⌫·↵ 같은 기호 대신). 손가락 동작은 [gestures](기본은 탭)가, 화면 읽기의
+ * 클릭은 [onClick] 이 받는다 — `clickable` 을 쓰지 않는 것은 지우기의 길게 누르기 반복과 탭 판정을 그대로 두기 위해서다.
+ */
 @Composable
-private fun Key(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun Key(
+    label: String,
+    name: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    gestures: suspend PointerInputScope.() -> Unit = { detectTapGestures(onTap = { onClick() }) },
+) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.keyStyle().pointerInput(onClick) { detectTapGestures(onTap = { onClick() }) },
+        modifier = modifier
+            .padding(3.dp)
+            .height(44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            // 손가락과 화면 읽기가 닿는 자리는 보이는 키 전체다. 글자 둘레 여백(아래 padding)보다 뒤에 두면 좌우 12 dp 씩
+            // 눌리지 않는 띠가 생긴다.
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = name
+                onClick {
+                    onClick()
+                    true
+                }
+            }
+            .pointerInput(onClick) { gestures() }
+            .padding(horizontal = 12.dp),
     ) { Text(label) }
 }
-
-@Composable
-private fun Modifier.keyStyle(): Modifier = this
-    .padding(3.dp)
-    .height(44.dp)
-    .clip(RoundedCornerShape(8.dp))
-    .background(MaterialTheme.colorScheme.surfaceVariant)
-    .padding(horizontal = 12.dp)
 
 @StringRes
 fun noticeText(notice: Notice): Int = when (notice) {

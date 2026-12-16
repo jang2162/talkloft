@@ -649,6 +649,64 @@ class KeyboardControllerTest {
         assertEquals("inserted", r.talkloft.utteranceStatus(id))
     }
 
+    /**
+     * 띠가 열린 동안 ↵ 는 「넣기」 단추와 똑같다(D-85). 칸의 편집기 동작(메신저의 「보내기」)은 보내지 않는다 — 보내면 받아쓴 글
+     * 대신 칸의 기존 글이 전송된다. 띠가 닫힌 뒤의 ↵ 는 다시 칸의 엔터다.
+     */
+    @Test
+    fun enterWhileTheStripIsOpenInsertsLikeTheInsertButton() = runTest {
+        val byButton = rig()
+        openStrip(byButton)
+        byButton.controller.previewInsert()
+        runCurrent()
+
+        val r = rig()
+        val id = openStrip(r)
+        r.controller.enter()
+        runCurrent()
+        assertEquals(byButton.input.committed, r.input.committed)
+        assertTrue(r.input.actions.isEmpty())
+        assertTrue(r.input.keys.isEmpty())
+        assertNull(r.ui.preview)
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+
+        r.controller.enter()
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), r.input.actions)
+    }
+
+    /** `press_enter` 가 켜진 프로필도 넣기 단추와 같다: 넣은 뒤 칸의 동작이 한 번(↵ 몫이 더해지지 않는다). */
+    @Test
+    fun enterWhileTheStripIsOpenSendsOnlyWhatPressEnterSends() = runTest {
+        val byButton = rig()
+        openStrip(byButton, pressEnter = true)
+        byButton.controller.previewInsert()
+        runCurrent()
+
+        val r = rig()
+        openStrip(r, pressEnter = true)
+        r.controller.enter()
+        runCurrent()
+        assertEquals(byButton.input.committed, r.input.committed)
+        assertEquals(byButton.input.actions, r.input.actions)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), r.input.actions)
+    }
+
+    /** 화면 읽기의 두 번 탭(`micClick`)은 짧은 탭과 같다: 시작하면 핸즈프리, 다시 누르면 끝. */
+    @Test
+    fun aMicClickIsAShortTap() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("두 번 탭")
+        r.controller.micClick()
+        runCurrent()
+        assertEquals(Phase.LISTENING, r.ui.phase)
+        assertTrue(r.ui.handsFree)
+        r.controller.micClick()
+        runCurrent()
+        assertEquals(Phase.IDLE, r.ui.phase)
+        assertEquals(listOf("두 번 탭"), r.input.committed)
+    }
+
     @Test
     fun autoResultsWithoutAStripAreInsertedDirectly() = runTest {
         // Rust 가 띠를 싣지 않으면(auto, 걸리지 않은 preview_on_change) 모드와 상관없이 바로 넣는다.

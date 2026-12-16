@@ -53,6 +53,14 @@
     <string name="kb_preview_original">원문</string>
     <string name="kb_preview_changed">바뀜</string>
     <string name="kb_preview_toggle">정리한 문장과 말한 그대로를 오가기</string>
+    <!-- 화면 읽기가 읽는 이름(기호 글자 대신). D-75 「키보드 모양」 -->
+    <string name="kb_switch_name">키보드 바꾸기</string>
+    <string name="kb_backspace_name">지우기</string>
+    <string name="kb_enter_name">엔터</string>
+    <string name="kb_cancel_name">받아쓰기 취소</string>
+    <string name="kb_mic_start">받아쓰기 시작</string>
+    <string name="kb_mic_stop">받아쓰기 끝내기</string>
+    <string name="kb_state_listening_name">듣는 중</string>
 
     <!-- 앱 화면(D-75 작업 D) -->
     <string name="nav_back">← 뒤로</string>

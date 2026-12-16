@@ -67,7 +67,8 @@ export const onboarding = {
     microphoneReason: "Recording",
     accessibility: "Accessibility",
     accessibilityReason: "Global shortcuts, sending paste keys, window titles, text cursor position",
-    accessibilityHint: "Turn on Talkloft in the Accessibility list in System Settings, and this screen notices and moves on.",
+    accessibilityHint:
+      "Press Open Settings and turn on Talkloft in the list that opens, and this screen notices and moves on. The list's name depends on your macOS version, such as “Accessibility” or “Device Control and Data Access”.",
     stillOff: "If it's still off after turning it on, restart the app for it to take effect.",
     restartNeeded: "The permission is on, but the app needs a restart for the shortcuts to work.",
     allowed: "Allowed",

@@ -25,3 +25,4 @@ English source terms and the Korean terms used in the Korean manual. Names shown
 | link code | 연결 코드 | |
 | recovery passphrase | 복구 암호문구 | |
 | menu bar menu | 메뉴 막대 메뉴 | |
+| Accessibility permission | 접근성 권한 | macOS names its list differently by version, for example Accessibility (손쉬운 사용), or Device Control and Data Access (기기 제어 및 데이터 접근) on macOS 27.2 |

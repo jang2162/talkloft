@@ -39,7 +39,7 @@ Expected result: after the last step, the readiness item in the menu bar menu sh
 
 ### Accessibility permission
 
-Talkloft needs Accessibility access for the global shortcut, for sending the paste keys, and for reading the window title and cursor position. When you press **Open Settings**, turn on **Talkloft** in **System Settings > Privacy & Security > Accessibility**. The setup window notices the change and moves on.
+Talkloft needs Accessibility access for the global shortcut, for sending the paste keys, and for reading the window title and cursor position. Press **Open Settings** to open a list under **System Settings > Privacy & Security**, and turn on **Talkloft** there. The list's name depends on your macOS version, for example **Accessibility**, or **Device Control and Data Access** on macOS 27.2. The setup window notices the change and moves on.
 
 > [!NOTE]
 > macOS sometimes does not apply an Accessibility permission to an app that is already running. If the step still shows the permission as off, press **Restart App**.

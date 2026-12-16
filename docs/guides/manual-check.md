@@ -17,7 +17,7 @@ macOS는 접근성·마이크 권한을 서명 정보에 묶어 기억한다. �
 2. 이름 `talkloft local signing`, 신원 유형 「자체 서명 루트」, 인증서 유형 「코드 서명」
 3. 확인: `security find-identity -p codesigning`
 
-인증서 없이 빌드하면 스크립트가 임시 서명(`-`)으로 빌드하고 경고만 낸다. 임시 서명은 빌드마다 서명 정보가 바뀌므로 **다시 빌드할 때마다 접근성 권한을 새로 줘야 할 수 있다.** 그때는 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 옛 Talkloft 항목을 지우고 다시 켠다. 대안은 Xcode에 Apple ID를 넣고 받는 무료 「Apple Development」 인증서다.
+인증서 없이 빌드하면 스크립트가 임시 서명(`-`)으로 빌드하고 경고만 낸다. 임시 서명은 빌드마다 서명 정보가 바뀌므로 **다시 빌드할 때마다 접근성 권한을 새로 줘야 할 수 있다.** 그때는 시스템 설정 → 개인정보 보호 및 보안 아래의 접근성 권한 목록(이전 판 「손쉬운 사용」, 27.2 「기기 제어 및 데이터 접근」)에서 옛 Talkloft 항목을 지우고 다시 켠다. 대안은 Xcode에 Apple ID를 넣고 받는 무료 「Apple Development」 인증서다.
 
 ### 2. 음성 구간(VAD) 모델
 
@@ -207,7 +207,7 @@ $TALKLOFT settings undo <기록 ID> --yes                             # 되돌�
 | 서명·공증 | 받은 `.dmg` 에 `spctl -a -vv -t open --context context:primary-signature <dmg>` → `accepted`, `source=Notarized Developer ID`. `xcrun stapler validate <dmg>` → `worked`. `.sha256` 과 `shasum -a 256` 이 같다. **첫 실제 서명 실행에서:** 워크플로 로그의 서명 스텝에서 `codesign` 이 인증서 체인 오류(`unable to build chain`, `CSSMERR_TP_NOT_TRUSTED`)나 「쓸 수 있는 Developer ID Application 인증서가 없다」로 멈추지 않는지 본다. 멈추면 러너에 Developer ID 중간 인증서가 없는 것이다 — `.p12` 를 내보낼 때 중간 인증서(Developer ID Certification Authority)를 함께 넣거나, 워크플로에서 Apple 의 중간 인증서를 임시 키체인에 더한다 |
 | 설치 | 브라우저로 받은 `.dmg` 를 열어(격리 표시가 붙은 채) `Talkloft.app` 을 응용 프로그램으로 끈다. 처음 열 때 「확인 없이 열기」 없이 「인터넷에서 받은 앱」 확인 창만 뜨고 열린다. `spctl -a -vv /Applications/Talkloft.app` → `accepted`, `source=Notarized Developer ID`. 네트워크를 끈 채 처음 열어도 같다(앱에 공증 결과가 붙어 있다) |
 | 마이크 권한 | 첫 실행 안내의 마이크 단계에서 시스템 요청 창이 뜨고, 허용한 뒤 받아쓰기가 무음이 아니다(hardened runtime 에서 entitlement 가 빠지면 요청 창 없이 무음이 된다). `codesign -d --entitlements - /Applications/Talkloft.app` 에 `com.apple.security.device.audio-input` |
-| 접근성 권한 | 손쉬운 사용에 Talkloft 를 켠 뒤 단축키·붙여넣기가 된다. 같은 판의 `.dmg` 로 덮어 설치하고 다시 띄워도 권한이 유지된다 |
+| 접근성 권한 | 접근성 권한 목록(「손쉬운 사용」·「기기 제어 및 데이터 접근」, 판마다 다르다)에서 Talkloft 를 켠 뒤 단축키·붙여넣기가 된다. 같은 판의 `.dmg` 로 덮어 설치하고 다시 띄워도 권한이 유지된다 |
 | CLI | 터미널에서 `/Applications/Talkloft.app/Contents/MacOS/talkloft --version` 이 앱 버전과 같고 Gatekeeper 가 막지 않는다(설정 창 「CLI 설치」는 아직 없다). 키체인 항목(API 키)을 앱과 CLI 가 함께 읽는지(D-21) |
 | 최소 macOS | 가능하면 13.4~14 대 컴퓨터(또는 가상 머신)에서 열어 받아쓰기 한 번. 13.4 아래에서는 Finder 가 「이 macOS 에서 열 수 없음」으로 막는다 |
 | 자동 업데이트 | 업데이터 비밀값을 넣은 서명·공증 판 두 개(예: v0.1.0 → v0.1.1)로 본다([배포](design/distribution.md) 「자동 업데이트」). Release 초안에 `.dmg` 와 함께 `Talkloft_<판>_aarch64.app.tar.gz`·`.sig`·`latest.json` 이 올라가 있다. 앞 판을 설치하고 설정 창 「정보」에서 「업데이트 확인」을 누르면 뒤 판을 받아 「받아 두었어요」와 「지금 재시작」이 보이고, 누르면 다시 열린 앱의 「정보」가 뒤 판이다. 받는 동안 녹음을 시작하면 「지금 재시작」이 사라졌다가 녹음·처리가 끝나면 다시 보인다. 업데이트 뒤에도 접근성·마이크 권한이 이어진다(같은 인증서). 「업데이트 자동 확인」을 끈 채 하루 넘게 두어도 `logs/` 에 `update check` 줄이 없다 |

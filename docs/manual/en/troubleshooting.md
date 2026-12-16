@@ -6,7 +6,7 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 
 **Cause:** macOS sometimes does not apply an Accessibility permission to an app that is already running.
 
-**Fix:** Press **Restart App** in the setup window, or quit Talkloft from the menu bar menu and open it again. If it still does not work, open **System Settings > Privacy & Security > Accessibility**. Remove the old **Talkloft** entry with the minus button, and turn Talkloft on again.
+**Fix:** Press **Restart App** in the setup window, or quit Talkloft from the menu bar menu and open it again. If it still does not work, open the list where you turned Talkloft on, under **System Settings > Privacy & Security**. Its name depends on your macOS version, for example **Accessibility**, or **Device Control and Data Access** on macOS 27.2. Remove the old **Talkloft** entry with the minus button, and turn Talkloft on again.
 
 ## Nothing is recorded, or the microphone level stays flat
 

@@ -13,12 +13,14 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.talkloft.android.bridge.FakeResult
@@ -27,6 +29,7 @@ import dev.talkloft.ffi.InsertMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -74,13 +77,14 @@ class KeyboardScreenTest {
     private val input = Input()
     private var switched = 0
 
-    // 가짜 파사드는 멈추지 않으므로 컨트롤러의 코루틴이 그 자리에서 끝난다.
+    // 가짜 파사드는 멈추지 않으므로 컨트롤러의 코루틴이 그 자리에서 끝난다. 시각은 Compose 시험 시계를 따른다 — 손가락으로
+    // 누른 시간(hybrid 0.5초 판정)을 그 시계로 민다.
     private val controller = KeyboardController(
         scope = CoroutineScope(Dispatchers.Unconfined),
         core = { talkloft },
         capture = Capture(),
         micPermission = { true },
-        now = { 0L },
+        now = { compose.mainClock.currentTime },
     )
 
     private fun show(inputType: Int = InputType.TYPE_CLASS_TEXT) {
@@ -152,6 +156,56 @@ class KeyboardScreenTest {
         ).fetchSemanticsNode()
         assertEquals(listOf("듣는 중"), status.config.getOrNull(SemanticsProperties.ContentDescription))
         assertNull(status.config.getOrNull(SemanticsProperties.Text))
+    }
+
+    /** 쉬는 때의 안내 글은 라이브 영역이 아니다 — 받아쓰기가 끝날 때마다 안내가 다시 읽히지 않게. */
+    @Test
+    fun theIdleHintIsNotALiveRegion() {
+        show()
+        val hint = compose.onNode(hasContentDescription("누른 채 말하거나, 눌러서 시작하고 다시 눌러 끝내요")).fetchSemanticsNode()
+        assertNull(hint.config.getOrNull(SemanticsProperties.LiveRegion))
+    }
+
+    /**
+     * 손가락 hybrid(D-75 사용자 결정 2): 마이크의 `pointerInput` 이 컨트롤러의 누름·뗌을 부른다. 짧은 탭은 핸즈프리 녹음, 다시
+     * 탭하면 끝. 0.5초 넘게 누르면 떼는 순간 끝나는 녹음이다.
+     */
+    @Test
+    fun aFingerTapIsHandsFreeAndAHoldEndsOnRelease() {
+        show()
+        val mic = button("받아쓰기")
+        talkloft.nextResult = FakeResult("탭")
+        mic.performTouchInput { click(center) }
+        compose.waitForIdle()
+        assertEquals(Phase.LISTENING, controller.ui.value.phase)
+        assertTrue(controller.ui.value.handsFree)
+        mic.performTouchInput { click(center) }
+        compose.waitForIdle()
+        assertEquals(listOf("탭"), input.committed)
+
+        talkloft.nextResult = FakeResult("누름")
+        mic.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(Phase.LISTENING, controller.ui.value.phase)
+        assertFalse(controller.ui.value.handsFree)
+        mic.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(Phase.IDLE, controller.ui.value.phase)
+        assertEquals(listOf("탭", "누름"), input.committed)
+    }
+
+    /** 지우기를 누르고 있으면 0.4초 뒤 60 ms 마다 반복한다(화면 읽기의 클릭은 한 글자). */
+    @Test
+    fun holdingDeleteRepeats() {
+        show()
+        val delete = button("지우기")
+        delete.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        delete.performTouchInput { up() }
+        compose.waitForIdle()
+        // 누를 때 1, 0.4초 뒤부터 60 ms 마다: 1초면 열 번 남짓. 시계 경계에 기대지 않게 넉넉히 센다.
+        assertTrue("deletes: ${input.keys.size}", input.keys.size >= 5)
+        assertTrue(input.keys.all { it == KeyEvent.KEYCODE_DEL })
     }
 
     /** 띠가 열린 동안 ↵ 는 「넣기」라 화면 읽기에도 그 이름으로 읽힌다(D-85). */

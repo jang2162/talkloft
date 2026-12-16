@@ -118,6 +118,15 @@ class KeyboardController(
         }
     }
 
+    /**
+     * 화면 읽기의 클릭(TalkBack 두 번 탭). 누름과 뗌이 한 시각이라 짧은 탭과 같다 — 시작이면 핸즈프리, 핸즈프리 녹음 중이면
+     * 끝. 누르고 있는 녹음은 화면 읽기로 할 수 없지만 탭 두 번이 같은 받아쓰기를 한다.
+     */
+    fun micClick() {
+        micDown()
+        micUp()
+    }
+
     /** 녹음 중에만 보이는 취소 단추. */
     fun cancel() {
         val r = run ?: return
@@ -134,7 +143,12 @@ class KeyboardController(
         target?.sendKey(KeyEvent.KEYCODE_DEL)
     }
 
+    /**
+     * 띠가 열린 동안은 「넣기」와 같다(D-85) — 칸의 동작을 보내면 메신저는 받아쓴 글 대신 칸의 기존 글(또는 빈 메시지)을
+     * 전송한다. `press_enter` 도 넣기와 같이 따르고 ↵ 몫은 더하지 않는다.
+     */
     fun enter() {
+        if (strip != null) return previewInsert()
         val t = target ?: return
         val f = field ?: return
         sendEnter(t, f.enterAction)

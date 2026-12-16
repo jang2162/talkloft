@@ -9,6 +9,8 @@ import {
   COMPOSITION_END_GRACE_MS,
   CompositionTracker,
   editTarget,
+  segmentClick,
+  startEdit,
   ESCAPE_SETTLE_MS,
   IME_COMMIT_WINDOW_MS,
   isCompositionInput,
@@ -894,4 +896,67 @@ test("영어 화면: 머리 줄·키캡·알림·요약", () => {
     assert.equal(changeMark({ ...segment(), tone_changed: true, words_changed: true }), "Tone changed · Changed a lot");
     assert.equal(opLabel("respeak"), "Said again");
   });
+});
+
+// 결함 2(편집 덮어쓰기): 고치는 중 다른 조각을 누르면 앞 조각의 고친 글이 새 조각의 편집 칸으로 넘어가 Enter 에 새 조각을
+// 덮었다. 누른 조각의 글로 편집 칸을 채우고, 고치던 글은 앞 조각에 확정한다.
+const pieces = [
+  { text: "첫째.", original: "첫째." },
+  { text: "둘째.", original: "둘째요." },
+  { text: "셋째.", original: "셋째." },
+  { text: "", original: "지운 넷째." },
+];
+const browsing = { mode: "browse" as const, selected: 0, draft: "", editedFrom: "" };
+const editingSecond = { mode: "edit_segment" as const, selected: 1, draft: "고친 둘째.", editedFrom: "둘째." };
+
+test("보기에서 조각을 누르면 그 조각의 글로 고치기를 연다", () => {
+  assert.deepEqual(segmentClick(browsing, 1, pieces, false), {
+    next: { mode: "edit_segment", selected: 1, draft: "둘째.", editedFrom: "둘째." },
+    commit: null,
+  });
+  // 지운 조각은 원문으로 연다(`E` 와 같다).
+  assert.equal(segmentClick(browsing, 3, pieces, false).next.draft, "지운 넷째.");
+  // 전체 편집 뒤라 조각이 하나면 전체 편집 칸이다.
+  assert.equal(segmentClick(browsing, 0, pieces.slice(0, 1), true).next.mode, "edit_all");
+});
+
+test("고치는 중 다른 조각을 누르면 고치던 글을 확정하고 누른 조각의 글로 편집 칸을 채운다", () => {
+  const { next, commit } = segmentClick(editingSecond, 2, pieces, false);
+  assert.deepEqual(commit, { index: 1, text: "고친 둘째." });
+  assert.deepEqual(next, { mode: "edit_segment", selected: 2, draft: "셋째.", editedFrom: "셋째." });
+  // 그 뒤 Enter 는 셋째 조각을 편집 칸의 글로 확정한다 — 둘째 조각의 글이 아니다.
+  assert.deepEqual(panelKey(key({ key: "Enter" }), next.mode), { kind: "commit_edit" });
+  assert.notEqual(next.draft, editingSecond.draft);
+});
+
+test("고치지 않은 채 다른 조각을 누르면 확정을 보내지 않는다", () => {
+  const untouched = { ...editingSecond, draft: "둘째." };
+  assert.equal(segmentClick(untouched, 0, pieces, false).commit, null);
+  // 지운 조각은 원문으로 열린다 — 그대로 확정하면 지운 조각이 되살아난다.
+  const deleted = { mode: "edit_segment" as const, selected: 3, draft: "지운 넷째.", editedFrom: "지운 넷째." };
+  const click = segmentClick(deleted, 0, pieces, false);
+  assert.equal(click.commit, null);
+  assert.equal(click.next.draft, "첫째.");
+  // 글을 비웠으면 확정한다(비운 조각은 지운 것이다, core `PreviewDraft::edit`).
+  assert.deepEqual(segmentClick({ ...editingSecond, draft: "" }, 0, pieces, false).commit, { index: 1, text: "" });
+});
+
+test("고치는 조각 안(편집 칸)을 누르면 아무것도 바꾸지 않는다", () => {
+  assert.deepEqual(segmentClick(editingSecond, 1, pieces, false), { next: editingSecond, commit: null });
+});
+
+test("대상 묻기 중 조각을 누르면 고르기만 한다", () => {
+  const asking = { mode: "ask_target" as const, selected: 0, draft: "", editedFrom: "" };
+  assert.deepEqual(segmentClick(asking, 2, pieces, false), { next: { ...asking, selected: 2 }, commit: null });
+});
+
+test("키보드로 줄을 옮기면 편집 칸은 새 조각의 글로 열린다", () => {
+  // 고치는 중의 ↑↓ 는 조각을 옮기지 않는다(편집 칸의 커서 이동). 줄을 옮기려면 Enter(확정)나 Esc(버림)로 먼저 나온다.
+  assert.equal(panelKey(key({ key: "ArrowDown" }), "edit_segment"), null);
+  assert.equal(panelKey(key({ key: "ArrowUp" }), "edit_segment"), null);
+  assert.deepEqual(panelKey(key({ key: "Escape" }), "edit_segment"), { kind: "cancel_edit" });
+  assert.deepEqual(panelKey(key({ key: "ArrowDown" }), "browse"), { kind: "move", by: 1 });
+  assert.deepEqual(panelKey(key({ key: "e", code: "KeyE" }), "browse"), { kind: "edit" });
+  assert.deepEqual(startEdit(pieces, 2, false), { mode: "edit_segment", selected: 2, draft: "셋째.", editedFrom: "셋째." });
+  assert.equal(startEdit(pieces, 3, false).draft, "지운 넷째.");
 });

@@ -379,6 +379,47 @@ export function editTarget(mode: PanelMode, selected: number): string | null {
   }
 }
 
+/**
+ * 고르기·편집 칸 상태. `editedFrom` 은 편집 칸을 열 때 채운 글이다 — 다른 조각을 누를 때 고쳤는지 가른다.
+ */
+export type EditState = { mode: PanelMode; selected: number; draft: string; editedFrom: string };
+
+/** 조각 `index` 의 고치기를 연다(`E`·클릭). 지운 조각은 원문으로 연다. 전체 편집 뒤라 조각이 하나면 전체 편집 칸이다. */
+export function startEdit(segments: readonly Pick<PreviewSegment, "text" | "original">[], index: number, whole: boolean): EditState {
+  const segment = segments[index];
+  const draft = segment ? segment.text || segment.original : "";
+  return { mode: whole ? "edit_all" : "edit_segment", selected: index, draft, editedFrom: draft };
+}
+
+/**
+ * 조각 `index` 를 눌렀을 때(floating-ui.md 「미리보기 패널」). 보기에서는 그 조각을 고친다. 다른 조각을 고치는 중이면 고치던
+ * 글을 그 조각에 확정하고(`commit`, 열 때 그대로면 보내지 않는다) 누른 조각의 글로 편집 칸을 다시 채운다. 고치던 조각
+ * 자신(편집 칸 안의 클릭)은 아무것도 바꾸지 않는다. 대상 묻기 중에는 고르기만 한다.
+ *
+ * 열 때 그대로인 글을 확정하지 않는 것은 지운 조각 때문이다 — 지운 조각은 원문으로 열리므로 그대로 확정하면 되살아난다.
+ */
+export function segmentClick(
+  state: EditState,
+  index: number,
+  segments: readonly Pick<PreviewSegment, "text" | "original">[],
+  whole: boolean,
+): { next: EditState; commit: { index: number; text: string } | null } {
+  switch (state.mode) {
+    case "browse":
+      return { next: startEdit(segments, index, whole), commit: null };
+    case "edit_segment": {
+      if (index === state.selected) return { next: state, commit: null };
+      const commit = state.draft === state.editedFrom ? null : { index: state.selected, text: state.draft };
+      return { next: startEdit(segments, index, whole), commit };
+    }
+    case "ask_target":
+      return { next: { ...state, selected: index }, commit: null };
+    case "edit_all":
+      // 전체 편집 칸은 조각 목록을 그리지 않아 누를 조각이 없다.
+      return { next: state, commit: null };
+  }
+}
+
 /** 키캡 하나: 키(「↵」「⌘↵」「E」)와 하는 일. */
 export type KeyCap = { keys: string; label: string };
 

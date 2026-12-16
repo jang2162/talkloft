@@ -24,6 +24,7 @@ import {
   clampIndex,
   ESCAPE_SETTLE_MS,
   editTarget,
+  type EditState,
   headLine,
   type KeyCap,
   keyCaps,
@@ -36,7 +37,9 @@ import {
   panelKeyUp,
   SpaceHold,
   segmentBusyText,
+  segmentClick,
   selectedAfterChange,
+  startEdit,
   summaryLines,
   waitingText,
   wordDiff,
@@ -59,6 +62,8 @@ export function Preview() {
   const [selected, setSelected] = useState(0);
   const [mode, setMode] = useState<PanelMode>("browse");
   const [draft, setDraft] = useState("");
+  // 편집 칸을 열 때 채운 글. 다른 조각을 누를 때 고쳤는지 가른다(`segmentClick`).
+  const [editedFrom, setEditedFrom] = useState("");
   const [info, setInfo] = useState(false);
   // `?` 모든 키 겹침(D-68). 다른 조작을 하면 닫는다 — 그 조작으로 상태가 바뀌면 겹친 목록이 낡는다.
   const [help, setHelp] = useState(false);
@@ -192,6 +197,25 @@ export function Preview() {
     });
   };
 
+  const setEdit = (next: EditState) => {
+    setSelected(next.selected);
+    setMode(next.mode);
+    setDraft(next.draft);
+    setEditedFrom(next.editedFrom);
+  };
+
+  // 조각 클릭. 다른 조각을 고치는 중이면 그 글을 먼저 확정하고, 확정이 실패하면 고치던 조각에 남는다.
+  const clickSegment = (index: number) => {
+    if (!view || view.busy) return;
+    const { next, commit } = segmentClick({ mode, selected, draft, editedFrom }, index, view.segments, view.whole);
+    const go = () => {
+      setEdit(next);
+      void commands.previewApply({ op: "select", index: next.selected });
+    };
+    if (commit) apply({ op: "edit", ...commit }, go);
+    else go();
+  };
+
   const submit = (enter: boolean, target: PreviewTarget | null) => {
     void commands.previewSubmit(enter, target).then((r) => {
       if (r.status !== "ok") return fail(r.error);
@@ -238,12 +262,10 @@ export function Preview() {
         break;
       case "edit":
         if (!segment) return;
-        setDraft(segment.text || segment.original);
-        setMode(view.whole ? "edit_all" : "edit_segment");
+        setEdit(startEdit(view.segments, selected, view.whole));
         break;
       case "edit_all":
-        setDraft(view.text);
-        setMode("edit_all");
+        setEdit({ mode: "edit_all", selected, draft: view.text, editedFrom: view.text });
         break;
       case "revert":
         apply({ op: "revert", index: selected });
@@ -410,15 +432,7 @@ export function Preview() {
             <li
               key={i}
               className={`preview-segment${isSelected ? " selected" : ""}${deleted ? " deleted" : ""}`}
-              onClick={() => {
-                if (view.busy) return;
-                setSelected(i);
-                void commands.previewApply({ op: "select", index: i });
-                if (mode === "browse") {
-                  setDraft(segment.text || segment.original);
-                  setMode(view.whole ? "edit_all" : "edit_segment");
-                }
-              }}
+              onClick={() => clickSegment(i)}
             >
               <span className="preview-index">{i + 1}</span>
               <div className="preview-body">

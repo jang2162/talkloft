@@ -8,13 +8,16 @@ register("../test/tsx-hooks.mjs", import.meta.url);
 
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { setLang } = await import("../i18n/index.ts");
+const { setLang, t } = await import("../i18n/index.ts");
 const { Sidebar } = await import("./Settings.tsx");
 const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
-const { Toast } = await import("./ui.tsx");
+const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
-const { Disclosure, GatewayButton, Integrated } = await import("./Relay.tsx");
+const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
+const { SyncScreen } = await import("./Sync.tsx");
+const { KeyRow } = await import("./ApiKeys.tsx");
+const { commandGate } = await import("./logic.ts");
 const { PipelineModeRow } = await import("./Profiles.tsx");
 const { SavedBreakdown } = await import("./Stats.tsx");
 
@@ -164,4 +167,200 @@ test("절약한 시간 설명: 받은 기록이 있으면 뺀 수를 한 줄로,
   const none = render("ko", createElement(SavedBreakdown, { saved: { ...saved, unmeasured: 0 } }));
   assert.ok(none.includes("절약한 시간 = f"), "식은 그대로");
   assert.doesNotMatch(none, /다른 기기/);
+});
+
+// 결함 7(UI 비교 조사 「먼저 고칠 결함」): 결과를 낸 카드가 화면에서 사라지는 결과 문구는 화면 몸(`SyncScreen`·`RelayScreen`)의
+// `notice` 에 있어야 다음 화면에도 남는다. 이 시험은 그 자리에 그려지는지를 본다(상태 변화 자체는 `react-dom/server` 로 돌릴 수
+// 없다 — 위 머리 주석).
+const syncView = {
+  connection: { server_url: "https://sync.example.ts.net", device_id: "01J" },
+  last_synced_at: null,
+  pending: 0,
+  scopes: [{ scope: "profiles", enabled: true, held: null }],
+  last_error: null,
+  overwritten: [],
+  running: false,
+  needs_attention: false,
+  key_version: 1,
+  needs_key: false,
+  rotating: false,
+};
+const syncScreen = (over: Record<string, unknown>) =>
+  createElement(SyncScreen, {
+    view: syncView,
+    flow: null,
+    origin: "invite",
+    notice: null,
+    onView: noop,
+    onFlow: noop,
+    onNotice: noop,
+    ...over,
+  });
+
+test("동기화: ③을 건너뛰고 ④로 가도 D-71 경고가 화면에 남는다", () => {
+  const skipped = (lang: "ko" | "en") => {
+    setLang(lang);
+    const text = t().sync.steps.recoverySkipped;
+    setLang("ko");
+    return render(lang, syncScreen({ flow: "first", notice: { tone: "warn", text } }));
+  };
+  const ko = skipped("ko");
+  assert.ok(ko.includes("건너뛰었어요. 모든 기기를 잃으면 서버의 데이터를 열 수 없어요."), ko);
+  assert.ok(!ko.includes("암호문구 정하기"), "③ 카드는 이미 없다");
+  assert.ok(skipped("en").includes("Skipped. If you lose every device, the data on the server cannot be opened."));
+});
+
+test("동기화: 복구 초대의 암호문구 오류가 「동기화 키 되찾기」 화면에 남는다", () => {
+  const html = render(
+    "ko",
+    syncScreen({ view: { ...syncView, key_version: null, needs_key: true }, notice: { tone: "error", text: "복구 암호문구가 맞지 않아요" } }),
+  );
+  assert.ok(html.includes("동기화 키 되찾기"));
+  assert.match(html, /role="alert">복구 암호문구가 맞지 않아요</);
+});
+
+test("동기화: 연결을 끊은 뒤 「서버에 연결」 화면에 결과가 남는다", () => {
+  const html = render(
+    "ko",
+    syncScreen({ view: { ...syncView, connection: null }, notice: { tone: "ok", text: "연결을 끊었어요." } }),
+  );
+  assert.ok(html.includes("서버에 연결"));
+  assert.ok(html.includes("연결을 끊었어요."));
+});
+
+test("릴레이: 처음 연결한 뒤 연결 뒤 화면에 결과가 남는다", () => {
+  const html = render(
+    "ko",
+    createElement(RelayScreen, {
+      view: relayView,
+      check: null,
+      notice: { tone: "ok", text: "연결했어요. 아래 「연결 확인」이 릴레이에 한 번 물어봐요." },
+      onView: noop,
+      onCheck: noop,
+      onNotice: noop,
+    }),
+  );
+  assert.ok(html.includes("연결 확인"));
+  assert.ok(html.includes("연결했어요. 아래 「연결 확인」이 릴레이에 한 번 물어봐요."));
+});
+
+// 결함 14: 되돌릴 수 없는 동작의 확인 단계(`ConfirmStep`).
+test("확인 단계: 묻는 문장에 이름이 붙은 alertdialog, 빨간 동작 단추 다음에 「취소」", () => {
+  const step = createElement(ConfirmStep, { message: "정말 끊을까요?", confirm: "끊기", onConfirm: noop, onCancel: noop });
+  const ko = render("ko", step);
+  assert.match(ko, /role="alertdialog" aria-labelledby="([^"]+)-message"><span id="\1-message">정말 끊을까요\?<\/span>/);
+  assert.match(ko, /<button type="button" class="danger">끊기<\/button><button type="button" class="secondary">취소<\/button>/);
+  assert.ok(render("en", step).includes(">Cancel</button>"));
+});
+
+// 위 시험은 `notice` 를 그리는 자리만 본다. 아래는 각 흐름이 `notice` 를 올리는 연결을 본다. `SyncScreen`·`RelayScreen` 은 훅이
+// 없어 함수로 부르면 요소 트리가 나온다 — 자식 카드는 펼치지 않으므로 그 요소의 콜백을 직접 불러 `onNotice` 가 받은 값을 본다.
+// 카드 안에서 결과 문구를 만드는 쪽(훅이 있음)은 이 방법으로 못 보고 사람 확인에 남는다.
+type Node = { type: unknown; props: Record<string, unknown> & { children?: unknown } };
+function findElement(node: unknown, name: string): Node {
+  const stack = [node];
+  while (stack.length) {
+    const next = stack.pop();
+    if (Array.isArray(next)) stack.push(...next);
+    else if (next && typeof next === "object" && "props" in next) {
+      const element = next as Node;
+      if (typeof element.type === "function" && element.type.name === name) return element;
+      stack.push(element.props.children);
+    }
+  }
+  throw new Error(`${name} 요소가 없다`);
+}
+type Call = (...args: unknown[]) => void;
+const prop = (element: Node, name: string) => element.props[name] as Call;
+
+function syncCalls(over: Record<string, unknown>) {
+  const notices: unknown[] = [];
+  const flows: unknown[][] = [];
+  const tree = SyncScreen({
+    view: syncView,
+    flow: null,
+    origin: "invite",
+    notice: { tone: "warn", text: "앞 알림" },
+    onView: noop,
+    onFlow: (...args: unknown[]) => flows.push(args),
+    onNotice: (notice: unknown) => notices.push(notice),
+    ...over,
+  });
+  return { tree, notices, flows };
+}
+
+test("동기화 연결: ③ 결과(건너뜀 경고)를 ④로 넘기며 화면 알림으로 올린다", () => {
+  const { tree, notices, flows } = syncCalls({ flow: "recovery" });
+  const warning = { tone: "warn", text: "건너뛰었어요" };
+  prop(findElement(tree, "ConnectFlow"), "onStep")("first", warning);
+  assert.deepEqual(notices, [warning]);
+  assert.deepEqual(flows, [["first"]]);
+});
+
+test("동기화 연결: 연결 끊기 결과를 화면 알림으로 올린다(연결된 화면·키 없는 화면 둘 다)", () => {
+  const connected = syncCalls({});
+  prop(findElement(connected.tree, "Connected"), "onDisconnected")(syncView, "끊었어요");
+  assert.deepEqual(connected.notices, [{ tone: "ok", text: "끊었어요" }]);
+  const missing = syncCalls({ view: { ...syncView, key_version: null, needs_key: true } });
+  prop(findElement(missing.tree, "Disconnect"), "onDone")(syncView, "끊었어요");
+  assert.deepEqual(missing.notices, [{ tone: "ok", text: "끊었어요" }]);
+});
+
+test("동기화 연결: 복구 초대의 틀린 암호문구를 오류 알림으로 올린다", () => {
+  const { tree, notices } = syncCalls({ view: { ...syncView, connection: null } });
+  prop(findElement(tree, "RecoverCard"), "onWrongPassphrase")(syncView, "맞지 않아요");
+  assert.deepEqual(notices, [{ tone: "error", text: "맞지 않아요" }]);
+});
+
+test("동기화 연결: 새로 연결하거나 복구 초대로 붙으면 앞 알림(끊었어요 등)을 비운다", () => {
+  const card = syncCalls({ view: { ...syncView, connection: null } });
+  prop(findElement(card.tree, "ConnectCard"), "onConnected")(syncView, "invite");
+  assert.deepEqual(card.notices, [null]);
+  assert.deepEqual(card.flows, [["scopes", "invite"]]);
+  const recover = syncCalls({ view: { ...syncView, connection: null } });
+  prop(findElement(recover.tree, "RecoverCard"), "onRecovered")(syncView);
+  assert.deepEqual(recover.notices, [null]);
+});
+
+test("동기화 연결: 연결된 화면에서 복구 암호문구를 정하면 남은 건너뜀 경고를 지운다", () => {
+  const { tree, notices } = syncCalls({});
+  prop(findElement(tree, "Connected"), "onRecoverySaved")();
+  assert.deepEqual(notices, [null]);
+});
+
+test("동기화 연결: 키를 되찾으면 알림을 올리고, 키가 없던 기기는 ②로 간다", () => {
+  setLang("ko");
+  const { tree, notices, flows } = syncCalls({ view: { ...syncView, key_version: null, needs_key: true } });
+  prop(findElement(tree, "UnlockCard"), "onUnlocked")(syncView, true);
+  assert.deepEqual(notices, [{ tone: "ok", text: "동기화 키를 되찾았어요. 서버의 값을 받아 이 기기의 값과 합쳐요." }]);
+  assert.deepEqual(flows, [["scopes", "link"]]);
+});
+
+function relayCalls(view: unknown) {
+  const notices: unknown[] = [];
+  const tree = RelayScreen({
+    view,
+    check: null,
+    notice: { tone: "ok", text: "앞 알림" },
+    onView: noop,
+    onCheck: noop,
+    onNotice: (notice: unknown) => notices.push(notice),
+  });
+  return { tree, notices };
+}
+
+test("릴레이 연결: 처음 연결 결과는 화면 알림으로, 다시 연결·끊기는 앞 알림을 비운다", () => {
+  const first = relayCalls({ ...relayView, relay: null });
+  prop(findElement(first.tree, "ConnectCard"), "onConnected")(relayView, "연결했어요");
+  assert.deepEqual(first.notices, [{ tone: "ok", text: "연결했어요" }]);
+  const again = relayCalls(relayView);
+  prop(findElement(again.tree, "ConnectCard"), "onConnected")(relayView, "다시 연결했어요");
+  prop(findElement(again.tree, "Disconnect"), "onDone")({ ...relayView, relay: null });
+  assert.deepEqual(again.notices, [null, null]);
+});
+
+test("API 키 「지우기」: 바로 지우지 않고 확인 단계를 여는 단추다(aria-haspopup)", () => {
+  const apiKey = { name: "anthropic", source: "keychain", providers: ["Anthropic"], state: { kind: "present" } };
+  const html = render("ko", createElement(KeyRow, { apiKey, gate: commandGate(), onChanged: noop }));
+  assert.match(html, /<button type="button" class="secondary" aria-haspopup="dialog">지우기<\/button>/);
 });

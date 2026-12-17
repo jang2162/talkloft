@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, type RelayCheckView, type RelayScreenView } from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
@@ -15,7 +15,7 @@ import {
 import { fieldErrorText } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
 import { type SaveResult, SaveNote } from "./useScreen";
-import { Group, Row, StatusDot, Switch } from "./ui";
+import { ConfirmStep, Group, type Notice, NoticeLine, Row, StatusDot, Switch } from "./ui";
 
 /**
  * 「릴레이」(D-74 「기기 쪽 설정과 화면」). 연결 전에는 「릴레이에 연결」 카드(연결 링크 붙여넣기), 연결 뒤에는 연결 상태와
@@ -25,6 +25,7 @@ import { Group, Row, StatusDot, Switch } from "./ui";
 export function Relay() {
   const [load, setLoad] = useState<Load<RelayScreenView>>({ state: "loading" });
   const [check, setCheck] = useState<RelayCheckView | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const read = useCallback(() => void commands.relayScreen().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
     read();
@@ -36,43 +37,77 @@ export function Relay() {
   useEffect(() => {
     if (connected) void commands.relayCheck().then((r) => r.status === "ok" && setCheck(r.data));
   }, [connected]);
-  const text = t().relay;
   if (load.state === "loading") return <Loading />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
-  const view = load.data;
-  const ready = (data: RelayScreenView) => setLoad({ state: "ready", data });
+  return (
+    <RelayScreen
+      view={load.data}
+      check={check}
+      notice={notice}
+      onView={(data) => setLoad({ state: "ready", data })}
+      onCheck={setCheck}
+      onNotice={setNotice}
+    />
+  );
+}
+
+/**
+ * 「릴레이」 화면의 몸. 처음 연결하면 「릴레이에 연결」 카드가 연결 뒤 카드들로 통째로 바뀌므로, 그 카드의 결과 문구는
+ * 카드가 아니라 여기(`notice`)에 둔다 — 카드 안에 두면 카드와 함께 지워진다. 「다른 링크로 다시 연결」 카드는 남으므로
+ * 그 결과는 카드에 둔다.
+ */
+export function RelayScreen({
+  view,
+  check,
+  notice,
+  onView,
+  onCheck,
+  onNotice,
+}: {
+  view: RelayScreenView;
+  check: RelayCheckView | null;
+  notice: Notice | null;
+  onView: (view: RelayScreenView) => void;
+  onCheck: (check: RelayCheckView | null) => void;
+  onNotice: (notice: Notice | null) => void;
+}) {
+  const text = t().relay;
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
+      <NoticeLine notice={notice} />
       {!view.relay ? (
         <ConnectCard
           title={text.connect.title}
           hint={text.connect.hint}
           note={text.integrated.profilesBeforeConnect}
-          onConnected={(data) => {
-            setCheck(null);
-            ready(data);
+          onConnected={(data, done) => {
+            onCheck(null);
+            onView(data);
+            onNotice({ tone: "ok", text: done });
           }}
         />
       ) : (
         <>
-          <Status view={view} check={check} onCheck={setCheck} />
-          <Integrated view={view} onView={ready} />
+          <Status view={view} check={check} onCheck={onCheck} />
+          <Integrated view={view} onView={onView} />
           <Disclosure view={view} check={check} />
           <ConnectCard
             title={text.connect.replaceTitle}
             hint={text.connect.replaceHint}
             note={null}
             onConnected={(data) => {
-              setCheck(null);
-              ready(data);
+              onCheck(null);
+              onView(data);
+              onNotice(null);
             }}
           />
           <Disconnect
             view={view}
             onDone={(data) => {
-              setCheck(null);
-              ready(data);
+              onCheck(null);
+              onView(data);
+              onNotice(null);
             }}
           />
         </>
@@ -91,7 +126,8 @@ function ConnectCard({
   title: string;
   hint: string;
   note: string | null;
-  onConnected: (view: RelayScreenView) => void;
+  /** `done` 은 결과 문구. 처음 연결이면 이 카드가 사라지므로 부르는 쪽이 보인다. */
+  onConnected: (view: RelayScreenView, done: string) => void;
 }) {
   const text = t().relay.connect;
   const [input, setInput] = useState("");
@@ -114,8 +150,9 @@ function ConnectCard({
       }
       // 링크에는 토큰이 있다 — 연결했으면 칸을 비운다.
       setInput("");
-      setDone(r.data.reconnected ? text.reconnected : text.connected);
-      onConnected(r.data.view);
+      const done = r.data.reconnected ? text.reconnected : text.connected;
+      setDone(done);
+      onConnected(r.data.view, done);
     });
   };
   return (
@@ -253,6 +290,7 @@ function Disconnect({ view, onDone }: { view: RelayScreenView; onDone: (view: Re
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const disconnect = () => {
     setBusy(true);
     setError(null);
@@ -272,23 +310,23 @@ function Disconnect({ view, onDone }: { view: RelayScreenView; onDone: (view: Re
         </p>
       ))}
       {gateway && <p className="callout tone-warn">{gateway}</p>}
-      <div className="actions">
-        {confirming ? (
-          <>
-            <span>{text.confirm}</span>
-            <button type="button" className="danger" disabled={busy} onClick={disconnect}>
-              {text.yes}
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
-              {text.no}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="secondary" onClick={() => setConfirming(true)}>
+      {confirming ? (
+        <ConfirmStep
+          message={text.confirm}
+          confirm={text.yes}
+          cancel={text.no}
+          busy={busy}
+          returnFocus={button}
+          onConfirm={disconnect}
+          onCancel={() => setConfirming(false)}
+        />
+      ) : (
+        <div className="actions">
+          <button ref={button} type="button" className="secondary" onClick={() => setConfirming(true)}>
             {text.button}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {error && <ErrorState message={error} />}
     </Group>
   );

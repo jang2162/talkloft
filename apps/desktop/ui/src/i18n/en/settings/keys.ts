@@ -14,6 +14,7 @@ export const keys = {
   paste: "Paste key",
   save: "Save",
   delete: "Delete",
+  deleteConfirm: (title: string) => `Delete the ${title} key from the secure store? A deleted key can't be recovered.`,
   input: (title: string) => `${title} key`,
   state: {
     present: "Stored",

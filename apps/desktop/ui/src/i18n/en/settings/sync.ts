@@ -151,6 +151,7 @@ export const sync = {
     thisDevice: "This device",
     lastSeen: (when: string) => `Last seen ${when}`,
     revoke: "Remove",
+    revokeConfirm: (name: string) => `Remove “${name}”? That device has to be linked again to sync.`,
     revokeHint: "A removed device can no longer reach the server. The sync key and values on it stay.",
     relayNote: "If you also use a relay, revoke the lost device's relay token on the relay server too (`talkloft-relay token revoke <device name>`, see the “Relay” screen) — there are two device lists.",
     rotateAdvice: (n: number) =>
@@ -169,6 +170,8 @@ export const sync = {
   recovery: {
     title: "Change recovery passphrase",
     hint: "Changes this account's recovery passphrase, including one set on another device. Only the locked key copy on the server is uploaded again; values are not re-encrypted.",
+    confirm: "After the change, the previous recovery passphrase can no longer recover the sync key. Change it?",
+    yes: "Change",
   },
   disconnect: {
     title: "Disconnect",

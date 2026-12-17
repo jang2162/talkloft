@@ -2782,6 +2782,13 @@ button.icon-button:hover {
   }
 }
 
+/* 확인 단계(`ConfirmStep`)가 한 줄 폼(`.inline-form`, API 키 줄) 안에 들면 폼의 gap 이 간격을 맡는다. 플렉스 항목의 margin 은
+   겹치지 않아 `.actions` 의 위아래 12px 가 그대로 더해지므로 걷고, 묻는 문장이 칸 옆에 끼지 않게 다음 줄 전체를 쓴다. */
+.inline-form > .confirm-step {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* --- 홈(settings/Home.tsx) ------------------------------------------------------------------- */
 
 .home-status {

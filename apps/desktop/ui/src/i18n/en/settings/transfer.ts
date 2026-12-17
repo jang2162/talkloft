@@ -41,6 +41,9 @@ export const transfer = {
     preview: "This is what changes. Confirming saves it all at once and records it in the change log.",
     confirm: "Import",
     cancel: "Cancel",
+    modeChanged: "The import mode changed, so the preview was closed. Choose again to preview with this mode.",
+    repickFile: "Choose File Again",
+    repickFolder: "Choose Folder Again",
   },
   export: {
     title: "Export",

@@ -4,7 +4,6 @@ import {
   commands,
   events,
   type ExportPlan,
-  type ImportPreview,
   type PartView,
   type UndoPreview,
 } from "../bindings";
@@ -13,6 +12,7 @@ import { t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { changeSourceLabel, exportConflicts, fieldErrorMessage, partLabel, previewSummary } from "./screen";
 import { Empty, ErrorState, Header, Loading } from "./shared";
+import { importCleared, importModeChanged, importPrepared, importStart, type ImportState, importToken } from "./transferLogic";
 import { SaveNote, type SaveResult } from "./useScreen";
 
 const PART_NAMES = ["config", "profiles", "dictionary", "prompt_rules", "prompt_styles", "prompt_examples"];
@@ -65,21 +65,25 @@ function PreviewList({ parts }: { parts: PartView[] }) {
 }
 
 function ImportPanel({ onWritten }: { onWritten: () => void }) {
-  const [merge, setMerge] = useState(false);
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [state, setState] = useState<ImportState>(importStart);
   const [problem, setProblem] = useState<string[] | null>(null);
   const [result, setResult] = useState<SaveResult | null>(null);
   const [busy, setBusy] = useState(false);
 
   const pick = (folder: boolean) => {
+    // 고를 때의 방식으로 미리보기를 만든다. 돌아왔을 때 방식이 달라졌으면 `importPrepared` 가 버린다.
+    const merge = state.merge;
     setBusy(true);
     setProblem(null);
     setResult(null);
-    setPreview(null);
+    setState(importCleared);
     void commands.prepareSettingsImport(folder, merge).then((r) => {
       setBusy(false);
       if (r.status === "error") setProblem([commandErrorText(r.error)]);
-      else if (r.data?.status === "ready") setPreview(r.data);
+      else if (r.data?.status === "ready") {
+        const data = r.data;
+        setState((s) => importPrepared(s, data, merge, folder));
+      }
       // 코드가 있는 거절(새 꼴 밖 릴레이 ID 등)은 지금 화면 언어로, 나머지는 진단 줄 그대로.
       else if (r.data?.status === "rejected") setProblem([...r.data.errors.map(fieldErrorMessage), ...r.data.messages]);
     });
@@ -88,23 +92,29 @@ function ImportPanel({ onWritten }: { onWritten: () => void }) {
     setBusy(true);
     void commands.applySettingsImport(token).then((r) => {
       setBusy(false);
-      setPreview(null);
+      setState(importCleared);
       setResult(r.status === "ok" ? r.data : r);
       onWritten();
     });
   };
+  const setMode = (merge: boolean) => {
+    setState((s) => importModeChanged(s, merge));
+    setResult(null);
+  };
 
   const text = t().transfer.import;
+  const preview = state.preview;
+  const token = importToken(state);
   return (
     <>
       <h2>{text.title}</h2>
       <div className="segmented" role="radiogroup" aria-label={text.mode}>
         <label className="check">
-          <input type="radio" name="import-mode" checked={!merge} onChange={() => setMerge(false)} />
+          <input type="radio" name="import-mode" checked={!state.merge} onChange={() => setMode(false)} />
           {text.replace}
         </label>
         <label className="check">
-          <input type="radio" name="import-mode" checked={merge} onChange={() => setMerge(true)} />
+          <input type="radio" name="import-mode" checked={state.merge} onChange={() => setMode(true)} />
           {text.merge}
         </label>
       </div>
@@ -122,16 +132,26 @@ function ImportPanel({ onWritten }: { onWritten: () => void }) {
           <pre>{problem.join("\n")}</pre>
         </div>
       )}
-      {preview && (
+      {state.repick && (
+        <div className="callout tone-warn" role="status">
+          <p>{text.modeChanged}</p>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => pick(state.repick?.folder ?? false)}>
+              {state.repick.folder ? text.repickFolder : text.repickFile}
+            </button>
+          </div>
+        </div>
+      )}
+      {preview && token != null && (
         <div className="callout tone-info">
           <p>{text.preview}</p>
-          <PreviewList parts={preview.parts} />
-          {preview.warnings.length > 0 && <pre className="tone-text tone-warn">{preview.warnings.join("\n")}</pre>}
+          <PreviewList parts={preview.data.parts} />
+          {preview.data.warnings.length > 0 && <pre className="tone-text tone-warn">{preview.data.warnings.join("\n")}</pre>}
           <div className="actions">
-            <button type="button" disabled={busy} onClick={() => confirm(preview.token)}>
+            <button type="button" disabled={busy} onClick={() => confirm(token)}>
               {text.confirm}
             </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setState(importCleared)}>
               {text.cancel}
             </button>
           </div>

@@ -15,6 +15,8 @@ export const keys = {
   paste: "키 붙여넣기",
   save: "저장",
   delete: "지우기",
+  /** 「지우기」 확인 단계. 보안 저장소의 키는 지우면 앱 어디에도 남지 않는다. */
+  deleteConfirm: (title: string) => `${title} 키를 보안 저장소에서 지울까요? 지운 키는 되찾을 수 없어요.`,
   /** 입력 칸의 이름(`aria-label`). 보이는 주 줄 이름(제공자)을 따른다. */
   input: (title: string) => `${title} 키`,
   state: {

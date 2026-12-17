@@ -41,7 +41,6 @@ import {
   STEP_ORDER,
   stepNav,
   stepsToShow,
-  stepMark,
   stepProgress,
   permissionCard,
   pickSaveResult,
@@ -633,13 +632,6 @@ test("단계 이름은 D-68 의 여덟과 공개 배포의 업데이트(D-25)", 
     STEP_ORDER.map((s) => stepTitle(s)),
     ["데이터가 가는 곳", "권한", "마이크", "음성 인식 모델", "단축키 연습", "정리 방식", "프로필", "다른 앱에서 해 보기", "업데이트"],
   );
-});
-
-test("단계 목록 표시: 지금 단계가 기록보다 앞서고, 기록 없는 단계는 할 일", () => {
-  assert.equal(stepMark("model", "model", "done"), "current");
-  assert.equal(stepMark("intro", "model", "done"), "done");
-  assert.equal(stepMark("permissions", "model", "skipped"), "skipped");
-  assert.equal(stepMark("practice", "model", null), "todo");
 });
 
 test("진행 막대: 보이는 단계 수 안의 자리", () => {

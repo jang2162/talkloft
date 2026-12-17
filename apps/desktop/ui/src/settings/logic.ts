@@ -151,16 +151,6 @@ export async function recordThenAdvance<S>(
   return true;
 }
 
-/** 왼쪽 단계 목록의 표시. 지금 단계는 기록이 있어도 「지금」으로 보인다(다시 실행으로 돌아온 단계). */
-export function stepMark(
-  step: OnboardingStep,
-  current: OnboardingStep,
-  status: "done" | "skipped" | null,
-): "current" | "done" | "skipped" | "todo" {
-  if (step === current) return "current";
-  return status ?? "todo";
-}
-
 /** 아래 동작 줄의 진행 막대(「2 / 8」). 보이는 단계로 센다 — 빠진 것만 묻는 안내는 그 단계 수가 분모다. */
 export function stepProgress(index: number, count: number): { text: string; percent: number } {
   if (count <= 0) return { text: "0 / 0", percent: 0 };

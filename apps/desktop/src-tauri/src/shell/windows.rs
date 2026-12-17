@@ -1,9 +1,10 @@
 //! 설정 창(첫 실행 안내·기록·편집 창을 한 창의 경로로 둔다, workspace.md 「데스크톱 UI」)과 macOS 활성화 정책.
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 use tauri_specta::Event;
 
-use crate::events::Navigate;
+use crate::events::{Navigate, route};
+use crate::readiness::OnboardingStep;
 
 pub const MAIN: &str = "main";
 
@@ -43,17 +44,14 @@ pub fn log_activation_policy() {}
 /// 설정 창을 `route` 로 연다. 이미 열려 있으면 앞으로 가져와 경로만 옮긴다.
 ///
 /// 사람이 연 창(트레이·`fix_last`)이라 포커스를 가져온다. 녹음 알약과 달리 여기서는 그것이 맞다.
-pub fn open_main(app: &AppHandle, route: &str) {
+pub fn open_main<R: Runtime>(app: &AppHandle<R>, route: &str) {
     // 설정 창을 열 때 한 번 동기화한다(D-71 「언제 도는가」). 연결하지 않았으면 서버에 묻지 않는다.
     if let Some(shell) = app.try_state::<super::Shell>()
         && let Ok(services) = shell.services()
     {
         services.request_sync();
     }
-    if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+    if show_main(app) {
         let _ = Navigate {
             route: route.to_owned(),
         }
@@ -88,8 +86,81 @@ pub fn open_main(app: &AppHandle, route: &str) {
     }
 }
 
+/// 열린 설정 창을 경로는 그대로 두고 앞으로 가져온다. 창이 없으면 `false`.
+fn show_main<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Some(window) = app.get_webview_window(MAIN) else {
+        return false;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    true
+}
+
+/// 이미 도는 앱을 Finder·Spotlight 로 다시 열었다(macOS `applicationShouldHandleReopen`, `lib.rs` 의
+/// `RunEvent::Reopen`). Accessory 정책(D-38)이라 Dock 아이콘도 Cmd+Tab 항목도 없어, 메뉴 막대가 붐벼 트레이 아이콘이
+/// 가려지면 이것이 설정 창으로 가는 남은 길이다(workspace.md 「데스크톱 UI」).
+pub fn reopen<R: Runtime>(app: &AppHandle<R>) {
+    let window_open = app.get_webview_window(MAIN).is_some();
+    let onboarding_left = app
+        .try_state::<super::Shell>()
+        .and_then(|shell| shell.services().ok().cloned())
+        .and_then(|services| {
+            (!services.onboarding.state().completed).then(|| services.onboarding.resume_step())
+        });
+    match reopen_route(window_open, onboarding_left) {
+        Some(route) => open_main(app, &route),
+        None => {
+            show_main(app);
+        }
+    }
+}
+
+/// 다시 열 때 갈 경로. 창이 열려 있으면 `None` — 보던 화면(쓰던 글칸, 플레이그라운드)에서 끌어내지 않고 앞으로만
+/// 가져온다. 새로 열면 시작할 때처럼, 안내를 마치지 않았으면 이어 갈 단계(`onboarding_left`)이고 아니면 홈이다.
+fn reopen_route(window_open: bool, onboarding_left: Option<OnboardingStep>) -> Option<String> {
+    if window_open {
+        return None;
+    }
+    Some(match onboarding_left {
+        Some(step) => route::onboarding(step),
+        None => route::HOME.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_with_no_window_opens_home_or_the_unfinished_onboarding_step() {
+        assert_eq!(reopen_route(false, None).as_deref(), Some(route::HOME));
+        assert_eq!(
+            reopen_route(false, Some(OnboardingStep::Model)),
+            Some(route::onboarding(OnboardingStep::Model))
+        );
+    }
+
+    #[test]
+    fn reopening_with_the_window_open_keeps_its_route() {
+        assert_eq!(reopen_route(true, None), None);
+        assert_eq!(reopen_route(true, Some(OnboardingStep::Model)), None);
+    }
+
+    /// 가짜 앱(`tauri::test`)에 셸이 없으면 안내 상태를 모르므로 홈으로 연다. 두 번 열어도 창은 하나다.
+    #[test]
+    fn reopen_shows_the_settings_window() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let handle = app.handle();
+        assert!(handle.get_webview_window(MAIN).is_none());
+        reopen(handle);
+        assert!(handle.get_webview_window(MAIN).is_some());
+        reopen(handle);
+        assert_eq!(handle.webview_windows().len(), 1);
+    }
+
     /// `ACTIVATION_POLICY` 와 짝인 실행 전 설정. 번들러가 이 파일을 번들의 Info.plist 에 합친다.
     #[cfg(target_os = "macos")]
     #[test]

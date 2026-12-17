@@ -89,6 +89,21 @@ class LogicTest {
         assertFalse(shouldOpenOnboarding(s, emptyList()))
     }
 
+    /** 끝나야 하는 단계는 끝났을 때만 「다음」이다. 안내만 하는 단계(데이터가 가는 곳·해 보기)는 늘 「다음」이다. */
+    @Test
+    fun nextNeedsTheStepDone() {
+        val none = StepFacts(keyboardEnabled = false, micGranted = false, hasStt = false, syncConnected = false)
+        for (step in OnboardingStep.entries) {
+            val guideOnly = step == OnboardingStep.DATA || step == OnboardingStep.TRY
+            assertEquals(step.name, guideOnly, stepDone(step, none))
+        }
+        assertTrue(stepDone(OnboardingStep.KEYBOARD, none.copy(keyboardEnabled = true)))
+        assertTrue(stepDone(OnboardingStep.MIC, none.copy(micGranted = true)))
+        assertTrue(stepDone(OnboardingStep.PROCESSING, none.copy(hasStt = true)))
+        assertTrue(stepDone(OnboardingStep.SYNC, none.copy(syncConnected = true)))
+        assertFalse(stepDone(OnboardingStep.KEYBOARD, none.copy(micGranted = true, hasStt = true, syncConnected = true)))
+    }
+
     @Test
     fun theGuideReopensAtTheFirstUnrecordedStepAndEndsAtTheLast() {
         val steps = listOf(OnboardingStep.DATA, OnboardingStep.KEYBOARD, OnboardingStep.TRY)

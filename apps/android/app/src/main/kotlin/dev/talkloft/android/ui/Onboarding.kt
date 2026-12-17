@@ -55,6 +55,27 @@ fun visibleSteps(
     }
 }
 
+/** 단계가 끝났는지 볼 때 쓰는 것. 화면이 연 때와 시스템 설정에서 돌아온 때, 단계 안에서 저장한 때 다시 읽는다. */
+data class StepFacts(
+    val keyboardEnabled: Boolean,
+    val micGranted: Boolean,
+    val hasStt: Boolean,
+    val syncConnected: Boolean,
+)
+
+/**
+ * 그 단계가 끝났는가 — 끝났을 때만 「다음」으로 간다. 끝나야 하는 단계(키보드 켜기·마이크 권한·처리 방식·동기화)는 그 상태를
+ * 보고, 끝나지 않았으면 「건너뛰기」(D-75 「첫 실행 안내」 표의 「건너뛰면」)로만 넘어간다. 안내만 하는 단계(데이터가 가는 곳·
+ * 해 보기)는 늘 끝난 것으로 본다 — 해 보기를 성공에 묶으면 키보드를 건너뛴 사람이 안내를 마칠 길이 없다.
+ */
+fun stepDone(step: OnboardingStep, facts: StepFacts): Boolean = when (step) {
+    OnboardingStep.DATA, OnboardingStep.TRY -> true
+    OnboardingStep.KEYBOARD -> facts.keyboardEnabled
+    OnboardingStep.MIC -> facts.micGranted
+    OnboardingStep.PROCESSING -> facts.hasStt
+    OnboardingStep.SYNC -> facts.syncConnected
+}
+
 /** 열 단계: 보이는 단계 가운데 기록 없는 첫 단계, 모두 기록됐으면 마지막. */
 fun firstOpenStep(steps: List<OnboardingStep>, state: OnboardingState): OnboardingStep? =
     steps.firstOrNull { it !in state.records } ?: steps.lastOrNull()

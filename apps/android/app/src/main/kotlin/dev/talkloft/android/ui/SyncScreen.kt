@@ -55,7 +55,7 @@ fun SyncScreen(talkloft: Talkloft, env: AppEnv, onBack: () -> Unit) {
 
 /** 화면 몸통. 첫 실행의 동기화 단계도 쓴다. */
 @Composable
-fun SyncEditor(talkloft: Talkloft, env: AppEnv) {
+fun SyncEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
     var version by remember { mutableIntStateOf(0) }
     val status = remember(version) { runCatching { talkloft.syncStatus() }.getOrNull() }
     var origin by remember { mutableStateOf(ConnectOrigin.LINK) }
@@ -64,6 +64,7 @@ fun SyncEditor(talkloft: Talkloft, env: AppEnv) {
     val refresh: () -> Unit = {
         version++
         env.sync.ensureSchedule()
+        onChanged()
     }
     if (status == null) {
         MessageLine(Message(R.string.sync_problem_store), error = true)

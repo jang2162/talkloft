@@ -38,8 +38,15 @@ import dev.talkloft.android.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScreenFrame(title: String, onBack: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+fun ScreenFrame(
+    title: String,
+    onBack: (() -> Unit)?,
+    /** 내용이 길어도 내리지 않고 보이는 아래 고정 줄(첫 실행의 이전 · 건너뛰기 · 다음). */
+    bottomBar: @Composable () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Scaffold(
+        bottomBar = bottomBar,
         topBar = {
             TopAppBar(
                 title = { Text(title) },

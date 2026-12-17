@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.talkloft.android.bridge.FakeTalkloft
 import dev.talkloft.ffi.SettingValue
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -62,6 +66,9 @@ class ScreensTest {
     private val device = FakeDevice()
     private val fake = FakeTalkloft()
 
+    /** 앱이 앞으로 돌아온 횟수(시스템 설정에서 돌아옴). 늘리면 화면이 키보드·권한 상태를 다시 읽는다. */
+    private val resumes = MutableStateFlow(0)
+
     private fun env(): AppEnv {
         val context = compose.activity
         context.getSharedPreferences(OnboardingStore.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
@@ -72,12 +79,16 @@ class ScreensTest {
             facts = { DiagnosticsFacts("0.4.0", 4000, "debug", 34, "Test", "ready") },
             logLines = { listOf("INFO line") },
             asset = { name -> if (name == Notices.ONNX_LICENSE) "MIT License\nCopyright (c) Microsoft Corporation" else null },
+            resumes = resumes,
         )
     }
 
     private fun secure() = compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
 
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    /** 첫 실행의 아래 고정 줄 단추. 스크롤 영역 밖에 있다. */
+    private fun press(tag: String) = compose.onNodeWithTag(tag).performClick()
 
     private fun type(tag: String, text: String) = compose.onNodeWithTag(tag).performScrollTo().performTextInput(text)
 
@@ -160,10 +171,10 @@ class ScreensTest {
         // 마이크 권한이 이미 있어 그 단계는 없다: DATA, KEYBOARD, PROCESSING, SYNC, TRY.
         compose.onNodeWithTag("onb_progress").assertExists()
         compose.onNodeWithText("1 / 5").assertExists()
-        click("onb_next")
+        press("onb_next")
         compose.onNodeWithText("2 / 5").assertExists()
         compose.onNodeWithText("It's still off.").assertExists()
-        click("onb_skip")
+        press("onb_skip")
         compose.onNodeWithText("3 / 5").assertExists()
         click("onb_later")
         assertTrue(closed)
@@ -178,14 +189,83 @@ class ScreensTest {
         val env = env()
         var closed = false
         compose.setContent { OnboardingScreen(fake, env, onClose = { closed = true }, full = true) }
-        // DATA, PROCESSING, SYNC(선택, D-75 작업 E), TRY.
-        repeat(3) { click("onb_next") }
+        // DATA, PROCESSING, SYNC(선택, D-75 작업 E), TRY. 처리 방식·동기화는 하지 않았으므로 건너뛴다.
+        press("onb_next")
+        press("onb_skip")
+        press("onb_skip")
         compose.onNodeWithText("4 / 4").assertExists()
         type("onb_try_field", "hello")
         compose.onNodeWithTag("onb_try_done").assertExists()
-        click("onb_next")
+        press("onb_next")
         assertTrue(closed)
         assertTrue(env.onboarding.load()!!.completed)
+    }
+
+    /**
+     * 「다음」은 그 단계가 끝났을 때만 간다(키보드 켜짐, 마이크 권한, 처리 방식). 끝나지 않았으면 「건너뛰기」만 가고 그 기록은
+     * 건너뜀이다. 시스템 설정에서 돌아오면 다시 읽는다.
+     */
+    @Test
+    fun nextWaitsUntilTheStepIsDone() {
+        device.keyboard = false
+        device.mic = false
+        val env = env()
+        compose.setContent { OnboardingScreen(fake, env, onClose = {}, full = true) }
+        press("onb_next")
+        compose.onNodeWithText("2 / 6").assertExists()
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        compose.onNodeWithTag("onb_skip").assertExists()
+        device.keyboard = true
+        resumes.value++
+        compose.waitForIdle()
+        compose.onNodeWithTag("onb_skip").assertDoesNotExist()
+        press("onb_next")
+        compose.onNodeWithText("3 / 6").assertExists()
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        device.mic = true
+        resumes.value++
+        compose.waitForIdle()
+        press("onb_next")
+        compose.onNodeWithText("4 / 6").assertExists()
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        press("onb_skip")
+        compose.onNodeWithText("5 / 6").assertExists()
+        // 동기화(선택)도 연결하지 않았으면 「건너뛰기」다.
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        press("onb_skip")
+        val records = env.onboarding.load()!!.records
+        assertEquals(StepRecord.DONE, records[OnboardingStep.KEYBOARD])
+        assertEquals(StepRecord.DONE, records[OnboardingStep.MIC])
+        assertEquals(StepRecord.SKIPPED, records[OnboardingStep.PROCESSING])
+        assertEquals(StepRecord.SKIPPED, records[OnboardingStep.SYNC])
+    }
+
+    /** 처리 방식을 저장하면 그 자리에서 「다음」이 열린다. */
+    @Test
+    fun savingTheProcessingStepOpensNext() {
+        val env = env()
+        compose.setContent { OnboardingScreen(fake, env, onClose = {}, full = true) }
+        press("onb_next")
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        click("onb_way_direct")
+        click("stt_kind_OWN_SERVER")
+        type("stt_base_url", "http://100.64.0.10:8080/v1")
+        type("stt_model", "whisper-large-v3-turbo")
+        click("stt_save")
+        compose.waitForIdle()
+        compose.onNodeWithTag("onb_next").assertIsEnabled()
+    }
+
+    /** 단추 줄(이전 · 건너뛰기 · 다음)은 아래에 고정이다 — 긴 단계에서도 내리지 않고 보인다. */
+    @Test
+    fun theButtonsStayInAFixedBottomBar() {
+        val env = env()
+        compose.setContent { OnboardingScreen(fake, env, onClose = {}, full = true) }
+        press("onb_next")
+        click("onb_way_direct")
+        compose.onNodeWithTag("onb_skip").assertIsDisplayed()
+        compose.onNodeWithTag("onb_next").assertIsDisplayed()
+        compose.onNodeWithTag("onb_prev").assertIsDisplayed()
     }
 
     @Test

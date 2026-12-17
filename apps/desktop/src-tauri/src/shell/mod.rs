@@ -95,6 +95,8 @@ pub struct Services {
     pub playground_mic: Arc<playground_mic::PlaygroundMic>,
     pub download: Mutex<Option<DownloadJob>>,
     download_percent: Mutex<Option<u8>>,
+    /// 모델 카드 「받기」가 받기를 마친 뒤 쓸 모델(D-86). 받기가 끝나면 `settings_screen::commands::after_download` 가 꺼낸다.
+    pub download_pick: Mutex<Option<crate::settings_screen::DownloadPick>>,
     /// 기기 사양은 실행 중에 바뀌지 않아 한 번만 잰다.
     pub meets_spec: Option<bool>,
     /// 내용 디버그 로그. 로그를 걸지 못했으면 `None`. 끝 시각은 설정이 바뀔 때(쓰기 경로·다른 프로세스가 쓴 변경 감시)
@@ -330,6 +332,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         playground_mic,
         download: Mutex::new(None),
         download_percent: Mutex::new(None),
+        download_pick: Mutex::new(None),
         content,
         last_content_debug: Mutex::new(None),
         tray: OnceLock::new(),
@@ -697,7 +700,7 @@ impl Services {
             model,
             file,
             assembly.config().config.models.mirrors.clone(),
-            move |event| this.on_download(event),
+            move |event| this.on_download(file, event),
         )
         .map_err(|e| CommandError::Internal.logged(e))?;
         *download = Some(job);
@@ -706,17 +709,19 @@ impl Services {
         Ok(())
     }
 
-    fn on_download(&self, event: ModelDownload) {
+    fn on_download(&self, file: &talkloft_engine::catalog::ModelFile, event: ModelDownload) {
         match &event {
             ModelDownload::Progress { downloaded, total } if *total > 0.0 => {
                 *lock(&self.download_percent) = Some((downloaded / total * 100.0).min(100.0) as u8);
             }
             ModelDownload::Finished => {
                 *lock(&self.download_percent) = None;
+                crate::settings_screen::commands::after_download(self, file, &event);
                 self.stt.load_default();
             }
             ModelDownload::Cancelled | ModelDownload::Failed { .. } => {
                 *lock(&self.download_percent) = None;
+                crate::settings_screen::commands::after_download(self, file, &event);
             }
             _ => {}
         }

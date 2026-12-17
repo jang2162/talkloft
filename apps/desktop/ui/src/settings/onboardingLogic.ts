@@ -11,7 +11,8 @@ export type StepMark = "current" | "done" | "skipped" | "pending" | "todo";
  * 「다음」(마지막 단계는 「마치기」)이 그 단계에 남길 기록. 마친 것은 그 단계의 일이 실제로 됐을 때뿐이고, 아니면 건너뜀이다.
  * 둘 다 「기록 있음」이라 다음 실행이 이어 갈 단계(기록 없는 첫 단계)는 같다(onboarding.md 「준비 상태와 다시 실행」).
  *
- * - 읽기·고르기 단계(1·6·7·9)는 지금 값을 받아들이는 것도 답이라 마침이다(그 단계의 「건너뛰면」이 지금 값 그대로다).
+ * - 데이터가 가는 곳·정리 방식·프로필·업데이트는 그 단계에 해 볼 일(소리·과제·입력)이 없고 읽거나 고르기만 하는
+ *   단계라 마침이다.
  * - 권한·모델은 준비 상태로 본다. 모델은 받는 중·올리는 중도 마침이다(받는 동안 다음 단계로 간다, 「STT 모델 추천」).
  * - 마이크(소리가 들림)·연습(과제를 모두 함)·해 보기(다른 앱에 들어감)는 화면만 아는 일이라 `succeeded` 로 받는다.
  *   모델의 `succeeded` 는 「받고 다음으로」가 받기를 시작한 것이다.
@@ -76,6 +77,25 @@ export function modelNextAction(status: ModelStatus | null, downloading: boolean
   if (status?.model == null || downloading) return "next";
   const state = status.file.state;
   return state === "missing" || state === "partial" || state === "unverified" ? "download_and_next" : "next";
+}
+
+/**
+ * 「받고 다음으로」: 받기를 시작한 뒤에만 다음으로 간다(`next`). 다른 파일을 받는 중이면 시작하지 않은 채 넘어가지 않도록
+ * `busyIsError` 로 부른다 — 그때 명령은 `model_download_busy` 를 내고, 까닭을 단계 안에 보이며(`failed`) 머문다. 같은
+ * 파일을 받는 중이면 명령이 `Ok` 라 넘어간다. 갔으면 `true`.
+ */
+export async function downloadThenNext<E>(
+  start: (busyIsError: boolean) => Promise<{ status: "ok" } | { status: "error"; error: E }>,
+  failed: (error: E) => void,
+  next: () => Promise<void>,
+): Promise<boolean> {
+  const r = await start(true);
+  if (r.status === "error") {
+    failed(r.error);
+    return false;
+  }
+  await next();
+  return true;
 }
 
 /** 8단계 「다른 앱에서 해 보기」의 결과 알림. */

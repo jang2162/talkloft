@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModelStatus, Readiness, Todo, TodoItem } from "../bindings.ts";
-import { modelNextAction, nextOutcome, stepMark, tryElsewhereResult } from "./onboardingLogic.ts";
+import { downloadThenNext, modelNextAction, nextOutcome, stepMark, tryElsewhereResult } from "./onboardingLogic.ts";
 
 const todo = (item: TodoItem, step: Todo["step"]): Todo => ({ item, step, route: null });
 const ready: Readiness = { ready: true, todos: [] };
@@ -91,4 +91,34 @@ test("해 보기 결과: 다른 앱에 들어감·자기 창에 들어감·클�
   assert.equal(tryElsewhereResult("insert_unconfirmed", false), "unconfirmed");
   assert.equal(tryElsewhereResult("insert_unconfirmed", true), "own_window");
   for (const s of ["cancelled", "failed", "empty"]) assert.equal(tryElsewhereResult(s, false), null);
+});
+
+test("「받고 다음으로」: 다른 파일을 받는 중이라 시작하지 못하면 넘어가지 않고 까닭을 남긴다", async () => {
+  const asked: boolean[] = [];
+  const errors: string[] = [];
+  let moved = 0;
+  const went = await downloadThenNext(
+    async (busyIsError) => {
+      asked.push(busyIsError);
+      return { status: "error", error: "model_download_busy" };
+    },
+    (e) => errors.push(e),
+    async () => void moved++,
+  );
+  assert.equal(went, false);
+  // 바쁨을 오류로 받아야 「시작하지 않았는데 Ok」가 되지 않는다.
+  assert.deepEqual(asked, [true]);
+  assert.deepEqual(errors, ["model_download_busy"]);
+  assert.equal(moved, 0);
+});
+
+test("「받고 다음으로」: 받기를 시작했으면 넘어간다", async () => {
+  let moved = 0;
+  const went = await downloadThenNext(
+    async () => ({ status: "ok" }),
+    () => assert.fail("까닭이 없어야 한다"),
+    async () => void moved++,
+  );
+  assert.equal(went, true);
+  assert.equal(moved, 1);
 });

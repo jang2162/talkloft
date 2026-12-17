@@ -141,8 +141,8 @@ export const onboarding = {
     inserted: "다른 앱에 입력됐어요. 받아쓸 준비가 됐어요.",
     ownWindow: "Talkloft 창에 입력됐어요. 메모장 같은 다른 앱의 입력 칸을 누른 뒤 다시 해 보세요.",
     clipboardOnly: (pasteKey: string) =>
-      `다른 앱에 넣지 못하고 클립보드에만 남겼어요. 그 앱에서 ${pasteKey} 로 붙여 넣을 수 있어요. 까닭은 알약 알림에 보여요.`,
-    unconfirmed: "붙여넣기 키를 보냈지만 들어갔는지 확인하지 못했어요. 그 앱에 글이 없으면 기록에서 다시 붙여 넣을 수 있어요.",
+      `다른 앱에 넣지 못하고 클립보드에만 남겼어요. 그 앱에서 ${pasteKey} 로 붙여넣을 수 있어요. 까닭은 알약 알림에 보여요.`,
+    unconfirmed: "붙여넣기 키를 보냈지만 들어갔는지 확인하지 못했어요. 그 앱에 글이 없으면 기록에서 다시 붙여넣을 수 있어요.",
     menuBarMac:
       "안내를 마친 뒤에는 메뉴 막대 오른쪽의 Talkloft 아이콘에서 설정을 열어요. 메뉴 막대가 붐벼 아이콘이 가려지면 Finder 나 Spotlight 에서 Talkloft 를 다시 열어도 설정 창이 떠요.",
     trayWindows: "안내를 마친 뒤에는 작업 표시줄 알림 영역의 Talkloft 아이콘에서 설정을 열어요.",

@@ -60,7 +60,14 @@ import {
   withMicRequest,
 } from "./logic";
 import { NotFound } from "./Cleanup";
-import { modelNextAction, nextOutcome, stepMark, type TryResult, tryElsewhereResult } from "./onboardingLogic";
+import {
+  downloadThenNext,
+  modelNextAction,
+  nextOutcome,
+  stepMark,
+  type TryResult,
+  tryElsewhereResult,
+} from "./onboardingLogic";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import type { IconName } from "../iconPaths";
 import { LevelBars } from "./Preferences";
@@ -158,6 +165,8 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   // 모델 단계가 알려 주는 주 단추(「받고 다음으로」·「다음」)와 받기를 시작하지 못한 까닭.
   const [modelAction, setModelAction] = useState<"next" | "download_and_next">("next");
   const [startError, setStartError] = useState<string | null>(null);
+  // 옛 까닭이 남지 않게, 단계를 옮기면 비운다(받기 진행 이벤트가 와도 비운다, `ModelStep` 의 `onDownloadEvent`).
+  useEffect(() => setStartError(null), [current]);
   const downloadAndNext = current === "model" && modelAction === "download_and_next";
   const outcome = (s: OnboardingStep, startedDownload = false) =>
     nextOutcome(s, { recorded: statusOf(s), readiness, succeeded: succeeded.has(s) || startedDownload });
@@ -179,17 +188,13 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   };
   // 「다음」: 그 단계의 일이 실제로 됐을 때만 마침으로 남긴다. 모델 단계의 「받고 다음으로」는 받기를 시작하고 넘어간다.
   const goNext = async () => {
-    let started = false;
-    if (downloadAndNext) {
-      setStartError(null);
-      const r = await commands.startModelDownload(false);
-      if (r.status === "error") {
-        setStartError(commandErrorText(r.error));
-        return;
-      }
-      started = true;
-    }
-    await finish(outcome(current, started));
+    if (!downloadAndNext) return finish(outcome(current));
+    setStartError(null);
+    await downloadThenNext(
+      commands.startModelDownload,
+      (error) => setStartError(commandErrorText(error)),
+      () => finish(outcome(current, true)),
+    );
   };
   const complete = async () => {
     await commands.recordOnboardingStep(current, outcome(current));
@@ -251,6 +256,7 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
             onSucceeded={() => succeed(current)}
             onModelAction={setModelAction}
             startError={startError}
+            onDownloadEvent={() => setStartError(null)}
           />
         </div>
       </main>
@@ -300,6 +306,7 @@ function Step({
   onSucceeded,
   onModelAction,
   startError,
+  onDownloadEvent,
 }: {
   step: OnboardingStep;
   readiness: Readiness | null;
@@ -307,6 +314,7 @@ function Step({
   onSucceeded: () => void;
   onModelAction: (action: "next" | "download_and_next") => void;
   startError: string | null;
+  onDownloadEvent: () => void;
 }) {
   switch (step) {
     case "intro":
@@ -316,7 +324,7 @@ function Step({
     case "microphone":
       return <MicrophoneStep onHeard={onSucceeded} />;
     case "model":
-      return <ModelStep onAction={onModelAction} startError={startError} />;
+      return <ModelStep onAction={onModelAction} startError={startError} onDownloadEvent={onDownloadEvent} />;
     case "practice":
       return <PracticeStep readiness={readiness} onAllDone={onSucceeded} />;
     case "llm":
@@ -679,18 +687,24 @@ function PickResult({ result }: { result: ReturnType<typeof pickResultView> | nu
 function ModelStep({
   onAction,
   startError,
+  onDownloadEvent,
 }: {
   onAction: (action: "next" | "download_and_next") => void;
   startError: string | null;
+  onDownloadEvent: () => void;
 }) {
   const [status, setStatus] = useState<Load<ModelStatus>>({ state: "loading" });
   const [progress, setProgress] = useState<ModelDownload | null>(null);
   const [switching, setSwitching] = useState(false);
   const [picked, setPicked] = useState<ReturnType<typeof pickResultView> | null>(null);
   const read = () => void commands.modelStatus().then((r) => setStatus(fromResult(r)));
+  // 받기 진행이 오면 「받고 다음으로」가 남긴 옛 까닭을 비운다. 처음 건 콜백이라 지금 함수를 ref 로 본다.
+  const downloadEvent = useRef(onDownloadEvent);
+  downloadEvent.current = onDownloadEvent;
   useEffect(() => {
     read();
     const off = events.modelDownload.listen((e) => {
+      downloadEvent.current();
       setProgress(e.payload);
       if (["finished", "cancelled", "failed"].includes(e.payload.phase)) read();
     });

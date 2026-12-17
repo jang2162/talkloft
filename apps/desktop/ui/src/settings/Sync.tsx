@@ -144,7 +144,13 @@ export function SyncScreen({
           }}
         />
       ) : (
-        <Connected view={view} onView={onView} onUnlocked={unlocked} onDisconnected={disconnected} />
+        <Connected
+          view={view}
+          onView={onView}
+          onUnlocked={unlocked}
+          onDisconnected={disconnected}
+          onRecoverySaved={() => onNotice(null)}
+        />
       )}
       <p className="hint">{text.notBackup}</p>
     </section>
@@ -459,11 +465,14 @@ function RecoveryForm({
   title,
   hint,
   onDone,
+  onSaved,
   skippable,
 }: {
   title: string;
   hint: string;
   onDone?: (notice: Notice) => void;
+  /** 「바꾸기」로 저장함. 흐름 ③에서 건너뛴 경고가 화면 머리에 남아 있으면 이제 맞지 않으므로 부르는 쪽이 지운다. */
+  onSaved?: () => void;
   skippable?: boolean;
 }) {
   const text = t().sync.steps;
@@ -487,6 +496,7 @@ function RecoveryForm({
       setConfirming(false);
       if (r.status === "ok") {
         setValue("");
+        onSaved?.();
         finish({ tone: "ok", text: text.recoverySaved });
       } else setError(commandErrorText(r.error));
     });
@@ -554,11 +564,13 @@ function Connected({
   onView,
   onUnlocked,
   onDisconnected,
+  onRecoverySaved,
 }: {
   view: SyncView;
   onView: (view: SyncView) => void;
   onUnlocked: (view: SyncView, fresh: boolean | null) => void;
   onDisconnected: (view: SyncView, done: string) => void;
+  onRecoverySaved: () => void;
 }) {
   const text = t().sync;
   const summary = statusSummary(view);
@@ -610,7 +622,7 @@ function Connected({
       <ScopeList view={view} onView={onView} title={text.steps.scopes} />
       <Devices />
       <LinkDevice />
-      <RecoveryForm title={text.recovery.title} hint={text.recovery.hint} />
+      <RecoveryForm title={text.recovery.title} hint={text.recovery.hint} onSaved={onRecoverySaved} />
       <RotateKey onView={onView} />
       <Disconnect onDone={onDisconnected} />
     </>
@@ -727,7 +739,7 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
           autoComplete="new-password"
           spellCheck={false}
           aria-label={text.passphraseLabel}
-          disabled={noRecovery}
+          disabled={noRecovery || confirming}
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
         />
@@ -737,17 +749,15 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
         <p className="hint">{t().sync.steps.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>
       )}
       <label className="check">
-        <input type="checkbox" checked={noRecovery} onChange={(e) => setNoRecovery(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={noRecovery}
+          disabled={confirming}
+          onChange={(e) => setNoRecovery(e.target.checked)}
+        />
         <span>{text.noRecovery}</span>
       </label>
-      <div className="actions">
-        {!confirming && (
-          <button ref={button} type="button" className="secondary" disabled={!ready} onClick={() => setConfirming(true)}>
-            {text.button}
-          </button>
-        )}
-      </div>
-      {confirming && (
+      {confirming ? (
         <ConfirmStep
           message={text.confirm}
           confirm={busy ? text.working : text.yes}
@@ -757,6 +767,12 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
           onConfirm={rotate}
           onCancel={() => setConfirming(false)}
         />
+      ) : (
+        <div className="actions">
+          <button ref={button} type="button" className="secondary" disabled={!ready} onClick={() => setConfirming(true)}>
+            {text.button}
+          </button>
+        </div>
       )}
       {done?.map((line) => (
         <p key={line} className="callout tone-ok" role="status">
@@ -838,6 +854,7 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const disconnect = () => {
     setBusy(true);
@@ -850,8 +867,10 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
         return;
       }
       const done = r.data ? text.done : text.doneNotRevoked;
+      // 상태를 다시 읽지 못하면 화면이 바뀌지 않아 이 카드가 남는다. 그때는 카드에 결과를 둔다.
       void commands.syncStatus().then((s) => {
         if (s.status === "ok") onDone(s.data, done);
+        else setDone(done);
       });
     });
   };
@@ -873,6 +892,11 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
             {text.button}
           </button>
         </div>
+      )}
+      {done && (
+        <p className="callout tone-ok" role="status">
+          {done}
+        </p>
       )}
       {error && <ErrorState message={error} />}
     </Group>

@@ -20,7 +20,8 @@ export function passphraseOk(text: string): boolean {
 
 /**
  * 「동기화 키 바꾸기」를 물을 수 있는가: 복구 암호문구가 길이 하한을 넘거나, 「없이 바꾸기」를 골랐다. 단추와 칸의 Enter 가
- * 같은 판정을 쓴다 — 짧은 암호문구로 확인 단계에 가면 셸이 거절하거나(빈 칸이면) 복구본 없이 바꾼 줄 모르고 지나간다.
+ * 같은 판정을 쓴다 — 짧거나 빈 암호문구로 확인 단계까지 가면 셸이 키를 바꾸기 전에 거절해(`wrap_key_with` 의 길이 하한)
+ * 확인하고 나서야 오류를 본다.
  */
 export function rotateReady(noRecovery: boolean, passphrase: string): boolean {
   return noRecovery || passphraseOk(passphrase);

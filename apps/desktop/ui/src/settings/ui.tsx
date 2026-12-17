@@ -491,7 +491,14 @@ export function ConfirmButton({
     );
   }
   return (
-    <button ref={trigger} type="button" className="secondary" disabled={disabled} onClick={() => setOpen(true)}>
+    <button
+      ref={trigger}
+      type="button"
+      className="secondary"
+      aria-haspopup="dialog"
+      disabled={disabled}
+      onClick={() => setOpen(true)}
+    >
       {label}
     </button>
   );

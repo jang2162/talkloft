@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.up
@@ -26,8 +27,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.talkloft.android.bridge.FakeResult
 import dev.talkloft.android.bridge.FakeTalkloft
 import dev.talkloft.ffi.InsertMode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,20 +82,34 @@ class KeyboardScreenTest {
 
     // 가짜 파사드는 멈추지 않으므로 컨트롤러의 코루틴이 그 자리에서 끝난다. 시각은 Compose 시험 시계를 따른다 — 손가락으로
     // 누른 시간(hybrid 0.5초 판정)을 그 시계로 민다.
+    private var online: Boolean? = null
+    private var openedApp = 0
+    private var openedNetwork = 0
     private val controller = KeyboardController(
         scope = CoroutineScope(Dispatchers.Unconfined),
         core = { talkloft },
         capture = Capture(),
         micPermission = { true },
         now = { compose.mainClock.currentTime },
+        online = { online },
     )
 
-    private fun show(inputType: Int = InputType.TYPE_CLASS_TEXT) {
+    /** [stt] 면 기기 설정에 원격 STT(사설망의 내 서버)를 둔다 — 대기 화면이 준비된 상태다. */
+    private fun show(inputType: Int = InputType.TYPE_CLASS_TEXT, stt: Boolean = true) {
+        if (stt) runBlocking { useOwnServer(talkloft, "http://100.64.0.10:8080/v1") }
         controller.onFieldStarted(FieldInfo("org.example.chat", 1, inputType, EditorInfo.IME_ACTION_SEND), input)
         compose.setContent {
-            KeyboardScreen(controller, now = { 0L }, onSwitchKeyboard = { switched++ }, onOpenApp = {})
+            KeyboardScreen(
+                controller,
+                now = { 0L },
+                onSwitchKeyboard = { switched++ },
+                onOpenApp = { openedApp++ },
+                onOpenNetworkSettings = { openedNetwork++ },
+            )
         }
     }
+
+    private fun mic(): SemanticsNode = compose.onNode(hasContentDescription("받아쓰기") and isButton).fetchSemanticsNode()
 
     private fun button(name: String): SemanticsNodeInteraction =
         compose.onNode(hasContentDescription(name) and hasClickAction() and isButton)
@@ -246,5 +263,58 @@ class KeyboardScreenTest {
         compose.waitForIdle()
         assertEquals(1, switched)
         assertEquals(listOf(" ", " "), input.committed)
+    }
+
+    /**
+     * 마이크 모양은 상태마다 다르다: 준비(마이크), 녹음(멈춤 모양과 음량 고리), 처리(점 셋). 화면 읽기는 녹음·처리를 상태 설명으로
+     * 듣는다. 그림 위치(고리가 원 바깥에 그려지는지)는 JVM 에서 재지 못해 기기 확인 몫이다.
+     */
+    @Test
+    fun theMicLooksDifferentInEachState() {
+        talkloft.processing = CompletableDeferred()
+        talkloft.nextResult = FakeResult("받아쓴 글")
+        show()
+        assertEquals(MicLook.READY, mic().config.getOrNull(MicLookKey))
+        assertNull(mic().config.getOrNull(SemanticsProperties.StateDescription))
+        controller.micClick()
+        compose.waitForIdle()
+        assertEquals(MicLook.RECORDING, mic().config.getOrNull(MicLookKey))
+        assertEquals("녹음하는 중", mic().config.getOrNull(SemanticsProperties.StateDescription))
+        controller.micClick()
+        compose.waitForIdle()
+        assertEquals(Phase.TRANSCRIBING, controller.ui.value.phase)
+        assertEquals(MicLook.PROCESSING, mic().config.getOrNull(MicLookKey))
+        assertEquals("처리하는 중", mic().config.getOrNull(SemanticsProperties.StateDescription))
+        talkloft.processing!!.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(MicLook.READY, mic().config.getOrNull(MicLookKey))
+        assertEquals(listOf("받아쓴 글"), input.committed)
+    }
+
+    /**
+     * 받아쓸 STT 가 없으면 처음부터 마이크가 흐리고 까닭과 「앱 열기」가 보인다. 마이크는 누를 수 있다 — 누르면 시작이 늘 하던 대로
+     * 판정한다.
+     */
+    @Test
+    fun withoutSttTheMicIsDimmedAndTheReasonShowsFromTheStart() {
+        show(stt = false)
+        assertEquals(MicLook.UNAVAILABLE, mic().config.getOrNull(MicLookKey))
+        assertEquals("받아쓸 수 없음", mic().config.getOrNull(SemanticsProperties.StateDescription))
+        assertTrue(mic().config.contains(SemanticsActions.OnClick))
+        compose.onNodeWithText("음성 인식 서버를 먼저 설정해 주세요.").assertExists()
+        compose.onNodeWithText("앱 열기").performClick()
+        assertEquals(1, openedApp)
+    }
+
+    /** 연결이 없으면 경고와 「설정 열기」(시스템 네트워크 설정)를 처음부터 보인다. */
+    @Test
+    fun offlineShowsAWarningWithNetworkSettings() {
+        online = false
+        show()
+        assertEquals(MicLook.UNAVAILABLE, mic().config.getOrNull(MicLookKey))
+        compose.onNodeWithText("인터넷에 연결되지 않았어요. 받아쓰기가 실패할 수 있어요.").assertExists()
+        compose.onNodeWithText("설정 열기").performClick()
+        assertEquals(1, openedNetwork)
+        assertEquals(0, openedApp)
     }
 }

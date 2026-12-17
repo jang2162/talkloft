@@ -67,6 +67,11 @@
     <string name="kb_mic_start">Start dictation</string>
     <string name="kb_mic_stop">Stop dictation</string>
     <string name="kb_state_listening_name">Listening</string>
+    <string name="kb_notice_offline">No internet connection. Dictation may fail.</string>
+    <string name="kb_open_settings">Open settings</string>
+    <string name="kb_mic_state_recording">Recording</string>
+    <string name="kb_mic_state_processing">Processing</string>
+    <string name="kb_mic_state_unavailable">Can\'t dictate</string>
 
     <!-- 앱 화면(D-75 작업 D) -->
     <string name="nav_back">← Back</string>

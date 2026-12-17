@@ -61,6 +61,11 @@
     <string name="kb_mic_start">받아쓰기 시작</string>
     <string name="kb_mic_stop">받아쓰기 끝내기</string>
     <string name="kb_state_listening_name">듣는 중</string>
+    <string name="kb_notice_offline">인터넷에 연결되지 않았어요. 받아쓰기가 실패할 수 있어요.</string>
+    <string name="kb_open_settings">설정 열기</string>
+    <string name="kb_mic_state_recording">녹음하는 중</string>
+    <string name="kb_mic_state_processing">처리하는 중</string>
+    <string name="kb_mic_state_unavailable">받아쓸 수 없음</string>
 
     <!-- 앱 화면(D-75 작업 D) -->
     <string name="nav_back">← 뒤로</string>

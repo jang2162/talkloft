@@ -23,6 +23,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.talkloft.android.bridge.FakeTalkloft
 import dev.talkloft.ffi.SettingValue
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import dev.talkloft.ffi.ReplacementInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -289,9 +291,46 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("Saved the fix.").assertExists()
         assertTrue(fake.historyCorrected(id))
+        // 지우기는 확인을 거친다: 「취소」면 그대로, 빨간 「지우기」를 눌러야 지운다.
         click("hist_delete")
         compose.waitForIdle()
+        compose.onNodeWithText("Delete this dictation from history? This can't be undone.").assertExists()
+        click("hist_delete_cancel")
+        compose.waitForIdle()
+        compose.onNodeWithTag("hist_delete_confirm").assertDoesNotExist()
+        assertEquals(1, runBlocking { fake.history(10) }.size)
+        click("hist_delete")
+        click("hist_delete_confirm")
+        compose.waitForIdle()
         compose.onNodeWithText("No history yet.").assertExists()
+    }
+
+    /** 사전의 용어·치환 규칙 지우기도 확인을 거친다(동기화되므로 다른 기기에서도 지워진다). */
+    @Test
+    fun removingADictionaryEntryAsksFirst() {
+        runBlocking {
+            fake.addTerm("talkloft")
+            fake.putReplacement(ReplacementInput("깃헙", "GitHub", false, true))
+        }
+        compose.setContent { DictionaryScreen(fake) {} }
+        click("dict_remove_term_talkloft")
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove this term? The dictionary syncs, so it goes on your other devices too.").assertExists()
+        assertEquals(listOf("talkloft"), fake.dictionary().terms)
+        click("dict_remove_term_talkloft_cancel")
+        compose.waitForIdle()
+        assertEquals(listOf("talkloft"), fake.dictionary().terms)
+        click("dict_remove_term_talkloft")
+        click("dict_remove_term_talkloft_confirm")
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), fake.dictionary().terms)
+
+        click("dict_remove_rep_깃헙")
+        compose.waitForIdle()
+        assertEquals(1, fake.dictionary().replacements.size)
+        click("dict_remove_rep_깃헙_confirm")
+        compose.waitForIdle()
+        assertTrue(fake.dictionary().replacements.isEmpty())
     }
 
     @Test

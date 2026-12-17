@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +28,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +75,52 @@ fun ScreenFrame(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
+    }
+}
+
+/**
+ * 되돌릴 수 없는 지우기의 확인 줄: [question], 빨간 동작 단추([action], 태그 `<tag>_confirm`), 「취소」(`<tag>_cancel`).
+ * 지우기 단추를 누르면 그 자리에 이 줄을 펴고, 동작 단추를 눌러야 지운다 — 동기화 「연결 끊기」와 같은 자리 확인이다.
+ */
+@Composable
+fun ConfirmLine(question: String, action: String, tag: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    Text(question, style = MaterialTheme.typography.bodyMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = onConfirm,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+            ),
+            modifier = Modifier.testTag("${tag}_confirm"),
+        ) { Text(action) }
+        TextButton(onClick = onCancel, modifier = Modifier.testTag("${tag}_cancel")) { Text(stringResource(R.string.action_cancel)) }
+    }
+}
+
+/** 지울 수 있는 목록 한 줄(사전의 용어·치환 규칙). 「지우기」(태그 [tag])는 [ConfirmLine] 을 거쳐야 [onRemove] 를 부른다. */
+@Composable
+fun RemovableRow(text: String, tag: String, question: String, onRemove: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, modifier = Modifier.weight(1f))
+            if (!asking) {
+                TextButton(onClick = { asking = true }, modifier = Modifier.testTag(tag)) { Text(stringResource(R.string.action_remove)) }
+            }
+        }
+        if (asking) {
+            ConfirmLine(
+                question,
+                stringResource(R.string.action_remove),
+                tag,
+                onConfirm = {
+                    asking = false
+                    onRemove()
+                },
+                onCancel = { asking = false },
+            )
+        }
     }
 }
 

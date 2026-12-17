@@ -239,6 +239,9 @@ pub fn run() {
                 drop(logging);
             }
         }
+        // 이미 도는 앱을 Finder·Spotlight 로 다시 열면 설정 창을 띄운다(`shell::windows::reopen`).
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => shell::windows::reopen(app),
         // 설정 창이 닫히면 플레이그라운드 녹음을 버린다(D-69 「떠나면 버림」). 화면도 떠날 때 버리지만 창이 그냥
         // 사라지는 길(앱 재시작 등)에서도 메모리에 남지 않게.
         RunEvent::WindowEvent {

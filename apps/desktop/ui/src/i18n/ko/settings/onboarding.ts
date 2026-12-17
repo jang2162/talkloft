@@ -17,6 +17,8 @@ export const onboarding = {
   },
   stepDone: "마침",
   stepSkipped: "건너뜀",
+  /** 마침으로 남겼는데 그 일(모델 받기·올리기)이 아직 도는 중(`stepMark`). */
+  stepPending: "진행 중",
   later: "나중에 하기",
   /** 첫 화면 오른쪽 위의 화면 언어 고르기(D-70 「언어 고르기」). */
   language: "화면 언어",
@@ -25,6 +27,8 @@ export const onboarding = {
   finish: "안내 마치기",
   skip: "건너뛰기",
   next: "다음",
+  /** 모델 단계의 주 단추: 받기를 시작하고 다음 단계로 간다(`modelNextAction`). */
+  downloadAndNext: "받고 다음으로",
   openSettings: "설정 열기",
   retry: "다시 시도",
   restartApp: "앱 다시 시작",
@@ -134,7 +138,14 @@ export const onboarding = {
   },
   tryElsewhere: {
     lede: "메모장이나 메신저처럼 다른 앱의 입력 칸을 누른 뒤 단축키를 누르고 말해 보세요. 그 앱에 바로 입력돼요.",
-    inserted: "입력됐어요. 「다음」으로 마지막 단계에 가세요.",
+    inserted: "다른 앱에 입력됐어요. 받아쓸 준비가 됐어요.",
+    ownWindow: "Talkloft 창에 입력됐어요. 메모장 같은 다른 앱의 입력 칸을 누른 뒤 다시 해 보세요.",
+    clipboardOnly: (pasteKey: string) =>
+      `다른 앱에 넣지 못하고 클립보드에만 남겼어요. 그 앱에서 ${pasteKey} 로 붙여넣을 수 있어요. 까닭은 알약 알림에 보여요.`,
+    unconfirmed: "붙여넣기 키를 보냈지만 들어갔는지 확인하지 못했어요. 그 앱에 글이 없으면 기록에서 다시 붙여넣을 수 있어요.",
+    menuBarMac:
+      "안내를 마친 뒤에는 메뉴 막대 오른쪽의 Talkloft 아이콘에서 설정을 열어요. 메뉴 막대가 붐벼 아이콘이 가려지면 Finder 나 Spotlight 에서 Talkloft 를 다시 열어도 설정 창이 떠요.",
+    trayWindows: "안내를 마친 뒤에는 작업 표시줄 알림 영역의 Talkloft 아이콘에서 설정을 열어요.",
     pill: "녹음하는 동안 화면에 작은 알약이 떠서 쓰는 프로필과 받아쓴 말을 보여 줘요.",
     todos: "남은 할 일",
   },

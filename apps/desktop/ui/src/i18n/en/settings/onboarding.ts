@@ -17,6 +17,7 @@ export const onboarding = {
   },
   stepDone: "Done",
   stepSkipped: "Skipped",
+  stepPending: "In progress",
   later: "Later",
   language: "App language",
   back: "Back",
@@ -24,6 +25,7 @@ export const onboarding = {
   finish: "Finish Setup",
   skip: "Skip",
   next: "Next",
+  downloadAndNext: "Download and Continue",
   openSettings: "Open Settings",
   retry: "Try Again",
   restartApp: "Restart App",
@@ -130,7 +132,14 @@ export const onboarding = {
   },
   tryElsewhere: {
     lede: "Click a text box in another app, like Notes or a messenger, then press the shortcut and speak. It's typed right into that app.",
-    inserted: "Typed. Press Next for the last step.",
+    inserted: "Typed into the other app. You're ready to dictate.",
+    ownWindow: "It was typed into the Talkloft window. Click a text box in another app, like Notes, and try again.",
+    clipboardOnly: (pasteKey: string) =>
+      `Couldn't type into the other app, so it's on the clipboard only. Press ${pasteKey} in that app to paste it. The pill's notice shows why.`,
+    unconfirmed: "The paste keys were sent, but Talkloft couldn't confirm the text arrived. If it's not in that app, paste it again from History.",
+    menuBarMac:
+      "After setup, open settings from the Talkloft icon on the right side of the menu bar. If a crowded menu bar hides the icon, open Talkloft again from Finder or Spotlight and the settings window appears.",
+    trayWindows: "After setup, open settings from the Talkloft icon in the taskbar's notification area.",
     pill: "While recording, a small pill shows the profile in use and what was heard.",
     todos: "Still to Do",
   },

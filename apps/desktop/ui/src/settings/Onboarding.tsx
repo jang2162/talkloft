@@ -54,13 +54,20 @@ import {
   type SettingsTrip,
   singleFlight,
   stepTitle,
-  stepMark,
   stepNav,
   stepProgress,
   stepsToShow,
   withMicRequest,
 } from "./logic";
 import { NotFound } from "./Cleanup";
+import {
+  downloadThenNext,
+  modelNextAction,
+  nextOutcome,
+  stepMark,
+  type TryResult,
+  tryElsewhereResult,
+} from "./onboardingLogic";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import type { IconName } from "../iconPaths";
 import { LevelBars } from "./Preferences";
@@ -151,6 +158,18 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   const { current, index, prev, next } = stepNav(steps, step);
   const statusOf = (s: OnboardingStep) => state?.steps.find((v) => v.step === s)?.status ?? null;
   const progress = stepProgress(index, steps.length);
+  // 화면만 아는 「그 단계의 일을 해냈다」(소리가 들림, 연습 과제를 모두 함, 다른 앱에 들어감). 「다음」이 마침과 건너뜀을
+  // 가르는 데 쓴다(`nextOutcome`).
+  const [succeeded, setSucceeded] = useState<ReadonlySet<OnboardingStep>>(() => new Set());
+  const succeed = (s: OnboardingStep) => setSucceeded((set) => (set.has(s) ? set : new Set(set).add(s)));
+  // 모델 단계가 알려 주는 주 단추(「받고 다음으로」·「다음」)와 받기를 시작하지 못한 까닭.
+  const [modelAction, setModelAction] = useState<"next" | "download_and_next">("next");
+  const [startError, setStartError] = useState<string | null>(null);
+  // 옛 까닭이 남지 않게, 단계를 옮기면 비운다(받기 진행 이벤트가 와도 비운다, `ModelStep` 의 `onDownloadEvent`).
+  useEffect(() => setStartError(null), [current]);
+  const downloadAndNext = current === "model" && modelAction === "download_and_next";
+  const outcome = (s: OnboardingStep, startedDownload = false) =>
+    nextOutcome(s, { recorded: statusOf(s), readiness, succeeded: succeeded.has(s) || startedDownload });
 
   // 진행 기록이 돌아왔을 때 아직 그 단계인지 본다(`recordThenAdvance`). 다시 그릴 때마다 새로 맞춘다.
   const currentNow = useRef(current);
@@ -167,8 +186,18 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
       () => next && go(onboardingRoute(next)),
     );
   };
+  // 「다음」: 그 단계의 일이 실제로 됐을 때만 마침으로 남긴다. 모델 단계의 「받고 다음으로」는 받기를 시작하고 넘어간다.
+  const goNext = async () => {
+    if (!downloadAndNext) return finish(outcome(current));
+    setStartError(null);
+    await downloadThenNext(
+      commands.startModelDownload,
+      (error) => setStartError(commandErrorText(error)),
+      () => finish(outcome(current, true)),
+    );
+  };
   const complete = async () => {
-    await commands.recordOnboardingStep(current, "done");
+    await commands.recordOnboardingStep(current, outcome(current));
     const r = await commands.completeOnboarding();
     if (r.status === "ok") setState(r.data);
     go(ROUTES.home);
@@ -192,7 +221,7 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
         </p>
         <ol className="wizard-steps" aria-label={ob().stepsLabel}>
           {steps.map((s, i) => {
-            const mark = stepMark(s, current, statusOf(s));
+            const mark = stepMark(s, current, statusOf(s), readiness);
             return (
               <li key={s} className={`step-${mark}`}>
                 <a href={hrefOf(onboardingRoute(s))} aria-current={mark === "current" ? "step" : undefined}>
@@ -202,6 +231,7 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
                   <span className="step-title">{stepTitle(s)}</span>
                   {mark === "done" && <span className="visually-hidden">{ob().stepDone}</span>}
                   {mark === "skipped" && <span className="step-note">{ob().stepSkipped}</span>}
+                  {mark === "pending" && <span className="step-note">{ob().stepPending}</span>}
                 </a>
               </li>
             );
@@ -219,7 +249,15 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
         </div>
         <div className="wizard-body">
           <h1>{stepTitle(current)}</h1>
-          <Step step={current} readiness={readiness} onGranted={() => void finish("done")} />
+          <Step
+            step={current}
+            readiness={readiness}
+            onGranted={() => void finish("done")}
+            onSucceeded={() => succeed(current)}
+            onModelAction={setModelAction}
+            startError={startError}
+            onDownloadEvent={() => setStartError(null)}
+          />
         </div>
       </main>
 
@@ -251,8 +289,8 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
             <button type="button" className="ghost" onClick={() => void finish("skipped")}>
               {ob().skip}
             </button>
-            <button type="button" onClick={() => void finish("done")}>
-              {ob().next}
+            <button type="button" onClick={() => void goNext()}>
+              {downloadAndNext ? ob().downloadAndNext : ob().next}
             </button>
           </>
         )}
@@ -265,10 +303,18 @@ function Step({
   step,
   readiness,
   onGranted,
+  onSucceeded,
+  onModelAction,
+  startError,
+  onDownloadEvent,
 }: {
   step: OnboardingStep;
   readiness: Readiness | null;
   onGranted: () => void;
+  onSucceeded: () => void;
+  onModelAction: (action: "next" | "download_and_next") => void;
+  startError: string | null;
+  onDownloadEvent: () => void;
 }) {
   switch (step) {
     case "intro":
@@ -276,17 +322,17 @@ function Step({
     case "permissions":
       return <PermissionsStep readiness={readiness} onGranted={onGranted} />;
     case "microphone":
-      return <MicrophoneStep />;
+      return <MicrophoneStep onHeard={onSucceeded} />;
     case "model":
-      return <ModelStep />;
+      return <ModelStep onAction={onModelAction} startError={startError} onDownloadEvent={onDownloadEvent} />;
     case "practice":
-      return <PracticeStep readiness={readiness} />;
+      return <PracticeStep readiness={readiness} onAllDone={onSucceeded} />;
     case "llm":
       return <LlmStep />;
     case "profiles":
       return <ProfilesStep />;
     case "try_elsewhere":
-      return <TryElsewhereStep readiness={readiness} />;
+      return <TryElsewhereStep readiness={readiness} onInserted={onSucceeded} />;
     case "updates":
       return <UpdatesStep />;
   }
@@ -485,7 +531,7 @@ function PermissionRow({
 /** 소리가 이만큼 들어오지 않으면 개인정보 설정을 의심한다(onboarding.md 「권한 (macOS)」의 Windows 문단). */
 const SILENCE_HINT_AFTER_MS = 4000;
 
-function MicrophoneStep() {
+function MicrophoneStep({ onHeard }: { onHeard: () => void }) {
   const [devices, setDevices] = useState<Load<InputDevices>>({ state: "loading" });
   const [levels, setLevels] = useState<number[]>([]);
   const [heard, setHeard] = useState(false);
@@ -540,6 +586,12 @@ function MicrophoneStep() {
     };
   }, []);
   useEffect(() => controller.current?.update(asked && !recording), [asked, recording]);
+  // 음량 확인에 소리가 들어왔으면 이 단계를 마친 것이다(`nextOutcome`).
+  const heardNow = useRef(onHeard);
+  heardNow.current = onHeard;
+  useEffect(() => {
+    if (heard) heardNow.current();
+  }, [heard]);
   const choose = async (name: string) => {
     setSaving(true);
     const result = await savePick({ kind: "input_device", name });
@@ -632,15 +684,27 @@ function PickResult({ result }: { result: ReturnType<typeof pickResultView> | nu
   );
 }
 
-function ModelStep() {
+function ModelStep({
+  onAction,
+  startError,
+  onDownloadEvent,
+}: {
+  onAction: (action: "next" | "download_and_next") => void;
+  startError: string | null;
+  onDownloadEvent: () => void;
+}) {
   const [status, setStatus] = useState<Load<ModelStatus>>({ state: "loading" });
   const [progress, setProgress] = useState<ModelDownload | null>(null);
   const [switching, setSwitching] = useState(false);
   const [picked, setPicked] = useState<ReturnType<typeof pickResultView> | null>(null);
   const read = () => void commands.modelStatus().then((r) => setStatus(fromResult(r)));
+  // 받기 진행이 오면 「받고 다음으로」가 남긴 옛 까닭을 비운다. 처음 건 콜백이라 지금 함수를 ref 로 본다.
+  const downloadEvent = useRef(onDownloadEvent);
+  downloadEvent.current = onDownloadEvent;
   useEffect(() => {
     read();
     const off = events.modelDownload.listen((e) => {
+      downloadEvent.current();
       setProgress(e.payload);
       if (["finished", "cancelled", "failed"].includes(e.payload.phase)) read();
     });
@@ -659,6 +723,10 @@ function ModelStep() {
     read();
     setSwitching(false);
   };
+  const downloading = progress != null && ["progress", "retrying", "verifying"].includes(progress.phase);
+  // 아래 동작 줄의 주 단추를 고른다(`modelNextAction`). 읽는 중·읽기 실패면 「다음」.
+  const action = modelNextAction(status.state === "ready" ? status.data : null, downloading);
+  useEffect(() => onAction(action), [action, onAction]);
   if (status.state === "loading") return <Loading label={ob().model.checking} />;
   if (status.state === "error") return <ErrorState message={status.message} onRetry={read} />;
   const s = status.data;
@@ -666,7 +734,6 @@ function ModelStep() {
   const file = modelFileText(s.file);
   const shortfall = diskShortfall(s);
   const lowSpec = lowSpecOffer(s);
-  const downloading = progress != null && ["progress", "retrying", "verifying"].includes(progress.phase);
   const view = progress ? downloadView(progress) : null;
   return (
     <>
@@ -750,11 +817,12 @@ function ModelStep() {
           <p className="hint">{ob().model.moveOn}</p>
         </div>
       )}
+      {startError && <ErrorState message={startError} />}
     </>
   );
 }
 
-function PracticeStep({ readiness }: { readiness: Readiness | null }) {
+function PracticeStep({ readiness, onAllDone }: { readiness: Readiness | null; onAllDone: () => void }) {
   const [info, setInfo] = useState<PracticeInfo | null>(null);
   const [results, setResults] = useState<{ status: string; latency: number | null; style: RecordStyle | null }[]>(
     [],
@@ -776,6 +844,14 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
     );
     return () => void off.then((f) => f());
   }, []);
+  const tasks = info ? practiceTasks(info.record_mode, results) : [];
+  // 과제를 모두 했으면 이 단계를 마친 것이다(`nextOutcome`).
+  const allDone = tasks.length > 0 && tasks.every((task) => task.done);
+  const allDoneNow = useRef(onAllDone);
+  allDoneNow.current = onAllDone;
+  useEffect(() => {
+    if (allDone) allDoneNow.current();
+  }, [allDone]);
   if (!practiceOpen(readiness)) {
     return (
       <div className="callout tone-info">
@@ -792,19 +868,18 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
         <Row label={ob().practice.hotkey} hint={info ? modeLabel(info.record_mode) : undefined}>
           {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : <Badge tone="error">{ob().practice.noHotkey}</Badge>}
         </Row>
-        {info &&
-          practiceTasks(info.record_mode, results).map((task) => (
-            <Row key={task.style} label={task.text}>
-              {task.done ? (
-                <span className="permission-check" title={ob().practice.done}>
-                  <Icon name="check" />
-                  <span className="visually-hidden">{ob().practice.done}</span>
-                </span>
-              ) : (
-                <Badge tone="info">{ob().practice.todo}</Badge>
-              )}
-            </Row>
-          ))}
+        {tasks.map((task) => (
+          <Row key={task.style} label={task.text}>
+            {task.done ? (
+              <span className="permission-check" title={ob().practice.done}>
+                <Icon name="check" />
+                <span className="visually-hidden">{ob().practice.done}</span>
+              </span>
+            ) : (
+              <Badge tone="info">{ob().practice.todo}</Badge>
+            )}
+          </Row>
+        ))}
       </Group>
       <textarea className="practice" placeholder={ob().practice.placeholder} rows={4} />
       {results.length > 0 && (
@@ -822,28 +897,73 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   );
 }
 
-function TryElsewhereStep({ readiness }: { readiness: Readiness | null }) {
-  const [inserted, setInserted] = useState(false);
+/**
+ * 8단계 「다른 앱에서 해 보기」(onboarding.md 「단계」 「성공하면 그렇다고 보인다」). 녹음 단축키를 보이고, 받아쓰기가 끝날
+ * 때마다 결과를 나눠 알린다(`tryElsewhereResult`): 다른 앱에 들어감, Talkloft 창에 들어감, 클립보드에만 남음, 들어갔는지
+ * 확인하지 못함. 다른 앱에 들어갔을 때만 이 단계를 마친 것이다.
+ */
+function TryElsewhereStep({ readiness, onInserted }: { readiness: Readiness | null; onInserted: () => void }) {
+  const [result, setResult] = useState<TryResult | null>(null);
+  const [info, setInfo] = useState<PracticeInfo | null>(null);
   useEffect(() => {
+    void commands.practiceInfo().then((r) => r.status === "ok" && setInfo(r.data));
+    let left = false;
     const off = events.dictationFinished.listen((e) => {
-      if (e.payload.status === "inserted") setInserted(true);
+      // 들어간 순간 이 창이 앞에 있었으면 붙여넣기 키가 이 창으로 갔다. 늦게 돌아온 확인은 단계를 떠났으면 버린다.
+      void getCurrentWindow()
+        .isFocused()
+        .catch(() => false)
+        .then((focused) => {
+          const next = tryElsewhereResult(e.payload.status, focused);
+          if (!left && next) setResult(next);
+        });
     });
-    return () => void off.then((f) => f());
+    return () => {
+      left = true;
+      void off.then((f) => f());
+    };
   }, []);
+  const insertedNow = useRef(onInserted);
+  insertedNow.current = onInserted;
+  useEffect(() => {
+    if (result === "inserted") insertedNow.current();
+  }, [result]);
+  const keys = info?.record_keys;
+  const shown = result ? tryResultView(result) : null;
   return (
     <>
       <p className="lede">{ob().tryElsewhere.lede}</p>
-      {inserted ? (
-        <p className="callout tone-ok" role="status">
-          {ob().tryElsewhere.inserted}
+      <Group>
+        <Row label={ob().practice.hotkey} hint={info ? modeLabel(info.record_mode) : undefined}>
+          {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : info && <Badge tone="error">{ob().practice.noHotkey}</Badge>}
+        </Row>
+      </Group>
+      {shown ? (
+        <p className={`callout tone-${shown.tone}`} role="status">
+          {shown.text}
         </p>
       ) : (
         <p className="hint">{ob().tryElsewhere.pill}</p>
       )}
+      <p className="hint">{isMac ? ob().tryElsewhere.menuBarMac : ob().tryElsewhere.trayWindows}</p>
       <h2>{ob().tryElsewhere.todos}</h2>
       <ReadinessList readiness={readiness} />
     </>
   );
+}
+
+function tryResultView(result: TryResult): { text: string; tone: "ok" | "warn" } {
+  const text = ob().tryElsewhere;
+  switch (result) {
+    case "inserted":
+      return { text: text.inserted, tone: "ok" };
+    case "own_window":
+      return { text: text.ownWindow, tone: "warn" };
+    case "clipboard_only":
+      return { text: text.clipboardOnly(isMac ? "⌘V" : "Ctrl+V"), tone: "warn" };
+    case "unconfirmed":
+      return { text: text.unconfirmed, tone: "warn" };
+  }
 }
 
 /**

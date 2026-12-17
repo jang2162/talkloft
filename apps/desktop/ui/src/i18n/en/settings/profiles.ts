@@ -65,6 +65,7 @@ export const profiles = {
   },
   target: {
     shadowed: (apps: string, above: string) => `In ${apps}, the “${above}” profile above matches first, so this profile isn't used.`,
+    shadowedByApp: (apps: string, above: string) => `In ${apps}, the “${above}” profile above matches first by app (this profile is still used with its own shortcut).`,
     moveAbove: (above: string) => `Move above “${above}”`,
     apps: "When Speaking in These Apps",
     removeApp: (app: string) => `Remove ${app}`,

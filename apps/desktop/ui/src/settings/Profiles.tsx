@@ -140,6 +140,18 @@ export function Profiles() {
       setNotice((prev) => ({ focus: next, text: deleteAnnouncement(profileName(profile)), n: (prev?.n ?? 0) + 1 }));
     });
 
+  // 「위로 올리기」(가림 경고): 저장되면 경고와 그 단추가 사라지므로, 옮겨진 프로필의 목록 행 단추로 포커스를 옮겨 새 자리를
+  // 알린다(지우기와 같은 길).
+  const moveUp = (profile: ProfileView, to: number) =>
+    void save("order", { kind: "move_to", id: profile.id, to }).then((result) => {
+      if (result.status !== "saved") return;
+      setNotice((prev) => ({
+        focus: profile.id,
+        text: moveAnnouncement(profileName(profile), to, profiles.length),
+        n: (prev?.n ?? 0) + 1,
+      }));
+    });
+
   return (
     <section className="profiles-screen">
       <div className="profiles">
@@ -164,6 +176,7 @@ export function Profiles() {
             onTab={setTab}
             onCopy={() => setDialog({ copyFrom: current })}
             onDelete={() => remove(current)}
+            onMoveUp={(to) => moveUp(current, to)}
             save={save}
             results={results}
             reread={read}
@@ -412,6 +425,7 @@ function ProfileEditor({
   onTab,
   onCopy,
   onDelete,
+  onMoveUp,
   save,
   results,
   reread,
@@ -424,6 +438,8 @@ function ProfileEditor({
   onTab: (tab: ProfileTab) => void;
   onCopy: () => void;
   onDelete: () => void;
+  /** 이 프로필을 목록 자리 `to` 로 옮긴다(가림 경고의 「위로 올리기」). */
+  onMoveUp: (to: number) => void;
   save: Save;
   results: RowResults;
   reread: () => void;
@@ -452,6 +468,7 @@ function ProfileEditor({
             installed={installed}
             save={save}
             results={results}
+            onMoveUp={onMoveUp}
           />
         )}
         {tab === "dictation" && <DictationTab view={view} profile={profile} save={save} results={results} reread={reread} />}
@@ -722,12 +739,14 @@ function TargetTab({
   installed,
   save,
   results,
+  onMoveUp,
 }: {
   profiles: ProfileView[];
   profile: ProfileView;
   installed: InstalledAppView[];
   save: Save;
   results: RowResults;
+  onMoveUp: (to: number) => void;
 }) {
   const id = profile.id;
   const [typed, setTyped] = useState("");
@@ -743,14 +762,14 @@ function TargetTab({
       {shadows.length > 0 && (
         <div className="callout tone-warn" role="status">
           {shadows.map((shadow) => (
-            <p key={shadow.id}>{shadowText(shadow, profiles, installed)}</p>
+            <p key={shadow.id}>{shadowText(shadow, profile, profiles, installed)}</p>
           ))}
           <div className="actions">
             {/* 가장 위의 가리는 프로필 자리로 옮긴다. 새 프로필을 저절로 위에 두지 않는다 — 매칭 순서는 사용자가 정한다. */}
             <button
               type="button"
               className="secondary"
-              onClick={() => void save("order", { kind: "move_to", id, to: shadows[0].index })}
+              onClick={() => onMoveUp(shadows[0].index)}
             >
               {px().target.moveAbove(profileName(profiles[shadows[0].index]))}
             </button>

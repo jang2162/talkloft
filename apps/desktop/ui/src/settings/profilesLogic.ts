@@ -124,11 +124,22 @@ export function shadowedBy(profiles: ProfileView[], id: string): Shadow[] {
   return shadows;
 }
 
-/** 가림 경고 한 줄: 「Slack 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.」 */
-export function shadowText(shadow: Shadow, profiles: ProfileView[], installed: InstalledAppView[]): string {
+/**
+ * 가림 경고 한 줄: 「Slack 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.」. `profile` 이 이 기기에서
+ * 전용 단축키를 가지면 그 단축키로 고르면 앱보다 먼저 쓰이므로(core `ProfileRules::choose` 가 `forced` 를 먼저 본다) 「앱으로는」
+ * 가려진다고만 말한다.
+ */
+export function shadowText(
+  shadow: Shadow,
+  profile: Pick<ProfileView, "hotkey" | "hotkey_override">,
+  profiles: ProfileView[],
+  installed: InstalledAppView[],
+): string {
   const above = profiles.find((p) => p.id === shadow.id);
   const apps = shadow.apps.map((b) => appLabel(b, installed)).join(", ");
-  return t().profiles.target.shadowed(apps, above ? profileName(above) : shadow.id);
+  const name = above ? profileName(above) : shadow.id;
+  const target = t().profiles.target;
+  return effectiveHotkey(profile) ? target.shadowedByApp(apps, name) : target.shadowed(apps, name);
 }
 
 /** 끌기: 포인터 높이 `y` 가 놓일 틈(0 = 맨 위 앞, n = 맨 끝 뒤). `mids` 는 행마다의 세로 가운데(위에서부터). */

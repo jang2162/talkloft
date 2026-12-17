@@ -69,6 +69,7 @@ export const profiles = {
   },
   target: {
     shadowed: (apps: string, above: string) => `${apps} 에서는 위에 있는 「${above}」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.`,
+    shadowedByApp: (apps: string, above: string) => `${apps} 에서 앱으로는 위에 있는 「${above}」 프로필이 먼저 맞아요(이 프로필은 전용 단축키로는 쓰여요).`,
     moveAbove: (above: string) => `「${above}」 위로 올리기`,
     apps: "이 앱에서 말하면",
     removeApp: (app: string) => `${app} 빼기`,

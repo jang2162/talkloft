@@ -13,6 +13,7 @@ import {
   overwrittenText,
   passphraseOk,
   recoveryLinkOk,
+  rotateReady,
   scopeNote,
   statusSummary,
   stepAfterScopes,
@@ -187,4 +188,11 @@ test("every key rotation and recovery problem has its own text in both languages
 test("a device that had no key walks the connect flow after recovering it; an old-key device just merges", () => {
   assert.equal(flowAfterUnlock(true), "scopes");
   assert.equal(flowAfterUnlock(false), null);
+});
+
+test("키 바꾸기: 단추와 칸의 Enter 가 같은 판정을 쓴다 — 12자 미만이면 묻지 않고, 「없이 바꾸기」면 칸을 보지 않는다", () => {
+  assert.equal(rotateReady(false, ""), false);
+  assert.equal(rotateReady(false, "가".repeat(11)), false);
+  assert.equal(rotateReady(false, "가".repeat(12)), true);
+  assert.equal(rotateReady(true, ""), true);
 });

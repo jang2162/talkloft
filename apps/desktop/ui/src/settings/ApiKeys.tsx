@@ -6,7 +6,7 @@ import { commandGate, fromResult, type Load } from "./logic";
 import { keysChangedNote, type RowNote } from "./prefsLogic";
 import { apiKeyLabels, apiKeyText } from "./screen";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
-import { RowNoteView, SavedCheck, useSavedCheck } from "./ui";
+import { ConfirmButton, RowNoteView, SavedCheck, useSavedCheck } from "./ui";
 
 /**
  * 「API 키」(config.md 「1단계 설정 화면」): LLM 제공자가 참조하는 `keychain:<이름>` 키를 OS 보안 저장소에 넣고 지운다.
@@ -127,10 +127,13 @@ export function KeyRow({
             {text.save}
           </button>
           {present && (
-            <button type="button" className="secondary" disabled={busy} onClick={() => run(() => commands.deleteApiKey(apiKey.name))}>
-              {text.delete}
-
-            </button>
+            <ConfirmButton
+              label={text.delete}
+              message={text.deleteConfirm(labels.title)}
+              confirm={text.delete}
+              disabled={busy}
+              onConfirm={() => run(() => commands.deleteApiKey(apiKey.name))}
+            />
           )}
         </form>
       )}

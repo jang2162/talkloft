@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   commands,
   events,
@@ -23,12 +23,13 @@ import {
   overwrittenText,
   passphraseOk,
   recoveryLinkOk,
+  rotateReady,
   scopeName,
   scopeNote,
   statusSummary,
   stepAfterScopes,
 } from "./syncLogic";
-import { Group, Row, StatusDot, Switch } from "./ui";
+import { ConfirmButton, ConfirmStep, Group, type Notice, NoticeLine, Row, StatusDot, Switch } from "./ui";
 
 /**
  * 「동기화」(D-71 「데스크톱에서 보이는 것」). 연결 전에는 「서버에 연결」 카드와 「복구 초대로 되찾기」(D-79), 붙은 뒤 연결
@@ -40,59 +41,110 @@ export function Sync() {
   const [load, setLoad] = useState<Load<SyncView>>({ state: "loading" });
   const [flow, setFlow] = useState<Flow | null>(null);
   const [origin, setOrigin] = useState<ConnectOrigin>("invite");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const read = useCallback(() => void commands.syncStatus().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
     read();
     const off = events.syncChanged.listen(() => read());
     return () => void off.then((f) => f());
   }, [read]);
-  const text = t().sync;
   if (load.state === "loading") return <Loading />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
-  const view = load.data;
-  const ready = (data: SyncView) => setLoad({ state: "ready", data });
+  return (
+    <SyncScreen
+      view={load.data}
+      flow={flow}
+      origin={origin}
+      notice={notice}
+      onView={(data) => setLoad({ state: "ready", data })}
+      onFlow={(next, how) => {
+        if (how) setOrigin(how);
+        setFlow(next);
+      }}
+      onNotice={setNotice}
+    />
+  );
+}
+
+/**
+ * 「동기화」 화면의 몸. 카드는 연결 상태·흐름 단계에 따라 통째로 갈리므로, 결과를 낸 카드가 곧바로 사라지는 결과 문구(복구
+ * 암호문구 건너뜀의 D-71 경고, 복구 초대의 암호문구 오류, 키 되찾음, 연결 끊음)는 카드가 아니라 여기(`notice`)에 둔다 — 카드
+ * 안에 두면 카드와 함께 지워져 사람이 보지 못한다. 카드가 그대로 남는 결과(지금 동기화, 키 바꾸기, 칸 오류)는 카드에 둔다.
+ */
+export function SyncScreen({
+  view,
+  flow,
+  origin,
+  notice,
+  onView,
+  onFlow,
+  onNotice,
+}: {
+  view: SyncView;
+  flow: Flow | null;
+  origin: ConnectOrigin;
+  notice: Notice | null;
+  onView: (view: SyncView) => void;
+  onFlow: (flow: Flow | null, origin?: ConnectOrigin) => void;
+  onNotice: (notice: Notice | null) => void;
+}) {
+  const text = t().sync;
+  const unlocked = (data: SyncView, fresh: boolean | null) => {
+    onView(data);
+    onNotice({ tone: "ok", text: text.unlock.done });
+    // 키가 아예 없던 새 기기(복구 초대 뒤 암호문구를 틀렸다)는 연결 코드로 붙을 때처럼 ②~④를 밟는다.
+    const next = fresh == null ? null : flowAfterUnlock(fresh);
+    if (next) onFlow(next, "link");
+  };
+  const disconnected = (data: SyncView, done: string) => {
+    onView(data);
+    onFlow(null);
+    onNotice({ tone: "ok", text: done });
+  };
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
+      <NoticeLine notice={notice} />
       {!view.connection ? (
         <>
           <ConnectCard
             onConnected={(data, how) => {
-              ready(data);
-              setOrigin(how);
-              setFlow("scopes");
+              onView(data);
+              onNotice(null);
+              onFlow("scopes", how);
             }}
           />
           <RecoverCard
             onRecovered={(data) => {
-              ready(data);
+              onView(data);
+              onNotice(null);
               // 복구본은 이미 서버에 있다 — ③(복구 암호문구 정하기)을 지나지 않는다.
-              setOrigin("link");
-              setFlow("scopes");
+              onFlow("scopes", "link");
             }}
-            onView={ready}
+            onWrongPassphrase={(data, message) => {
+              onView(data);
+              onNotice({ tone: "error", text: message });
+            }}
           />
         </>
       ) : keyTrouble(view) === "missing" ? (
         <>
-          <UnlockCard
-            trouble="missing"
-            onView={ready}
-            onUnlocked={(fresh) => {
-              // 키가 아예 없던 새 기기(복구 초대 뒤 암호문구를 틀렸다)는 연결 코드로 붙을 때처럼 ②~④를 밟는다.
-              const next = flowAfterUnlock(fresh);
-              if (next) {
-                setOrigin("link");
-                setFlow(next);
-              }
-            }}
-          />
-          <Disconnect onDone={ready} />
+          <UnlockCard trouble="missing" onUnlocked={unlocked} />
+          <Disconnect onDone={disconnected} />
         </>
       ) : flow ? (
-        <ConnectFlow step={flow} origin={origin} view={view} onView={ready} onStep={setFlow} />
+        <ConnectFlow
+          step={flow}
+          origin={origin}
+          view={view}
+          onView={onView}
+          onStep={(next, note) => {
+            if (note) onNotice(note);
+            onFlow(next);
+          }}
+        />
       ) : (
-        <Connected view={view} onView={ready} />
+        <Connected view={view} onView={onView} onUnlocked={unlocked} onDisconnected={disconnected} />
       )}
       <p className="hint">{text.notBackup}</p>
     </section>
@@ -149,10 +201,11 @@ function ConnectCard({ onConnected }: { onConnected: (view: SyncView, origin: Co
  */
 function RecoverCard({
   onRecovered,
-  onView,
+  onWrongPassphrase,
 }: {
   onRecovered: (view: SyncView) => void;
-  onView: (view: SyncView) => void;
+  /** 붙었는데 암호문구가 틀렸다. 화면이 「동기화 키 되찾기」로 바뀌어 이 카드는 사라진다. */
+  onWrongPassphrase: (view: SyncView, message: string) => void;
 }) {
   const text = t().sync.recover;
   const [link, setLink] = useState("");
@@ -169,10 +222,11 @@ function RecoverCard({
         onRecovered(r.data);
         return;
       }
-      setError(commandErrorText(r.error));
+      const message = commandErrorText(r.error);
       // 붙었는데 암호문구가 틀렸으면 연결된 상태다. 화면을 다시 읽어 「동기화 키 되찾기」로 간다.
       void commands.syncStatus().then((s) => {
-        if (s.status === "ok" && s.data.connection) onView(s.data);
+        if (s.status === "ok" && s.data.connection) onWrongPassphrase(s.data, message);
+        else setError(message);
       });
     });
   };
@@ -214,29 +268,24 @@ function RecoverCard({
 /** 「동기화 키 되찾기」(D-79): 복구 암호문구로 서버의 복구본을 열어 이 기기의 키를 새로 둔다. */
 function UnlockCard({
   trouble,
-  onView,
   onUnlocked,
 }: {
   trouble: "changed" | "missing";
-  onView: (view: SyncView) => void;
-  onUnlocked?: (fresh: boolean) => void;
+  /** 되찾음. 키 문제가 풀려 이 카드는 사라진다. `fresh` 는 키가 아예 없던 기기인가(「missing」일 때만 쓴다). */
+  onUnlocked: (view: SyncView, fresh: boolean | null) => void;
 }) {
   const text = t().sync.unlock;
   const [passphrase, setPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   const submit = () => {
     setBusy(true);
     setError(null);
     void commands.syncRecoverKey(passphrase).then((r) => {
       setBusy(false);
       setPassphrase("");
-      if (r.status === "ok") {
-        setDone(true);
-        onView(r.data.status);
-        onUnlocked?.(r.data.fresh);
-      } else setError(commandErrorText(r.error));
+      if (r.status === "ok") onUnlocked(r.data.status, trouble === "missing" ? r.data.fresh : null);
+      else setError(commandErrorText(r.error));
     });
   };
   return (
@@ -260,11 +309,6 @@ function UnlockCard({
           {busy ? text.working : text.submit}
         </button>
       </form>
-      {done && (
-        <p className="callout tone-ok" role="status">
-          {text.done}
-        </p>
-      )}
       {error && <ErrorState message={error} />}
     </Group>
   );
@@ -285,7 +329,8 @@ function ConnectFlow({
   origin: ConnectOrigin;
   view: SyncView;
   onView: (view: SyncView) => void;
-  onStep: (step: Flow | null) => void;
+  /** 다음 단계로. ③의 결과 문구는 ③ 카드가 사라지므로 함께 넘긴다. */
+  onStep: (step: Flow | null, notice?: Notice) => void;
 }) {
   const text = t().sync.steps;
   useEffect(() => () => void commands.syncLeaveFlow(), []);
@@ -302,7 +347,9 @@ function ConnectFlow({
     );
   }
   if (step === "recovery") {
-    return <RecoveryForm title={text.recovery} hint={text.recoveryHint} onDone={() => onStep("first")} skippable />;
+    return (
+      <RecoveryForm title={text.recovery} hint={text.recoveryHint} onDone={(notice) => onStep("first", notice)} skippable />
+    );
   }
   return <FirstSync onDone={(data) => { onView(data); onStep(null); }} />;
 }
@@ -403,7 +450,11 @@ function ScopeList({
   );
 }
 
-/** 연결 흐름 ③과 「복구 암호문구 바꾸기」. 암호문구는 이 칸에만 있고 명령으로 바로 넘긴다. */
+/**
+ * 연결 흐름 ③과 「복구 암호문구 바꾸기」. 암호문구는 이 칸에만 있고 명령으로 바로 넘긴다. 흐름 안(`onDone` 이 있음)에서는
+ * 정하거나 건너뛰면 이 카드가 ④로 바뀌므로 결과 문구를 부르는 쪽에 넘긴다. 「바꾸기」(`onDone` 없음)는 서버의 복구본을
+ * 덮어 앞 암호문구를 못 쓰게 하므로 한 번 더 묻는다.
+ */
 function RecoveryForm({
   title,
   hint,
@@ -412,26 +463,38 @@ function RecoveryForm({
 }: {
   title: string;
   hint: string;
-  onDone: () => void;
+  onDone?: (notice: Notice) => void;
   skippable?: boolean;
 }) {
   const text = t().sync.steps;
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<"saved" | "skipped" | null>(null);
+  const [done, setDone] = useState<Notice | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   const ok = passphraseOk(value);
+  const finish = (notice: Notice) => {
+    if (onDone) onDone(notice);
+    else setDone(notice);
+  };
   const save = () => {
     setBusy(true);
     setError(null);
+    setDone(null);
     void commands.syncSetRecovery(value).then((r) => {
       setBusy(false);
+      setConfirming(false);
       if (r.status === "ok") {
         setValue("");
-        setDone("saved");
-        onDone();
+        finish({ tone: "ok", text: text.recoverySaved });
       } else setError(commandErrorText(r.error));
     });
+  };
+  const submit = () => {
+    if (!ok || busy) return;
+    if (onDone) save();
+    else setConfirming(true);
   };
   return (
     <Group title={title} hint={hint}>
@@ -439,52 +502,64 @@ function RecoveryForm({
         className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
-          save();
+          submit();
         }}
       >
         <input
+          ref={input}
           type="password"
           autoComplete="new-password"
           spellCheck={false}
           aria-label={text.recoveryLabel}
+          disabled={confirming}
           value={value}
           onChange={(e) => setValue(e.target.value)}
         />
-        <button type="submit" disabled={busy || !ok}>
-          {text.recoverySave}
-        </button>
+        {!confirming && (
+          <button type="submit" disabled={busy || !ok}>
+            {text.recoverySave}
+          </button>
+        )}
         {skippable && (
           <button
             type="button"
             className="secondary"
             disabled={busy}
-            onClick={() => {
-              setDone("skipped");
-              onDone();
-            }}
+            onClick={() => finish({ tone: "warn", text: text.recoverySkipped })}
           >
             {text.recoverySkip}
           </button>
         )}
       </form>
+      {confirming && (
+        <ConfirmStep
+          message={t().sync.recovery.confirm}
+          confirm={t().sync.recovery.yes}
+          busy={busy}
+          returnFocus={input}
+          onConfirm={save}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
       {value && !ok && <p className="hint">{text.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>}
-      {done === "saved" && (
-        <p className="callout tone-ok" role="status">
-          {text.recoverySaved}
-        </p>
-      )}
-      {done === "skipped" && (
-        <p className="callout tone-warn" role="status">
-          {text.recoverySkipped}
-        </p>
-      )}
+      <NoticeLine notice={done} />
       {error && <ErrorState message={error} />}
     </Group>
   );
 }
 
 /** 연결 뒤: 상태 줄과 「지금 동기화」, 몫, 기기, 새 기기 연결, 복구 암호문구, 연결 끊기. */
-function Connected({ view, onView }: { view: SyncView; onView: (view: SyncView) => void }) {
+function Connected({
+  view,
+  onView,
+  onUnlocked,
+  onDisconnected,
+}: {
+  view: SyncView;
+  onView: (view: SyncView) => void;
+  onUnlocked: (view: SyncView, fresh: boolean | null) => void;
+  onDisconnected: (view: SyncView, done: string) => void;
+}) {
   const text = t().sync;
   const summary = statusSummary(view);
   const overwritten = overwrittenText(view.overwritten);
@@ -504,7 +579,7 @@ function Connected({ view, onView }: { view: SyncView; onView: (view: SyncView) 
   const trouble = keyTrouble(view);
   return (
     <>
-      {trouble && <UnlockCard trouble={trouble} onView={onView} />}
+      {trouble && <UnlockCard trouble={trouble} onUnlocked={onUnlocked} />}
       <Group title={text.status.title}>
         <Row label={text.status.server}>
           <code>{view.connection?.server_url}</code>
@@ -535,9 +610,9 @@ function Connected({ view, onView }: { view: SyncView; onView: (view: SyncView) 
       <ScopeList view={view} onView={onView} title={text.steps.scopes} />
       <Devices />
       <LinkDevice />
-      <RecoveryForm title={text.recovery.title} hint={text.recovery.hint} onDone={() => {}} />
+      <RecoveryForm title={text.recovery.title} hint={text.recovery.hint} />
       <RotateKey onView={onView} />
-      <Disconnect onDone={(data) => onView(data)} />
+      <Disconnect onDone={onDisconnected} />
     </>
   );
 }
@@ -580,9 +655,12 @@ function Devices() {
             hint={device.last_seen_at == null ? undefined : text.lastSeen(formatDateTime(device.last_seen_at, { dateStyle: "medium", timeStyle: "short" }))}
           >
             {!device.this_device && (
-              <button type="button" className="secondary" onClick={() => revoke(device.device_id)}>
-                {text.revoke}
-              </button>
+              <ConfirmButton
+                label={text.revoke}
+                message={text.revokeConfirm(device.name)}
+                confirm={text.revoke}
+                onConfirm={() => revoke(device.device_id)}
+              />
             )}
           </Row>
         ))
@@ -610,7 +688,8 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string[] | null>(null);
-  const ready = noRecovery || passphraseOk(passphrase);
+  const button = useRef<HTMLButtonElement>(null);
+  const ready = rotateReady(noRecovery, passphrase);
   const rotate = () => {
     setBusy(true);
     setError(null);
@@ -639,7 +718,8 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
         className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
-          setConfirming(true);
+          // 칸의 Enter 도 단추와 같은 검사를 거친다. 이 폼에는 제출 단추가 없어 Enter 가 늘 여기로 온다.
+          if (ready) setConfirming(true);
         }}
       >
         <input
@@ -661,22 +741,23 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
         <span>{text.noRecovery}</span>
       </label>
       <div className="actions">
-        {confirming ? (
-          <>
-            <span>{text.confirm}</span>
-            <button type="button" className="danger" disabled={busy} onClick={rotate}>
-              {busy ? text.working : text.yes}
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
-              {text.no}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="secondary" disabled={!ready} onClick={() => setConfirming(true)}>
+        {!confirming && (
+          <button ref={button} type="button" className="secondary" disabled={!ready} onClick={() => setConfirming(true)}>
             {text.button}
           </button>
         )}
       </div>
+      {confirming && (
+        <ConfirmStep
+          message={text.confirm}
+          confirm={busy ? text.working : text.yes}
+          cancel={text.no}
+          busy={busy}
+          returnFocus={button}
+          onConfirm={rotate}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
       {done?.map((line) => (
         <p key={line} className="callout tone-ok" role="status">
           {line}
@@ -748,13 +829,16 @@ function LinkDevice() {
   );
 }
 
-/** 「연결 끊기」. 브라우저 확인 창 대신 화면 안에서 한 번 더 묻는다. */
-function Disconnect({ onDone }: { onDone: (view: SyncView) => void }) {
+/**
+ * 「연결 끊기」. 브라우저 확인 창 대신 화면 안에서 한 번 더 묻는다. 끊으면 화면이 「서버에 연결」 카드로 바뀌어 이 카드가
+ * 사라지므로 결과 문구(서버에서 해제하지 못함 포함)는 부르는 쪽이 보인다.
+ */
+function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void }) {
   const text = t().sync.disconnect;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const disconnect = () => {
     setBusy(true);
     setError(null);
@@ -765,35 +849,30 @@ function Disconnect({ onDone }: { onDone: (view: SyncView) => void }) {
         setError(commandErrorText(r.error));
         return;
       }
-      setDone(r.data ? text.done : text.doneNotRevoked);
+      const done = r.data ? text.done : text.doneNotRevoked;
       void commands.syncStatus().then((s) => {
-        if (s.status === "ok") onDone(s.data);
+        if (s.status === "ok") onDone(s.data, done);
       });
     });
   };
   return (
     <Group title={text.title} hint={text.hint}>
-      <div className="actions">
-        {confirming ? (
-          <>
-            <span>{text.confirm}</span>
-            <button type="button" className="danger" disabled={busy} onClick={disconnect}>
-              {text.yes}
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
-              {text.no}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="secondary" onClick={() => setConfirming(true)}>
+      {confirming ? (
+        <ConfirmStep
+          message={text.confirm}
+          confirm={text.yes}
+          cancel={text.no}
+          busy={busy}
+          returnFocus={button}
+          onConfirm={disconnect}
+          onCancel={() => setConfirming(false)}
+        />
+      ) : (
+        <div className="actions">
+          <button ref={button} type="button" className="secondary" onClick={() => setConfirming(true)}>
             {text.button}
           </button>
-        )}
-      </div>
-      {done && (
-        <p className="callout tone-ok" role="status">
-          {done}
-        </p>
+        </div>
       )}
       {error && <ErrorState message={error} />}
     </Group>

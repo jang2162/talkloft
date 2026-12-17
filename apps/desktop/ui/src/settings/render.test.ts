@@ -8,13 +8,14 @@ register("../test/tsx-hooks.mjs", import.meta.url);
 
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { setLang } = await import("../i18n/index.ts");
+const { setLang, t } = await import("../i18n/index.ts");
 const { Sidebar } = await import("./Settings.tsx");
 const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
-const { Toast } = await import("./ui.tsx");
+const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
-const { Disclosure, GatewayButton, Integrated } = await import("./Relay.tsx");
+const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
+const { SyncScreen } = await import("./Sync.tsx");
 const { PipelineModeRow } = await import("./Profiles.tsx");
 const { SavedBreakdown } = await import("./Stats.tsx");
 
@@ -164,4 +165,88 @@ test("절약한 시간 설명: 받은 기록이 있으면 뺀 수를 한 줄로,
   const none = render("ko", createElement(SavedBreakdown, { saved: { ...saved, unmeasured: 0 } }));
   assert.ok(none.includes("절약한 시간 = f"), "식은 그대로");
   assert.doesNotMatch(none, /다른 기기/);
+});
+
+// 결함 7(UI 비교 조사 「먼저 고칠 결함」): 결과를 낸 카드가 화면에서 사라지는 결과 문구는 화면 몸(`SyncScreen`·`RelayScreen`)의
+// `notice` 에 있어야 다음 화면에도 남는다. 이 시험은 그 자리에 그려지는지를 본다(상태 변화 자체는 `react-dom/server` 로 돌릴 수
+// 없다 — 위 머리 주석).
+const syncView = {
+  connection: { server_url: "https://sync.example.ts.net", device_id: "01J" },
+  last_synced_at: null,
+  pending: 0,
+  scopes: [{ scope: "profiles", enabled: true, held: null }],
+  last_error: null,
+  overwritten: [],
+  running: false,
+  needs_attention: false,
+  key_version: 1,
+  needs_key: false,
+  rotating: false,
+};
+const syncScreen = (over: Record<string, unknown>) =>
+  createElement(SyncScreen, {
+    view: syncView,
+    flow: null,
+    origin: "invite",
+    notice: null,
+    onView: noop,
+    onFlow: noop,
+    onNotice: noop,
+    ...over,
+  });
+
+test("동기화: ③을 건너뛰고 ④로 가도 D-71 경고가 화면에 남는다", () => {
+  const skipped = (lang: "ko" | "en") => {
+    setLang(lang);
+    const text = t().sync.steps.recoverySkipped;
+    setLang("ko");
+    return render(lang, syncScreen({ flow: "first", notice: { tone: "warn", text } }));
+  };
+  const ko = skipped("ko");
+  assert.ok(ko.includes("건너뛰었어요. 모든 기기를 잃으면 서버의 데이터를 열 수 없어요."), ko);
+  assert.ok(!ko.includes("암호문구 정하기"), "③ 카드는 이미 없다");
+  assert.ok(skipped("en").includes("Skipped. If you lose every device, the data on the server cannot be opened."));
+});
+
+test("동기화: 복구 초대의 암호문구 오류가 「동기화 키 되찾기」 화면에 남는다", () => {
+  const html = render(
+    "ko",
+    syncScreen({ view: { ...syncView, key_version: null, needs_key: true }, notice: { tone: "error", text: "복구 암호문구가 맞지 않아요" } }),
+  );
+  assert.ok(html.includes("동기화 키 되찾기"));
+  assert.match(html, /role="alert">복구 암호문구가 맞지 않아요</);
+});
+
+test("동기화: 연결을 끊은 뒤 「서버에 연결」 화면에 결과가 남는다", () => {
+  const html = render(
+    "ko",
+    syncScreen({ view: { ...syncView, connection: null }, notice: { tone: "ok", text: "연결을 끊었어요." } }),
+  );
+  assert.ok(html.includes("서버에 연결"));
+  assert.ok(html.includes("연결을 끊었어요."));
+});
+
+test("릴레이: 처음 연결한 뒤 연결 뒤 화면에 결과가 남는다", () => {
+  const html = render(
+    "ko",
+    createElement(RelayScreen, {
+      view: relayView,
+      check: null,
+      notice: { tone: "ok", text: "연결했어요. 아래 「연결 확인」이 릴레이에 한 번 물어봐요." },
+      onView: noop,
+      onCheck: noop,
+      onNotice: noop,
+    }),
+  );
+  assert.ok(html.includes("연결 확인"));
+  assert.ok(html.includes("연결했어요. 아래 「연결 확인」이 릴레이에 한 번 물어봐요."));
+});
+
+// 결함 14: 되돌릴 수 없는 동작의 확인 단계(`ConfirmStep`).
+test("확인 단계: 묻는 문장에 이름이 붙은 alertdialog, 빨간 동작 단추 다음에 「취소」", () => {
+  const step = createElement(ConfirmStep, { message: "정말 끊을까요?", confirm: "끊기", onConfirm: noop, onCancel: noop });
+  const ko = render("ko", step);
+  assert.match(ko, /role="alertdialog" aria-labelledby="([^"]+)-message"><span id="\1-message">정말 끊을까요\?<\/span>/);
+  assert.match(ko, /<button type="button" class="danger">끊기<\/button><button type="button" class="secondary">취소<\/button>/);
+  assert.ok(render("en", step).includes(">Cancel</button>"));
 });

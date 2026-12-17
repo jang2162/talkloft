@@ -44,6 +44,10 @@ export const transfer = {
     preview: "이렇게 바뀌어요. 확인하면 한 번에 저장하고 변경 기록에 남겨요.",
     confirm: "가져오기",
     cancel: "취소",
+    /** 미리보기를 본 뒤 방식을 바꿈(`importModeChanged`). 미리보기는 고를 때의 방식으로 만든 것이라 버린다. */
+    modeChanged: "가져오는 방식을 바꿔서 미리보기를 닫았어요. 이 방식으로 보려면 다시 고르세요.",
+    repickFile: "파일 다시 고르기",
+    repickFolder: "폴더 다시 고르기",
   },
   export: {
     title: "내보내기",

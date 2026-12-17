@@ -16,6 +16,7 @@ export const common = {
   resetField: (field: string) => `Reset ${field} to default`,
   savedCheck: "Saved",
   closeNotice: "Dismiss",
+  cancel: "Cancel",
   saved: "Saved.",
   savedWithWarnings: "Saved. There's something to check.",
   notSaved: "Not saved.",

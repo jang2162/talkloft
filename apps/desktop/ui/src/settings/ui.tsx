@@ -1,4 +1,4 @@
-import { type InputHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { Origin } from "../bindings";
 import type { Tone } from "../format";
 import { t } from "../i18n/index.ts";
@@ -384,5 +384,115 @@ export function Toast({ toast, onClose }: { toast: ReloadToast | null; onClose: 
         </div>
       )}
     </div>
+  );
+}
+
+/** 결과 한 줄(저장·연결·끊기 등). 오류는 바로 읽히게 `alert`, 나머지는 `status`. */
+export type Notice = { tone: "ok" | "warn" | "error"; text: string };
+
+export function NoticeLine({ notice }: { notice: Notice | null }) {
+  if (!notice) return null;
+  return (
+    <p className={`callout tone-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
+      {notice.text}
+    </p>
+  );
+}
+
+/**
+ * 되돌릴 수 없는 동작의 확인 단계: 묻는 문장, 빨간 동작 단추, 「취소」. 창 위 대화상자 대신 그 자리에서 한 번 더 묻는다 —
+ * 프로필 지우기(`Profiles.tsx` 의 `⋯` 메뉴 확인 단계)와 같은 모양이다. 열리면 포커스가 「취소」로 가서 Enter·Space 를 한 번
+ * 더 눌러도 동작하지 않고, Esc 는 취소다. 열고 닫는 것은 부르는 쪽이 정한다(단추 하나면 `ConfirmButton`).
+ *
+ * 단계를 연 단추는 대개 단계가 열린 동안 사라지므로, 닫힐 때 포커스가 갈 곳을 잃는다. 그때(포커스가 문서 몸으로 떨어졌을
+ * 때)만 `returnFocus` 로 돌려준다 — 닫는 사이 사람이 다른 곳을 눌렀으면 건드리지 않는다.
+ */
+export function ConfirmStep({
+  message,
+  confirm,
+  cancel = t().common.cancel,
+  busy = false,
+  returnFocus,
+  onConfirm,
+  onCancel,
+}: {
+  message: string;
+  confirm: string;
+  cancel?: string;
+  busy?: boolean;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancelRef.current?.focus();
+    return () => {
+      const lost = !document.activeElement || document.activeElement === document.body;
+      if (lost) returnFocus?.current?.focus();
+    };
+  }, [returnFocus]);
+  return (
+    <div
+      className="actions confirm-step"
+      role="alertdialog"
+      aria-labelledby={`${id}-message`}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || busy) return;
+        // 창의 Esc(설정 창 닫기 등)로 번지지 않게 여기서 멈춘다.
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      }}
+    >
+      <span id={`${id}-message`}>{message}</span>
+      <button type="button" className="danger" disabled={busy} onClick={onConfirm}>
+        {confirm}
+      </button>
+      <button ref={cancelRef} type="button" className="secondary" disabled={busy} onClick={onCancel}>
+        {cancel}
+      </button>
+    </div>
+  );
+}
+
+/** 누르면 `ConfirmStep` 으로 바뀌는 단추. 확인하면 단계를 닫고 `onConfirm` 을 부른다. */
+export function ConfirmButton({
+  label,
+  message,
+  confirm,
+  cancel,
+  disabled = false,
+  onConfirm,
+}: {
+  label: string;
+  message: string;
+  confirm: string;
+  cancel?: string;
+  disabled?: boolean;
+  onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  if (open) {
+    return (
+      <ConfirmStep
+        message={message}
+        confirm={confirm}
+        cancel={cancel}
+        returnFocus={trigger}
+        onConfirm={() => {
+          setOpen(false);
+          onConfirm();
+        }}
+        onCancel={() => setOpen(false)}
+      />
+    );
+  }
+  return (
+    <button ref={trigger} type="button" className="secondary" disabled={disabled} onClick={() => setOpen(true)}>
+      {label}
+    </button>
   );
 }

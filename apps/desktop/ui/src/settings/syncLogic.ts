@@ -18,6 +18,14 @@ export function passphraseOk(text: string): boolean {
   return passphraseLength(text) >= MIN_PASSPHRASE_CHARS;
 }
 
+/**
+ * 「동기화 키 바꾸기」를 물을 수 있는가: 복구 암호문구가 길이 하한을 넘거나, 「없이 바꾸기」를 골랐다. 단추와 칸의 Enter 가
+ * 같은 판정을 쓴다 — 짧은 암호문구로 확인 단계에 가면 셸이 거절하거나(빈 칸이면) 복구본 없이 바꾼 줄 모르고 지나간다.
+ */
+export function rotateReady(noRecovery: boolean, passphrase: string): boolean {
+  return noRecovery || passphraseOk(passphrase);
+}
+
 /** 동기화 오류(`SyncProblem::kind`)의 문구. 모르는 값이면 일반 문구다. */
 export function syncProblemText(problem: string): string {
   const text = t().sync;

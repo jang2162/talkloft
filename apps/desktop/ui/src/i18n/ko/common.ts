@@ -17,6 +17,8 @@ export const common = {
   resetField: (field: string) => `${field} 기본값으로 되돌리기`,
   savedCheck: "저장됨",
   closeNotice: "알림 닫기",
+  /** 확인 단계(`ConfirmStep`)의 물러서는 단추. */
+  cancel: "취소",
   /** 칸 하나의 저장 결과(`savedMessage`). */
   saved: "저장했어요.",
   savedWithWarnings: "저장했어요. 확인할 것이 있어요.",

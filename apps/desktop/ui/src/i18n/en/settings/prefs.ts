@@ -105,6 +105,7 @@ export const prefs = {
     pickFile: "Choose File",
     pickResult: "Model choice result",
     starting: "Starting the download…",
+    switchAfterDownload: "Switches to this model once downloaded. Until then, dictation keeps using the current model.",
     progressLabel: "Download progress",
     serverUrl: "Server URL",
     remoteUrlLabel: "Remote server URL",

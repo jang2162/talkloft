@@ -19,6 +19,8 @@ import {
   profileSummary,
   profileTextCommit,
   selectionAfterDelete,
+  shadowedBy,
+  shadowText,
   summaryText,
   wordsCommit,
 } from "./profilesLogic.ts";
@@ -289,4 +291,89 @@ test("이름 칸: 보이는 이름 그대로 떠나면 쓰지 않는다(영어 �
   } finally {
     setLang("ko");
   }
+});
+
+// --- 위 프로필에 가림(결함 9) ---------------------------------------------------------------
+
+const messenger = profile({
+  id: "messenger",
+  name: "메신저",
+  macos_bundle: ["com.tinyspeck.slackmacgap", "com.kakao.KakaoTalkMac", "com.hnc.Discord"],
+});
+
+test("가림: 위의 켜진 프로필이 같은 앱을 창 제목 조건 없이 가지면 그 앱은 아래 프로필에 오지 않는다", () => {
+  const mine = profile({ id: "slack-dev", name: "Slack 개발", macos_bundle: ["COM.TINYSPECK.SLACKMACGAP", "com.apple.mail"] });
+  const shadows = shadowedBy([messenger, mine], "slack-dev");
+  // 번들 ID 는 대소문자를 가리지 않는다(core `Rule::matches`). Mail 은 위에 없으니 빠진다.
+  assert.deepEqual(shadows, [{ id: "messenger", index: 0, apps: ["COM.TINYSPECK.SLACKMACGAP"] }]);
+  // 아래 프로필이 창 제목 조건을 가져도 위 프로필이 그 앱의 모든 창을 먼저 가져간다.
+  const titled = profile({ id: "t", macos_bundle: ["com.hnc.Discord"], window_title: ["^#dev"] });
+  assert.deepEqual(shadowedBy([messenger, titled], "t"), [{ id: "messenger", index: 0, apps: ["com.hnc.Discord"] }]);
+});
+
+test("가림: 실제로는 안 겹치면 경고하지 않는다(위가 꺼짐·창 제목 조건·아래에 있음, 이 프로필이 꺼짐)", () => {
+  const mine = profile({ id: "mine", macos_bundle: ["com.tinyspeck.slackmacgap"] });
+  // 위 프로필이 꺼졌으면 매칭에서 빠진다.
+  assert.deepEqual(shadowedBy([{ ...messenger, enabled: false }, mine], "mine"), []);
+  // 위 프로필에 창 제목 조건이 있으면 그 창에서만 맞으므로 가린다고 단정하지 않는다.
+  assert.deepEqual(shadowedBy([{ ...messenger, window_title: ["^general$"] }, mine], "mine"), []);
+  // 아래에 있는 프로필은 가리지 않는다(위에서부터 처음 맞는 것).
+  assert.deepEqual(shadowedBy([mine, messenger], "mine"), []);
+  // 이 프로필이 꺼졌으면 어차피 쓰이지 않는다.
+  assert.deepEqual(shadowedBy([messenger, { ...mine, enabled: false }], "mine"), []);
+  // 앱 조건이 없는 프로필(창 제목만·단축키만)은 앱으로 가려지지 않는다.
+  assert.deepEqual(shadowedBy([messenger, profile({ id: "x", window_title: ["Slack"] })], "x"), []);
+  // 모르는 id.
+  assert.deepEqual(shadowedBy([messenger], "nope"), []);
+});
+
+test("가림: 위의 여러 프로필이 나눠 가리면 위에서부터 모두 알린다", () => {
+  const mail = profile({ id: "document", name: "문서", macos_bundle: ["com.apple.mail"] });
+  const mine = profile({ id: "mine", macos_bundle: ["com.apple.mail", "com.hnc.Discord", "com.example.x"] });
+  assert.deepEqual(shadowedBy([messenger, mail, mine], "mine"), [
+    { id: "messenger", index: 0, apps: ["com.hnc.Discord"] },
+    { id: "document", index: 1, apps: ["com.apple.mail"] },
+  ]);
+});
+
+const mine = profile({ id: "mine", name: "내 Slack", macos_bundle: ["com.tinyspeck.slackmacgap"] });
+
+test("가림 문구: 앱 이름과 위 프로필 이름", () => {
+  setLang("ko");
+  assert.equal(
+    shadowText({ id: "messenger", index: 0, apps: ["com.tinyspeck.slackmacgap", "com.example.x"] }, mine, [messenger], installed),
+    "Slack, com.example.x 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.",
+  );
+  setLang("en");
+  assert.equal(
+    shadowText({ id: "messenger", index: 0, apps: ["com.tinyspeck.slackmacgap"] }, mine, [messenger], installed),
+    "In Slack, the “메신저” profile above matches first, so this profile isn't used.",
+  );
+  setLang("ko");
+});
+
+test("가림 문구: 전용 단축키가 있으면 그 단축키로는 쓰인다고 말한다(core `choose` 가 `forced` 를 먼저 본다)", () => {
+  const shadow = { id: "messenger", index: 0, apps: ["com.tinyspeck.slackmacgap"] };
+  const keyed = { ...mine, hotkey: "option+2" };
+  setLang("ko");
+  assert.equal(
+    shadowText(shadow, keyed, [messenger], installed),
+    "Slack 에서 앱으로는 위에 있는 「메신저」 프로필이 먼저 맞아요(이 프로필은 전용 단축키로는 쓰여요).",
+  );
+  // 이 기기에서 전용 단축키를 껐으면(덮어쓰기 `null`) 단축키로도 쓰이지 않는다.
+  assert.equal(
+    shadowText(shadow, { ...keyed, hotkey_override: { keys: null } }, [messenger], installed),
+    "Slack 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.",
+  );
+  // 프로필에는 없어도 이 기기에서 단축키를 주었으면 단축키로 쓰인다.
+  assert.equal(
+    shadowText(shadow, { ...mine, hotkey_override: { keys: "ctrl+9" } }, [messenger], installed),
+    "Slack 에서 앱으로는 위에 있는 「메신저」 프로필이 먼저 맞아요(이 프로필은 전용 단축키로는 쓰여요).",
+  );
+  setLang("en");
+  assert.equal(
+    shadowText(shadow, keyed, [messenger], installed),
+    "In Slack, the “메신저” profile above matches first by app (this profile is still used with its own shortcut).",
+  );
+  setLang("ko");
 });

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use talkloft_audio::{AudioError, ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
-use talkloft_config::config_file::{SttMode, VadConfig};
+use talkloft_config::config_file::{SttDevice, SttMode, SttProviderConfig, VadConfig};
 use talkloft_core::{
     AudioSource, CancelToken, ChainEntry, ProviderError, SttCapabilities, SttChain, SttProvider,
     SttRequest, SttResult, async_trait,
@@ -138,6 +138,11 @@ impl Recording for RecordingSource {
 /// 올리기는 모두 [`EngineStt::ensure_loaded`] 하나를 거쳐 차례로 한다. 시작 직후의 배경 올리기와 첫 녹음이 같은 엔진에
 /// 모델을 동시에 두 번 올리지 않게 하기 위해서다.
 ///
+/// 올린 엔진은 제공자 이름만이 아니라 그 제공자의 모델 설정([`LoadKey`])으로 기억한다. 같은 제공자(`local`)의 `model`
+/// 만 바꾸는 변경(카드 「쓰기」, 받은 뒤 쓰기, 가져오기·CLI·동기화)도 다음 올리기·녹음에서 새 모델로 다시 올린다
+/// (models.md 「올리기와 준비 운전」: 설정이 바뀌어 기본 모델이 달라지면 같은 규칙으로 올린다). 옛 엔진은 전사마다 자기
+/// 모델 명세를 엔진에 넘기므로, 이름만 보면 앱을 다시 켤 때까지 옛 모델로 받아쓴다.
+///
 /// 다른 모델을 쓴 녹음이 모두 끝나고 `stt.idle_unload_s` 동안 다시 쓰지 않으면 기본 모델로 되돌린다([`IdleRevert`]).
 /// 그래야 다음 기본 프로필 녹음의 첫 조각이 모델 올리기를 기다리지 않는다.
 ///
@@ -153,9 +158,99 @@ pub struct EngineStt {
     playground: PlaygroundSlot,
 }
 
-struct SttState {
-    loaded: Option<(String, Arc<TranscribeCppStt>)>,
+struct SttState<T = TranscribeCppStt> {
+    loaded: Option<Loaded<T>>,
     status: ModelState,
+}
+
+/// 올린 엔진과 그것을 올린 설정.
+struct Loaded<T> {
+    key: LoadKey,
+    stt: Arc<T>,
+}
+
+/// 엔진에 올릴 모델을 정하는 값: 제공자 이름과 그 설정의 `model`·`model_path`·`quant`·`device`. 이 가운데 하나라도
+/// 다르면 다른 모델이라 다시 올린다. 시간 제한(`timeout_ms`)처럼 올린 모델을 바꾸지 않는 필드는 보지 않는다. 카탈로그
+/// 모델 ID·양자화는 대소문자를 가리지 않는다(runtime `stt::model_spec` 과 같다).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LoadKey {
+    provider: String,
+    model: Option<String>,
+    model_path: Option<String>,
+    quant: Option<String>,
+    device: SttDevice,
+}
+
+impl LoadKey {
+    fn of(provider: &str, config: &SttProviderConfig) -> Self {
+        Self {
+            provider: provider.to_owned(),
+            model: config.model.as_deref().map(str::to_ascii_lowercase),
+            model_path: config.model_path.clone(),
+            quant: config.quant.as_deref().map(str::to_ascii_lowercase),
+            device: config.device(),
+        }
+    }
+}
+
+impl<T> SttState<T> {
+    /// `key` 로 올린 엔진. 이름이 같아도 설정이 다르면(낡음) `None` 이다.
+    fn current(&self, key: Option<&LoadKey>) -> Option<Arc<T>> {
+        self.loaded
+            .as_ref()
+            .filter(|loaded| Some(&loaded.key) == key)
+            .map(|loaded| Arc::clone(&loaded.stt))
+    }
+}
+
+/// [`EngineStt::load_locked`] 의 몸통(엔진을 가짜로 바꿔 시험한다). `key` 로 올린 것이 있으면 그것을 쓰고 올리지 않는다
+/// (두째 값 `false`). 없으면 낡은 것을 버리고 `load` 로 올린다 — 엔진 감독자는 새 모델을 올리기 전에 옛 워커를 내리므로
+/// 두 모델이 함께 메모리에 있지 않다(D-46). `key` 가 `None`(지금 설정에 그 제공자가 없음)이면 `load` 가 실패를 알린다.
+fn load_into<T>(
+    inner: &Mutex<SttState<T>>,
+    on_change: &dyn Fn(),
+    key: Option<LoadKey>,
+    load: impl FnOnce() -> Result<T, talkloft_runtime::stt::SttError>,
+) -> Result<(Arc<T>, bool), String> {
+    let lock = || inner.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(stt) = lock().current(key.as_ref()) {
+        return Ok((stt, false));
+    }
+    {
+        let mut state = lock();
+        state.loaded = None;
+        state.status = ModelState::Loading;
+    }
+    on_change();
+    match (load(), key) {
+        (Ok(stt), Some(key)) => {
+            let stt = Arc::new(stt);
+            let mut state = lock();
+            state.loaded = Some(Loaded {
+                key,
+                stt: Arc::clone(&stt),
+            });
+            state.status = ModelState::Ready;
+            drop(state);
+            on_change();
+            Ok((stt, true))
+        }
+        // 올렸는데 지금 설정에 그 제공자가 없다(올리는 사이 지워짐): 쓰되 기억하지 않는다 — 다음 올리기가 다시 본다.
+        (Ok(stt), None) => {
+            lock().status = ModelState::Ready;
+            on_change();
+            Ok((Arc::new(stt), true))
+        }
+        (Err(error), _) => {
+            let detail = error.to_string();
+            lock().status = ModelState::Failed {
+                problem: ModelProblem::of_stt(&error),
+                detail: detail.clone(),
+            };
+            on_change();
+            Err(detail)
+        }
+    }
 }
 
 impl EngineStt {
@@ -201,8 +296,23 @@ impl EngineStt {
     fn revert_to_default(self: &Arc<Self>) {
         let assembly = self.runtime.assembly();
         let default = assembly.config().config.stt.default.clone();
-        let loaded = self.lock().loaded.as_ref().map(|(name, _)| name.clone());
-        match revert_action(assembly.default_stt_mode(), &default, loaded.as_deref()) {
+        let (loaded, current) = {
+            let state = self.lock();
+            match state.loaded.as_ref() {
+                Some(loaded) => (
+                    Some(loaded.key.provider.clone()),
+                    state
+                        .current(self.key_of(&loaded.key.provider).as_ref())
+                        .is_some(),
+                ),
+                None => (None, false),
+            }
+        };
+        match revert_action(
+            assembly.default_stt_mode(),
+            &default,
+            loaded.as_deref().map(|name| (name, current)),
+        ) {
             RevertAction::Keep => {}
             RevertAction::LoadDefault => {
                 tracing::info!(
@@ -301,41 +411,35 @@ impl EngineStt {
         Ok(self.load_locked(provider))
     }
 
-    /// `load_lock` 을 쥔 채로 부른다.
+    /// `load_lock` 을 쥔 채로 부른다. 지금 설정의 그 제공자로 올린 것이 있으면 그것을, 아니면 올린다([`load_into`]).
     fn load_locked(&self, provider: &str) -> Result<Arc<TranscribeCppStt>, String> {
-        if let Some(stt) = self.loaded(provider) {
-            return Ok(stt);
+        let result = load_into(&self.inner, &*self.on_change, self.key_of(provider), || {
+            self.runtime.load_stt(provider)
+        });
+        match &result {
+            Ok((stt, true)) => tracing::info!(provider, model = stt.model_id(), "stt loaded"),
+            Ok((_, false)) => {}
+            Err(error) => tracing::warn!(provider, %error, "stt not loaded"),
         }
-        self.set_status(ModelState::Loading);
-        match self.runtime.load_stt(provider) {
-            Ok(stt) => {
-                tracing::info!(provider, model = stt.model_id(), "stt loaded");
-                let stt = Arc::new(stt);
-                let mut inner = self.lock();
-                inner.loaded = Some((provider.to_owned(), Arc::clone(&stt)));
-                inner.status = ModelState::Ready;
-                drop(inner);
-                (self.on_change)();
-                Ok(stt)
-            }
-            Err(error) => {
-                tracing::warn!(provider, %error, "stt not loaded");
-                let detail = error.to_string();
-                self.set_status(ModelState::Failed {
-                    problem: ModelProblem::of_stt(&error),
-                    detail: detail.clone(),
-                });
-                Err(detail)
-            }
-        }
+        result.map(|(stt, _)| stt)
     }
 
+    /// 지금 설정의 그 제공자로 올린 엔진. 같은 이름이라도 모델 설정이 바뀌었으면 `None` 이다 — 녹음(`local_slot`)이 낡은
+    /// 엔진을 쓰지 않고 첫 전사 때 새로 올린다.
     fn loaded(&self, provider: &str) -> Option<Arc<TranscribeCppStt>> {
-        self.lock()
-            .loaded
-            .as_ref()
-            .filter(|(name, _)| name == provider)
-            .map(|(_, stt)| Arc::clone(stt))
+        self.lock().current(self.key_of(provider).as_ref())
+    }
+
+    /// 지금 설정에서 `provider` 를 올릴 [`LoadKey`]. 그 제공자가 없으면 `None`.
+    fn key_of(&self, provider: &str) -> Option<LoadKey> {
+        self.runtime
+            .assembly()
+            .config()
+            .config
+            .stt
+            .providers
+            .get(provider)
+            .map(|config| LoadKey::of(provider, config))
     }
 
     pub fn status(&self) -> ModelState {
@@ -491,10 +595,12 @@ enum RevertAction {
     Unload,
 }
 
-fn revert_action(mode: SttMode, default: &str, loaded: Option<&str>) -> RevertAction {
+/// `loaded` 는 올라간 제공자 이름과, 그것이 지금 설정 그대로인가(모델 설정이 바뀌었으면 거짓 — 기본 제공자라도 다시
+/// 올린다).
+fn revert_action(mode: SttMode, default: &str, loaded: Option<(&str, bool)>) -> RevertAction {
     match (mode, loaded) {
         (_, None) => RevertAction::Keep,
-        (SttMode::Local, Some(name)) if name == default => RevertAction::Keep,
+        (SttMode::Local, Some((name, true))) if name == default => RevertAction::Keep,
         (SttMode::Local, Some(_)) => RevertAction::LoadDefault,
         (SttMode::RemoteFirst | SttMode::RemoteOnly, Some(_)) => RevertAction::Unload,
     }
@@ -814,6 +920,138 @@ mod tests {
 
     // --- STT 경로 (D-55) ------------------------------------------------------------------------
 
+    /// 올린 엔진을 모델 설정으로 기억한다: 같은 제공자에서 모델만 바꾸면 다음 올리기가 새 명세로 다시 올리고, 같은
+    /// 명세면 올리지 않는다. 엔진은 가짜(`String` = 올린 모델)로 바꾼다.
+    mod load_key {
+        use super::super::{LoadKey, ModelState, SttState, load_into};
+        use std::cell::{Cell, RefCell};
+        use std::sync::Mutex;
+        use talkloft_config::config_file::SttProviderConfig;
+
+        fn local(model: &str) -> SttProviderConfig {
+            SttProviderConfig {
+                model: Some(model.to_owned()),
+                ..SttProviderConfig::transcribe_cpp()
+            }
+        }
+
+        /// `config` 로 `local` 을 올리라고 한다. 올렸으면 그 모델 이름을 `loads` 에 남긴다.
+        fn load(
+            state: &Mutex<SttState<String>>,
+            loads: &RefCell<Vec<String>>,
+            config: &SttProviderConfig,
+        ) -> String {
+            let model = config.model.clone().unwrap_or_default();
+            let (stt, _) = load_into(state, &|| {}, Some(LoadKey::of("local", config)), || {
+                loads.borrow_mut().push(model.clone());
+                Ok(model.clone())
+            })
+            .expect("loads");
+            (*stt).clone()
+        }
+
+        fn empty() -> Mutex<SttState<String>> {
+            Mutex::new(SttState {
+                loaded: None,
+                status: ModelState::OnDemand,
+            })
+        }
+
+        #[test]
+        fn switching_the_model_of_the_same_provider_reloads_with_the_new_spec() {
+            let state = empty();
+            let loads = RefCell::new(Vec::new());
+            assert_eq!(
+                load(&state, &loads, &local("large-v3-turbo")),
+                "large-v3-turbo"
+            );
+            assert_eq!(
+                load(&state, &loads, &local("medium")),
+                "medium",
+                "새 모델로 전사"
+            );
+            assert_eq!(*loads.borrow(), ["large-v3-turbo", "medium"]);
+            let current = state
+                .lock()
+                .unwrap()
+                .current(Some(&LoadKey::of("local", &local("medium"))));
+            assert_eq!(current.as_deref().map(String::as_str), Some("medium"));
+            let stale = state
+                .lock()
+                .unwrap()
+                .current(Some(&LoadKey::of("local", &local("large-v3-turbo"))));
+            assert!(stale.is_none(), "옛 명세로는 올라간 것이 없다");
+        }
+
+        #[test]
+        fn the_same_spec_does_not_reload() {
+            let state = empty();
+            let loads = RefCell::new(Vec::new());
+            load(&state, &loads, &local("medium"));
+            // 대소문자와 시간 제한은 올릴 모델을 바꾸지 않는다.
+            let same = SttProviderConfig {
+                timeout_ms: Some(1234),
+                ..local("MEDIUM")
+            };
+            load(&state, &loads, &same);
+            assert_eq!(*loads.borrow(), ["medium"]);
+        }
+
+        #[test]
+        fn quant_device_and_model_path_are_part_of_the_spec() {
+            let base = local("medium");
+            let key = LoadKey::of("local", &base);
+            for changed in [
+                SttProviderConfig {
+                    quant: Some("q5_0".into()),
+                    ..base.clone()
+                },
+                SttProviderConfig {
+                    device: Some(talkloft_config::config_file::SttDevice::Cpu),
+                    ..base.clone()
+                },
+                SttProviderConfig {
+                    model_path: Some("/models/x.bin".into()),
+                    ..base.clone()
+                },
+            ] {
+                assert_ne!(LoadKey::of("local", &changed), key);
+            }
+            assert_ne!(
+                LoadKey::of("local-whisper", &base),
+                key,
+                "제공자가 다르면 다르다"
+            );
+        }
+
+        #[test]
+        fn a_failed_reload_drops_the_stale_engine() {
+            let state = empty();
+            let loads = RefCell::new(Vec::new());
+            load(&state, &loads, &local("medium"));
+            let calls = Cell::new(0);
+            let result = load_into(
+                &state,
+                &|| {},
+                Some(LoadKey::of("local", &local("small"))),
+                || {
+                    calls.set(calls.get() + 1);
+                    Err(talkloft_runtime::stt::SttError::UnknownProvider(
+                        "local".into(),
+                    ))
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(calls.get(), 1);
+            let state = state.lock().unwrap();
+            assert!(
+                state.loaded.is_none(),
+                "옛 모델을 새 설정의 것으로 쓰지 않는다"
+            );
+            assert!(matches!(state.status, ModelState::Failed { .. }));
+        }
+    }
+
     mod stt_route {
         use std::ffi::OsString;
         use std::path::Path;
@@ -1117,21 +1355,26 @@ mod tests {
                 RevertAction::Keep
             );
             assert_eq!(
-                revert_action(SttMode::Local, "local", Some("local")),
+                revert_action(SttMode::Local, "local", Some(("local", true))),
                 RevertAction::Keep
             );
             assert_eq!(
-                revert_action(SttMode::Local, "local", Some("local-whisper")),
+                revert_action(SttMode::Local, "local", Some(("local-whisper", true))),
+                RevertAction::LoadDefault
+            );
+            // 기본 제공자라도 모델 설정이 바뀌었으면 되돌릴 때 다시 올린다.
+            assert_eq!(
+                revert_action(SttMode::Local, "local", Some(("local", false))),
                 RevertAction::LoadDefault
             );
             for mode in [SttMode::RemoteFirst, SttMode::RemoteOnly] {
                 assert_eq!(revert_action(mode, "local", None), RevertAction::Keep);
                 assert_eq!(
-                    revert_action(mode, "local", Some("local")),
+                    revert_action(mode, "local", Some(("local", true))),
                     RevertAction::Unload
                 );
                 assert_eq!(
-                    revert_action(mode, "local", Some("local-whisper")),
+                    revert_action(mode, "local", Some(("local-whisper", true))),
                     RevertAction::Unload
                 );
             }

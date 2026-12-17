@@ -124,9 +124,9 @@ export function SpeechTab({
 }
 
 /**
- * 이 기기 모델 카드 행(D-68): 이름, 크기·한 줄 설명, 언어 칩, 「쓰는 중」 또는 「쓰기」·「받기」. 받기는 그 모델을 `stt.default`
- * 제공자의 모델로 고른 뒤(쓰기 경로) 받는다(`start_model_download` 는 `stt.default` 모델을 받는다). 진행은 `model-download` 로
- * 오고 그 카드 아래에 보인다 — 이벤트에 모델 이름이 없어, 이 화면에서 받기를 누른 카드에만 보인다.
+ * 이 기기 모델 카드 행(D-68): 이름, 크기·한 줄 설명, 언어 칩, 「쓰는 중」 또는 「쓰기」·「받기」. 쓰지 않는 모델의 받기는 그
+ * 모델을 받아 검증한 뒤에 `stt.default` 제공자의 모델로 쓴다(D-86, `download_catalog_model`). 진행은 `model-download` 로 오고
+ * 그 카드 아래에 보인다 — 이벤트에 모델 이름이 없어, 이 화면에서 받기를 누른 카드에만 보인다.
  */
 function ModelCards({
   view,
@@ -143,7 +143,13 @@ function ModelCards({
 }) {
   const stt = view.stt;
   const fileChosen = stt.model_path != null;
-  const [download, setDownload] = useState<{ id: string; event: ModelDownload | null; error: string | null } | null>(null);
+  // `switching`: 받고 나면 이 모델로 바뀐다(쓰는 모델이 아닌 카드의 받기, D-86).
+  const [download, setDownload] = useState<{
+    id: string;
+    event: ModelDownload | null;
+    error: string | null;
+    switching: boolean;
+  } | null>(null);
   const active = useRef<string | null>(null);
   useEffect(() => {
     const off = events.modelDownload.listen((e) => {
@@ -158,17 +164,18 @@ function ModelCards({
     return () => void off.then((f) => f());
   }, [reread]);
   const use = (choice: CatalogChoice) => store("stt", { kind: "set_catalog_model", id: choice.id });
-  // 쓰는 모델이면 받기만, 아니면 그 모델로 바꾸고 받기를 백엔드 명령 하나로 한다(`download_catalog_model`) — 다른 파일을
-  // 받는 중이면 바꾸기 전에 거절해, 설정만 바뀌고 받지 못하는 일이 없다. 진행 이벤트는 명령이 돌아오기 전에도 올 수 있어
-  // 이 카드를 먼저 받는 카드로 둔다.
+  // 쓰는 모델이면 받기만, 아니면 받은 뒤에 그 모델로 바꾸는 받기를 백엔드 명령 하나로 한다(`download_catalog_model`,
+  // D-86) — 받기가 실패하거나 멈추면 쓰던 모델이 그대로다. 진행 이벤트는 명령이 돌아오기 전에도 올 수 있어 이 카드를 먼저
+  // 받는 카드로 둔다.
   const get = async (choice: CatalogChoice) => {
+    const switching = !(choice.current && !fileChosen);
     active.current = choice.id;
-    setDownload({ id: choice.id, event: null, error: null });
+    setDownload({ id: choice.id, event: null, error: null, switching });
     const failed = (text: string | null) => {
       active.current = null;
-      setDownload(text == null ? null : { id: choice.id, event: null, error: text });
+      setDownload(text == null ? null : { id: choice.id, event: null, error: text, switching });
     };
-    if (choice.current && !fileChosen) {
+    if (!switching) {
       const r = await commands.startModelDownload(true);
       if (r.status === "error") failed(commandErrorText(r.error));
       return;
@@ -178,9 +185,12 @@ function ModelCards({
       failed(commandErrorText(r.error));
       return;
     }
-    applyPicked(r.data);
-    // 검증이 거부했으면 쓰지도 받지도 않았다. 이유는 묶음 끝 결과 줄에 보인다.
-    if (r.data.status !== "saved") failed(null);
+    // 그 모델로 바꿀 수 없으면 받지도 않았다. 이유는 묶음 끝 결과 줄에 보인다. 받기를 시작했으면 아직 아무것도 쓰지
+    // 않았다 — 받기가 끝나면 `reread` 가 바뀐 설정을 읽는다.
+    if (r.data.status === "rejected") {
+      applyPicked(r.data);
+      failed(null);
+    }
   };
   const pickFile = () =>
     void commands.pickSttModelFile().then((r) => {
@@ -200,7 +210,7 @@ function ModelCards({
             key={choice.id}
             label={choice.name}
             hint={modelCardLine(choice)}
-            below={mine && <DownloadProgress event={mine.event} error={mine.error} />}
+            below={mine && <DownloadProgress event={mine.event} error={mine.error} switching={mine.switching} />}
           >
             <span className={`chip tone-${card.language.tone}`}>{card.language.label}</span>
             {card.inUse && (
@@ -271,10 +281,20 @@ function ModelGroupNote({ view, results }: { view: ScreenView; results: RowResul
   );
 }
 
-function DownloadProgress({ event, error }: { event: ModelDownload | null; error: string | null }) {
+function DownloadProgress({
+  event,
+  error,
+  switching,
+}: {
+  event: ModelDownload | null;
+  error: string | null;
+  switching: boolean;
+}) {
   if (error) return <p className="row-error tone-text tone-error" role="alert">{error}</p>;
   const msg = t().prefs.speech;
   const shown = event ? downloadView(event) : { text: msg.starting, percent: null, tone: "info" as Tone };
+  // 받는 동안만 순서를 알린다(D-86). 끝나면(성공·실패·멈춤) 그 결과 문구만 남는다.
+  const running = event == null || ["progress", "retrying", "verifying"].includes(event.phase);
   return (
     <div className="model-progress">
       {shown.percent != null && (
@@ -285,6 +305,7 @@ function DownloadProgress({ event, error }: { event: ModelDownload | null; error
       <p className={`tone-text tone-${shown.tone}`} role="status">
         {shown.text}
       </p>
+      {switching && running && <p className="hint">{msg.switchAfterDownload}</p>}
     </div>
   );
 }

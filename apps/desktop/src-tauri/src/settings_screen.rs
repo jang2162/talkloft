@@ -918,34 +918,134 @@ fn hotkey_path(action: HotkeyName) -> String {
     }
 }
 
-/// 모델 카드 「받기」의 앞 절반: 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓴다(D-68 「기본 설정」, 받기는
-/// 명령이 이어서 한다). `running` 은 아직 끝나지 않은 받기의 파일이다. 다른 파일을 받는 중이면 받기가 거절되므로 쓰기 전에
-/// [`CommandError::ModelDownloadBusy`] 로 거절한다 — 설정만 바뀌고 받지 못하면 받아쓰기가 받지 않은 모델을 가리킨다.
-pub fn pick_for_download(
+/// 모델 카드 「받기」가 받기를 마친 뒤 쓸 것(D-86). [`plan_download_pick`] 이 만들고 셸이 받기가 끝날 때까지 들고
+/// 있다가 [`finish_download_pick`] 에 넘긴다. 앱을 끄면 함께 사라져 아무것도 쓰지 않는다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadPick {
+    id: String,
+    /// 받을 카탈로그 모델과 파일(지금 양자화의 것, `Services::start_download` 와 같다).
+    pub model: &'static talkloft_engine::catalog::CatalogModel,
+    pub file: &'static talkloft_engine::catalog::ModelFile,
+    /// 누른 때의 모델 자리. 끝날 때 이것과 다르면 그 사이 사용자가 다른 값을 고른 것이라 덮지 않는다.
+    clicked: SttSlot,
+}
+
+/// 쓰는 이 기기 모델을 정하는 값: `stt.default` 와 그 제공자의 `model`·`model_path`·`quant`.
+#[derive(Debug, Clone, PartialEq)]
+struct SttSlot {
+    default: String,
+    model: Option<String>,
+    model_path: Option<String>,
+    quant: Option<String>,
+}
+
+fn stt_slot(set: &ConfigSet) -> SttSlot {
+    let stt = &set.config.stt;
+    let provider = stt.providers.get(&stt.default);
+    SttSlot {
+        default: stt.default.clone(),
+        model: provider.and_then(|p| p.model.clone()),
+        model_path: provider.and_then(|p| p.model_path.clone()),
+        quant: provider.and_then(|p| p.quant.clone()),
+    }
+}
+
+/// 모델 카드 「받기」의 앞 절반(D-86, D-68 「기본 설정」을 보완): 아무것도 쓰지 않고, 받기를 시작해도 되는지만 본다.
+/// `running` 은 아직 끝나지 않은 받기의 파일이다. 다른 파일을 받는 중이면 받기가 거절되므로
+/// [`CommandError::ModelDownloadBusy`] 다. 그 모델로 바꿀 수 없으면(모르는 모델, 그 모델에 없는 양자화, 설정 검증 실패)
+/// 안쪽 `Err` 로 까닭을 돌려준다 — 쓰기 경로와 같은 검증을 사본에 미리 돌린다.
+pub fn plan_download_pick(
     id: &str,
     loaded: &LoadedSettings,
     platform: Platform,
     running: Option<&talkloft_engine::catalog::ModelFile>,
-    write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
-    view: impl FnOnce() -> Result<ScreenView, CommandError>,
-) -> Result<Saved, CommandError> {
-    // 받을 파일은 지금 양자화의 것이다(받기 `Services::start_download` 와 같다). 그 모델에 없는 양자화·모르는 모델은
-    // 아래 쓰기 경로가 거부하므로 여기서는 보지 않는다.
+) -> Result<Result<DownloadPick, Vec<FieldError>>, CommandError> {
+    let edit = ScreenEdit::SetCatalogModel { id: id.to_owned() };
+    let change = match change_for(&edit, loaded, platform) {
+        Ok(change) => change,
+        Err(errors) => return Ok(Err(errors)),
+    };
+    // 받을 파일은 지금 양자화의 것이다. 모르는 모델·없는 양자화는 위 `change_for` 가 이미 거부했다.
     let stt = &loaded.set.config.stt;
     let quant = stt
         .providers
         .get(&stt.default)
         .and_then(|p| p.quant.as_deref());
-    if let Ok((_, file)) = crate::model_setup::catalog_target(Some(id), quant)
-        && let Some(Err(busy)) = crate::model_setup::when_downloading(running, file, true)
-    {
+    let (model, file) = crate::model_setup::catalog_target(Some(id), quant)
+        .map_err(|problem| CommandError::Model { problem })?;
+    if let Some(Err(busy)) = crate::model_setup::when_downloading(running, file, true) {
         return Err(busy);
     }
-    let edit = ScreenEdit::SetCatalogModel { id: id.to_owned() };
-    match change_for(&edit, loaded, platform) {
-        Ok(change) => save(write, Edit::Screen(change), view),
-        Err(errors) => Ok(Saved::Rejected { errors }),
+    let mut next = loaded.settings.clone();
+    if let Err(error) = next.apply(&change) {
+        return Ok(Err(vec![FieldError::from_edit(&error)]));
     }
+    if let Err(diagnostics) = LoadedSettings::check(next, platform) {
+        return Ok(Err(FieldError::from_diagnostics(&diagnostics)));
+    }
+    Ok(Ok(DownloadPick {
+        id: id.to_owned(),
+        model,
+        file,
+        clicked: stt_slot(&loaded.set),
+    }))
+}
+
+/// [`finish_download_pick`] 의 결과.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PickFinish {
+    /// 그 모델로 썼다.
+    Wrote,
+    /// 받기가 실패했거나 멈췄다. 쓰던 모델이 그대로다.
+    NotFinished,
+    /// 받는 동안 모델 자리가 바뀌었다(사용자가 다른 모델을 골랐다). 덮지 않는다.
+    ChangedMeanwhile,
+    /// 끝날 때의 설정으로는 바꿀 수 없다. 쓰지 않는다.
+    Refused(Vec<FieldError>),
+}
+
+/// 모델 카드 「받기」의 뒤 절반(D-86): 받기가 끝났을 때 부른다. `Finished`(받아 검증함)이고 모델 자리가 누른 때와
+/// 같을 때만 그 모델을 `stt.default` 제공자의 모델로 쓴다(화면 출처라 변경 기록에 남는다). 사용자가 누른 받기의
+/// 결과로 쓰고 그 사이 고른 값은 덮지 않으므로 「앱이 사용자 모르게 값을 바꾸지 않는다」(D-27)를 지킨다.
+pub fn finish_download_pick(
+    pick: &DownloadPick,
+    event: &crate::model_setup::ModelDownload,
+    loaded: &LoadedSettings,
+    platform: Platform,
+    write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
+) -> Result<PickFinish, SettingsWriteError> {
+    if !matches!(event, crate::model_setup::ModelDownload::Finished) {
+        return Ok(PickFinish::NotFinished);
+    }
+    if stt_slot(&loaded.set) != pick.clicked {
+        return Ok(PickFinish::ChangedMeanwhile);
+    }
+    let edit = ScreenEdit::SetCatalogModel {
+        id: pick.id.clone(),
+    };
+    let change = match change_for(&edit, loaded, platform) {
+        Ok(change) => change,
+        Err(errors) => return Ok(PickFinish::Refused(errors)),
+    };
+    match write(Edit::Screen(change)) {
+        Ok(_) => Ok(PickFinish::Wrote),
+        Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => Ok(
+            PickFinish::Refused(FieldError::from_diagnostics(&diagnostics)),
+        ),
+        Err(SettingsWriteError::Write(WriteError::Edit(error))) => {
+            Ok(PickFinish::Refused(vec![FieldError::from_edit(&error)]))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// 「받기」를 누른 결과(D-86). 받기를 시작했으면 쓰는 모델은 받기가 끝난 뒤에 바뀐다. `Rejected` 는 그 모델로 바꿀 수
+/// 없어 받지도 않은 것이다(까닭은 칸 옆에 보인다).
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum DownloadPickStart {
+    Started,
+    Rejected { errors: Vec<FieldError> },
 }
 
 /// GGUF 파일 고르기. 대화 상자가 준 경로는 절대 경로다. 아니면 거부한다(config.md 「config.yaml」 `model_path`).

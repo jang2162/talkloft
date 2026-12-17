@@ -237,31 +237,75 @@ pub async fn start_profile_model_download(shell: State<'_, Shell>, id: String) -
     .await?
 }
 
-/// 모델 카드 「받기」(D-68 「기본 설정」): 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓰고 받는다. 다른 파일을
-/// 받는 중이면 쓰기 전에 `model_download_busy` 로 거절한다(`pick_for_download`). 쓰지 않았으면(검증 거부) 받지 않는다.
-/// 진행은 `model-download` 이벤트로 온다.
+/// 모델 카드 「받기」(D-68 「기본 설정」, D-86): 그 카탈로그 모델 파일을 받고, 받아 검증한 뒤에야 `stt.default` 제공자의
+/// 모델로 쓴다([`after_download`]). 누를 때는 쓰지 않는다 — 다른 파일을 받는 중이면 `model_download_busy`, 그 모델로
+/// 바꿀 수 없으면 `rejected` 로 받지도 않는다. 진행은 `model-download` 이벤트로 온다.
 #[tauri::command]
 #[specta::specta]
-pub async fn download_catalog_model(shell: State<'_, Shell>, id: String) -> Result<Saved> {
+pub async fn download_catalog_model(
+    shell: State<'_, Shell>,
+    id: String,
+) -> Result<super::DownloadPickStart> {
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         let loaded = stored(&services)?;
-        let saved = super::pick_for_download(
+        let pick = match super::plan_download_pick(
             &id,
             &loaded,
             services.platform,
             services.running_download(),
-            |e| services.write_settings(e),
-            || view(&services),
-        )?;
-        // 확인과 받기 시작 사이에 다른 곳에서 받기를 시작했으면 여기서 `model_download_busy` 다(설정은 이미 바뀌었다).
-        // 받기 단추가 같은 순간에 두 번 눌린 드문 경합이다.
-        if matches!(saved, Saved::Saved { .. }) {
-            services.start_download(true)?;
+        )? {
+            Ok(pick) => pick,
+            Err(errors) => return Ok(super::DownloadPickStart::Rejected { errors }),
+        };
+        let (model, file) = (pick.model, pick.file);
+        // 받기를 시작하기 전에 둔다: 이미 받아 둔 파일이면 시작하자마자 끝날 수 있다. 받기가 거절되면 걷는다(경합으로
+        // 확인과 시작 사이에 다른 곳이 받기를 시작한 드문 경우). 다른 파일의 받기가 끝나도 파일이 달라 꺼내지 않는다.
+        *crate::shell::lock(&services.download_pick) = Some(pick);
+        if let Err(error) = services.start_download_of(model, file, true) {
+            crate::shell::lock(&services.download_pick).take();
+            return Err(error);
         }
-        Ok(saved)
+        Ok(super::DownloadPickStart::Started)
     })
     .await?
+}
+
+/// 받기 하나가 끝났을 때(셸의 받기 이벤트 처리, 받기 스레드에서): 그 파일을 고르려던 「받기」가 있으면 꺼내 마무리한다
+/// ([`super::finish_download_pick`]). 실패·멈춤이면 아무것도 쓰지 않는다.
+pub(crate) fn after_download(
+    services: &Services,
+    file: &talkloft_engine::catalog::ModelFile,
+    event: &crate::model_setup::ModelDownload,
+) {
+    let Some(pick) =
+        crate::shell::lock(&services.download_pick).take_if(|p| p.file.filename == file.filename)
+    else {
+        return;
+    };
+    let loaded = match stored(services) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                "download pick: settings unreadable, model not switched"
+            );
+            return;
+        }
+    };
+    match super::finish_download_pick(&pick, event, &loaded, services.platform, |e| {
+        services.write_settings(e)
+    }) {
+        Ok(super::PickFinish::Wrote) => tracing::info!("download pick: model switched"),
+        Ok(super::PickFinish::NotFinished) => tracing::info!("download pick: not finished, kept"),
+        Ok(super::PickFinish::ChangedMeanwhile) => {
+            tracing::info!("download pick: model changed meanwhile, kept")
+        }
+        Ok(super::PickFinish::Refused(errors)) => {
+            tracing::warn!(errors = errors.len(), "download pick: refused, kept")
+        }
+        Err(error) => tracing::warn!(%error, "download pick: write failed, kept"),
+    }
 }
 
 /// GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`.

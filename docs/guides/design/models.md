@@ -61,6 +61,7 @@ flowchart LR
 - 대체 주소: 기본은 Hugging Face만 쓴다. Handy의 미러(`blob.handy.computer`)는 Handy가 운영하는 서버라 기본값으로 쓰지 않는다. 사용자가 `models.mirrors`에 직접 넣은 주소만 Hugging Face가 실패한 뒤 차례로 시도하고, 같은 sha256 검증을 거친다. 파일 주소는 `{mirror}/{repo}/{revision}/{filename}`(Handy 미러와 같은 정적 배치)이다.
 - 프록시는 OS 설정을 따른다.
 - 받는 동안에도 앱의 다른 설정을 계속할 수 있다. 진행률은 설정 창과 트레이 메뉴에 보인다.
+- 설정 창 모델 카드의 받기는 받기가 끝나 검증된 뒤에 쓰는 모델을 바꾼다. 실패·멈춤이면 바꾸지 않고, 받는 동안 다른 모델을 골랐으면 덮지 않는다([D-86](../../adr/d-86-download-then-switch-model.md)).
 
 ## 저장과 정리
 

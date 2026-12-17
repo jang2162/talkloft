@@ -13,6 +13,7 @@ use talkloft_runtime::{Paths, Runtime, RuntimeOptions, SettingsSource};
 
 use super::*;
 use crate::content_debug;
+use crate::model_setup::ModelDownload;
 
 fn start(root: &Path) -> Runtime {
     start_with(root, Arc::new(MemorySecretStore::new()))
@@ -632,56 +633,143 @@ fn catalog_cards_carry_the_recommendation_and_whether_each_file_is_downloaded() 
     );
 }
 
-/// 모델 카드 「받기」(D-68): 그 모델로 바꾼 뒤 받는다. 다른 파일을 받는 중이면 받기가 거절되므로 바꾸기도 하지 않는다 —
-/// 바꿔 두고 받지 못하면 설정은 받지 않은 모델을 가리키고, 사용자가 시킨 일의 절반만 된다.
+fn catalog_file(id: &str) -> &'static talkloft_engine::catalog::ModelFile {
+    crate::model_setup::catalog_target(Some(id), None)
+        .unwrap()
+        .1
+}
+
+fn current_model(view: &ScreenView) -> Option<String> {
+    view.stt
+        .catalog
+        .iter()
+        .find(|m| m.current)
+        .map(|m| m.id.clone())
+}
+
+/// 모델 카드 「받기」의 앞 절반(D-86): 쓰지 않고 받을 수 있는지만 본다. 다른 파일을 받는 중이면 받기가 거절된다.
+fn plan(
+    runtime: &Runtime,
+    id: &str,
+    running: Option<&talkloft_engine::catalog::ModelFile>,
+) -> Result<Result<DownloadPick, Vec<FieldError>>, CommandError> {
+    plan_download_pick(
+        id,
+        &runtime.stored_settings().unwrap(),
+        Platform::MacOs,
+        running,
+    )
+}
+
+/// 받기가 끝났을 때(D-86) 셸이 하는 것과 같은 길.
+fn finish(runtime: &Runtime, pick: &DownloadPick, event: &ModelDownload) -> PickFinish {
+    finish_download_pick(
+        pick,
+        event,
+        &runtime.stored_settings().unwrap(),
+        Platform::MacOs,
+        |e| runtime.write_settings(e),
+    )
+    .unwrap()
+}
+
+/// D-86: 「받기」를 눌러도 받기가 끝나 검증될 때까지는 쓰는 모델을 바꾸지 않는다. 먼저 바꾸면 받는 내내, 그리고 받기가
+/// 실패하거나 멈춘 뒤에도 `stt.default` 가 받지 않은 모델을 가리켜 받아쓰기가 막힌다(모델 상태 `Missing`).
 #[test]
-fn picking_a_model_to_download_writes_nothing_while_another_file_is_downloading() {
+fn a_download_pick_changes_the_model_only_after_the_download_finishes() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = start(dir.path());
     let before = stored(&runtime);
-    let catalog = talkloft_engine::catalog::Catalog::builtin();
-    let file_of = |id: &str| {
-        crate::model_setup::catalog_target(Some(id), None)
-            .unwrap()
-            .1
-    };
-    let pick = |id: &str, running: Option<&talkloft_engine::catalog::ModelFile>| {
-        pick_for_download(
-            id,
-            &runtime.stored_settings().unwrap(),
-            Platform::MacOs,
-            running,
-            |e| runtime.write_settings(e),
-            || Ok(view(&runtime)),
-        )
-    };
-    assert!(catalog.models.iter().any(|m| m.id == "whisper-small"));
+    let used = current_model(&view(&runtime));
+    assert_ne!(
+        used.as_deref(),
+        Some("whisper-small"),
+        "시험 전제: 다른 모델을 쓰는 중"
+    );
 
-    // 다른 파일(turbo)을 받는 중: 거절하고 아무것도 쓰지 않는다.
-    let busy = pick("whisper-small", Some(file_of("whisper-large-v3-turbo")));
-    assert_eq!(busy, Err(CommandError::ModelDownloadBusy));
+    let pick = plan(&runtime, "whisper-small", None).unwrap().unwrap();
+    assert_eq!(pick.file.filename, catalog_file("whisper-small").filename);
+    assert_eq!(stored(&runtime), before, "누른 때는 쓰지 않는다");
+
+    // 실패·멈춤: 쓰던 모델이 그대로다.
+    let failed = ModelDownload::Failed {
+        failure: crate::model_setup::DownloadFailure::Network,
+    };
+    assert_eq!(finish(&runtime, &pick, &failed), PickFinish::NotFinished);
     assert_eq!(stored(&runtime), before);
-
-    // 같은 파일을 받는 중이거나 받는 것이 없으면 바꾼다(받기는 명령이 이어서 한다).
-    let (view, _) = saved(pick("whisper-small", Some(file_of("whisper-small"))).unwrap());
-    assert!(
-        view.stt
-            .catalog
-            .iter()
-            .any(|m| m.id == "whisper-small" && m.current)
+    assert_eq!(
+        finish(&runtime, &pick, &ModelDownload::Cancelled),
+        PickFinish::NotFinished
     );
-    let (view, _) = saved(pick("whisper-large-v3-turbo", None).unwrap());
+    assert_eq!(stored(&runtime), before);
+    assert_eq!(current_model(&view(&runtime)), used);
+
+    // 끝나 검증됨: 그때 그 모델로 쓴다(화면 출처, 변경 기록에 남는다).
+    assert_eq!(
+        finish(&runtime, &pick, &ModelDownload::Finished),
+        PickFinish::Wrote
+    );
+    assert_eq!(
+        current_model(&view(&runtime)).as_deref(),
+        Some("whisper-small")
+    );
+}
+
+/// D-86: 받는 동안 사용자가 다른 모델을 골랐으면(「쓰기」·파일 고르기·다른 곳에서 바꿈) 받기가 끝나도 덮지 않는다.
+#[test]
+fn a_download_pick_does_not_overwrite_a_model_picked_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let pick = plan(&runtime, "whisper-small", None).unwrap().unwrap();
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetCatalogModel {
+            id: "whisper-large-v3-turbo".into(),
+        },
+    ));
+    let meanwhile = stored(&runtime);
+
+    assert_eq!(
+        finish(&runtime, &pick, &ModelDownload::Finished),
+        PickFinish::ChangedMeanwhile
+    );
+    assert_eq!(stored(&runtime), meanwhile);
+    assert_eq!(
+        current_model(&view(&runtime)).as_deref(),
+        Some("whisper-large-v3-turbo")
+    );
+}
+
+/// 앞 절반은 받기가 거절될 때와 바꿀 수 없을 때 받기를 시작하지 않게 한다. 어느 쪽도 쓰지 않는다.
+#[test]
+fn planning_a_download_pick_refuses_while_another_file_is_downloading_and_rejects_unknown_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+
+    // 다른 파일(turbo)을 받는 중: 거절한다.
+    let busy = plan(
+        &runtime,
+        "whisper-small",
+        Some(catalog_file("whisper-large-v3-turbo")),
+    );
+    assert_eq!(busy.err(), Some(CommandError::ModelDownloadBusy));
+
+    // 같은 파일을 받는 중이면 이어서 그 받기에 붙는다.
     assert!(
-        view.stt
-            .catalog
-            .iter()
-            .any(|m| m.id == "whisper-large-v3-turbo" && m.current)
+        plan(
+            &runtime,
+            "whisper-small",
+            Some(catalog_file("whisper-small"))
+        )
+        .unwrap()
+        .is_ok()
     );
 
-    // 모르는 모델은 쓰기 경로와 같은 까닭으로 거부한다(바쁜지와 상관없이 쓰지 않는다).
-    let after = stored(&runtime);
-    rejected(pick("no-such-model", Some(file_of("whisper-small"))).unwrap());
-    assert_eq!(stored(&runtime), after);
+    // 모르는 모델은 쓰기 경로와 같은 까닭으로 거부한다.
+    let errors = plan(&runtime, "no-such-model", None).unwrap().unwrap_err();
+    assert!(!errors.is_empty());
+    assert_eq!(stored(&runtime), before);
 }
 
 #[test]

@@ -117,6 +117,7 @@ export const prefs = {
     pickFile: "파일 고르기",
     pickResult: "모델 고르기 결과",
     starting: "받기를 시작하는 중이에요",
+    switchAfterDownload: "받고 나면 이 모델로 바꿔요. 그때까지는 쓰던 모델로 받아써요.",
     progressLabel: "받기 진행",
     serverUrl: "서버 주소",
     remoteUrlLabel: "원격 서버 주소",

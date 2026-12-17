@@ -2,6 +2,7 @@
 
 - 상태: 확정 (2026-12-18). 사용자 결정: 아래 「결정」을 제안 그대로 정했다. [D-68](d-68-desktop-ui-redesign.md) 「기본 설정」의 STT 모델 카드 줄 가운데 「받기는 그 모델을 `stt.default` 제공자의 모델로 고른 뒤 받는다(작성자 판단)」의 **순서**를 보완한다. 카드 모양·「쓰는 중」·「쓰기」·「받기」 단추는 D-68 그대로다.
 - 원본: UI 비교 조사 보고서의 「먼저 고칠 결함 15개」 6번(STT 모델 「받기」가 설정을 먼저 바꾼 뒤 받기를 시작한다, 사용자가 2026-12-17 에 고치기로 고름), [모델](../guides/design/models.md) 「받기」, [D-27](d-27-settings-store.md)(앱이 사용자 모르게 값을 바꾸지 않는다).
+- 판단 기록: [2026-12-18 모델 받기·프로필 가림·미리보기 겹침 Esc](../superpowers/reports/2026-12-18-model-profile-preview.md)
 
 D-68 대로 하면 「받기」를 누른 순간 쓰기 경로로 `stt.providers.<stt.default>.model` 을 그 모델로 쓰고, 이어서 받기를 시작한다. 쓰자마자 셸은 기본 STT 를 다시 올리려 하고(`after_settings_change` → `EngineStt::load_default`), 새 모델은 아직 받지 않았으므로 모델 상태가 `Missing` 이 된다 — 트레이와 홈에 「모델 받기」 할 일이 뜬다. 엔진은 같은 제공자 안이라도 기본 모델이 바뀌면 옛 모델을 쓰지 않고 다시 올리므로([모델](../guides/design/models.md) 「올리기와 준비 운전」), 받는 내내 녹음이 `ModelMissing` 으로 시작되지 않는다. 받기가 실패하거나 사람이 「멈추기」를 누르면 설정은 받지 않은 모델을 가리킨 채 남아, 사람은 무엇이 바뀌었는지 모른 채 계속 막힌다. D-68 순서의 코드(`download_catalog_model` 이 `pick_for_download` 로 쓴 뒤 `start_download`)를 읽어 확인한 경로다. 실제 앱에서 막히는 장면은 보지 않았다.
 

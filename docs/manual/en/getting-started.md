@@ -21,7 +21,7 @@ Talkloft has no Dock icon. To open settings later, click the Talkloft icon in th
 
 ## 2. Go through the setup steps
 
-The **Get Started** window has nine steps. You can skip any step and come back later. The step list shows **Skipped** for a step you passed without finishing its task. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
+The **Get Started** window has nine steps. You can skip any step and come back later. The step list shows **Skipped** for a step you passed without finishing its task. While the speech recognition model downloads or loads, its step shows **In progress**. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
 
 To show the window in English or Korean, use **App language** in the top-right corner of the first step.
 

@@ -43,7 +43,8 @@ export type PanelAction =
   | { kind: "reclean"; number: number }
   | { kind: "hold_space" }
   | { kind: "release_space" }
-  | { kind: "help" };
+  | { kind: "help" }
+  | { kind: "close_help" };
 
 /** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */
 export const ASK_CHOICES = ["original", "current"] as const;
@@ -68,12 +69,22 @@ export const RESPEAK_HOLD_MS = 300;
  *
  * `command` 면 선택 텍스트 명령 방식(D-20)의 패널이다. 조각은 다시 쓴 글이라 `R`(원문으로)·`Space`(다시 말하기)·`1`~`9`
  * (다시 정리)는 가로채지 않는다(src-tauri 도 거절한다).
+ *
+ * `helpOpen` 이면 「? 모든 키」 겹침이 떠 있다. 그때 `Esc` 는 상태와 상관없이 겹침만 닫는다(D-87) — 겹침을 닫으려던
+ * `Esc` 가 패널 전체를 취소하거나 고치던 것·작업을 버리지 않게.
  */
-export function panelKey(input: KeyInput, mode: PanelMode, busy = false, commandPanel = false): PanelAction | null {
+export function panelKey(
+  input: KeyInput,
+  mode: PanelMode,
+  busy = false,
+  commandPanel = false,
+  helpOpen = false,
+): PanelAction | null {
   if (input.composing) return null;
   const command = input.meta || input.ctrl;
-  // `?` 는 모든 키 겹침을 열고 닫는다(D-68). 편집 칸이 열려 있으면 글자라 가로채지 않는다(겹침 단추로 연다). 다른 키의
-  // 판정은 이 키와 상관없다 — 겹침이 떠 있어도 아래 그대로 동작한다.
+  if (helpOpen && input.key === "Escape") return { kind: "close_help" };
+  // `?` 는 모든 키 겹침을 열고 닫는다(D-68). 편집 칸이 열려 있으면 글자라 가로채지 않는다(겹침 단추로 연다). `Esc` 밖의
+  // 키 판정은 겹침과 상관없다 — 겹침이 떠 있어도 아래 그대로 동작하고, 화면이 겹침을 닫는다.
   if (input.key === "?" && !command && mode !== "edit_segment" && mode !== "edit_all") return { kind: "help" };
   if (busy) {
     if (input.key === "Escape") return { kind: "cancel" };

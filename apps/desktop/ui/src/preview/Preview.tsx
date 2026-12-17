@@ -239,6 +239,9 @@ export function Preview() {
       case "help":
         setHelp((on) => !on);
         break;
+      case "close_help":
+        // 위에서 겹침을 닫았다. 그 밖에는 아무것도 하지 않는다(D-87).
+        break;
       case "move": {
         const next = clampIndex(selected + action.by, view.segments.length);
         setSelected(next);
@@ -323,7 +326,7 @@ export function Preview() {
   const onKeyDown = (e: KeyboardEvent) => {
     const input = keyInput(e, true);
     const busyNow = view?.busy != null;
-    const action = panelKey(input, mode, busyNow, view?.command != null);
+    const action = panelKey(input, mode, busyNow, view?.command != null, help);
     // 작업 중의 `Space` 도 `hold_space` 라 진단에서 갈라 둔다(작업 중이면 길게 누르기를 재지 않는다, 결함 3).
     const decision = action?.kind === "hold_space" && busyNow ? "hold_space_busy" : (action?.kind ?? null);
     trace(e, input.composing ? "composing" : decision);
@@ -615,7 +618,7 @@ export function Preview() {
           <div className="preview-help-head">
             <b>{text.allKeys}</b>
             <span>
-              <kbd>?</kbd> {text.closeHelp}
+              <kbd>?</kbd> · <kbd>Esc</kbd> {text.closeHelp}
             </span>
           </div>
           <ul>

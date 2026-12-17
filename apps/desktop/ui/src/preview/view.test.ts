@@ -164,6 +164,25 @@ test("? 키는 보기·대상 묻기·작업 중에 겹침을 열고 닫는다. 
   assert.equal(panelKey(key({ key: "/", code: "Slash" }), "browse"), null);
 });
 
+test("? 겹침이 열려 있으면 Esc 는 어느 상태에서든 겹침만 닫는다(D-87)", () => {
+  const esc = key({ key: "Escape" });
+  const close = { kind: "close_help" };
+  // 겹침이 닫혀 있으면 그 상태의 Esc 다.
+  assert.deepEqual(panelKey(esc, "browse"), { kind: "cancel" });
+  // 열려 있으면 패널을 취소하지 않고, 편집·대상 묻기·작업도 그대로 둔다.
+  assert.deepEqual(panelKey(esc, "browse", false, false, true), close);
+  assert.deepEqual(panelKey(esc, "browse", false, true, true), close);
+  assert.deepEqual(panelKey(esc, "edit_segment", false, false, true), close);
+  assert.deepEqual(panelKey(esc, "edit_all", false, false, true), close);
+  assert.deepEqual(panelKey(esc, "ask_target", false, false, true), close);
+  assert.deepEqual(panelKey(esc, "browse", true, false, true), close);
+  // 조합 중의 Esc 는 입력기 몫이다.
+  assert.equal(panelKey(key({ key: "Escape", composing: true }), "edit_segment", false, false, true), null);
+  // 다른 키는 겹침이 열려 있어도 원래대로다(화면이 겹침을 닫는다).
+  assert.deepEqual(panelKey(key({ key: "Enter" }), "browse", false, false, true), { kind: "insert", enter: false });
+  assert.deepEqual(panelKey(key({ key: "?", code: "Slash", shift: true }), "browse", false, false, true), { kind: "help" });
+});
+
 test("보기 모드의 1~9 는 다시 정리, Space 는 길게 누르기를 잰다", () => {
   assert.deepEqual(panelKey(key({ key: "3", code: "Digit3" }), "browse"), { kind: "reclean", number: 3 });
   // 한글 입력 소스에서도 숫자 키는 물리 키로.

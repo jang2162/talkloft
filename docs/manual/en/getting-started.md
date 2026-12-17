@@ -17,9 +17,11 @@ Install Talkloft, finish the setup steps, and dictate your first sentence into a
 
 Talkloft runs from the menu bar. The settings window opens with the **Get Started** steps.
 
+Talkloft has no Dock icon. To open settings later, click the Talkloft icon in the menu bar. If a crowded menu bar hides the icon, open Talkloft again from the **Applications** folder or Spotlight. The settings window appears.
+
 ## 2. Go through the setup steps
 
-The **Get Started** window has nine steps. You can skip any step and come back later. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
+The **Get Started** window has nine steps. You can skip any step and come back later. The step list shows **Skipped** for a step you passed without finishing its task. Skipped items stay in the readiness list at the top of the menu bar menu and on the **Home** screen.
 
 To show the window in English or Korean, use **App language** in the top-right corner of the first step.
 
@@ -28,11 +30,11 @@ To show the window in English or Korean, use **App language** in the top-right c
 | **Where Your Data Goes** | Read what stays on your Mac and what can leave it. See [Where your data goes](data-and-privacy.md). |
 | **Permissions** | Allow **Microphone** and **Accessibility**. Talkloft asks for no other permissions. |
 | **Microphone** | Pick the recording device and check that the level bars move when you speak. |
-| **Speech Recognition Model** | Download the recommended model. You can go on to the next steps while it downloads. |
+| **Speech Recognition Model** | Press **Download and Continue** to start downloading the recommended model and go to the next step. Shortcut practice opens once the model is ready. |
 | **Shortcut Practice** | Dictate into the text box in the window. You can also change the record shortcut here. |
 | **Cleanup Method** | Choose a local server (Ollama or LM Studio), an API key, or no cleanup. |
 | **Profiles** | Turn the built-in profiles on or off: **AI Coding Tools**, **Messenger**, and **Documents**. |
-| **Try It in Another App** | Dictate into another app, such as TextEdit. |
+| **Try It in Another App** | Dictate into another app, such as TextEdit. The step tells you whether the text went into that app, into the Talkloft window, or only onto the clipboard. |
 | **Updates** | Choose whether Talkloft checks for new versions once a day. It is off unless you turn it on. See [Updates](#updates). |
 
 Expected result: after the last step, the readiness item in the menu bar menu shows **Ready**.

@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -164,12 +165,10 @@ fun DictionaryScreen(talkloft: Talkloft, onBack: () -> Unit) {
     ScreenFrame(stringResource(R.string.screen_dictionary), onBack) {
         Hint(stringResource(R.string.dict_synced))
         SectionTitle(stringResource(R.string.dict_terms))
+        // 지우기는 확인을 거친다(사전은 동기화되므로 다른 기기에서도 지워진다). 행마다 확인 상태를 들므로 내용으로 묶는다.
         for (t in dict?.terms.orEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t, modifier = Modifier.weight(1f))
-                TextButton(onClick = { run { talkloft.removeTerm(t) } }, modifier = Modifier.testTag("dict_remove_term_$t")) {
-                    Text(stringResource(R.string.action_remove))
-                }
+            key("term", t) {
+                RemovableRow(t, "dict_remove_term_$t", stringResource(R.string.dict_remove_term_confirm)) { run { talkloft.removeTerm(t) } }
             }
         }
         TextRow(stringResource(R.string.dict_term), term, tag = "dict_term", keyboard = KeyboardType.Text) { term = it }
@@ -180,11 +179,12 @@ fun DictionaryScreen(talkloft: Talkloft, onBack: () -> Unit) {
         }
         SectionTitle(stringResource(R.string.dict_replacements))
         for (r in dict?.replacements.orEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${r.pattern} → ${r.to}" + if (r.regex) " (regex)" else "", modifier = Modifier.weight(1f))
-                TextButton(onClick = { run { talkloft.removeReplacement(r.pattern) } }, modifier = Modifier.testTag("dict_remove_rep_${r.pattern}")) {
-                    Text(stringResource(R.string.action_remove))
-                }
+            key("rep", r.pattern) {
+                RemovableRow(
+                    "${r.pattern} → ${r.to}" + if (r.regex) " (regex)" else "",
+                    "dict_remove_rep_${r.pattern}",
+                    stringResource(R.string.dict_remove_rep_confirm),
+                ) { run { talkloft.removeReplacement(r.pattern) } }
             }
         }
         TextRow(stringResource(R.string.dict_pattern), pattern, tag = "dict_pattern", keyboard = KeyboardType.Text) { pattern = it }

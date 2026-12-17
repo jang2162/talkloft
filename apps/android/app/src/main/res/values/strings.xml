@@ -67,12 +67,18 @@
     <string name="kb_mic_start">Start dictation</string>
     <string name="kb_mic_stop">Stop dictation</string>
     <string name="kb_state_listening_name">Listening</string>
+    <string name="kb_notice_offline">No internet connection. Dictation may fail.</string>
+    <string name="kb_open_settings">Open settings</string>
+    <string name="kb_mic_state_recording">Recording</string>
+    <string name="kb_mic_state_processing">Processing</string>
+    <string name="kb_mic_state_unavailable">Can\'t dictate</string>
 
     <!-- 앱 화면(D-75 작업 D) -->
     <string name="nav_back">← Back</string>
     <string name="action_save">Save</string>
     <string name="action_add">Add</string>
     <string name="action_remove">Remove</string>
+    <string name="action_cancel">Cancel</string>
     <string name="action_confirm">Confirm</string>
     <string name="saved">Saved.</string>
     <string name="checking">Checking…</string>
@@ -197,6 +203,8 @@
     <string name="profile_package">Package name (com.example.app)</string>
     <string name="profile_pick_apps">Pick from installed apps</string>
     <string name="dict_synced">The dictionary is synced.</string>
+    <string name="dict_remove_term_confirm">Remove this term? The dictionary syncs, so it goes on your other devices too.</string>
+    <string name="dict_remove_rep_confirm">Remove this replacement rule? The dictionary syncs, so it goes on your other devices too.</string>
     <string name="dict_terms">Terms</string>
     <string name="dict_term">Term</string>
     <string name="dict_replacements">Replacements</string>
@@ -215,6 +223,7 @@
     <string name="hist_raw">As spoken</string>
     <string name="hist_final">Cleaned text</string>
     <string name="hist_providers">Speech recognition: %1$s · Cleanup: %2$s</string>
+    <string name="hist_delete_confirm">Delete this dictation from history? This can\'t be undone.</string>
     <string name="hist_copy">Copy</string>
     <string name="hist_copied">Copied.</string>
     <string name="hist_fix">Fix</string>

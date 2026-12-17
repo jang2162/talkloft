@@ -10,6 +10,7 @@ import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.TalkloftException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -85,19 +86,34 @@ class KeyboardControllerTest {
         }
     }
 
-    private class Rig(scope: TestScope, permission: Boolean = true, core: Boolean = true) {
+    /**
+     * [stt] 면 기기 설정에 원격 STT(사설망의 내 서버)를 둔다 — 실제 core 처럼 전송 표시가 있고 대기 화면이 준비된 상태다.
+     * [online] 은 기본 네트워크가 있는가(`null` 은 모름).
+     */
+    private class Rig(scope: TestScope, permission: Boolean = true, core: Boolean = true, stt: Boolean = true, online: Boolean? = null) {
         var clock = 1_000L
         val talkloft = FakeTalkloft().apply { sttReady = true }
         val capture = FakeCapture()
         val haptics = mutableListOf<Long>()
+        var granted = permission
+        var network = online
+        var coreReads = 0
         val controller = KeyboardController(
             scope = scope,
-            core = { if (core) talkloft else null },
+            core = {
+                coreReads++
+                if (core) talkloft else null
+            },
             capture = capture,
-            micPermission = { permission },
+            micPermission = { granted },
             now = { clock },
             haptic = { haptics += clock },
+            online = { network },
         )
+
+        init {
+            if (stt) runBlocking { useOwnServer(talkloft, "http://100.64.0.10:8080/v1") }
+        }
         val chat = FieldInfo("org.example.chat", 1, InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND)
         val input = FakeInput()
 
@@ -105,7 +121,8 @@ class KeyboardControllerTest {
         val ui get() = controller.ui.value
     }
 
-    private fun TestScope.rig(permission: Boolean = true, core: Boolean = true) = Rig(this, permission, core)
+    private fun TestScope.rig(permission: Boolean = true, core: Boolean = true, stt: Boolean = true, online: Boolean? = null) =
+        Rig(this, permission, core, stt, online)
 
     /** 짧게 탭: 시작하고(핸즈프리), 다시 탭하면 끝. */
     private fun TestScope.tap(r: Rig) {
@@ -163,6 +180,121 @@ class KeyboardControllerTest {
             assertEquals(notice, r.ui.notice)
             assertEquals(Phase.IDLE, r.ui.phase)
         }
+        assertEquals(0, r.capture.starts)
+    }
+
+    // --- 대기 화면에서 미리 보이는 것(녹음 전에 알기) ---
+
+    /**
+     * 받아쓸 STT 가 없으면 누르기 전부터 대기 화면이 그 까닭을 갖는다 — 끝까지 말한 뒤에야 알면 오디오를 보관하지 않으므로 다시
+     * 말해야 한다. 알림(누른 결과)과는 따로 들고, 「앱 열기」가 붙는다.
+     */
+    @Test
+    fun noSttIsKnownBeforeRecording() = runTest {
+        val r = rig(stt = false)
+        r.open()
+        assertEquals(Notice.NO_STT, r.ui.unready)
+        assertTrue(r.ui.unready!!.openApp)
+        assertNull(r.ui.notice)
+        assertEquals(Phase.IDLE, r.ui.phase)
+        useOwnServer(r.talkloft, "http://100.64.0.10:8080/v1")
+        r.open()
+        assertNull(r.ui.unready)
+    }
+
+    /** 그 프로필이 `stt.mode: local` 이면(이 휴대폰에는 이 기기 STT 가 없다) 시작이 낼 `no_local_stt` 와 같은 까닭이다. */
+    @Test
+    fun aLocalSttProfileIsKnownBeforeRecording() = runTest {
+        val r = rig()
+        r.talkloft.setProfileKey("default", "stt.mode", SettingValue.Text("local"))
+        r.open()
+        assertEquals(Notice.NO_LOCAL_STT, r.ui.unready)
+    }
+
+    /** 통합 처리 릴레이가 있으면 원격 STT 가 없어도 받아쓴다(D-74 작업 F) — 까닭이 없다. */
+    @Test
+    fun anIntegratedRelayIsEnoughWithoutRemoteStt() = runTest {
+        val r = rig(stt = false)
+        r.talkloft.connectRelay("home", "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net")
+        r.talkloft.setSetting("pipeline.mode", SettingValue.Text("integrated"))
+        r.open()
+        assertNull(r.ui.unready)
+    }
+
+    /** 마이크 권한이 없으면 처음부터 그 까닭이고, 앱에서 권한을 준 뒤 키보드로 돌아오면(칸이 다시 열림) 풀린다. */
+    @Test
+    fun noMicPermissionIsKnownBeforeAndClearsWhenGranted() = runTest {
+        val r = rig(permission = false)
+        r.open()
+        assertEquals(Notice.MIC_PERMISSION, r.ui.unready)
+        assertTrue(r.ui.unready!!.openApp)
+        r.granted = true
+        r.open()
+        assertNull(r.ui.unready)
+    }
+
+    /**
+     * 연결이 없으면 경고만 한다: 「설정 열기」가 붙은 까닭을 보이지만 누르면 그대로 받아쓴다(판정이 틀려 받아쓰기를 막지 않게).
+     * 녹음하는 동안에는 까닭을 들고 있지 않고, 연결이 돌아오면 다시 셈해 풀린다.
+     */
+    @Test
+    fun offlineIsAWarningThatDoesNotBlock() = runTest {
+        val r = rig(online = false)
+        r.open()
+        assertEquals(Notice.OFFLINE, r.ui.unready)
+        assertTrue(r.ui.unready!!.openNetwork)
+        r.controller.micDown()
+        runCurrent()
+        assertEquals(Phase.LISTENING, r.ui.phase)
+        assertEquals(1, r.capture.starts)
+        assertNull(r.ui.unready)
+        r.controller.cancel()
+        assertEquals(Notice.OFFLINE, r.ui.unready)
+        r.network = true
+        r.controller.onNetworkChanged()
+        assertNull(r.ui.unready)
+    }
+
+    /**
+     * 키보드가 내려가 있으면 네트워크가 바뀌어도 아무것도 하지 않는다(코어를 읽지도 않는다) — 다음에 열릴 때 센다. 내려간 동안의
+     * 콜백은 기기에서 자주 온다(와이파이·모바일 전환).
+     */
+    @Test
+    fun networkChangesWhileHiddenAreIgnoredUntilTheNextOpen() = runTest {
+        val r = rig(online = true)
+        r.open()
+        assertNull(r.ui.unready)
+        r.controller.onFieldFinished()
+        val reads = r.coreReads
+        r.network = false
+        r.controller.onNetworkChanged()
+        assertEquals(reads, r.coreReads)
+        assertNull(r.ui.unready)
+        r.open()
+        assertEquals(Notice.OFFLINE, r.ui.unready)
+    }
+
+    /** 연결을 모르면(`null`) 경고하지 않고, 받아쓰기가 이 기기의 서버로 가면 연결이 없어도 경고하지 않는다. */
+    @Test
+    fun offlineIsNotClaimedWhenUnknownOrOnThisDevice() = runTest {
+        val unknown = rig(online = null)
+        unknown.open()
+        assertNull(unknown.ui.unready)
+        val onDevice = rig(stt = false, online = false)
+        useOwnServer(onDevice.talkloft, "http://127.0.0.1:8080/v1")
+        onDevice.open()
+        assertNull(onDevice.ui.unready)
+    }
+
+    /** STT 가 없음은 미리 알아도 누름을 따로 막지 않는다 — 시작이 늘 하던 대로 `no_stt` 로 막는다(D-75 「녹음 흐름」). */
+    @Test
+    fun aKnownReasonStillLetsTheStartDecide() = runTest {
+        val r = rig(stt = false)
+        r.open()
+        r.talkloft.sttReady = false
+        tap(r)
+        assertEquals(Notice.NO_STT, r.ui.notice)
+        assertEquals(Notice.NO_STT, r.ui.unready)
         assertEquals(0, r.capture.starts)
     }
 
@@ -810,7 +942,7 @@ class KeyboardControllerTest {
     /** 위 줄의 전송 표시(D-75 「네트워크 표시」): 단계별이면 STT 목적지(호스트·클라우드 회사), 통합 처리면 릴레이 호스트. */
     @Test
     fun theTopLineShowsWhereThisUtteranceGoes() = runTest {
-        val r = rig()
+        val r = rig(stt = false)
         r.open()
         assertEquals(null, r.ui.sendTo)
         val own = dev.talkloft.ffi.SettingValue.Map(
@@ -896,4 +1028,19 @@ class KeyboardControllerTest {
         assertEquals(listOf(KeyEvent.KEYCODE_DEL), r.input.keys)
         assertEquals(listOf(EditorInfo.IME_ACTION_SEND), r.input.actions)
     }
+}
+
+/** 기기 설정에 원격 STT 하나(OpenAI 호환 내 서버 [baseUrl])를 두고 그것을 쓴다. */
+internal suspend fun useOwnServer(talkloft: FakeTalkloft, baseUrl: String) {
+    talkloft.setSetting(
+        "stt.providers.home",
+        SettingValue.Map(
+            listOf(
+                dev.talkloft.ffi.SettingEntry("type", SettingValue.Text("openai_compatible")),
+                dev.talkloft.ffi.SettingEntry("base_url", SettingValue.Text(baseUrl)),
+                dev.talkloft.ffi.SettingEntry("model", SettingValue.Text("whisper")),
+            ),
+        ),
+    )
+    talkloft.setSetting("stt.remote", SettingValue.Text("home"))
 }

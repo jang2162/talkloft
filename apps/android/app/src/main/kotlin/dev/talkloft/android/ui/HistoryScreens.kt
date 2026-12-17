@@ -126,6 +126,7 @@ fun HistoryItemScreen(talkloft: Talkloft, env: AppEnv, id: String, onBack: () ->
         }
         // 고칠 글은 화면 상태에만 둔다(저장 상태에 넣지 않는다).
         var edit by remember(d) { mutableStateOf<String?>(null) }
+        var deleting by remember { mutableStateOf(false) }
         Hint(listOfNotNull(formatTime(d.entry.createdAtMs), d.entry.appId, stringResource(historyStatusText(d.entry.status))).joinToString(" · "))
         SectionTitle(stringResource(R.string.hist_result))
         Text(d.entry.text?.expose() ?: stringResource(R.string.hist_no_text), modifier = Modifier.testTag("hist_text"))
@@ -159,16 +160,26 @@ fun HistoryItemScreen(talkloft: Talkloft, env: AppEnv, id: String, onBack: () ->
             OutlinedButton(onClick = { edit = d.entry.text?.expose().orEmpty() }, modifier = Modifier.testTag("hist_fix")) {
                 Text(stringResource(R.string.hist_fix))
             }
-            OutlinedButton(
-                onClick = {
+            OutlinedButton(onClick = { deleting = true }, enabled = !deleting, modifier = Modifier.testTag("hist_delete")) {
+                Text(stringResource(R.string.action_remove))
+            }
+        }
+        // 지운 발화는 되돌릴 수 없다 — 확인을 거친다.
+        if (deleting) {
+            ConfirmLine(
+                stringResource(R.string.hist_delete_confirm),
+                stringResource(R.string.action_remove),
+                tag = "hist_delete",
+                onConfirm = {
+                    deleting = false
                     scope.launch {
                         runCatching { talkloft.deleteHistory(id) }
                             .onSuccess { onBack() }
                             .onFailure { failed = true; message = errorMessage(it) }
                     }
                 },
-                modifier = Modifier.testTag("hist_delete"),
-            ) { Text(stringResource(R.string.action_remove)) }
+                onCancel = { deleting = false },
+            )
         }
         val text = edit
         if (text != null) {

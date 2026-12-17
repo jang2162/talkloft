@@ -1,8 +1,8 @@
 package dev.talkloft.android.ime
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -40,11 +40,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -52,6 +62,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import dev.talkloft.android.R
 import dev.talkloft.android.bridge.PreviewSegment
@@ -70,6 +82,7 @@ fun KeyboardScreen(
     onSwitchKeyboard: () -> Unit,
     onOpenApp: () -> Unit,
     onOpenHistory: () -> Unit = onOpenApp,
+    onOpenNetworkSettings: () -> Unit = {},
 ) {
     val ui by controller.ui.collectAsState()
     MaterialTheme {
@@ -79,7 +92,7 @@ fun KeyboardScreen(
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 TopRow(ui, onChoose = controller::chooseProfile)
-                NoticeLine(ui, controller, onOpenApp, onOpenHistory)
+                NoticeLine(ui, controller, onOpenApp, onOpenHistory, onOpenNetworkSettings)
                 val preview = ui.preview
                 if (preview != null) {
                     PreviewStrip(preview, controller, modifier = Modifier.weight(1f))
@@ -135,11 +148,19 @@ private fun TopRow(ui: KeyboardUi, onChoose: (String?) -> Unit) {
 }
 
 @Composable
-private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp: () -> Unit, onOpenHistory: () -> Unit) {
+private fun NoticeLine(
+    ui: KeyboardUi,
+    controller: KeyboardController,
+    onOpenApp: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenNetworkSettings: () -> Unit,
+) {
     val pending = ui.pending
-    val notice = ui.notice ?: if (ui.passwordField) Notice.PASSWORD else null
+    // 대기 화면의 까닭(권한·STT 없음·연결 없음)은 「입력하지 못한 받아쓰기」 줄에 자리를 내준다 — 그 줄은 한 번만 보이고, 까닭은
+    // 마이크가 흐린 것으로도 남는다.
+    val notice = ui.notice ?: (if (ui.passwordField) Notice.PASSWORD else null) ?: ui.unready.takeIf { pending == null }
     when {
-        notice != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+        notice != null -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(NOTICE_LINE)) {
             Text(
                 stringResource(noticeText(notice)),
                 style = MaterialTheme.typography.bodyMedium,
@@ -147,8 +168,9 @@ private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (notice.openApp) TextButton(onClick = onOpenApp) { Text(stringResource(R.string.kb_open_app)) }
+            if (notice.openNetwork) TextButton(onClick = onOpenNetworkSettings) { Text(stringResource(R.string.kb_open_settings)) }
         }
-        pending != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+        pending != null -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(NOTICE_LINE)) {
             Text(
                 stringResource(R.string.kb_pending_title),
                 style = MaterialTheme.typography.bodyMedium,
@@ -157,12 +179,11 @@ private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp
             if (pending.sameField) {
                 TextButton(onClick = controller::insertPending) { Text(stringResource(R.string.kb_pending_insert)) }
             } else {
-                // 기록 화면은 작업 D 몫이다. 그때까지 앱을 연다.
                 TextButton(onClick = onOpenHistory) { Text(stringResource(R.string.kb_pending_history)) }
             }
             TextButton(onClick = controller::dismissPending) { Text(stringResource(R.string.kb_pending_dismiss)) }
         }
-        else -> Spacer(Modifier.height(40.dp))
+        else -> Spacer(Modifier.height(40.dp).testTag(NOTICE_LINE))
     }
 }
 
@@ -175,19 +196,46 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
         ui.phase.recording && ui.handsFree -> stringResource(R.string.kb_mic_stop)
         else -> null
     }
+    val look = micLook(ui)
+    // 녹음·처리·받아쓸 수 없음은 모양으로만 보이므로 화면 읽기에는 상태 설명으로 준다. 비밀번호 칸은 꺼진 단추가 이미 말한다.
+    val lookName = when (look) {
+        MicLook.RECORDING -> stringResource(R.string.kb_mic_state_recording)
+        MicLook.PROCESSING -> stringResource(R.string.kb_mic_state_processing)
+        MicLook.UNAVAILABLE -> if (ui.passwordField) null else stringResource(R.string.kb_mic_state_unavailable)
+        MicLook.READY -> null
+    }
+    val colors = MaterialTheme.colorScheme
+    val (fill, glyph) = when (look) {
+        MicLook.READY -> colors.primary to colors.onPrimary
+        MicLook.RECORDING -> colors.tertiary to colors.onTertiary
+        MicLook.PROCESSING -> colors.secondaryContainer to colors.onSecondaryContainer
+        MicLook.UNAVAILABLE -> colors.surfaceVariant to colors.onSurfaceVariant.copy(alpha = 0.38f)
+    }
+    // 음량 고리는 원 안쪽 가장자리에, 녹음 중 바탕(`tertiary`)과 대비되는 색 역할(`onTertiary`)로 그린다 — 바탕과 같은 색으로
+    // 그리면 원에 묻힌다. 원 안에 그리므로 위 알림 줄·아래 상태 글과 겹치지 않는다. 소리가 없어도 가장 얇은 고리를 남긴다(고리가
+    // 사라지면 듣지 않는 것으로 읽힌다). 고리는 녹음 중에만 있으므로 흐린 바탕(받아쓸 수 없음)에는 그려지지 않는다.
+    val ringColor = colors.onTertiary
+    val ring = if (look == MicLook.RECORDING) RING_MIN + (RING_MAX - RING_MIN) * ui.level.coerceIn(0f, 1f) else 0.dp
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         val disabled = ui.passwordField
-        val ring = if (ui.phase.recording) 4.dp + (ui.level.coerceIn(0f, 1f) * 20).dp else 0.dp
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(76.dp)
-                .border(ring, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape)
+                .size(MIC_SIZE)
                 .clip(CircleShape)
-                .background(if (disabled) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary)
+                .background(fill)
+                .drawBehind {
+                    if (ring > 0.dp) {
+                        val width = ring.toPx()
+                        drawCircle(ringColor, radius = size.minDimension / 2 - width / 2, style = Stroke(width))
+                    }
+                }
                 .clearAndSetSemantics {
+                    testTag = MIC_CIRCLE
                     role = Role.Button
                     contentDescription = micLabel
+                    micLookKey = look
+                    lookName?.let { stateDescription = it }
                     if (disabled) {
                         disabled()
                     } else {
@@ -207,7 +255,7 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
                     }
                 },
         ) {
-            Text("🎤", style = MaterialTheme.typography.headlineMedium)
+            MicGlyph(look, glyph, Modifier.size(MIC_GLYPH))
         }
         val status = statusText(ui, now)
         // 지난 시간은 매초 바뀌므로 읽을 이름에서 뺀다 — 넣으면 정중한 라이브 영역이 매초 다시 읽힌다. 쉬는 때의 안내 글은
@@ -216,13 +264,91 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
         Text(
             text = status,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 6.dp).clearAndSetSemantics {
+            modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics {
+                testTag = "kb_status"
                 contentDescription = statusName
                 if (ui.phase != Phase.IDLE) liveRegion = LiveRegionMode.Polite
             },
         )
     }
 }
+
+/** 마이크 단추의 모양. 상태마다 아이콘과 색 역할이 다르다. */
+enum class MicLook { READY, RECORDING, PROCESSING, UNAVAILABLE }
+
+/** 시험이 마이크 모양을 읽는 시맨틱 칸. 화면 읽기는 이것이 아니라 상태 설명을 읽는다. */
+val MicLookKey = SemanticsPropertyKey<MicLook>("MicLook")
+private var SemanticsPropertyReceiver.micLookKey by MicLookKey
+
+private fun micLook(ui: KeyboardUi): MicLook = when {
+    ui.phase.recording -> MicLook.RECORDING
+    ui.phase.processing -> MicLook.PROCESSING
+    ui.passwordField || ui.unready != null -> MicLook.UNAVAILABLE
+    else -> MicLook.READY
+}
+
+/**
+ * 마이크 단추 안의 그림: 마이크(준비), 둥근 네모(녹음 중 — 누르면 멈춘다), 점 셋(처리 중), 사선 그은 마이크(받아쓸 수 없음).
+ * 색 하나로만 그려 테마의 색 역할을 그대로 따른다(이모지는 색을 바꿀 수 없다).
+ */
+@Composable
+private fun MicGlyph(look: MicLook, color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val line = w * 0.09f
+        fun mic() {
+            val bodyW = w * 0.36f
+            drawRoundRect(
+                color,
+                topLeft = Offset((w - bodyW) / 2, h * 0.06f),
+                size = Size(bodyW, h * 0.52f),
+                cornerRadius = CornerRadius(bodyW / 2),
+            )
+            val cupW = w * 0.6f
+            drawArc(
+                color,
+                startAngle = 0f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset((w - cupW) / 2, h * 0.2f),
+                size = Size(cupW, h * 0.56f),
+                style = Stroke(line, cap = StrokeCap.Round),
+            )
+            drawLine(color, Offset(w / 2, h * 0.76f), Offset(w / 2, h * 0.92f), line, StrokeCap.Round)
+        }
+        when (look) {
+            MicLook.READY -> mic()
+            MicLook.UNAVAILABLE -> {
+                mic()
+                drawLine(color, Offset(w * 0.12f, h * 0.08f), Offset(w * 0.88f, h * 0.92f), line, StrokeCap.Round)
+            }
+            MicLook.RECORDING -> {
+                val side = w * 0.56f
+                drawRoundRect(color, Offset((w - side) / 2, (h - side) / 2), Size(side, side), CornerRadius(w * 0.1f))
+            }
+            MicLook.PROCESSING -> for (i in -1..1) {
+                drawCircle(color, radius = w * 0.08f, center = Offset(w / 2 + i * w * 0.28f, h / 2))
+            }
+        }
+    }
+}
+
+/** 알림 줄의 시험 태그(음량 고리와의 자리를 잰다). */
+private const val NOTICE_LINE = "kb_notice_line"
+
+/** 마이크 단추(원)의 시험 태그. */
+internal const val MIC_CIRCLE = "kb_mic_circle"
+
+/** 마이크 원의 지름. 원 전체가 단추다. */
+internal val MIC_SIZE = 76.dp
+
+/** 원 안 마이크 그림의 크기. 고리가 가장 두꺼워도 안쪽 지름(76 - 2×8 = 60 dp)이 그림보다 넉넉하다. */
+internal val MIC_GLYPH = 32.dp
+
+/** 음량 고리의 두께: 소리가 없을 때와 가장 클 때. 원 안쪽 가장자리에 그린다. */
+internal val RING_MIN = 3.dp
+internal val RING_MAX = 8.dp
 
 /**
  * 미리보기 띠(D-75 사용자 결정 3): 마이크 자리에 결과를 문장 조각으로 보인다. 조각을 누르면 정리본 ↔ 원문(사전 치환까지)을
@@ -389,6 +515,7 @@ fun noticeText(notice: Notice): Int = when (notice) {
     Notice.CORE_UNAVAILABLE -> R.string.kb_notice_core
     Notice.NO_STT -> R.string.kb_notice_no_stt
     Notice.NO_LOCAL_STT -> R.string.kb_notice_no_local_stt
+    Notice.OFFLINE -> R.string.kb_notice_offline
     Notice.VAD_FAILED -> R.string.kb_notice_vad_failed
     Notice.BUSY -> R.string.kb_notice_busy
     Notice.MIC_FAILED -> R.string.kb_notice_mic_failed

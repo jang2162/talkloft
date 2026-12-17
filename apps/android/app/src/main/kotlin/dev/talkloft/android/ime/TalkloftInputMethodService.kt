@@ -3,9 +3,12 @@ package dev.talkloft.android.ime
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -30,6 +33,7 @@ import dev.talkloft.android.TalkloftApp
 import dev.talkloft.ffi.SyncTrigger
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * 받아쓰기 키보드(D-75 「앱 구성」·사용자 결정 1). 입력 뷰는 Compose 이고, Activity 밖에서 Compose 를 돌리려고 서비스가
@@ -54,6 +58,19 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
 
     private val app: TalkloftApp get() = application as TalkloftApp
 
+    private val connectivity: ConnectivityManager? get() = getSystemService(ConnectivityManager::class.java)
+
+    /** 기본 네트워크가 바뀌면 대기 화면의 연결 없음 경고를 다시 셈한다. 콜백은 시스템 스레드에서 오므로 메인으로 옮긴다. */
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            scope.launch { controller.onNetworkChanged() }
+        }
+
+        override fun onLost(network: Network) {
+            scope.launch { controller.onNetworkChanged() }
+        }
+    }
+
     lateinit var controller: KeyboardController
         private set
 
@@ -77,7 +94,11 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
             now = SystemClock::elapsedRealtime,
             log = { app.log.info("talkloft_android::ime", it) },
             haptic = { inputView?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) },
+            // 기본 네트워크가 아예 없을 때만 「없음」이다. 읽지 못하면 모른다(경고하지 않는다). ACCESS_NETWORK_STATE 는 이미 있다.
+            online = { runCatching { connectivity?.let { it.activeNetwork != null } }.getOrNull() },
         )
+        runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
+            .onFailure { app.log.info("talkloft_android::ime", "network callback not registered: ${it.javaClass.simpleName}") }
     }
 
     override fun onCreateInputView(): View {
@@ -93,6 +114,7 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
                     onSwitchKeyboard = ::switchKeyboard,
                     onOpenApp = ::openApp,
                     onOpenHistory = ::openHistory,
+                    onOpenNetworkSettings = ::openNetworkSettings,
                 )
             }
         }
@@ -129,6 +151,7 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
     }
 
     override fun onDestroy() {
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
         controller.onFieldFinished()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         store.clear()
@@ -146,7 +169,6 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
         if (!switched) getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
     }
 
-    /** 권한·STT 설정은 앱 화면에서 한다(IME 는 권한 창을 띄울 수 없다, D-75 「앱 구성」). */
     /** 「입력하지 못한 받아쓰기 · 기록에서 보기」: 앱의 기록 화면을 연다. */
     private fun openHistory() {
         startActivity(
@@ -156,8 +178,14 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
         )
     }
 
+    /** 권한·STT 설정은 앱 화면에서 한다(IME 는 권한 창을 띄울 수 없다, D-75 「앱 구성」). */
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** 연결 없음 경고의 「설정 열기」: 시스템의 네트워크 설정. */
+    private fun openNetworkSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     private fun attachOwners(view: View) {

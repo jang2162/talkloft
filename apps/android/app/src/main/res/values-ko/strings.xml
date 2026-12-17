@@ -61,12 +61,18 @@
     <string name="kb_mic_start">받아쓰기 시작</string>
     <string name="kb_mic_stop">받아쓰기 끝내기</string>
     <string name="kb_state_listening_name">듣는 중</string>
+    <string name="kb_notice_offline">인터넷에 연결되지 않았어요. 받아쓰기가 실패할 수 있어요.</string>
+    <string name="kb_open_settings">설정 열기</string>
+    <string name="kb_mic_state_recording">녹음하는 중</string>
+    <string name="kb_mic_state_processing">처리하는 중</string>
+    <string name="kb_mic_state_unavailable">받아쓸 수 없음</string>
 
     <!-- 앱 화면(D-75 작업 D) -->
     <string name="nav_back">← 뒤로</string>
     <string name="action_save">저장</string>
     <string name="action_add">더하기</string>
     <string name="action_remove">지우기</string>
+    <string name="action_cancel">취소</string>
     <string name="action_confirm">확인</string>
     <string name="saved">저장했어요.</string>
     <string name="checking">확인하는 중…</string>
@@ -190,6 +196,8 @@
     <string name="profile_package">패키지 이름(com.example.app)</string>
     <string name="profile_pick_apps">설치된 앱에서 고르기</string>
     <string name="dict_synced">사전은 동기화돼요.</string>
+    <string name="dict_remove_term_confirm">이 용어를 지울까요? 사전은 동기화되므로 다른 기기에서도 지워져요.</string>
+    <string name="dict_remove_rep_confirm">이 치환 규칙을 지울까요? 사전은 동기화되므로 다른 기기에서도 지워져요.</string>
     <string name="dict_terms">용어</string>
     <string name="dict_term">용어</string>
     <string name="dict_replacements">치환 규칙</string>
@@ -208,6 +216,7 @@
     <string name="hist_raw">말한 그대로</string>
     <string name="hist_final">정리한 글</string>
     <string name="hist_providers">음성 인식: %1$s · 정리: %2$s</string>
+    <string name="hist_delete_confirm">이 받아쓰기를 기록에서 지울까요? 되돌릴 수 없어요.</string>
     <string name="hist_copy">복사</string>
     <string name="hist_copied">복사했어요.</string>
     <string name="hist_fix">고치기</string>

@@ -11,6 +11,9 @@ import dev.talkloft.android.bridge.PreviewSegment
 import dev.talkloft.android.bridge.Talkloft
 import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PipelineDisclosureView
+import dev.talkloft.ffi.ProfileView
+import dev.talkloft.ffi.SttDisclosureView
 import dev.talkloft.ffi.SttDestinationView
 import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceSource
@@ -40,6 +43,8 @@ class KeyboardController(
     private val log: (String) -> Unit = {},
     /** 녹음 시작·끝의 짧은 진동(시스템 햅틱 설정을 따르는 쪽이 구현). */
     private val haptic: () -> Unit = {},
+    /** 기본 네트워크가 있는가. 모르면 `null` — 연결 없음 경고를 하지 않는다. */
+    private val online: () -> Boolean? = { null },
 ) {
     private val _ui = MutableStateFlow(KeyboardUi())
     val ui: StateFlow<KeyboardUi> = _ui
@@ -87,6 +92,12 @@ class KeyboardController(
         field = null
         target = null
         _ui.value = _ui.value.copy(notice = null, preview = null)
+    }
+
+    /** 기본 네트워크가 바뀌었다. 대기 화면의 연결 없음 경고를 다시 셈한다. 키보드가 내려가 있으면 셀 것이 없다. */
+    fun onNetworkChanged() {
+        if (field == null) return
+        refresh(notice = _ui.value.notice)
     }
 
     // --- 마이크 단추(hybrid, D-75 사용자 결정 2) ---
@@ -426,6 +437,7 @@ class KeyboardController(
 
     private fun show(r: Run, notice: Notice? = _ui.value.notice) {
         _ui.value = _ui.value.copy(
+            unready = null,
             phase = r.phase,
             recordingSince = r.since,
             level = r.level,
@@ -446,6 +458,7 @@ class KeyboardController(
         val profiles = talkloft?.let { runCatching { it.profiles() }.getOrNull() }.orEmpty()
         val p = pending
         val r = run
+        val route = talkloft?.let { route(it, choice?.profileId) }
         _ui.value = KeyboardUi(
             phase = r?.phase ?: Phase.IDLE,
             recordingSince = r?.since,
@@ -460,8 +473,40 @@ class KeyboardController(
             profiles = profiles.filter { it.enabled }.map { ProfileItem(it.id, it.name) },
             pending = if (p != null && f != null) PendingLine(sameField = p.field == f.key) else null,
             preview = strip?.let { PreviewUi(it.draft.segments()) },
-            sendTo = talkloft?.let { sendTo(it, choice?.profileId) },
+            sendTo = route?.let(::sendTo),
+            unready = if (f != null && !f.isPassword && r == null && strip == null) {
+                unready(talkloft, route, choice?.let { c -> profiles.firstOrNull { it.id == c.profileId } })
+            } else {
+                null
+            },
         )
+    }
+
+    /** 이 발화가 갈 곳(그 프로필, 없으면 기기 설정). 읽지 못했으면 `null`. */
+    private fun route(talkloft: Talkloft, profileId: String?): Route? = runCatching {
+        val pipeline = talkloft.pipelineDisclosure(profileId, null)
+        Route(pipeline, if (pipeline == null) talkloft.sttDisclosure(profileId) else null)
+    }.getOrNull()
+
+    /**
+     * 대기 화면에 처음부터 보일 「받아쓸 수 없는 까닭」: 시작할 때 막는 것(D-75 「녹음 흐름」) 가운데 누르기 전에 알 수 있는
+     * 것(마이크 권한, STT 없음)과 연결 없음 경고. 끝까지 말한 뒤에야 알면 오디오를 보관하지 않으므로 다시 말해야 한다.
+     *
+     * 누름은 막지 않는다 — 누르면 시작이 늘 하던 대로 판정한다(권한·STT 는 거기서 막히고, 연결 없음은 막는 목록에 없다). 그래서 이
+     * 판정이 틀려도 받아쓰기를 잃지 않는다. 판정할 수 없으면(core 없음, 읽기 실패, 연결을 모름) 까닭을 내지 않는다.
+     */
+    private fun unready(talkloft: Talkloft?, route: Route?, profile: ProfileView?): Notice? {
+        if (!micPermission()) return Notice.MIC_PERMISSION
+        if (talkloft == null || route == null) return null
+        if (route.pipeline == null && route.stt == null) {
+            // 이 기기 STT 방식(`local`)은 이 휴대폰에 없다(D-73) — 시작이 `no_local_stt` 로 막는 것과 같은 까닭을 보인다.
+            val local = profile?.localStt ?: (runCatching { talkloft.deviceSettings().sttMode }.getOrNull() == "local")
+            return if (local) Notice.NO_LOCAL_STT else Notice.NO_STT
+        }
+        // 이 기기의 서버(루프백)로 가면 망이 없어도 닿는다. 망은 있는데 인터넷이 안 되는 경우(사설망 서버, 캡티브 포털)는 판정하지
+        // 않는다 — 기본 네트워크가 아예 없을 때만이다.
+        val onDevice = route.pipeline?.let { it.relayHost in LOOPBACK } ?: (route.stt?.destination == SttDestinationView.ThisDevice)
+        return if (!onDevice && online() == false) Notice.OFFLINE else null
     }
 
     /**
@@ -469,15 +514,18 @@ class KeyboardController(
      * `PipelineDisclosure`·`SttDisclosure` 그대로다 — 여기서 다시 하지 않는다. 클라우드 업스트림은 연결 확인 없이 알 수 없으므로
      * 릴레이에는 구름을 붙이지 않는다(자세한 것은 릴레이 화면).
      */
-    private fun sendTo(talkloft: Talkloft, profileId: String?): SendTo? = runCatching {
-        talkloft.pipelineDisclosure(profileId, null)?.let { return@runCatching SendTo(it.relayHost, cloud = false) }
-        val d = talkloft.sttDisclosure(profileId) ?: return@runCatching null
-        when (val dest = d.destination) {
+    private fun sendTo(route: Route): SendTo? {
+        route.pipeline?.let { return SendTo(it.relayHost, cloud = false) }
+        val d = route.stt ?: return null
+        return when (val dest = d.destination) {
             is SttDestinationView.Cloud -> SendTo(dest.vendor, cloud = true)
             SttDestinationView.ThisDevice -> SendTo(d.host ?: "localhost", cloud = false)
             SttDestinationView.OwnServer -> SendTo(d.host ?: d.provider, cloud = false)
         }
-    }.getOrNull()
+    }
+
+    /** 통합 처리면 [pipeline](릴레이), 아니면 [stt](원격 STT). 둘 다 없으면 받아쓸 STT 가 없다. */
+    private class Route(val pipeline: PipelineDisclosureView?, val stt: SttDisclosureView?)
 
     private inner class Listener(private val r: Run) : DictationListener {
         override fun onState(state: SessionState) {
@@ -545,6 +593,8 @@ class KeyboardController(
     companion object {
         /** hybrid 의 길게 누름 기준. 데스크톱 hybrid 와 같은 0.5초, 경계를 포함한다(hotkeys-profiles.md). */
         const val HOLD_MS = 500L
+
+        private val LOOPBACK = setOf("localhost", "127.0.0.1", "::1", "[::1]")
     }
 }
 
@@ -559,13 +609,16 @@ enum class Phase(val recording: Boolean, val processing: Boolean) {
     WARMING(false, true),
 }
 
-/** 키보드에 보이는 한 줄 알림. 문구는 화면이 코드로 고른다. */
-enum class Notice(val openApp: Boolean = false) {
+/** 키보드에 보이는 한 줄 알림. 문구는 화면이 코드로 고른다. [openNetwork] 는 「설정 열기」(시스템 네트워크 설정)다. */
+enum class Notice(val openApp: Boolean = false, val openNetwork: Boolean = false) {
     PASSWORD,
     MIC_PERMISSION(openApp = true),
     CORE_UNAVAILABLE(openApp = true),
     NO_STT(openApp = true),
     NO_LOCAL_STT,
+
+    /** 기본 네트워크가 없다. 대기 화면의 경고일 뿐 막지 않는다. */
+    OFFLINE(openNetwork = true),
     VAD_FAILED,
     BUSY,
     MIC_FAILED,
@@ -631,4 +684,6 @@ data class KeyboardUi(
     /** 있으면 마이크 자리에 미리보기 띠를 그린다. */
     val preview: PreviewUi? = null,
     val sendTo: SendTo? = null,
+    /** 대기 화면에서 처음부터 보일 받아쓸 수 없는 까닭(마이크 권한, STT 없음, 연결 없음). 있으면 마이크가 흐리다. */
+    val unready: Notice? = null,
 )

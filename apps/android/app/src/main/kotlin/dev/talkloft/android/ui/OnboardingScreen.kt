@@ -177,7 +177,7 @@ private fun StepBody(step: OnboardingStep, talkloft: Talkloft, env: AppEnv, resu
                 tag = { "onb_way_$it" },
             ) { way = it }
             when (way) {
-                "relay" -> RelayEditor(talkloft, env, onConnected = onChanged)
+                "relay" -> RelayEditor(talkloft, env, onChanged = onChanged)
                 "direct" -> {
                     SttProviderEditor(talkloft, onSaved = onChanged)
                     SectionTitle(stringResource(R.string.screen_llm))

@@ -81,11 +81,6 @@ class KeyboardController(
      * `onFinishInputView`(키보드가 내려감, 다른 앱으로 감, 화면 꺼짐). 녹음 중이면 취소한다 — 넣을 칸이 사라졌다. 처리 중이면
      * 그대로 두고, 끝난 결과는 넣지 않고 「입력하지 못한 받아쓰기」로 남긴다(D-78 결정 6).
      */
-    /** 기본 네트워크가 바뀌었다. 대기 화면의 연결 없음 경고를 다시 셈한다. */
-    fun onNetworkChanged() {
-        refresh(notice = _ui.value.notice)
-    }
-
     fun onFieldFinished() {
         val r = run
         if (r != null && r.phase.recording) cancelRun(r)
@@ -97,6 +92,12 @@ class KeyboardController(
         field = null
         target = null
         _ui.value = _ui.value.copy(notice = null, preview = null)
+    }
+
+    /** 기본 네트워크가 바뀌었다. 대기 화면의 연결 없음 경고를 다시 셈한다. 키보드가 내려가 있으면 셀 것이 없다. */
+    fun onNetworkChanged() {
+        if (field == null) return
+        refresh(notice = _ui.value.notice)
     }
 
     // --- 마이크 단추(hybrid, D-75 사용자 결정 2) ---

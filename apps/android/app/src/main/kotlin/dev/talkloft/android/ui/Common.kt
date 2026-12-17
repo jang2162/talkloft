@@ -37,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -80,11 +83,19 @@ fun ScreenFrame(
 
 /**
  * 되돌릴 수 없는 지우기의 확인 줄: [question], 빨간 동작 단추([action], 태그 `<tag>_confirm`), 「취소」(`<tag>_cancel`).
- * 지우기 단추를 누르면 그 자리에 이 줄을 펴고, 동작 단추를 눌러야 지운다 — 동기화 「연결 끊기」와 같은 자리 확인이다.
+ * 지우기 단추를 누르면 그 자리 바로 아래에 이 줄을 펴고, 동작 단추를 눌러야 지운다 — 동기화 「연결 끊기」와 같은 자리 확인이다.
+ *
+ * 화면 읽기: 물음은 정중한 라이브 영역이라 줄이 뜰 때 읽힌다. 초점을 「취소」로 옮기는 쪽은 고르지 않았다 — Compose 의 단추는
+ * 터치 모드에서 입력 초점을 받지 않아(`clickable` 은 키보드 모드에서만 초점을 받는다) `FocusRequester` 로 옮겨지지 않는다.
+ * 부르는 쪽은 지우기 단추를 지우지 말고 꺼진 채 남긴다 — 초점이 있던 노드가 사라지면 화면 읽기의 초점이 갈 곳을 잃는다.
  */
 @Composable
 fun ConfirmLine(question: String, action: String, tag: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    Text(question, style = MaterialTheme.typography.bodyMedium)
+    Text(
+        question,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.testTag("${tag}_question").semantics { liveRegion = LiveRegionMode.Polite },
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Button(
             onClick = onConfirm,
@@ -105,8 +116,8 @@ fun RemovableRow(text: String, tag: String, question: String, onRemove: () -> Un
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(text, modifier = Modifier.weight(1f))
-            if (!asking) {
-                TextButton(onClick = { asking = true }, modifier = Modifier.testTag(tag)) { Text(stringResource(R.string.action_remove)) }
+            TextButton(onClick = { asking = true }, enabled = !asking, modifier = Modifier.testTag(tag)) {
+                Text(stringResource(R.string.action_remove))
             }
         }
         if (asking) {

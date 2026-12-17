@@ -38,8 +38,9 @@ fun RelayScreen(talkloft: Talkloft, env: AppEnv, onBack: () -> Unit) {
     }
 }
 
+/** [onChanged] 는 받아쓸 수 있는가가 바뀌었을 수 있는 쓰기(연결 뒤 「확인」, 통합 처리 켜기·끄기, 연결 끊기)가 성공한 뒤마다 부른다. */
 @Composable
-fun RelayEditor(talkloft: Talkloft, env: AppEnv, onConnected: () -> Unit = {}) {
+fun RelayEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     val pipeline = remember(version) { talkloft.pipelineSettings() }
@@ -75,7 +76,7 @@ fun RelayEditor(talkloft: Talkloft, env: AppEnv, onConnected: () -> Unit = {}) {
                     failed = false
                     message = Message(R.string.saved)
                     version++
-                    onConnected()
+                    onChanged()
                 }.onFailure { failed = true; message = errorMessage(it) }
             }
         }
@@ -93,7 +94,13 @@ fun RelayEditor(talkloft: Talkloft, env: AppEnv, onConnected: () -> Unit = {}) {
                     onClick = {
                         scope.launch {
                             runCatching { talkloft.disconnectRelay(r.id) }
-                                .onSuccess { failed = false; message = Message(R.string.relay_disconnected); check = null; version++ }
+                                .onSuccess {
+                                    failed = false
+                                    message = Message(R.string.relay_disconnected)
+                                    check = null
+                                    version++
+                                    onChanged()
+                                }
                                 .onFailure { failed = true; message = errorMessage(it) }
                         }
                     },
@@ -107,7 +114,10 @@ fun RelayEditor(talkloft: Talkloft, env: AppEnv, onConnected: () -> Unit = {}) {
                     runCatching {
                         // 끄면 키를 지운다(기본값 steps) — 기본값과 같은 값을 사용자 값으로 굳히지 않는다(onboarding.md).
                         if (on) talkloft.setSetting("pipeline.mode", SettingValue.Text("integrated")) else talkloft.removeSetting("pipeline.mode")
-                    }.onSuccess { version++ }.onFailure { failed = true; message = errorMessage(it) }
+                    }.onSuccess {
+                        version++
+                        onChanged()
+                    }.onFailure { failed = true; message = errorMessage(it) }
                 }
             }
             OutlinedButton(onClick = { scope.launch { runCheck(active) } }, modifier = Modifier.testTag("relay_check")) {

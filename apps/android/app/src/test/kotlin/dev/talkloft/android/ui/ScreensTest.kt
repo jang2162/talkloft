@@ -29,6 +29,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assert
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -258,6 +267,54 @@ class ScreensTest {
         compose.onNodeWithTag("onb_next").assertIsEnabled()
     }
 
+    /**
+     * 마이크 권한을 물어 허락받으면 그 자리에서 「다음」이 열린다 — 시스템 설정에서 돌아오지 않아도(권한 창은 화면을 떠나지 않을 수
+     * 있다). 권한 창은 가짜 결과 등록부가 곧바로 「허락」으로 답한다.
+     */
+    @Test
+    fun grantingTheMicOpensNext() {
+        device.mic = false
+        val env = env()
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                device.mic = true
+                dispatchResult(requestCode, true)
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                OnboardingScreen(fake, env, onClose = {}, full = true)
+            }
+        }
+        press("onb_next")
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        click("onb_mic_ask")
+        compose.waitForIdle()
+        compose.onNodeWithTag("onb_next").assertIsEnabled()
+    }
+
+    /** 동기화 단계에서 연결하면 그 자리에서 「다음」이 열린다. */
+    @Test
+    fun connectingSyncOpensNext() {
+        val env = env()
+        compose.setContent { OnboardingScreen(fake, env, onClose = {}, full = true) }
+        press("onb_next")
+        press("onb_skip")
+        compose.onNodeWithTag("onb_next").assertIsNotEnabled()
+        type("sync_input", "https://sync.example.com/invite/abc_123")
+        click("sync_connect")
+        compose.waitForIdle()
+        compose.onNodeWithTag("onb_next").assertIsEnabled()
+    }
+
     /** 단추 줄(이전 · 건너뛰기 · 다음)은 아래에 고정이다 — 긴 단계에서도 내리지 않고 보인다. */
     @Test
     fun theButtonsStayInAFixedBottomBar() {
@@ -295,6 +352,7 @@ class ScreensTest {
         click("hist_delete")
         compose.waitForIdle()
         compose.onNodeWithText("Delete this dictation from history? This can't be undone.").assertExists()
+        assertConfirmIsAnnounced("hist_delete")
         click("hist_delete_cancel")
         compose.waitForIdle()
         compose.onNodeWithTag("hist_delete_confirm").assertDoesNotExist()
@@ -303,6 +361,16 @@ class ScreensTest {
         click("hist_delete_confirm")
         compose.waitForIdle()
         compose.onNodeWithText("No history yet.").assertExists()
+    }
+
+    /**
+     * 확인 줄이 떴을 때 화면 읽기가 놓치지 않게: 물음은 정중한 라이브 영역이라 읽히고, 누른 지우기 단추는 사라지지 않고 꺼진 채
+     * 남아 초점이 갈 곳을 잃지 않는다.
+     */
+    private fun assertConfirmIsAnnounced(tag: String) {
+        compose.onNodeWithTag("${tag}_question")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        compose.onNodeWithTag(tag).assertExists().assertIsNotEnabled()
     }
 
     /** 사전의 용어·치환 규칙 지우기도 확인을 거친다(동기화되므로 다른 기기에서도 지워진다). */
@@ -316,6 +384,7 @@ class ScreensTest {
         click("dict_remove_term_talkloft")
         compose.waitForIdle()
         compose.onNodeWithText("Remove this term? The dictionary syncs, so it goes on your other devices too.").assertExists()
+        assertConfirmIsAnnounced("dict_remove_term_talkloft")
         assertEquals(listOf("talkloft"), fake.dictionary().terms)
         click("dict_remove_term_talkloft_cancel")
         compose.waitForIdle()

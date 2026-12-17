@@ -18,7 +18,11 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.up
@@ -95,21 +99,25 @@ class KeyboardScreenTest {
     )
 
     /** [stt] 면 기기 설정에 원격 STT(사설망의 내 서버)를 둔다 — 대기 화면이 준비된 상태다. */
-    private fun show(inputType: Int = InputType.TYPE_CLASS_TEXT, stt: Boolean = true) {
+    private fun show(inputType: Int = InputType.TYPE_CLASS_TEXT, stt: Boolean = true, fontScale: Float = 1f) {
         if (stt) runBlocking { useOwnServer(talkloft, "http://100.64.0.10:8080/v1") }
         controller.onFieldStarted(FieldInfo("org.example.chat", 1, inputType, EditorInfo.IME_ACTION_SEND), input)
         compose.setContent {
-            KeyboardScreen(
-                controller,
-                now = { 0L },
-                onSwitchKeyboard = { switched++ },
-                onOpenApp = { openedApp++ },
-                onOpenNetworkSettings = { openedNetwork++ },
-            )
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                KeyboardScreen(
+                    controller,
+                    now = { 0L },
+                    onSwitchKeyboard = { switched++ },
+                    onOpenApp = { openedApp++ },
+                    onOpenNetworkSettings = { openedNetwork++ },
+                )
+            }
         }
     }
 
-    private fun mic(): SemanticsNode = compose.onNode(hasContentDescription("받아쓰기") and isButton).fetchSemanticsNode()
+    /** 마이크 단추(언어와 상관없이 모양 칸으로 찾는다). */
+    private fun mic(): SemanticsNode = compose.onNode(SemanticsMatcher.keyIsDefined(MicLookKey) and isButton).fetchSemanticsNode()
 
     private fun button(name: String): SemanticsNodeInteraction =
         compose.onNode(hasContentDescription(name) and hasClickAction() and isButton)
@@ -306,6 +314,27 @@ class KeyboardScreenTest {
         assertEquals(1, openedApp)
     }
 
+    /**
+     * 「입력하지 못한 받아쓰기」 줄이 있으면 받아쓸 수 없는 까닭(여기서는 연결 없음)보다 그 줄이 먼저다 — 넣지 못한 글은 그 줄에서만
+     * 되살릴 수 있다. 까닭은 흐린 마이크로 남는다.
+     */
+    @Test
+    fun thePendingLineWinsOverTheReason() {
+        talkloft.processing = CompletableDeferred()
+        talkloft.nextResult = FakeResult("나중에 넣을 글")
+        runBlocking { useOwnServer(talkloft, "http://100.64.0.10:8080/v1") }
+        controller.onFieldStarted(FieldInfo("org.example.chat", 1, InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND), input)
+        controller.micClick()
+        controller.micClick()
+        controller.onFieldFinished()
+        talkloft.processing!!.complete(Unit)
+        online = false
+        show(stt = false)
+        compose.onNodeWithText("입력하지 못한 받아쓰기가 있어요.").assertExists()
+        compose.onNodeWithText("인터넷에 연결되지 않았어요. 받아쓰기가 실패할 수 있어요.").assertDoesNotExist()
+        assertEquals(MicLook.UNAVAILABLE, mic().config.getOrNull(MicLookKey))
+    }
+
     /** 연결이 없으면 경고와 「설정 열기」(시스템 네트워크 설정)를 처음부터 보인다. */
     @Test
     fun offlineShowsAWarningWithNetworkSettings() {
@@ -316,5 +345,58 @@ class KeyboardScreenTest {
         compose.onNodeWithText("설정 열기").performClick()
         assertEquals(1, openedNetwork)
         assertEquals(0, openedApp)
+    }
+
+    /**
+     * 음량 고리는 원([MIC_CIRCLE]) 바깥으로 [RING_MAX] 까지 나간다. 원의 경계를 재서 「알림 줄 아래 끝 + RING_MAX ≤ 원 위
+     * 끝」, 「원 아래 끝 + RING_MAX ≤ 상태 글 위 끝」을 본다 — 녹음 중에도 남는 「입력하지 못한 받아쓰기」 줄과 상태 글을 고리가 덮지 않는다. 패널 260 dp·키 높이는 그대로(D-75)
+     * 이고, 단추(터치 영역)는 48 dp 아래로 줄지 않는다. 고리를 실제로 어디에 그리는지는 재지 못한다(그리기는 기기 확인 몫).
+     */
+    @Test
+    fun theRingHasRoomAboveAndBelow() {
+        assertRingRoom()
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun theRingHasRoomAboveAndBelowInEnglish() {
+        assertRingRoom()
+    }
+
+    /** 단추·원·위아래 여백(dp)을 재고, 글꼴 1배면 위 조건을 단언한다. */
+    private fun assertRingRoom(fontScale: Float = 1f): String {
+        online = false
+        show(fontScale = fontScale)
+        val notice = compose.onNodeWithTag("kb_notice_line").fetchSemanticsNode().boundsInRoot
+        val button = mic().boundsInRoot
+        val circle = compose.onNodeWithTag(MIC_CIRCLE).fetchSemanticsNode().boundsInRoot
+        val status = compose.onNodeWithTag("kb_status").fetchSemanticsNode().boundsInRoot
+        with(compose.density) {
+            val ring = RING_MAX.toPx()
+            val circleTop = circle.top
+            val circleBottom = circle.bottom
+            val measured = "notice bottom=${notice.bottom.toDp()}, button=${button.height.toDp()}, " +
+                "circle=${(circleBottom - circleTop).toDp()}, above=${(circleTop - notice.bottom).toDp()}, " +
+                "below=${(status.top - circleBottom).toDp()}, status=${status.top.toDp()}..${status.bottom.toDp()}"
+            if (fontScale == 1f) {
+                assertTrue(measured, notice.bottom + ring <= circleTop + 0.5f)
+                assertTrue(measured, circleBottom + ring <= status.top + 0.5f)
+                assertTrue(measured, button.height.toDp() >= 48.dp)
+            }
+            println("ring room (font $fontScale): $measured")
+            return measured
+        }
+    }
+
+    /** 큰 글꼴(1.3배)에서 잰 값을 남긴다. 겹침은 보고만 하고 막지 않는다. */
+    @Test
+    fun measureTheRingRoomWithLargeText() {
+        assertRingRoom(fontScale = 1.3f)
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun measureTheRingRoomWithLargeTextInEnglish() {
+        assertRingRoom(fontScale = 1.3f)
     }
 }

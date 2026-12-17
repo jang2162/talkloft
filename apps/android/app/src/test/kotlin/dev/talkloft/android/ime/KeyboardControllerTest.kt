@@ -97,9 +97,13 @@ class KeyboardControllerTest {
         val haptics = mutableListOf<Long>()
         var granted = permission
         var network = online
+        var coreReads = 0
         val controller = KeyboardController(
             scope = scope,
-            core = { if (core) talkloft else null },
+            core = {
+                coreReads++
+                if (core) talkloft else null
+            },
             capture = capture,
             micPermission = { granted },
             now = { clock },
@@ -249,6 +253,25 @@ class KeyboardControllerTest {
         r.network = true
         r.controller.onNetworkChanged()
         assertNull(r.ui.unready)
+    }
+
+    /**
+     * 키보드가 내려가 있으면 네트워크가 바뀌어도 아무것도 하지 않는다(코어를 읽지도 않는다) — 다음에 열릴 때 센다. 내려간 동안의
+     * 콜백은 기기에서 자주 온다(와이파이·모바일 전환).
+     */
+    @Test
+    fun networkChangesWhileHiddenAreIgnoredUntilTheNextOpen() = runTest {
+        val r = rig(online = true)
+        r.open()
+        assertNull(r.ui.unready)
+        r.controller.onFieldFinished()
+        val reads = r.coreReads
+        r.network = false
+        r.controller.onNetworkChanged()
+        assertEquals(reads, r.coreReads)
+        assertNull(r.ui.unready)
+        r.open()
+        assertEquals(Notice.OFFLINE, r.ui.unready)
     }
 
     /** 연결을 모르면(`null`) 경고하지 않고, 받아쓰기가 이 기기의 서버로 가면 연결이 없어도 경고하지 않는다. */

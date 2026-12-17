@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -213,67 +211,51 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
         MicLook.PROCESSING -> colors.secondaryContainer to colors.onSecondaryContainer
         MicLook.UNAVAILABLE -> colors.surfaceVariant to colors.onSurfaceVariant.copy(alpha = 0.38f)
     }
-    // 음량 고리는 원 바깥에, 원과 다른 색 역할로 그린다 — 원 안쪽에 같은 색으로 그리면 원에 묻힌다. 소리가 없어도 가장 얇은 고리를
-    // 남긴다(고리가 사라지면 듣지 않는 것으로 읽힌다). 가장 두꺼울 때 [RING_MAX] 다.
-    val ringColor = colors.primary
+    // 음량 고리는 원 안쪽 가장자리에, 녹음 중 바탕(`tertiary`)과 대비되는 색 역할(`onTertiary`)로 그린다 — 바탕과 같은 색으로
+    // 그리면 원에 묻힌다. 원 안에 그리므로 위 알림 줄·아래 상태 글과 겹치지 않는다. 소리가 없어도 가장 얇은 고리를 남긴다(고리가
+    // 사라지면 듣지 않는 것으로 읽힌다). 고리는 녹음 중에만 있으므로 흐린 바탕(받아쓸 수 없음)에는 그려지지 않는다.
+    val ringColor = colors.onTertiary
     val ring = if (look == MicLook.RECORDING) RING_MIN + (RING_MAX - RING_MIN) * ui.level.coerceIn(0f, 1f) else 0.dp
-    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         val disabled = ui.passwordField
-        // 단추 자리는 원과 그 둘레의 고리 몫([RING_MAX])을 합친 정사각형이고, 원은 그 안에 고리 몫만큼 들여 그린다 — 고리가 단추
-        // 자리 밖으로 나가지 않으므로 위 알림 줄(녹음 중에도 「입력하지 못한 받아쓰기」 줄은 남는다)과 아래 상태 글을 덮지 않는다.
-        // 패널 높이(260 dp)는 D-75 몫이라 남은 높이에 맞춰 단추 자리가 줄어든다(원은 최대 [MIC_SIZE]). 손가락·화면 읽기는 원 위에
-        // 덮은 층이 받아 고리 몫까지 포함한 자리 전체가 단추다 — 원이 줄어도 터치 영역은 원보다 크다.
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .sizeIn(maxWidth = MIC_SIZE + RING_MAX * 2, maxHeight = MIC_SIZE + RING_MAX * 2)
-                    .aspectRatio(1f, matchHeightConstraintsFirst = true),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .padding(RING_MAX)
-                        .fillMaxSize()
-                        .testTag(MIC_CIRCLE)
-                        .drawBehind {
-                            if (ring > 0.dp) {
-                                val width = ring.toPx()
-                                drawCircle(ringColor, radius = size.minDimension / 2 + width / 2, style = Stroke(width))
-                            }
-                        }
-                        .clip(CircleShape)
-                        .background(fill),
-                ) {
-                    MicGlyph(look, glyph, Modifier.fillMaxSize(0.42f))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(MIC_SIZE)
+                .clip(CircleShape)
+                .background(fill)
+                .drawBehind {
+                    if (ring > 0.dp) {
+                        val width = ring.toPx()
+                        drawCircle(ringColor, radius = size.minDimension / 2 - width / 2, style = Stroke(width))
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clearAndSetSemantics {
-                            role = Role.Button
-                            contentDescription = micLabel
-                            micLookKey = look
-                            lookName?.let { stateDescription = it }
-                            if (disabled) {
-                                disabled()
-                            } else {
-                                onClick(micAction) {
-                                    controller.micClick()
-                                    true
-                                }
-                            }
+                .clearAndSetSemantics {
+                    testTag = MIC_CIRCLE
+                    role = Role.Button
+                    contentDescription = micLabel
+                    micLookKey = look
+                    lookName?.let { stateDescription = it }
+                    if (disabled) {
+                        disabled()
+                    } else {
+                        onClick(micAction) {
+                            controller.micClick()
+                            true
                         }
-                        .pointerInput(disabled) {
-                            if (disabled) return@pointerInput
-                            awaitEachGesture {
-                                awaitFirstDown()
-                                controller.micDown()
-                                waitForUpOrCancellation()
-                                controller.micUp()
-                            }
-                        },
-                )
-            }
+                    }
+                }
+                .pointerInput(disabled) {
+                    if (disabled) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown()
+                        controller.micDown()
+                        waitForUpOrCancellation()
+                        controller.micUp()
+                    }
+                },
+        ) {
+            MicGlyph(look, glyph, Modifier.size(MIC_GLYPH))
         }
         val status = statusText(ui, now)
         // 지난 시간은 매초 바뀌므로 읽을 이름에서 뺀다 — 넣으면 정중한 라이브 영역이 매초 다시 읽힌다. 쉬는 때의 안내 글은
@@ -355,14 +337,17 @@ private fun MicGlyph(look: MicLook, color: Color, modifier: Modifier) {
 /** 알림 줄의 시험 태그(음량 고리와의 자리를 잰다). */
 private const val NOTICE_LINE = "kb_notice_line"
 
-/** 마이크 원(고리 몫을 뺀 안쪽)의 시험 태그. 화면 읽기에는 보이지 않는다(내용이 없는 노드). */
+/** 마이크 단추(원)의 시험 태그. */
 internal const val MIC_CIRCLE = "kb_mic_circle"
 
-/** 마이크 원의 가장 큰 지름. 자리가 모자라면 줄어든다. */
-private val MIC_SIZE = 76.dp
+/** 마이크 원의 지름. 원 전체가 단추다. */
+internal val MIC_SIZE = 76.dp
 
-/** 음량 고리의 두께: 소리가 없을 때와 가장 클 때. 원 바깥으로 그리므로 원 위·아래에 [RING_MAX] 만큼 비워 둔다. */
-private val RING_MIN = 3.dp
+/** 원 안 마이크 그림의 크기. 고리가 가장 두꺼워도 안쪽 지름(76 - 2×8 = 60 dp)이 그림보다 넉넉하다. */
+internal val MIC_GLYPH = 32.dp
+
+/** 음량 고리의 두께: 소리가 없을 때와 가장 클 때. 원 안쪽 가장자리에 그린다. */
+internal val RING_MIN = 3.dp
 internal val RING_MAX = 8.dp
 
 /**

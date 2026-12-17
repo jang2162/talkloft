@@ -39,6 +39,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.lightColorScheme
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.ui.platform.LocalView
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +95,7 @@ class KeyboardScreenTest {
     // 가짜 파사드는 멈추지 않으므로 컨트롤러의 코루틴이 그 자리에서 끝난다. 시각은 Compose 시험 시계를 따른다 — 손가락으로
     // 누른 시간(hybrid 0.5초 판정)을 그 시계로 민다.
     private var online: Boolean? = null
+    private var view: View? = null
     private var openedApp = 0
     private var openedNetwork = 0
     private val controller = KeyboardController(
@@ -103,6 +112,7 @@ class KeyboardScreenTest {
         if (stt) runBlocking { useOwnServer(talkloft, "http://100.64.0.10:8080/v1") }
         controller.onFieldStarted(FieldInfo("org.example.chat", 1, inputType, EditorInfo.IME_ACTION_SEND), input)
         compose.setContent {
+            view = LocalView.current
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
                 KeyboardScreen(
@@ -275,7 +285,7 @@ class KeyboardScreenTest {
 
     /**
      * 마이크 모양은 상태마다 다르다: 준비(마이크), 녹음(멈춤 모양과 음량 고리), 처리(점 셋). 화면 읽기는 녹음·처리를 상태 설명으로
-     * 듣는다. 그림 위치(고리가 원 바깥에 그려지는지)는 JVM 에서 재지 못해 기기 확인 몫이다.
+     * 듣는다. 고리를 어디에 어떤 색으로 그리는지는 [theRingIsDrawnInsideTheCircleInAContrastingColor] 가 본다.
      */
     @Test
     fun theMicLooksDifferentInEachState() {
@@ -348,55 +358,87 @@ class KeyboardScreenTest {
     }
 
     /**
-     * 음량 고리는 원([MIC_CIRCLE]) 바깥으로 [RING_MAX] 까지 나간다. 원의 경계를 재서 「알림 줄 아래 끝 + RING_MAX ≤ 원 위
-     * 끝」, 「원 아래 끝 + RING_MAX ≤ 상태 글 위 끝」을 본다 — 녹음 중에도 남는 「입력하지 못한 받아쓰기」 줄과 상태 글을 고리가 덮지 않는다. 패널 260 dp·키 높이는 그대로(D-75)
-     * 이고, 단추(터치 영역)는 48 dp 아래로 줄지 않는다. 고리를 실제로 어디에 그리는지는 재지 못한다(그리기는 기기 확인 몫).
+     * 마이크 원(76 dp, 원 전체가 단추)은 위 알림 줄·아래 상태 글과 겹치지 않는다. 고리는 원 안에 그리므로 원이 겹치지 않으면 고리도
+     * 겹치지 않는다(고리가 원 안에 있는지는 [theRingIsDrawnInsideTheCircleInAContrastingColor] 가 픽셀로 본다). 1.3배 글꼴은
+     * 재서 남기기만 한다.
      */
     @Test
-    fun theRingHasRoomAboveAndBelow() {
-        assertRingRoom()
+    fun theMicClearsTheNoticeAndStatusLines() {
+        assertMicRoom()
     }
 
     @Test
     @Config(qualifiers = "en")
-    fun theRingHasRoomAboveAndBelowInEnglish() {
-        assertRingRoom()
+    fun theMicClearsTheNoticeAndStatusLinesInEnglish() {
+        assertMicRoom()
     }
 
-    /** 단추·원·위아래 여백(dp)을 재고, 글꼴 1배면 위 조건을 단언한다. */
-    private fun assertRingRoom(fontScale: Float = 1f): String {
+    @Test
+    fun measureTheMicRoomWithLargeText() {
+        assertMicRoom(fontScale = 1.3f)
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun measureTheMicRoomWithLargeTextInEnglish() {
+        assertMicRoom(fontScale = 1.3f)
+    }
+
+    /** 원·위아래 여백(dp)을 재고, 글꼴 1배면 겹치지 않음을 단언한다. 녹음 중에도 남는 알림 줄을 보려고 연결 없음 경고를 띄운다. */
+    private fun assertMicRoom(fontScale: Float = 1f) {
         online = false
         show(fontScale = fontScale)
         val notice = compose.onNodeWithTag("kb_notice_line").fetchSemanticsNode().boundsInRoot
-        val button = mic().boundsInRoot
         val circle = compose.onNodeWithTag(MIC_CIRCLE).fetchSemanticsNode().boundsInRoot
         val status = compose.onNodeWithTag("kb_status").fetchSemanticsNode().boundsInRoot
         with(compose.density) {
-            val ring = RING_MAX.toPx()
-            val circleTop = circle.top
-            val circleBottom = circle.bottom
-            val measured = "notice bottom=${notice.bottom.toDp()}, button=${button.height.toDp()}, " +
-                "circle=${(circleBottom - circleTop).toDp()}, above=${(circleTop - notice.bottom).toDp()}, " +
-                "below=${(status.top - circleBottom).toDp()}, status=${status.top.toDp()}..${status.bottom.toDp()}"
+            val measured = "notice bottom=${notice.bottom.toDp()}, circle=${circle.height.toDp()} " +
+                "(${circle.top.toDp()}..${circle.bottom.toDp()}), above=${(circle.top - notice.bottom).toDp()}, " +
+                "below=${(status.top - circle.bottom).toDp()}, status=${status.top.toDp()}..${status.bottom.toDp()}"
+            println("mic room (font $fontScale): $measured")
             if (fontScale == 1f) {
-                assertTrue(measured, notice.bottom + ring <= circleTop + 0.5f)
-                assertTrue(measured, circleBottom + ring <= status.top + 0.5f)
-                assertTrue(measured, button.height.toDp() >= 48.dp)
+                assertEquals(measured, MIC_SIZE.toPx(), circle.height, 0.5f)
+                assertTrue(measured, notice.bottom <= circle.top + 0.5f)
+                assertTrue(measured, circle.bottom <= status.top + 0.5f)
             }
-            println("ring room (font $fontScale): $measured")
-            return measured
         }
     }
 
-    /** 큰 글꼴(1.3배)에서 잰 값을 남긴다. 겹침은 보고만 하고 막지 않는다. */
+    /**
+     * 녹음 중 음량 고리는 원 안쪽 가장자리에 원 바탕(`tertiary`)과 다른 색(`onTertiary`)으로 그려진다. 실제로 그려 픽셀을 본다:
+     * 원 위 끝 바로 안(고리 두께의 절반)은 고리 색, 고리 안쪽은 바탕 색, 원 바로 바깥은 패널 바탕과 같다(고리가 밖으로 나가지
+     * 않는다). 소리가 없을 때의 가장 얇은 고리([RING_MIN])로 본다.
+     */
     @Test
-    fun measureTheRingRoomWithLargeText() {
-        assertRingRoom(fontScale = 1.3f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theRingIsDrawnInsideTheCircleInAContrastingColor() {
+        // 키보드는 `MaterialTheme` 에 색을 주지 않으므로 기본 밝은 색 묶음이다.
+        val ring = lightColorScheme().onTertiary
+        val fill = lightColorScheme().tertiary
+        show()
+        controller.micClick()
+        compose.waitForIdle()
+        assertEquals(MicLook.RECORDING, mic().config.getOrNull(MicLookKey))
+        val circle = compose.onNodeWithTag(MIC_CIRCLE).fetchSemanticsNode().boundsInRoot
+        // `captureToImage` 는 Robolectric 에서 그리기 완료를 기다리다 멈춘다 — Compose 뷰를 비트맵에 직접 그린다.
+        val root = view!!
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        compose.runOnIdle { root.draw(Canvas(bitmap)) }
+        with(compose.density) {
+            val x = circle.center.x.toInt()
+            fun at(y: Float) = Color(bitmap.getPixel(x, y.toInt()))
+            val inRing = at(circle.top + RING_MIN.toPx() / 2)
+            val inFill = at(circle.top + RING_MAX.toPx() + 4.dp.toPx())
+            val justOutside = at(circle.top - 2.dp.toPx())
+            val panel = at(circle.top - 6.dp.toPx())
+            assertTrue("ring $inRing vs ${ring}", close(inRing, ring))
+            assertTrue("fill $inFill vs $fill", close(inFill, fill))
+            assertFalse("the ring must differ from the fill", close(ring, fill))
+            assertTrue("outside $justOutside vs panel $panel", close(justOutside, panel))
+            assertFalse("panel must differ from the ring colour", close(panel, ring))
+        }
     }
 
-    @Test
-    @Config(qualifiers = "en")
-    fun measureTheRingRoomWithLargeTextInEnglish() {
-        assertRingRoom(fontScale = 1.3f)
-    }
+    private fun close(a: Color, b: Color): Boolean =
+        abs(a.red - b.red) < 0.04f && abs(a.green - b.green) < 0.04f && abs(a.blue - b.blue) < 0.04f
 }

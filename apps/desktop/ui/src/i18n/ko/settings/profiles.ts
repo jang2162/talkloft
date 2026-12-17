@@ -68,6 +68,8 @@ export const profiles = {
     deleteOverride: "이 기기의 전용 단축키 덮어쓰기는 남아요(설정 검증이 경고해요).",
   },
   target: {
+    shadowed: (apps: string, above: string) => `${apps} 에서는 위에 있는 「${above}」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.`,
+    moveAbove: (above: string) => `「${above}」 위로 올리기`,
     apps: "이 앱에서 말하면",
     removeApp: (app: string) => `${app} 빼기`,
     addApp: "앱 더하기",

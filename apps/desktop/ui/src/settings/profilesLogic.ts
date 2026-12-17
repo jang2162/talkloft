@@ -98,6 +98,39 @@ export function profileSummary(profile: ProfileView, installed: InstalledAppView
 
 export const summaryText = (pieces: SummaryPiece[]) => pieces.map((p) => p.text).join("");
 
+/** `id` 프로필의 대상 앱 가운데 위의 프로필 `id`(목록 자리 `index`)가 먼저 가져가는 것(번들 ID, 이 프로필의 표기). */
+export type Shadow = { id: string; index: number; apps: string[] };
+
+/**
+ * 위의 프로필에 가려 이 프로필로 오지 않는 대상 앱(hotkeys-profiles.md 「어떤 프로필을 쓰나」: 목록 순서상 처음 맞는
+ * 프로필). 매칭 규칙은 core `Rule::matches` 를 따른다. 위의 프로필이 켜져 있고, 창 제목 조건이 없고, 같은 번들 ID 를
+ * 가지면(대소문자 무시) 그 앱의 모든 창을 먼저 가져간다. 위 프로필에 창 제목 조건이 있으면 그 창에서만 맞아 실제로 가리는지
+ * 정적으로 알 수 없으므로 알리지 않는다(거짓 경고를 내지 않는 쪽을 골랐다). 이 화면은 macOS 앱 목록만 본다.
+ */
+export function shadowedBy(profiles: ProfileView[], id: string): Shadow[] {
+  const at = profiles.findIndex((p) => p.id === id);
+  const mine = profiles[at];
+  if (!mine || !mine.enabled) return [];
+  const shadows: Shadow[] = [];
+  const left = new Set(mine.macos_bundle);
+  profiles.slice(0, at).forEach((above, index) => {
+    if (!above.enabled || above.window_title.length > 0) return;
+    const taken = new Set(above.macos_bundle.map((b) => b.toLowerCase()));
+    const apps = [...left].filter((b) => taken.has(b.toLowerCase()));
+    if (apps.length === 0) return;
+    for (const app of apps) left.delete(app);
+    shadows.push({ id: above.id, index, apps });
+  });
+  return shadows;
+}
+
+/** 가림 경고 한 줄: 「Slack 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.」 */
+export function shadowText(shadow: Shadow, profiles: ProfileView[], installed: InstalledAppView[]): string {
+  const above = profiles.find((p) => p.id === shadow.id);
+  const apps = shadow.apps.map((b) => appLabel(b, installed)).join(", ");
+  return t().profiles.target.shadowed(apps, above ? profileName(above) : shadow.id);
+}
+
 /** 끌기: 포인터 높이 `y` 가 놓일 틈(0 = 맨 위 앞, n = 맨 끝 뒤). `mids` 는 행마다의 세로 가운데(위에서부터). */
 export function dropSlot(y: number, mids: number[]): number {
   return mids.filter((mid) => mid < y).length;

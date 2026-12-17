@@ -36,6 +36,8 @@ import {
   profileNameCommit,
   profileTextCommit,
   selectionAfterDelete,
+  shadowedBy,
+  shadowText,
   wordsCommit,
 } from "./profilesLogic";
 import {
@@ -443,7 +445,15 @@ function ProfileEditor({
       </p>
       <Tabs tabs={tabs()} current={tab} onChange={onTab} label={px().tabsLabel(profileName(profile))} idPrefix="profile" />
       <TabPanel idPrefix="profile" id={tab}>
-        {tab === "target" && <TargetTab profile={profile} installed={installed} save={save} results={results} />}
+        {tab === "target" && (
+          <TargetTab
+            profiles={view.profiles.profiles}
+            profile={profile}
+            installed={installed}
+            save={save}
+            results={results}
+          />
+        )}
         {tab === "dictation" && <DictationTab view={view} profile={profile} save={save} results={results} reread={reread} />}
         {tab === "cleanup" && <CleanupTab view={view} profile={profile} below={below} save={save} results={results} />}
         {tab === "output" && <OutputTab profile={profile} save={save} results={results} />}
@@ -707,11 +717,13 @@ function ProfileMenu({
 // --- 탭: 대상 -------------------------------------------------------------------------------------
 
 function TargetTab({
+  profiles,
   profile,
   installed,
   save,
   results,
 }: {
+  profiles: ProfileView[];
   profile: ProfileView;
   installed: InstalledAppView[];
   save: Save;
@@ -725,8 +737,26 @@ function TargetTab({
     void save("apps", { kind: "add_app", id, bundle_id: bundle }).then((r) => r.status === "saved" && setTyped(""));
   const addPattern = () =>
     void save("titles", { kind: "add_window_title", id, pattern }).then((r) => r.status === "saved" && setPattern(""));
+  const shadows = shadowedBy(profiles, id);
   return (
     <>
+      {shadows.length > 0 && (
+        <div className="callout tone-warn" role="status">
+          {shadows.map((shadow) => (
+            <p key={shadow.id}>{shadowText(shadow, profiles, installed)}</p>
+          ))}
+          <div className="actions">
+            {/* 가장 위의 가리는 프로필 자리로 옮긴다. 새 프로필을 저절로 위에 두지 않는다 — 매칭 순서는 사용자가 정한다. */}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void save("order", { kind: "move_to", id, to: shadows[0].index })}
+            >
+              {px().target.moveAbove(profileName(profiles[shadows[0].index]))}
+            </button>
+          </div>
+        </div>
+      )}
       <Group title={px().target.apps}>
         {profile.macos_bundle.map((bundle) => (
           <div key={bundle} className="row app-row">

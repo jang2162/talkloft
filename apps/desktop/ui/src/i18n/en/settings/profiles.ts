@@ -64,6 +64,8 @@ export const profiles = {
     deleteOverride: "This device's shortcut override stays (settings validation warns about it).",
   },
   target: {
+    shadowed: (apps: string, above: string) => `In ${apps}, the “${above}” profile above matches first, so this profile isn't used.`,
+    moveAbove: (above: string) => `Move above “${above}”`,
     apps: "When Speaking in These Apps",
     removeApp: (app: string) => `Remove ${app}`,
     addApp: "Add app",

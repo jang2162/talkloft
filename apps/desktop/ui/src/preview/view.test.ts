@@ -25,6 +25,7 @@ import {
   noteText,
   segmentBusyText,
   opLabel,
+  keepsDefault,
   panelKey,
   panelKeyUp,
   RESPEAK_HOLD_MS,
@@ -181,6 +182,17 @@ test("? 겹침이 열려 있으면 Esc 는 어느 상태에서든 겹침만 닫�
   // 다른 키는 겹침이 열려 있어도 원래대로다(화면이 겹침을 닫는다).
   assert.deepEqual(panelKey(key({ key: "Enter" }), "browse", false, false, true), { kind: "insert", enter: false });
   assert.deepEqual(panelKey(key({ key: "?", code: "Slash", shift: true }), "browse", false, false, true), { kind: "help" });
+});
+
+test("편집 칸에서 받은 Esc 는 겹침을 닫을 때도 기본 동작을 막지 않는다(입력기가 조합을 끝내게, D-87)", () => {
+  for (const mode of ["edit_segment", "edit_all"] as const) {
+    assert.equal(keepsDefault({ kind: "close_help" }, mode), true, mode);
+    assert.equal(keepsDefault({ kind: "cancel_edit" }, mode), true, mode);
+  }
+  // 편집 칸이 없으면 막는다(패널이 그 키를 다 쓴다).
+  for (const mode of ["browse", "ask_target"] as const) assert.equal(keepsDefault({ kind: "close_help" }, mode), false, mode);
+  assert.equal(keepsDefault({ kind: "cancel" }, "browse"), false);
+  assert.equal(keepsDefault({ kind: "commit_edit" }, "edit_segment"), false);
 });
 
 test("보기 모드의 1~9 는 다시 정리, Space 는 길게 누르기를 잰다", () => {

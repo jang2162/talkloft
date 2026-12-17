@@ -46,6 +46,15 @@ export type PanelAction =
   | { kind: "help" }
   | { kind: "close_help" };
 
+/**
+ * 이 키의 기본 동작을 막지 않는가. 편집 칸이 열려 있을 때 받은 `Esc`(편집 취소, 겹침 닫기 — D-87)는 입력기가 조합을
+ * 끝내게 둔다. 나머지는 패널이 그 키를 다 쓰므로 막는다.
+ */
+export function keepsDefault(action: PanelAction, mode: PanelMode): boolean {
+  const editing = mode === "edit_segment" || mode === "edit_all";
+  return editing && (action.kind === "cancel_edit" || action.kind === "close_help");
+}
+
 /** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */
 export const ASK_CHOICES = ["original", "current"] as const;
 export type AskChoice = (typeof ASK_CHOICES)[number];

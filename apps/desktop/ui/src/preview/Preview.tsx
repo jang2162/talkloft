@@ -33,6 +33,7 @@ import {
   opLabel,
   type PanelAction,
   type PanelMode,
+  keepsDefault,
   panelKey,
   panelKeyUp,
   SpaceHold,
@@ -341,6 +342,11 @@ export function Preview() {
         trace(new Event("escape_settle"), settled ? "cancel_edit" : "kept");
         if (settled) actRef.current({ kind: "cancel_edit" });
       }, ESCAPE_SETTLE_MS);
+      return;
+    }
+    if (keepsDefault(action, mode)) {
+      // 편집 칸에서 겹침을 닫는 Esc 도 기본 동작은 막지 않는다(위 편집 취소와 같다, D-87).
+      act(action);
       return;
     }
     e.preventDefault();

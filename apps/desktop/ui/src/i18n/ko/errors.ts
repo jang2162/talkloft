@@ -30,7 +30,7 @@ export const errors = {
     input_devices: "입력 장치 목록을 읽지 못했어요",
     open_system_settings: "시스템 설정을 열지 못했어요",
     open_link: "브라우저로 열지 못했어요",
-    external_model: "직접 고른 모델 파일(model_path)은 받지 않아요",
+    external_model: "직접 고른 모델 파일은 받지 않아요",
     model_download_busy: "다른 모델을 받는 중이에요. 끝난 뒤 다시 눌러 주세요",
     picked_path: "고른 것을 파일 경로로 쓸 수 없어요",
     export_exists: (files: string) => `같은 이름 파일이 있어 아무것도 쓰지 않았어요: ${files}`,

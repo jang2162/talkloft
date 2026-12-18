@@ -447,7 +447,7 @@ test("모델 파일 상태와 받기 진행", () => {
   assert.equal(modelFileText({ state: "ready" }).tone, "ok");
   assert.equal(modelFileText({ state: "external", exists: false }).tone, "error");
   assert.deepEqual(modelFileText({ state: "invalid", problem: { kind: "unknown_model", model: "x" } }), {
-    label: "카탈로그에 없는 모델이에요(x). 카탈로그 밖 모델은 모델 파일을 직접 골라 주세요",
+    label: "카탈로그에 없는 모델이에요(x). 모델 파일을 직접 골라 주세요",
     tone: "error",
   });
   assert.deepEqual(downloadView({ phase: "progress", downloaded: 250, total: 1000 }), {

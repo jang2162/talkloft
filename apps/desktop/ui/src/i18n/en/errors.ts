@@ -29,7 +29,7 @@ export const errors = {
     input_devices: "Couldn't read the list of input devices",
     open_system_settings: "Couldn't open System Settings",
     open_link: "Couldn't open it in the browser",
-    external_model: "Model files you chose yourself (model_path) aren't downloaded",
+    external_model: "Model files you chose yourself aren't downloaded",
     model_download_busy: "Another model is downloading. Try again when it finishes",
     picked_path: "What you picked can't be used as a file path",
     export_exists: (files: string) => `Files with the same name exist, so nothing was written: ${files}`,

@@ -25,10 +25,10 @@ export const notice = {
   },
   /** `ModelProblem` 마다(설정이 가리키는 STT 모델을 쓸 수 없는 까닭). */
   modelProblem: {
-    unknown_provider: (provider: string) => `설정의 STT 제공자(${provider})가 stt.providers 에 없어요`,
+    unknown_provider: (provider: string) => `설정의 STT 제공자(${provider})를 찾지 못했어요`,
     no_model: "STT 제공자 설정에 모델이 없어요",
     unknown_model: (model: string) =>
-      `카탈로그에 없는 모델이에요(${model}). 카탈로그 밖 모델은 모델 파일을 직접 골라 주세요`,
+      `카탈로그에 없는 모델이에요(${model}). 모델 파일을 직접 골라 주세요`,
     unknown_quant: (model: string, quant: string) => `모델(${model})에 양자화 ${quant}가 없어요`,
     not_downloaded: (model: string) => `STT 모델(${model})을 아직 받지 않았어요`,
     missing_file: (path: string) => `모델 파일이 없어요: ${path}`,

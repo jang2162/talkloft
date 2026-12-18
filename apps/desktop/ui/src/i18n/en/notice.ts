@@ -22,10 +22,10 @@ export const notice = {
     vad_failed: "Couldn't set up speech detection",
   },
   modelProblem: {
-    unknown_provider: (provider: string) => `The STT provider in the settings (${provider}) isn't in stt.providers`,
+    unknown_provider: (provider: string) => `Couldn't find the STT provider in the settings (${provider})`,
     no_model: "The STT provider settings have no model",
     unknown_model: (model: string) =>
-      `This model isn't in the catalog (${model}). For a model outside the catalog, choose the model file yourself`,
+      `This model isn't in the catalog (${model}). Choose the model file yourself`,
     unknown_quant: (model: string, quant: string) => `The model (${model}) has no ${quant} quantization`,
     not_downloaded: (model: string) => `The STT model (${model}) isn't downloaded yet`,
     missing_file: (path: string) => `Model file not found: ${path}`,

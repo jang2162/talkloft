@@ -1,4 +1,4 @@
-<!-- source: README.md @ v0.1.0 -->
+<!-- source: README.md @ v0.1.1 -->
 <p align="center"><a href="README.md">English</a> | <b>한국어</b></p>
 
 <h1 align="center">Talkloft</h1>

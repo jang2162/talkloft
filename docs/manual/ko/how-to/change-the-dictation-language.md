@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/change-the-dictation-language.md @ v0.1.0 -->
+<!-- source: docs/manual/en/how-to/change-the-dictation-language.md @ v0.1.1 -->
 # 받아쓰기 언어 바꾸기
 
 내가 말하는 언어를 Talkloft 에 알려, 음성 인식과 정리가 그 언어를 따르게 합니다. 영어로 받아쓰거나, 파일에서 언어 팩을 가져오려는 사람을 위한 문서입니다.

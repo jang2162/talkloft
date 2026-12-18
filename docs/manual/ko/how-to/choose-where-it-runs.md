@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/choose-where-it-runs.md @ v0.1.0 -->
+<!-- source: docs/manual/en/how-to/choose-where-it-runs.md @ v0.1.1 -->
 # 음성 인식과 정리를 어디서 돌릴지 고르기
 
 Talkloft 가 목소리를 글로 바꾸는 곳과 그 글을 정리하는 곳을 고릅니다. Mac 대신, 또는 Mac 과 함께 내 서버나 클라우드 API 를 쓰려는 사람을 위한 문서입니다.

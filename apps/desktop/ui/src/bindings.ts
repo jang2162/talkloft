@@ -2055,7 +2055,7 @@ export type ProfileLanguageView = {
 	value: string | null,
 };
 
-/**  프로필의 정리 방식(D-49). D-48 의 넷 중 「LLM 없이」 대신 「설정 화면의 방식 따름」과 「정리 안 함」이 있다. */
+/**  프로필의 정리 방식(D-49). D-48 의 넷 중 「LLM 없이」 대신 「기본 설정 따름」과 「정리 안 함」이 있다. */
 export type ProfileLlmMethod = 
 /**  `llm.chain` 없음, `llm.enabled` 켬: 설정 화면 「정리 방식」을 따른다. */
 "follow" | "api_then_local" | "local_only" | "api_only" | 

@@ -104,7 +104,7 @@ export const playground = {
     weakLabel: "조용한 구간 문턱(dBFS)",
     weakNumber: "숫자를 넣어 주세요",
     weakRange: "-120 에서 0 dBFS 사이로 넣어 주세요",
-    dimmed: "이 입력에서는 결과를 바꾸지 않아요. 녹음이나 오디오를 보관한 지난 발화에서만 다시 돌아요.",
+    dimmed: "이 입력에서는 이 단계가 결과를 바꾸지 않아요. 녹음이나 오디오를 보관한 지난 발화에서만 음성 인식부터 다시 돌아요.",
     out: "받아쓴 글",
     skipped: "건너뜀",
     cancelled: "받아쓰기가 시작돼 멈췄어요",

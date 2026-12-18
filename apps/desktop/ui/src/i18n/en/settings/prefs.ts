@@ -116,7 +116,7 @@ export const prefs = {
     useKey: "Use a key",
     relay: "Relay",
     useRelay: "Use the relay address",
-    useRelayHint: (url: string) => `Uses the connected relay's gateway (${url}) and token here. The relay forwards to its own servers.`,
+    useRelayHint: (url: string) => `Writes the connected relay's gateway (${url}) and token into this server. The relay forwards to its own servers.`,
     usingRelay: "Using the connected relay's gateway.",
     urlAndModel: "URL and model",
     urlAndModelHint:

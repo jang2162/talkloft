@@ -87,7 +87,7 @@ export const stats = {
   quality: {
     title: "품질",
     seeHistory: "기록에서 보기",
-    rates: "날짜별 수정·말투 변화·폴백 비율",
+    rates: "날짜별 수정·말투 변화·정리 실패 비율",
     rateCorrected: "수정",
     rateTone: "말투 변화",
     rateFallback: "정리 실패",

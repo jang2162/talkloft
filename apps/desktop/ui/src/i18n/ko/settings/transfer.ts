@@ -67,7 +67,7 @@ export const transfer = {
     undo: "되돌리기",
     undoPreview: (when: string, source: string) =>
       `${when} ${source} 전으로 되돌리면 이렇게 바뀌어요. 그 뒤 화면에서 바꾼 같은 몫의 값도 함께 되돌아가요.`,
-    undoBlocked: "그 뒤 다른 설정이 바뀌어, 되돌리면 설정 검사에 실패해요.",
+    undoBlocked: "되돌릴 수 없어요. 그 뒤 다른 설정이 바뀌어 설정 검사에 실패해요.",
     close: "닫기",
   },
 };

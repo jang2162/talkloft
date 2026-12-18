@@ -21,7 +21,7 @@ export const relay = {
   status: {
     title: "Connection",
     address: "Address",
-    notInUse: "Not in use: the settings point to another relay. Reconnect to use it.",
+    notInUse: "Not in use: the settings don't select this relay. Reconnect to use it.",
     check: "Check connection",
     checking: "Checking…",
     ok: (version: string) => `Connected · relay ${version}`,

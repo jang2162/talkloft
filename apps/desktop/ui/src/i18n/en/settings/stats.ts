@@ -86,7 +86,7 @@ export const stats = {
   quality: {
     title: "Quality",
     seeHistory: "See in History",
-    rates: "Correction, tone change and fallback rates per day",
+    rates: "Correction, tone change and cleanup failure rates per day",
     rateCorrected: "Corrected",
     rateTone: "Tone changed",
     rateFallback: "Cleanup failed",

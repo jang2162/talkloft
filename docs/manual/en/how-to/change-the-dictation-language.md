@@ -19,7 +19,7 @@ The built-in packs are:
 
 A profile can override the language sent to speech recognition with **Dictation language** on its **Dictation** tab: **Korean**, **English**, or **Auto-detect**. The cleanup rules still come from the language pack chosen here.
 
-**Detect language automatically (STT)** lets speech recognition work out the spoken language by itself. When it is off, speech recognition uses the dictation language.
+**Detect language automatically** lets speech recognition work out the spoken language by itself. When it is off, speech recognition uses the dictation language.
 
 ## See and turn off pack dictionary entries
 

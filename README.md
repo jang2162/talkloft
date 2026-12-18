@@ -56,7 +56,7 @@ Talkloft checks for a new version only when you ask it to. With **Check for upda
 
 ## Quick Start
 
-1. Open Talkloft. The **Get Started** window opens and walks you through nine steps. Allow **Microphone** and **Accessibility** access, download the speech recognition model, and pick a cleanup method. If you choose **No LLM (dictionary replacements only)**, Talkloft types the transcript with only your dictionary replacements applied.
+1. Open Talkloft. The **Get Started** window opens and walks you through nine steps. Allow **Microphone** and **Accessibility** access, download the speech recognition model, and pick a cleanup method. If you choose **No LLM**, Talkloft types the transcript with only your dictionary replacements applied.
 2. Open any text field, for example a new TextEdit document. Hold the right <kbd>Option</kbd> key, speak, and release the key.
 3. A small recording pill appears below your text cursor and shows **Transcribing**, then **Cleaning up**. The cleaned-up text is then typed into the text field.
 

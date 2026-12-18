@@ -36,7 +36,7 @@ Talkloft 는 두 단계로 일합니다.
 | **API 먼저, 실패하면 로컬** | Anthropic 을 먼저 씁니다. 실패하면 내 서버를 씁니다. |
 | **로컬만** | Ollama 나 LM Studio 같은 내 서버만 씁니다. |
 | **API만** | Anthropic 만 씁니다. |
-| **LLM 없이 (사전 치환까지)** | 정리하지 않습니다. 사전 치환을 적용한 받아쓴 글을 입력합니다. |
+| **LLM 없이** | 정리하지 않습니다. 사전 치환을 적용한 받아쓴 글을 입력합니다. |
 
 - 내 서버는 **찾기** 를 눌러 Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)를 찾은 뒤 모델을 고릅니다. 추천 로컬 모델은 Gemma 4 E4B(Ollama 의 `gemma4:e4b`)입니다.
 - API 는 Anthropic **API 키** 를 넣습니다. 기본 모델은 Claude Haiku 5.5 입니다.

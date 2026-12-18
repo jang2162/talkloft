@@ -25,7 +25,7 @@ export const prefs = {
     dictationLanguage: "받아쓰기 언어",
     dictationLanguageHint: "말하는 언어예요. 화면 언어와 따로 정해요",
     footer:
-      "앱별 단축키와 녹음 방식은 「프로필」에서, 그 밖의 단축키는 「가져오기·내보내기」에서 고쳐요.",
+      "앱별 단축키와 녹음 방식은 「프로필」에서 고쳐요. 그 밖의 단축키는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.",
   },
   /** hotkeys-profiles.md 「전역 단축키 목록」의 설명을 줄인 이름(`hotkeyTitles`). */
   hotkeyTitles: {
@@ -62,7 +62,7 @@ export const prefs = {
     mixedHint: (max: number) => `${max}개까지 골라요. 그 언어의 용어와 철자 규칙을 함께 써요`,
     mixedNone: "이 팩에는 섞어 쓰는 언어가 없어요",
     mixedTooMany: (max: number) => `${max}개까지 고를 수 있어요`,
-    autoDetect: "언어 자동 감지 (STT)",
+    autoDetect: "언어 자동 감지",
     autoDetectHint: "끄면 받아쓰기 언어로 받아요",
     sttFixed: (code: string) => `음성 인식 언어가 ${code} 로 고정돼 있어요. 되돌리면 받아쓰기 언어를 따라요.`,
     /** 섞어 쓰는 언어 코드의 이름. 팩 이름이 있으면 그것을 쓰고, 표에 없으면 코드를 그대로 보인다(`lookup`). */
@@ -91,7 +91,7 @@ export const prefs = {
     profilesAfter: "에서 고쳐요.",
     profilesLabel: "자기 방식을 가진 프로필",
     remoteServer: "원격 음성 인식",
-    footer: "시간 제한·사전 용어 싣기·클라우드 언어와 주소·다른 원격 서버는 「가져오기·내보내기」에서 고쳐요.",
+    footer: "시간 제한·사전 용어 싣기·클라우드 언어와 주소·다른 원격 서버는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.",
     /** 원격 종류 칸(D-73, `remoteKindSplit`). */
     remoteKind: "종류",
     remoteKindLabel: "원격 음성 인식 종류",
@@ -193,22 +193,22 @@ export const prefs = {
     cleanupMethod: "정리 방식",
     customHint: "가져오기로 넣은 체인이에요. 고르기 전까지 그대로 둬요.",
     api: "API (Anthropic)",
-    local: "자체 서버 (이 기기나 내 서버)",
+    local: "자체 서버",
     profilesBefore: "이 프로필은 위 방식을 따르지 않아요. 프로필의 정리 방식은 ",
     profilesLink: "프로필",
     profilesAfter: "에서 고쳐요.",
     profilesLabel: "자기 체인을 가진 프로필",
-    footer: "프롬프트·시간 제한·추론 정도·다른 제공자는 「가져오기·내보내기」에서 고쳐요.",
+    footer: "프롬프트·시간 제한·추론 정도·다른 제공자는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.",
     details: "자세히",
     currentChain: "지금 체인: ",
     model: "모델",
     apiModelLabel: "API 모델",
     defaultModel: "기본 모델로",
     apiKey: "API 키",
-    noKeyRef: "이 제공자는 키를 쓰지 않아요.",
+    noKeyRef: "이 제공자 설정에 연결된 키가 없어요.",
     serverUrl: "서버 주소",
     serverUrlHint:
-      "「찾기」는 이 기기의 Ollama·LM Studio 만 찾아요. 다른 서버는 주소를 직접 적어요.",
+      "「찾기」는 이 기기의 Ollama·LM Studio 만 찾아요. 같은 망·Tailscale 의 서버는 주소를 직접 적어요.",
     foundLabel: "찾은 로컬 서버",
     modelCount: (count: number) => `모델 ${count}개`,
     useServer: "이 서버 쓰기",
@@ -221,13 +221,15 @@ export const prefs = {
     listFailed: (reason: string) => `모델 목록을 받지 못해 직접 적어요: ${reason}`,
     localModelLabel: "로컬 모델",
     choose: "고르세요",
+    /** 「LLM 없이」를 골랐을 때 칸 아래(라벨에서 뺀 「사전 치환까지」). */
+    noLlmHint: "사전 치환까지만 해요.",
     notFound: "로컬 서버를 찾지 못했어요. Ollama 나 LM Studio 를 설치하고 켠 뒤 다시 찾아 보세요.",
     /** 방식 넷(`llmMethods`). 순서는 설계 표 그대로다. */
     methods: {
       api_then_local: "API 먼저, 실패하면 로컬",
       local_only: "로컬만",
       api_only: "API만",
-      no_llm: "LLM 없이 (사전 치환까지)",
+      no_llm: "LLM 없이",
     },
     custom: (chain: string) => `사용자 지정 (${chain})`,
     lowMemory: "메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있어요.",

@@ -102,7 +102,7 @@ export const onboarding = {
     license: "License",
     shortfall: (size: string) => `${size} short on disk space. Free up space, then download.`,
     belowSpec: "This device is below the recommended spec (Apple Silicon 16 GB, or NVIDIA 8 GB VRAM), so dictation may be slow.",
-    smaller: (name: string, size: string) => `The smaller ${name} (${size}) is faster.`,
+    smaller: (name: string, size: string) => `The smaller ${name} (${size}) is faster. Choosing it downloads that model.`,
     useSmaller: (name: string) => `Use ${name}`,
     resume: "Resume Download",
     download: "Download",

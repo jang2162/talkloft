@@ -108,7 +108,7 @@ export const onboarding = {
     license: "라이선스",
     shortfall: (size: string) => `남은 공간이 ${size} 모자라요. 공간을 비운 뒤 받으세요.`,
     belowSpec: "이 기기는 권장 사양(Apple Silicon 16GB, 또는 NVIDIA VRAM 8GB) 미만이라 받아쓰기가 느릴 수 있어요.",
-    smaller: (name: string, size: string) => `더 작은 ${name}(${size})를 쓰면 빨라져요.`,
+    smaller: (name: string, size: string) => `더 작은 ${name}(${size})를 쓰면 빨라져요. 고르면 그 모델을 받아요.`,
     useSmaller: (name: string) => `${name} 쓰기`,
     resume: "이어 받기",
     download: "받기",

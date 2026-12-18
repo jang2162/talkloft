@@ -54,7 +54,7 @@ export const stats = {
   },
   typing: {
     label: "My typing speed",
-    hint: (cpm: number) => `This is the default (${cpm} characters per minute). A measured value is more accurate.`,
+    hint: (cpm: number) => `This is the default (${cpm} characters per minute). A value from a typing test site is more accurate.`,
     field: "Typing speed",
     unit: "chars/min",
     invalid: "Enter the typing speed as a whole number of 1 or more (characters per minute).",
@@ -89,7 +89,7 @@ export const stats = {
     rates: "Correction, tone change and fallback rates per day",
     rateCorrected: "Corrected",
     rateTone: "Tone changed",
-    rateFallback: "Cleanup failed (fallback)",
+    rateFallback: "Cleanup failed",
     corrected: "Corrected by you",
     correctedTitle: (total: number, n: number) => `${n} of ${total} typed dictations were corrected in History`,
     previewEdited: "Edited in preview",

@@ -62,7 +62,7 @@ const start: PlaygroundStart = {
 
 const labels: Labels = {
   speechModes: { local: "이 기기만" },
-  llmMethods: { follow: "설정 화면의 방식 따름", off: "정리 안 함" },
+  llmMethods: { follow: "기본 설정 따름", off: "정리 안 함" },
   outputModes: { auto: "바로 입력", preview: "미리보기" },
   languages: { follow: "기본 따름", ko: "한국어", auto: "자동 감지" },
   providers: {},

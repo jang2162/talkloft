@@ -21,7 +21,7 @@ export const relay = {
   status: {
     title: "연결",
     address: "주소",
-    notInUse: "이 릴레이는 쓰이고 있지 않아요. 다시 연결하면 이 릴레이를 써요.",
+    notInUse: "설정이 다른 릴레이를 가리켜 이 릴레이는 쓰이지 않아요. 다시 연결하면 이 릴레이를 써요.",
     check: "연결 확인",
     checking: "확인하는 중…",
     ok: (version: string) => `연결됨 · 릴레이 ${version}`,

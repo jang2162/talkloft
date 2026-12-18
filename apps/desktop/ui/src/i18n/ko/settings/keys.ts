@@ -7,7 +7,7 @@ export const keys = {
   /** 빈 상태 안내(가운데에 `api_key: keychain:이름` 코드가 낀다). */
   emptyBefore: "제공자 설정에 ",
   emptyCode: "api_key: keychain:이름",
-  emptyAfter: " 을 적으면 여기에 나와요.",
+  emptyAfter: " 을 적어 가져오면 여기에 나와요.",
   reason: (reason: string) => `이유: ${reason}`,
   details: "자세히",
   reference: "설정의 참조: ",

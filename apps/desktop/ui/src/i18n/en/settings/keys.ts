@@ -6,7 +6,7 @@ export const keys = {
   emptyTitle: "No provider uses a key",
   emptyBefore: "Add ",
   emptyCode: "api_key: keychain:name",
-  emptyAfter: " to a provider's settings and it shows up here.",
+  emptyAfter: " to a provider's settings, import them, and it shows up here.",
   reason: (reason: string) => `Reason: ${reason}`,
   details: "Details",
   reference: "Reference in settings: ",

@@ -392,6 +392,7 @@ function FirstSync({ onDone }: { onDone: (view: SyncView) => void }) {
               <span>
                 {choice === "merge" ? text.merge : text.replace}
                 <ul className="hint">
+                  <li>{choice === "merge" ? text.mergeHint : text.replaceHint}</li>
                   {(choice === "merge" ? data.merge : data.replace).map((scope) => (
                     <li key={scope.scope}>{firstSyncLine(scope)}</li>
                   ))}
@@ -757,6 +758,7 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
         />
         <span>{text.noRecovery}</span>
       </label>
+      <p className="hint">{text.noRecoveryHint}</p>
       {confirming ? (
         <ConfirmStep
           message={text.confirm}

@@ -138,17 +138,20 @@ export function Diagnostics() {
           </ul>
           <p className="meta">{text.excluded(preview.excluded.join(", "))}</p>
           {preview.content_logs > 0 && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={includeContent}
-                onChange={(e) => {
-                  setIncludeContent(e.target.checked);
-                  showPreview(e.target.checked);
-                }}
-              />
-              {text.includeContent}
-            </label>
+            <>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={includeContent}
+                  onChange={(e) => {
+                    setIncludeContent(e.target.checked);
+                    showPreview(e.target.checked);
+                  }}
+                />
+                {text.includeContent}
+              </label>
+              <p className="hint">{text.includeContentHint}</p>
+            </>
           )}
           <div className="actions">
             <button type="button" disabled={busy} onClick={exportZip}>

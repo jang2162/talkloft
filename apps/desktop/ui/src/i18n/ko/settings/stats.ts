@@ -55,7 +55,7 @@ export const stats = {
   },
   typing: {
     label: "내 타이핑 속도",
-    hint: (cpm: number) => `기본값(분당 ${cpm}자)이에요. 재 본 값을 넣으면 더 맞아요.`,
+    hint: (cpm: number) => `기본값(분당 ${cpm}자)이에요. 타자 연습 사이트에서 잰 값을 넣으면 더 맞아요.`,
     field: "타이핑 속도",
     unit: "자/분",
     invalid: "타이핑 속도는 1 이상의 정수로 적어요(분당 글자 수).",
@@ -90,7 +90,7 @@ export const stats = {
     rates: "날짜별 수정·말투 변화·폴백 비율",
     rateCorrected: "수정",
     rateTone: "말투 변화",
-    rateFallback: "정리 실패(폴백)",
+    rateFallback: "정리 실패",
     corrected: "직접 고침",
     correctedTitle: (total: number, n: number) => `입력한 발화 ${total}건 중 기록에서 고친 것 ${n}건`,
     previewEdited: "미리보기 수정",

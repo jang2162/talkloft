@@ -53,20 +53,23 @@ test("홈의 화면 언어 칸: 시스템·한국어·English, 언어 이름은 
   assert.match(en, /aria-checked="true" tabindex="0">English</, "고른 값");
 });
 
+const cleanupLlm = {
+  method: "api_then_local",
+  chain: ["anthropic-fast", "local"],
+  profiles: [{ id: "messenger", name: "메신저", cleanup: false, chain: null }],
+  api_model: "claude-haiku-5-5",
+  api_key: null,
+  api_key_env: false,
+  local_base_url: null,
+  local_loopback: true,
+  local_host: null,
+  local_model: null,
+};
+const cleanupTab = (over: Record<string, unknown>) =>
+  createElement(CleanupTab, { llm: { ...cleanupLlm, ...over }, store: async () => null, results: { saved: () => null, note: () => null } });
+
 test("기본 설정 「정리」 탭을 두 언어로 그린다", () => {
-  const llm = {
-    method: "api_then_local",
-    chain: ["anthropic-fast", "local"],
-    profiles: [{ id: "messenger", name: "메신저", cleanup: false, chain: null }],
-    api_model: "claude-haiku-5-5",
-    api_key: null,
-    api_key_env: false,
-    local_base_url: null,
-    local_loopback: true,
-    local_host: null,
-    local_model: null,
-  };
-  const tab = createElement(CleanupTab, { llm, store: async () => null, results: { saved: () => null, note: () => null } });
+  const tab = cleanupTab({});
   const ko = render("ko", tab);
   for (const text of ["정리 방식", "API 먼저, 실패하면 로컬", "받아쓴 텍스트가 Anthropic으로 전송돼요.", "메신저: 정리 안 함"]) {
     assert.ok(ko.includes(text), text);
@@ -77,6 +80,15 @@ test("기본 설정 「정리」 탭을 두 언어로 그린다", () => {
   }
   // 사용자가 쓴 값(프로필 이름)만 한글로 남는다.
   assert.doesNotMatch(en.replaceAll("메신저", ""), /\p{Script=Hangul}/u);
+});
+
+test("기본 설정 「정리」: 「LLM 없이」를 고르면 사전 치환만 한다는 힌트가 나온다", () => {
+  const ko = render("ko", cleanupTab({ method: "no_llm" }));
+  assert.ok(ko.includes("사전 치환까지만 해요."), ko);
+  const en = render("en", cleanupTab({ method: "no_llm" }));
+  assert.ok(en.includes("Only dictionary replacements are applied."), en);
+  assert.ok(!render("ko", cleanupTab({})).includes("사전 치환까지만 해요."), "다른 방식에는 없다");
+  assert.ok(!render("en", cleanupTab({})).includes("Only dictionary replacements are applied."), "다른 방식에는 없다");
 });
 
 test("창 밖 변경 토스트를 두 언어로", () => {
@@ -208,6 +220,19 @@ test("동기화: ③을 건너뛰고 ④로 가도 D-71 경고가 화면에 남�
   assert.ok(ko.includes("건너뛰었어요. 모든 기기를 잃으면 서버의 데이터를 열 수 없어요."), ko);
   assert.ok(!ko.includes("암호문구 정하기"), "③ 카드는 이미 없다");
   assert.ok(skipped("en").includes("Skipped. If you lose every device, the data on the server cannot be opened."));
+});
+
+test("동기화: 「복구 암호문구 없이 바꾸기」의 경고가 체크 전에도 보이고 체크 칸의 설명으로 이어진다(D-79)", () => {
+  const cases = [
+    ["ko", "서버의 옛 복구본은 지워져요. 모든 기기를 잃으면 서버의 데이터를 열 수 없어요."],
+    ["en", "The old recovery copy on the server is removed. If you lose every device, the data on the server cannot be opened."],
+  ] as const;
+  for (const [lang, warning] of cases) {
+    const html = render(lang, syncScreen({}));
+    const id = html.match(/<input type="checkbox" aria-describedby="([^"]+)"/)?.[1];
+    assert.ok(id, `${lang}: 체크 칸에 aria-describedby 가 있다`);
+    assert.ok(html.includes(`<p class="hint" id="${id}">${warning}</p>`), `${lang}: 그 id 의 힌트가 경고다`);
+  }
 });
 
 test("동기화: 복구 초대의 암호문구 오류가 「동기화 키 되찾기」 화면에 남는다", () => {

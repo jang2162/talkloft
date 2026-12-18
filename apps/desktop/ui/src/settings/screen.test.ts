@@ -519,7 +519,7 @@ test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표
   assert.ok(profileModelNeedsDownload({ ...stt, model_ready: false }));
   assert.ok(!profileModelNeedsDownload({ ...stt, model_ready: true }));
   assert.ok(!profileModelNeedsDownload(stt));
-  assert.match(loadsAnotherModelText(), /첫 조각이 늦어져요/);
+  assert.match(loadsAnotherModelText(), /첫 결과가 늦어져요/);
 });
 
 // --- 음성 인식(STT) 방식 (D-55) -------------------------------------------------------------------

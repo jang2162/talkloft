@@ -63,7 +63,7 @@ export const transfer = {
     undo: "Undo",
     undoPreview: (when: string, source: string) =>
       `Undoing to before ${source} at ${when} changes this. Values of the same parts changed on screens since then are undone too.`,
-    undoBlocked: "Can't undo: the result would fail the settings check (other parts changed since).",
+    undoBlocked: "Can't undo: other settings changed since and the result would fail the check.",
     close: "Close",
   },
 } satisfies Messages["transfer"];

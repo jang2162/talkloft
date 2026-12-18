@@ -22,7 +22,7 @@ export const prefs = {
     dictationLanguage: "Dictation language",
     dictationLanguageHint: "The language you speak. Set separately from the display language",
     footer:
-      "Per-app shortcuts and recording modes are set in Profiles. For other shortcut settings, export from Import & Export, edit, and import again.",
+      "Set per-app shortcuts and recording modes in Profiles, and other shortcuts in Import & Export.",
   },
   hotkeyTitles: {
     record: "Record",
@@ -55,9 +55,9 @@ export const prefs = {
     mixedNone: "This pack has no mixed-in languages",
     mixedTooMany: (max: number) => `You can pick up to ${max}`,
     autoDetect: "Detect language automatically (STT)",
-    autoDetectHint: "On: speech recognition works out the spoken language. Off: it uses the dictation language",
+    autoDetectHint: "When off, the dictation language is used",
     sttFixed: (code: string) =>
-      `Speech recognition is fixed to ${code} (from imported settings). Reset to follow the dictation language.`,
+      `Speech recognition is fixed to ${code}. Reset to follow the dictation language.`,
     languageNames: { ko: "Korean", en: "English", ja: "Japanese", zh: "Chinese" },
     noticeLabel: "A language pack changed",
     noticeTitle: (name: string, from: number, to: number) => `The ${name} pack changed from rev ${from} to rev ${to}`,
@@ -81,7 +81,7 @@ export const prefs = {
     profilesLabel: "Profiles with their own mode",
     remoteServer: "Remote speech recognition",
     footer:
-      "For timeouts, sending dictionary terms, a cloud service's language or address, or other remote servers, export from Import & Export, edit, and import again.",
+      "Timeouts, sending dictionary terms, a cloud service's language or address, and other remote servers are set in Import & Export.",
     remoteKind: "Type",
     remoteKindLabel: "Remote speech recognition type",
     remoteKinds: { own_server: "My server", deepgram: "Deepgram", elevenlabs: "ElevenLabs" },
@@ -116,11 +116,11 @@ export const prefs = {
     useKey: "Use a key",
     relay: "Relay",
     useRelay: "Use the relay address",
-    useRelayHint: (url: string) => `Writes the connected relay's gateway (${url}) and the relay token into this server. The relay passes requests to its own servers.`,
+    useRelayHint: (url: string) => `Uses the connected relay's gateway (${url}) and token here. The relay forwards to its own servers.`,
     usingRelay: "Using the connected relay's gateway.",
     urlAndModel: "URL and model",
     urlAndModelHint:
-      "A server with the OpenAI transcription API format (a whisper.cpp server, etc.). Include the version path (/v1) in the URL.",
+      "Include the version path (/v1) in the URL.",
     check: "Test connection",
     checkHint:
       "Sends one second of silence with the saved URL, model, and key. No dictation or dictionary is sent.",
@@ -187,17 +187,17 @@ export const prefs = {
     profilesAfter: ".",
     profilesLabel: "Profiles with their own chain",
     footer:
-      "For prompts, timeouts, reasoning effort, or other providers, export from Import & Export, edit, and import again.",
+      "Prompts, timeouts, reasoning effort and other providers are set in Import & Export.",
     details: "Details",
     currentChain: "Current chain: ",
     model: "Model",
     apiModelLabel: "API model",
     defaultModel: "Use Default Model",
     apiKey: "API key",
-    noKeyRef: "The anthropic-fast provider doesn't reference a key.",
+    noKeyRef: "This provider doesn't use a key.",
     serverUrl: "Server URL",
     serverUrlHint:
-      "Find only looks for Ollama and LM Studio on this device. For your own server (a GPU server on the same network or Tailscale), type the URL.",
+      "Find only looks for Ollama and LM Studio on this device. For other servers, type the URL.",
     foundLabel: "Local servers found",
     modelCount: (n: number) => count(n, "model"),
     useServer: "Use This Server",

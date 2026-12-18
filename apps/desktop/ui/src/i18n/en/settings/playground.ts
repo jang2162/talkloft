@@ -25,8 +25,8 @@ export const playground = {
   noProfile: "No profile (defaults)",
   saveAs: "Save as Profile…",
   savedNotice: (name: string) =>
-    `Saved to the profile “${name}”. It's now the starting profile and the experiment values were cleared. You can undo it from the change log on the Import & Export screen.`,
-  changedHint: "Fields with an accent border differ from the starting profile. Nothing is saved to the app settings.",
+    `Saved to the profile “${name}”, now the starting profile; experiment values were cleared. Undo it from the change log in Import & Export.`,
+  changedHint: "Fields with an accent border differ from the starting profile.",
   resetAll: "Reset All",
   running: "Running…",
   run: "Run",
@@ -44,7 +44,7 @@ export const playground = {
   discardLeave: "Discard the experiment values and leave?",
   discardClose: "Discard the experiment values and close the window?",
   discardSwitch: "Discard the experiment values and change the starting profile?",
-  discardHint: "Experiment values aren't saved, so every field you changed will be lost.",
+  discardHint: "Every field you changed will be lost.",
   manyCalls: "That's a lot of calls",
   manyCallsBody: (calls: number, limit: number) =>
     `This calls the LLM ${count(calls, "time")}, more than the ${limit} allowed without asking. It may cost API fees.`,
@@ -98,7 +98,7 @@ export const playground = {
     weakNumber: "Enter a number",
     weakRange: "Enter a value from -120 to 0 dBFS",
     dimmed:
-      "Only recordings and past dictations with kept audio rerun from speech recognition. With this input, this stage doesn't change the result.",
+      "Only recordings and past dictations with kept audio rerun from speech recognition.",
     out: "Transcript",
     skipped: "Skipped",
     cancelled: "A dictation started, so it stopped",
@@ -212,7 +212,7 @@ export const playground = {
       `This calls the LLM ${count(calls, "time")}, more than the ${limit} allowed without asking.`,
     staleCheck: "Values changed after the check. Check again to save.",
     warnedSave: (warning: string) => `${warning}. You can still save after reviewing the results.`,
-    foot: "Saving records it in the change log as “Playground”, and you can undo it from the log on the Import & Export screen.",
+    foot: "It's logged as “Playground” and can be undone in Import & Export.",
     nothing: "No profile fields differ from the starting profile, so there's nothing to overwrite. Change a profile field, or save the changed shared fields too.",
     saving: "Saving…",
     createNew: "Create Profile",

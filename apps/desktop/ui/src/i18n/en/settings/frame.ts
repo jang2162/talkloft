@@ -51,7 +51,7 @@ export const frame = {
     importTitle: "Import YAML",
     importBefore: "Pick exported settings files (",
     importAfter:
-      ", etc.) and they're checked first. If they pass, the current settings file is moved aside and new settings are created from your files. Parts you didn't pick get the defaults. If the check fails, nothing changes.",
+      ", etc.) and they're checked first. If they pass, the current settings file is moved aside and new settings are made from your files, with defaults for the rest. If the check fails, nothing changes.",
     pickFile: "Choose Files",
     pickFolder: "Choose Folder",
     unchanged: "Nothing changed.",

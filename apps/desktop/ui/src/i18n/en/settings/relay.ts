@@ -8,7 +8,7 @@ export const relay = {
     "Let a model relay you run handle each dictation in one go (integrated processing). If the relay can't be reached, this device redoes that utterance step by step, as it does now.",
   connect: {
     title: "Connect to a relay",
-    hint: "Paste the connection link that `talkloft-relay token create --name <device name>` showed on the relay server. The token stays in the keychain; settings keep only a reference.",
+    hint: "Paste the connection link that `talkloft-relay token create --name <device name>` showed on the relay server. The token stays only in the keychain.",
     label: "Connection link",
     placeholder: "talkloft-relay:1:…",
     submit: "Connect",
@@ -21,7 +21,7 @@ export const relay = {
   status: {
     title: "Connection",
     address: "Address",
-    notInUse: "This relay isn't in use (`pipeline.relay` points elsewhere). Reconnect to use it.",
+    notInUse: "Not in use: the settings don't select this relay. Reconnect to use it.",
     check: "Check connection",
     checking: "Checking…",
     ok: (version: string) => `Connected · relay ${version}`,
@@ -56,8 +56,8 @@ export const relay = {
     join: (...items: string[]) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`),
     ownServers: (n: number) => (n === 1 ? "The relay reports 1 own server." : `The relay reports ${n} own servers.`),
     cloud: (vendors: string) => `The relay reports it also uses the cloud (${vendors}). Records may be kept under that company's policy.`,
-    unchecked: "The upstream list shows after “Check connection”.",
-    selfReport: "The upstream list is the relay's own report. You need to trust the machine the relay runs on.",
+    unchecked: "The server list shows after “Check connection”.",
+    selfReport: "This list is what the relay reports. You need to trust the machine the relay runs on.",
     roles: { stt: "Speech", llm: "Cleanup" },
     statuses: { up: "Up", down: "Down", unchecked: "Not checked" },
   },

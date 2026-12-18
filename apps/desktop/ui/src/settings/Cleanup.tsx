@@ -64,7 +64,7 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
       <Group title={msg.method}>
         <Row
           label={msg.cleanupMethod}
-          hint={method == null ? msg.customHint : undefined}
+          hint={method == null ? msg.customHint : method === "no_llm" ? msg.noLlmHint : undefined}
           saved={results.saved("llm_method")}
           note={results.note("llm_method")}
           below={

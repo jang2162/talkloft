@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/choose-where-it-runs.md @ v0.1.0 -->
+<!-- source: docs/manual/en/how-to/choose-where-it-runs.md @ v0.1.1 -->
 # 음성 인식과 정리를 어디서 돌릴지 고르기
 
 Talkloft 가 목소리를 글로 바꾸는 곳과 그 글을 정리하는 곳을 고릅니다. Mac 대신, 또는 Mac 과 함께 내 서버나 클라우드 API 를 쓰려는 사람을 위한 문서입니다.
@@ -36,7 +36,7 @@ Talkloft 는 두 단계로 일합니다.
 | **API 먼저, 실패하면 로컬** | Anthropic 을 먼저 씁니다. 실패하면 내 서버를 씁니다. |
 | **로컬만** | Ollama 나 LM Studio 같은 내 서버만 씁니다. |
 | **API만** | Anthropic 만 씁니다. |
-| **LLM 없이 (사전 치환까지)** | 정리하지 않습니다. 사전 치환을 적용한 받아쓴 글을 입력합니다. |
+| **LLM 없이** | 정리하지 않습니다. 사전 치환을 적용한 받아쓴 글을 입력합니다. |
 
 - 내 서버는 **찾기** 를 눌러 Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)를 찾은 뒤 모델을 고릅니다. 추천 로컬 모델은 Gemma 4 E4B(Ollama 의 `gemma4:e4b`)입니다.
 - API 는 Anthropic **API 키** 를 넣습니다. 기본 모델은 Claude Haiku 5.5 입니다.

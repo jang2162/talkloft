@@ -279,7 +279,7 @@ test("정리 방식: 네 가지가 설계 표 순서, 저장된 체인이 다르
     METHODS,
   );
   assert.equal(llmMethodLabel("api_then_local", ["anthropic-fast", "local"]), "API 먼저, 실패하면 로컬");
-  assert.equal(llmMethodLabel("no_llm", []), "LLM 없이 (사전 치환까지)");
+  assert.equal(llmMethodLabel("no_llm", []), "LLM 없이");
   assert.equal(llmMethodLabel(null, ["local", "anthropic-fast"]), "사용자 지정 ([local, anthropic-fast])");
   assert.equal(chainText([]), "[]");
 });
@@ -445,7 +445,7 @@ test("정리 방식 다섯: 따름·체인 셋·정리 안 함, 넷과 다른 �
     profileLlmMethods().map((m) => m.value),
     ["follow", "api_then_local", "local_only", "api_only", "off"],
   );
-  assert.equal(profileLlmMethodLabel("follow", null), "설정 화면의 방식 따름");
+  assert.equal(profileLlmMethodLabel("follow", null), "기본 설정 따름");
   assert.equal(profileLlmMethodLabel("off", ["local"]), "정리 안 함");
   assert.equal(profileLlmMethodLabel(null, ["local", "anthropic-fast"]), "사용자 지정 ([local, anthropic-fast])");
   assert.equal(profileLlmMethodLabel(null, []), "사용자 지정 ([])");
@@ -519,7 +519,7 @@ test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표
   assert.ok(profileModelNeedsDownload({ ...stt, model_ready: false }));
   assert.ok(!profileModelNeedsDownload({ ...stt, model_ready: true }));
   assert.ok(!profileModelNeedsDownload(stt));
-  assert.match(loadsAnotherModelText(), /첫 조각이 늦어져요/);
+  assert.match(loadsAnotherModelText(), /첫 결과가 늦어져요/);
 });
 
 // --- 음성 인식(STT) 방식 (D-55) -------------------------------------------------------------------

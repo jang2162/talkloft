@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   commands,
   events,
@@ -392,6 +392,7 @@ function FirstSync({ onDone }: { onDone: (view: SyncView) => void }) {
               <span>
                 {choice === "merge" ? text.merge : text.replace}
                 <ul className="hint">
+                  <li>{choice === "merge" ? text.mergeHint : text.replaceHint}</li>
                   {(choice === "merge" ? data.merge : data.replace).map((scope) => (
                     <li key={scope.scope}>{firstSyncLine(scope)}</li>
                   ))}
@@ -696,6 +697,7 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
   const text = t().sync.rotate;
   const [passphrase, setPassphrase] = useState("");
   const [noRecovery, setNoRecovery] = useState(false);
+  const noRecoveryHint = useId();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -753,10 +755,14 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
           type="checkbox"
           checked={noRecovery}
           disabled={confirming}
+          aria-describedby={noRecoveryHint}
           onChange={(e) => setNoRecovery(e.target.checked)}
         />
         <span>{text.noRecovery}</span>
       </label>
+      <p className="hint" id={noRecoveryHint}>
+        {text.noRecoveryHint}
+      </p>
       {confirming ? (
         <ConfirmStep
           message={text.confirm}

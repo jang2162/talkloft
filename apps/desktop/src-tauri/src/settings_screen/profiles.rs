@@ -29,7 +29,7 @@ pub const NO_REMOTE_SERVER: &str = "설정 화면의 음성 인식(STT) 방식�
 
 // --- 화면 값 ------------------------------------------------------------------------------------
 
-/// 프로필의 정리 방식(D-49). D-48 의 넷 중 「LLM 없이」 대신 「설정 화면의 방식 따름」과 「정리 안 함」이 있다.
+/// 프로필의 정리 방식(D-49). D-48 의 넷 중 「LLM 없이」 대신 「기본 설정 따름」과 「정리 안 함」이 있다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileLlmMethod {

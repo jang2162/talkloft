@@ -119,7 +119,7 @@ test("lists first-sync counts per scope", () => {
   );
   assert.equal(
     firstSyncLine({ scope: "prompts", from_server: 0, kept_local: 0, removed_local: 0 }),
-    "프롬프트 사용자 층: 바뀌는 것 없음",
+    "프롬프트: 바뀌는 것 없음",
   );
 });
 

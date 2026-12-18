@@ -155,7 +155,7 @@ pub enum Change {
     /// `id` 의 내장 팩이 있으면 그 뒤로 그것을 쓴다.
     RemoveLanguagePack(String),
     /// 여럿을 차례로 얹는다. 하나라도 실패하면 값은 그대로다. 한 칸이 키 둘을 함께 바꿀 때 쓴다(프로필 정리 방식의
-    /// 「설정 화면의 방식 따름」: `llm.chain`을 지우고 `llm.enabled`를 켠다).
+    /// 「기본 설정 따름」: `llm.chain`을 지우고 `llm.enabled`를 켠다).
     Batch(Vec<Change>),
 }
 

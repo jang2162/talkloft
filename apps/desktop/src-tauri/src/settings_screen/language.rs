@@ -397,7 +397,7 @@ pub fn set_mixed(set: &ConfigSet, codes: &[String]) -> Result<Change, Vec<FieldE
     Ok(mixed_change(&chosen))
 }
 
-/// 「언어 자동 감지(STT)」: 켜면 `stt.language: null`, 끄면 키를 지워 주 언어 팩을 따른다(D-76 「`stt.language` 와의
+/// 「언어 자동 감지」: 켜면 `stt.language: null`, 끄면 키를 지워 주 언어 팩을 따른다(D-76 「`stt.language` 와의
 /// 관계」).
 pub fn set_auto_detect(on: bool) -> Change {
     let path = KeyPath::parse("stt.language");

@@ -29,7 +29,7 @@ pub struct ProfileFields {
     pub stt_provider: Option<String>,
     /// ② 언어(`stt.language`). `None` 은 기본 따름, `Some(None)` 은 자동 감지.
     pub stt_language: Option<Option<String>>,
-    /// ④ 정리 방식: 켬(`llm.enabled`)과 체인(`llm.chain`, `None` 은 설정 화면의 방식 따름).
+    /// ④ 정리 방식: 켬(`llm.enabled`)과 체인(`llm.chain`, `None` 은 「기본 설정 따름」).
     pub llm_enabled: bool,
     pub llm_chain: Option<Vec<String>>,
     /// ④ 스타일(`llm.style`).

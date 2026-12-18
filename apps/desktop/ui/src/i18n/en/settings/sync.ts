@@ -38,7 +38,8 @@ export const sync = {
     warn: "Every other device has to connect again with this device's new link code, or recover the new key with the recovery passphrase. Until then those devices stop syncing.",
     passphraseLabel: "Recovery passphrase for the new key",
     passphraseHint: "With a recovery passphrase, a copy of the new key locked with it is kept on the server (you can enter the one you use now).",
-    noRecovery: "Change without a recovery passphrase (the old recovery copy on the server is removed — if you lose every device, the data on the server cannot be opened)",
+    noRecovery: "Change without a recovery passphrase",
+    noRecoveryHint: "The old recovery copy on the server is removed. If you lose every device, the data on the server cannot be opened.",
     button: "Change key",
     confirm: "Change the sync key?",
     yes: "Change",
@@ -64,8 +65,10 @@ export const sync = {
     first: "First sync",
     firstEmpty: "The server has no values yet. This device's values will be uploaded.",
     firstHint: "This device has values too. Choose how they meet.",
-    merge: "Merge (the later edit wins for the same item)",
-    replace: "Replace with the server's values (this device's values stay in the change history)",
+    merge: "Merge",
+    mergeHint: "For the same item, the later edit wins.",
+    replace: "Replace with the server's values",
+    replaceHint: "This device's values stay in the change history.",
     replaceKeepsLanguage: "If the server has no dictation language choice, this device's choice is kept and uploaded (older apps cannot hold it).",
     languageHideAtRisk:
       "You picked a dictation language on this device before syncing, so merging keeps this device's choice. Initial dictionary items removed on another device may come back as language pack items — turn them off in the “From the <pack> pack” group on the Dictionary screen after merging, or choose Replace.",
@@ -81,14 +84,14 @@ export const sync = {
   scopes: {
     profiles: "Profiles",
     dictionary: "Dictionary",
-    prompts: "Prompt user layer",
+    prompts: "Prompts",
     history: "Dictation history and corrections",
   },
   scopeHints: {
     profiles: "The profile list and the default profile. This device's profile hotkey overrides stay here.",
     dictionary: "Terms and replacement rules",
     prompts: "Shared rules, styles and examples",
-    history: "Dictated result text, status, app, profile and corrections. Selected text, processing traces and audio are never sent.",
+    history: "Dictated result text, status, app, profile and corrections. Selected text, processing steps and audio are never sent.",
   },
   /** D-71 「대가」: shown wherever the history part is turned on (`scopeNote`). */
   historyCost:
@@ -160,7 +163,7 @@ export const sync = {
   },
   link: {
     title: "Link a new device",
-    hint: "Paste this link code on the new device's Sync screen. This code contains the sync key — do not show it to others. Copying marks it to stay out of clipboard history, and after one minute it is cleared if the clipboard still holds it.",
+    hint: "Paste this link code on the new device's Sync screen. This code contains the sync key — do not show it to others. Copying keeps it out of clipboard history and clears it after a minute if it's still there.",
     create: "Create link code",
     copy: "Copy",
     copied: "Copied (cleared from the clipboard in one minute)",
@@ -169,7 +172,7 @@ export const sync = {
   },
   recovery: {
     title: "Change recovery passphrase",
-    hint: "Changes this account's recovery passphrase, including one set on another device. Only the locked key copy on the server is uploaded again; values are not re-encrypted.",
+    hint: "This also replaces a passphrase set on another device. The sync key and the values on the server stay as they are.",
     confirm: "After the change, the previous recovery passphrase can no longer recover the sync key. Change it?",
     yes: "Change",
   },

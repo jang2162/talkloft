@@ -69,6 +69,6 @@ export const home = {
   /** 「화면 언어」 칸(D-70). 받아쓰기 언어(기본 설정 「입력」 탭)와 이름을 나눈다. 언어 이름은 그 언어로 쓴다. */
   display: "화면",
   uiLanguage: "화면 언어",
-  uiLanguageHint: "설정 창·알약·메뉴의 글자예요. 받아쓰는 말의 언어는 기본 설정 「입력」에서 골라요.",
+  uiLanguageHint: "받아쓰는 말의 언어는 기본 설정 「입력」에서 골라요.",
   uiLanguageSystem: "시스템 언어",
 };

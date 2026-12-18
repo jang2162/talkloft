@@ -3,7 +3,7 @@ import { count } from "../plural.ts";
 
 export const troubleshoot = {
   title: "Troubleshooting",
-  intro: "Logs and diagnostics to use when reporting a problem. The app never sends them anywhere.",
+  intro: "Logs and diagnostics to use when reporting a problem.",
   contentDebug: {
     title: "Content debug mode",
     unavailable: "Unavailable because logging couldn't be set up.",
@@ -15,7 +15,7 @@ export const troubleshoot = {
     aboutBefore: "While it's on, dictated text is written only to ",
     aboutFile: "logs/content-date.log",
     aboutAfter:
-      " and the tray icon gets a red dot. It turns off by itself when the time is up, and the content log is deleted 24 hours after it turns off. Window titles, the clipboard and API keys are never logged, even when it's on.",
+      " and the tray icon gets a red dot. It turns off when the time is up, and the content log is deleted 24 hours after it turns off. Window titles, the clipboard and API keys are never logged.",
   },
   diagnostics: {
     title: "Export Diagnostics",
@@ -23,7 +23,8 @@ export const troubleshoot = {
     showFiles: "Show Included Files",
     withheld: " (only the reason, instead of a settings copy)",
     excluded: (list: string) => `Not included: ${list}`,
-    includeContent: "Also include content debug logs (they contain dictated text)",
+    includeContent: "Also include content debug logs",
+    includeContentHint: "They contain dictated text.",
     making: "Creating…",
     make: "Choose Location and Create",
     made: "Created: ",

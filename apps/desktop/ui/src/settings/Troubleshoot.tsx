@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   commands,
   events,
@@ -92,6 +92,7 @@ function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
 
 export function Diagnostics() {
   const [includeContent, setIncludeContent] = useState(false);
+  const includeContentHint = useId();
   const [preview, setPreview] = useState<DiagnosticsPreview | null>(null);
   const [result, setResult] = useState<DiagnosticsExported | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,17 +139,23 @@ export function Diagnostics() {
           </ul>
           <p className="meta">{text.excluded(preview.excluded.join(", "))}</p>
           {preview.content_logs > 0 && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={includeContent}
-                onChange={(e) => {
-                  setIncludeContent(e.target.checked);
-                  showPreview(e.target.checked);
-                }}
-              />
-              {text.includeContent}
-            </label>
+            <>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={includeContent}
+                  aria-describedby={includeContentHint}
+                  onChange={(e) => {
+                    setIncludeContent(e.target.checked);
+                    showPreview(e.target.checked);
+                  }}
+                />
+                {text.includeContent}
+              </label>
+              <p className="hint" id={includeContentHint}>
+                {text.includeContentHint}
+              </p>
+            </>
           )}
           <div className="actions">
             <button type="button" disabled={busy} onClick={exportZip}>

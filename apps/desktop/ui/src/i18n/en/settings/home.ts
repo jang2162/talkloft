@@ -64,6 +64,6 @@ export const home = {
   display: "Display",
   uiLanguage: "App language",
   uiLanguageHint:
-    "The language of the settings window, pill, and menus. The language you dictate in is set under General › Input.",
+    "The language you dictate in is set under General › Input.",
   uiLanguageSystem: "System",
 } satisfies Messages["home"];

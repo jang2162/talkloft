@@ -19,6 +19,7 @@ The first public release, for macOS on Apple Silicon. It includes everything lis
 - The Accessibility hint in Get Started and the manual name the list that macOS 27.2 shows, **Device Control and Data Access**.
 - Deleting an API key, removing a sync device, and changing the recovery passphrase of a connected device now ask you to confirm.
 - A profile that never gets used because a profile above it matches the same app first now shows a warning and a **Move above** button.
+- Descriptions in Settings and Get Started are shorter and plainer. Some labels are renamed, such as **No LLM** and **Detect language automatically**, and warnings that were part of a label now appear as a hint below it.
 
 ### Fixed
 

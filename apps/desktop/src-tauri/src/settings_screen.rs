@@ -533,7 +533,7 @@ pub enum ScreenEdit {
     SetMixedLanguages {
         codes: Vec<String>,
     },
-    /// 「언어 자동 감지(STT)」: 켜면 `stt.language: null`, 끄면 주 언어 팩을 따른다.
+    /// 「언어 자동 감지」: 켜면 `stt.language: null`, 끄면 주 언어 팩을 따른다.
     SetAutoDetect {
         on: bool,
     },

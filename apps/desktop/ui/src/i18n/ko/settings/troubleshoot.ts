@@ -2,7 +2,7 @@
 
 export const troubleshoot = {
   title: "문제 해결",
-  intro: "문제를 알릴 때 쓸 로그와 진단 정보예요. 앱은 이것을 어디에도 보내지 않아요.",
+  intro: "문제를 알릴 때 쓸 로그와 진단 정보예요.",
   contentDebug: {
     title: "내용 디버그 모드",
     unavailable: "로그를 걸지 못해 쓸 수 없어요.",
@@ -15,7 +15,7 @@ export const troubleshoot = {
     aboutBefore: "켜져 있는 동안 받아쓴 내용을 ",
     aboutFile: "logs/content-날짜.log",
     aboutAfter:
-      " 에만 따로 남기고, 트레이 아이콘에 빨간 점을 붙여요. 정한 시간이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면 지워져요. 창 제목·클립보드·API 키는 켜져 있어도 남기지 않아요.",
+      " 에만 남기고 트레이 아이콘에 빨간 점을 붙여요. 정한 시간이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면 지워져요. 창 제목·클립보드·API 키는 남기지 않아요.",
   },
   diagnostics: {
     title: "진단 정보 내보내기",
@@ -23,7 +23,8 @@ export const troubleshoot = {
     showFiles: "포함할 파일 보기",
     withheld: " (설정 사본 대신 이유만 넣어요)",
     excluded: (list: string) => `넣지 않는 것: ${list}`,
-    includeContent: "내용 디버그 로그도 넣기 (받아쓴 내용이 들어 있어요)",
+    includeContent: "내용 디버그 로그도 넣기",
+    includeContentHint: "받아쓴 내용이 들어 있어요.",
     making: "만드는 중…",
     make: "저장할 곳 골라 만들기",
     made: "만들었어요: ",

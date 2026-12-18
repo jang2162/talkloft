@@ -193,8 +193,8 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
   };
   both(
     createElement(DictationLanguage, { view: { dictation } as never, store: save, results: rowResults }),
-    ["받아쓰기 언어", "섞어 쓰는 언어", "언어 자동 감지 (STT)", "가져온 팩 지우기", "앱에 더 새 판(rev 2)", "영어"],
-    ["Dictation language", "Mixed-in languages", "Detect language automatically (STT)", "Remove imported pack", "newer revision (rev 2)", "English"],
+    ["받아쓰기 언어", "섞어 쓰는 언어", "언어 자동 감지", "가져온 팩 지우기", "앱에 더 새 판(rev 2)", "영어"],
+    ["Dictation language", "Mixed-in languages", "Detect language automatically", "Remove imported pack", "newer revision (rev 2)", "English"],
   );
   const group = {
     pack_id: "ko",

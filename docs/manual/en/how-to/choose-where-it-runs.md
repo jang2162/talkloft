@@ -35,7 +35,7 @@ Open **General > Cleanup** and pick a method:
 | **API first, local on failure** | Anthropic first. If it fails, your own server. |
 | **Local only** | Only your own server, such as Ollama or LM Studio. |
 | **API only** | Only Anthropic. |
-| **No LLM (dictionary replacements only)** | No cleanup. Talkloft types the transcript after your dictionary replacements. |
+| **No LLM** | No cleanup. Talkloft types the transcript after your dictionary replacements. |
 
 - For your own server, press **Find** to look for Ollama (`localhost:11434`) and LM Studio (`localhost:1234`), then choose a model. The recommended local model is Gemma 4 E4B (`gemma4:e4b` in Ollama).
 - For the API, enter your Anthropic **API key**. The default model is Claude Haiku 5.5.

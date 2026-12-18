@@ -163,8 +163,8 @@ test("그 단계를 지난 글의 차이: 앞 단계 글에서 이번 글로", (
 
 test("① 받은 것", () => {
   const stt = { status: "complete", text: "", provider: null, model: null, chunks: 3, weak_chunks: 1, elapsed_ms: 620 };
-  assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt }), "오디오 4.2초 · 조각 3개 (약한 조각 1개 버림)");
-  assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt: { ...stt, weak_chunks: 0 } }), "오디오 4.2초 · 조각 3개");
+  assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt }), "오디오 4.2초 · 구간 3개 (조용한 구간 1개 버림)");
+  assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt: { ...stt, weak_chunks: 0 } }), "오디오 4.2초 · 구간 3개");
   assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt: null }), "오디오 4.2초");
   assert.equal(inputText({ kind: "trace", hasAudio: false, audioMs: 2100, stt: null }), "기록의 받아쓴 글(보관한 오디오 없음)");
   assert.equal(inputText({ kind: "text", length: 12 }), "텍스트 12자");
@@ -305,7 +305,7 @@ test("되돌리기 이름의 을/를은 받침으로 고른다", () => {
     ["언어", "를"],
     ["스타일", "을"],
     ["모델", "을"],
-    ["약한 조각", "을"],
+    ["조용한 구간", "을"],
     ["정리 방식", "을"],
     ["공통 지침", "을"],
     ["선택 텍스트 맥락", "을"],
@@ -333,10 +333,10 @@ test("① 받은 것: 녹음", () => {
   const stt = { status: "complete", text: "", provider: null, model: null, chunks: 3, weak_chunks: 1, elapsed_ms: 620 };
   assert.equal(inputText({ kind: "recording", audioMs: null, capped: false, stt: null }), "아직 녹음하지 않았어요");
   assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt: null }), "녹음 2.3초");
-  assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt }), "녹음 2.3초 · 조각 3개 (약한 조각 1개 버림)");
+  assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt }), "녹음 2.3초 · 구간 3개 (조용한 구간 1개 버림)");
   assert.equal(
     inputText({ kind: "recording", audioMs: 300000, capped: true, stt: { ...stt, weak_chunks: 0 } }),
-    "녹음 300.0초 · 조각 3개 · 5분에서 멈췄어요",
+    "녹음 300.0초 · 구간 3개 · 5분에서 멈췄어요",
   );
 });
 

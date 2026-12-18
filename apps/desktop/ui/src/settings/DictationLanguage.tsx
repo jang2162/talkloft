@@ -10,7 +10,7 @@ type Store = (field: string, edit: ScreenEdit) => Promise<SaveResult>;
 
 /**
  * 기본 설정 「입력」의 받아쓰기 언어 묶음(D-76 작업 C, config.md 「1단계 설정 화면」의 언어 칸): 주 언어 팩(「받아쓰기 언어」),
- * 섞어 쓰는 언어, 언어 자동 감지(STT). 가져온 팩은 늘 「가져온 팩」으로 보이고 지울 수 있다. 앱을 올려 팩 판이 바뀌었으면 이
+ * 섞어 쓰는 언어, 「언어 자동 감지」. 가져온 팩은 늘 「가져온 팩」으로 보이고 지울 수 있다. 앱을 올려 팩 판이 바뀌었으면 이
  * 실행 동안 알림을 위에 둔다.
  */
 export function DictationLanguage({ view, store, results }: { view: ScreenView; store: Store; results: RowResults }) {

@@ -1035,7 +1035,7 @@ export type LlmMethod =
 "local_only" | 
 /**  「API만」: `[anthropic-fast]`. */
 "api_only" | 
-/**  「LLM 없이(사전 치환까지)」: `[]`. */
+/**  「LLM 없이」: `[]`. */
 "no_llm";
 
 /**  「정리 방식」 칸들의 지금 값. 보안 저장소는 읽지 않는다(키 상태는 `api_keys` 가 따로 읽는다). */
@@ -2400,7 +2400,7 @@ export type ScreenEdit =
 { kind: "set_primary_pack"; id: string } | 
 /**  「섞어 쓰는 언어」: 고른 것 전부, 고른 순서(0~2개). */
 { kind: "set_mixed_languages"; codes: string[] } | 
-/**  「언어 자동 감지(STT)」: 켜면 `stt.language: null`, 끄면 주 언어 팩을 따른다. */
+/**  「언어 자동 감지」: 켜면 `stt.language: null`, 끄면 주 언어 팩을 따른다. */
 { kind: "set_auto_detect"; on: boolean } | 
 /**  「팩에서」 묶음의 팩 사전 전체 켜기·끄기(`pack_dictionary`). */
 { kind: "set_pack_dictionary"; on: boolean } | 

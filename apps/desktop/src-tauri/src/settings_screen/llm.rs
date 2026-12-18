@@ -75,7 +75,7 @@ pub enum LlmMethod {
     LocalOnly,
     /// 「API만」: `[anthropic-fast]`.
     ApiOnly,
-    /// 「LLM 없이(사전 치환까지)」: `[]`.
+    /// 「LLM 없이」: `[]`.
     NoLlm,
 }
 

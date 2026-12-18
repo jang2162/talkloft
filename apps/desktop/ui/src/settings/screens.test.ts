@@ -12,7 +12,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { setLang } = await import("../i18n/index.ts");
 const { ApiKeys, KeyRow } = await import("./ApiKeys.tsx");
 const { Troubleshoot } = await import("./Troubleshoot.tsx");
-const { About, AboutBody, UpdatesBody } = await import("./About.tsx");
+const { About, AboutBody, NoticesRowView, UpdatesBody } = await import("./About.tsx");
 const { Transfer, HistoryPanel } = await import("./Transfer.tsx");
 const { Dictionary, Terms, Rules } = await import("./Dictionary.tsx");
 const { History, HistoryRow } = await import("./History.tsx");
@@ -225,6 +225,47 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
     ["From the Korean pack", "Use the pack dictionary", "Overridden by my dictionary", "Pack value changed", "Keep mine", "Remove my entry", "Turn on", "Not in this device's packs"],
     ["리액트", "깃헙"],
   );
+});
+
+// 아래 둘은 훅이 없는 부품을 함수로 불러 요소 트리를 본다(그려진 HTML 에는 콜백·속성 값이 남지 않는다). `Row` 의 `below` 처럼
+// `children` 밖 속성에 든 요소도 찾도록 모든 속성 값을 훑는다.
+type Element = { type: unknown; props: Record<string, unknown> };
+function elements(node: unknown, name: string): Element[] {
+  const found: Element[] = [];
+  const stack = [node];
+  while (stack.length) {
+    const next = stack.pop();
+    if (Array.isArray(next)) stack.push(...next);
+    else if (next && typeof next === "object" && "props" in next) {
+      const element = next as Element;
+      if (typeof element.type === "function" && element.type.name === name) found.push(element);
+      stack.push(...Object.values(element.props));
+    }
+  }
+  return found;
+}
+
+test("정보: about_view 의 고지 목록을 그대로 「오픈소스 라이선스」 줄에 넘긴다", () => {
+  const notices = ["third_party", "onnx_runtime_license", "onnx_runtime_notices", "cargo_licenses", "npm_licenses"];
+  const rows = elements(AboutBody({ view: { version: "0.1.1", notices } } as never), "NoticesRow");
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].props.ids, notices);
+});
+
+test("정보: 「보기」·「닫기」와 「다시 시도」가 여닫기에 이어진다", () => {
+  const onOpen = () => undefined;
+  const onClose = () => undefined;
+  const view = (body: unknown) => NoticesRowView({ body, onOpen, onClose } as never);
+  const button = (tree: unknown) => {
+    const row = elements(tree, "Row")[0];
+    return row.props.children as Element;
+  };
+  assert.equal(button(view({ state: "closed" })).props.onClick, onOpen);
+  assert.equal(button(view({ state: "open", text: "원문" })).props.onClick, onClose);
+  const error = elements(view({ state: "error", message: "못 읽었어요" }), "ErrorState");
+  assert.equal(error.length, 1);
+  assert.equal(error[0].props.onRetry, onOpen);
+  assert.equal(elements(view({ state: "loading" }), "Loading").length, 1);
 });
 
 test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세부(latest.json·IP·괄호 덧말)를 말하지 않는다", () => {

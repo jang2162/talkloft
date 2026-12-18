@@ -135,18 +135,27 @@ export function AboutBody({ view }: { view: AboutView }) {
   );
 }
 
-type Body = { state: "closed" } | { state: "loading" } | { state: "open"; text: string } | { state: "error"; message: string };
+export type NoticesBody =
+  | { state: "closed" }
+  | { state: "loading" }
+  | { state: "open"; text: string }
+  | { state: "error"; message: string };
 
 /** 「보기」를 누르면 고지 다섯 개를 한 번에 읽어 차례대로 한 칸에 펼친다(`loadNotices`). */
 function NoticesRow({ ids }: { ids: NoticeId[] }) {
-  const text = t().about;
-  const [body, setBody] = useState<Body>({ state: "closed" });
+  const [body, setBody] = useState<NoticesBody>({ state: "closed" });
   const open = () => {
     setBody({ state: "loading" });
     void loadNotices(ids, commands.licenseNotice).then((r) =>
       setBody(r.status === "ok" ? { state: "open", text: r.text } : { state: "error", message: commandErrorText(r.error) }),
     );
   };
+  return <NoticesRowView body={body} onOpen={open} onClose={() => setBody({ state: "closed" })} />;
+}
+
+/** `NoticesRow` 의 그리기. 훅이 없어 시험이 함수로 불러 요소 트리를 본다(「다시 시도」가 `onOpen` 에 이어지는지). */
+export function NoticesRowView({ body, onOpen, onClose }: { body: NoticesBody; onOpen: () => void; onClose: () => void }) {
+  const text = t().about;
   const shown = body.state !== "closed";
   return (
     <Row
@@ -155,7 +164,7 @@ function NoticesRow({ ids }: { ids: NoticeId[] }) {
         body.state === "loading" ? (
           <Loading label={text.loading} />
         ) : body.state === "error" ? (
-          <ErrorState message={body.message} onRetry={open} />
+          <ErrorState message={body.message} onRetry={onOpen} />
         ) : body.state === "open" ? (
           <pre className="notice-text" tabIndex={0}>
             {body.text}
@@ -163,7 +172,7 @@ function NoticesRow({ ids }: { ids: NoticeId[] }) {
         ) : null
       }
     >
-      <button type="button" className="secondary" aria-expanded={shown} onClick={() => (shown ? setBody({ state: "closed" }) : open())}>
+      <button type="button" className="secondary" aria-expanded={shown} onClick={shown ? onClose : onOpen}>
         {shown ? text.hide : text.show}
       </button>
     </Row>

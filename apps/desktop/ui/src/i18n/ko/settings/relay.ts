@@ -7,7 +7,7 @@ export const relay = {
     "직접 띄운 모델 릴레이가 받아쓰기를 한 번에 처리하게 해요(통합 처리). 릴레이에 닿지 않으면 그 발화는 이 기기가 지금처럼 단계별로 다시 해요.",
   connect: {
     title: "릴레이에 연결",
-    hint: "릴레이 서버에서 `talkloft-relay token create --name <기기 이름>` 이 보여 준 연결 링크를 붙여 넣으세요. 토큰은 키체인에만 두고 설정에는 참조만 남겨요.",
+    hint: "릴레이 서버에서 `talkloft-relay token create --name <기기 이름>` 이 보여 준 연결 링크를 붙여 넣으세요. 토큰은 키체인에만 둬요.",
     label: "연결 링크",
     placeholder: "talkloft-relay:1:…",
     submit: "연결",
@@ -21,7 +21,7 @@ export const relay = {
   status: {
     title: "연결",
     address: "주소",
-    notInUse: "이 릴레이는 쓰이고 있지 않아요(설정의 `pipeline.relay` 가 다른 곳을 가리켜요). 다시 연결하면 이 릴레이를 써요.",
+    notInUse: "이 릴레이는 쓰이고 있지 않아요. 다시 연결하면 이 릴레이를 써요.",
     check: "연결 확인",
     checking: "확인하는 중…",
     ok: (version: string) => `연결됨 · 릴레이 ${version}`,
@@ -63,8 +63,8 @@ export const relay = {
     },
     ownServers: (n: number) => `릴레이는 자체 서버 ${n}곳으로 처리한다고 알려요.`,
     cloud: (vendors: string) => `릴레이는 클라우드(${vendors})도 쓴다고 알려요. 그 회사의 정책대로 기록이 남을 수 있어요.`,
-    unchecked: "업스트림 목록은 「연결 확인」 뒤에 보여요.",
-    selfReport: "업스트림 목록은 릴레이의 자기 신고예요. 릴레이가 놓인 기기를 믿을 수 있어야 해요.",
+    unchecked: "서버 목록은 「연결 확인」 뒤에 보여요.",
+    selfReport: "이 목록은 릴레이가 알려 준 것이에요. 릴레이가 놓인 기기를 믿을 수 있어야 해요.",
     roles: { stt: "음성 인식", llm: "정리" },
     statuses: { up: "켜짐", down: "꺼짐", unchecked: "확인 안 함" },
   },

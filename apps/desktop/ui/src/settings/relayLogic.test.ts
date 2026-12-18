@@ -46,7 +46,7 @@ test("연결 링크는 talkloft-relay: 로 시작해야 누를 수 있다", () =
 test("전송 표시: 무엇이 어느 릴레이로 가는가(현재형), 연결 확인 전이면 그 안내", () => {
   assert.deepEqual(disclosureLines(disclosure()), [
     "말한 오디오, 사전과 말투·지시문이 릴레이(relay.home.ts.net)로 전송돼요.",
-    "업스트림 목록은 「연결 확인」 뒤에 보여요.",
+    "서버 목록은 「연결 확인」 뒤에 보여요.",
   ]);
   assert.equal(
     disclosureLines(disclosure({ selected_text: true }))[0],
@@ -78,7 +78,7 @@ test("전송 표시: 연결 확인 뒤 자체 서버 수와 클라우드 회사 
   assert.deepEqual(lines.slice(1), [
     "릴레이는 자체 서버 2곳으로 처리한다고 알려요.",
     "릴레이는 클라우드(Deepgram)도 쓴다고 알려요. 그 회사의 정책대로 기록이 남을 수 있어요.",
-    "업스트림 목록은 릴레이의 자기 신고예요. 릴레이가 놓인 기기를 믿을 수 있어야 해요.",
+    "이 목록은 릴레이가 알려 준 것이에요. 릴레이가 놓인 기기를 믿을 수 있어야 해요.",
   ]);
 });
 

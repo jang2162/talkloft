@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/troubleshooting.md @ v0.1.0 -->
+<!-- source: docs/manual/en/troubleshooting.md @ v0.1.1 -->
 # 문제 해결
 
 보이는 증상을 찾고 해결 방법을 따르세요. Mac 에서 받아쓰기가 생각대로 되지 않는 사람을 위한 문서입니다.

@@ -4,9 +4,33 @@ All notable changes to Talkloft are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [0.1.1] - Unreleased
 
-The first public release, for macOS on Apple Silicon.
+The first public release, for macOS on Apple Silicon. It includes everything listed under 0.1.0, with the changes below.
+
+### Changed
+
+- The **About** screen in Settings is shorter. The version line shows only the version, and the update hint is one sentence. The five license rows are now one **Open Source Licenses** row, and **View** shows all the notices in one text block.
+- Downloading a speech recognition model from its card switches to that model only after the download finishes and is verified. If the download fails or you stop it, Talkloft keeps using the model it had.
+- In the preview panel, Esc closes the **All keys** overlay (opened with ?) and leaves the preview open. Before, it cancelled the whole preview. If another dictation is still being recorded or processed, Esc still closes the whole panel.
+- Opening Talkloft again while it is running, from the Applications folder or Spotlight, brings up the settings window.
+- Get Started marks a step as done only when its task is done. Otherwise the step list shows **Skipped**, and a model that is downloading or loading shows **In progress**. On the model step, **Download and Continue** starts the download and moves on.
+- The **Try It in Another App** step shows the record shortcut and tells you whether the text went into the other app, into the Talkloft window, or only onto the clipboard.
+- The Accessibility hint in Get Started and the manual name the list that macOS 27.2 shows, **Device Control and Data Access**.
+- Deleting an API key, removing a sync device, and changing the recovery passphrase of a connected device now ask you to confirm.
+- A profile that never gets used because a profile above it matches the same app first now shows a warning and a **Move above** button.
+
+### Fixed
+
+- Changing the import mode after previewing a settings file no longer applies the file with the first mode. The preview closes and asks you to choose the file again.
+- Result messages in **Sync** and **Relay** no longer disappear when the screen changes after an action, such as skipping the recovery passphrase or disconnecting.
+- Pressing Enter in the sync key rotation field now runs the same 12-character check as the button.
+- Clicking another sentence while editing one in the preview panel keeps your edit. Before, the edited text was lost and could overwrite the clicked sentence.
+- After you switch to another on-device model of the same provider, dictation uses the new model. Before, it could keep using the model that was already loaded.
+
+## [0.1.0] - Not published
+
+Built as a release draft on 2026-12-04 and not published. Everything here ships in 0.1.1.
 
 ### Added
 
@@ -26,4 +50,5 @@ The first public release, for macOS on Apple Silicon.
 - Opt-in update checks through GitHub Releases. Updates are signature-checked and applied when Talkloft restarts.
 - The `talkloft` command-line tool for settings, history, the dictionary, prompts, stats, and evaluation, and an MCP server for agents.
 
+[0.1.1]: https://github.com/jang2162/talkloft/releases/tag/v0.1.1
 [0.1.0]: https://github.com/jang2162/talkloft/releases/tag/v0.1.0

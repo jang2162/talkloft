@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { type AboutView, commands, events, type NoticeId, type UpdateView } from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
+import { loadNotices } from "./aboutLogic";
 import { savedMessage } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
 import { Group, Row, Switch } from "./ui";
 import { checkDisabled, lastCheckedText, restartPrompt, updateStatus } from "./updateLogic";
 
 /**
- * 「정보」(distribution.md 「라이선스 고지」): 앱 판과, 번들에 실린 라이선스 고지. 고지는 크므로(수백 KB) 「보기」를
+ * 「정보」(distribution.md 「라이선스 고지」): 앱 판과, 번들에 실린 라이선스 고지. 고지는 크므로(다섯 개 합쳐 약 740 KB) 「보기」를
  * 누를 때만 읽어 줄 아래에 펼친다.
  */
 export function About() {
@@ -19,7 +20,7 @@ export function About() {
   }, []);
   return (
     <section>
-      <Header title={text.title}>{text.intro}</Header>
+      <Header title={text.title} />
       <Updates />
       {view ? <AboutBody view={view} /> : <Loading />}
     </section>
@@ -112,51 +113,58 @@ export function UpdatesBody({ view, onChanged }: { view: UpdateView; onChanged: 
           </button>
         )}
       </Row>
-      <Row label={text.auto} hint={view.auto_check ? text.autoHint : `${text.autoHint} ${text.manualHint}`}>
+      <Row label={text.auto} hint={text.autoHint}>
         <Switch label={text.auto} checked={view.auto_check} onChange={toggle} />
       </Row>
     </Group>
   );
 }
 
-/** 판 줄과 고지 목록(시험이 값을 넣어 그린다). */
+/** 판 줄과 「오픈소스 라이선스」 줄(시험이 값을 넣어 그린다). */
 export function AboutBody({ view }: { view: AboutView }) {
   const text = t().about;
   return (
     <>
       <p>
-        <strong>{text.version(view.version)}</strong> · {text.appLicense}
+        <strong>{text.version(view.version)}</strong>
       </p>
-      <Group title={text.licensesTitle}>
-        {view.notices.map((id) => (
-          <NoticeRow key={id} id={id} />
-        ))}
+      <Group>
+        <NoticesRow ids={view.notices} />
       </Group>
     </>
   );
 }
 
-type Body = { state: "closed" } | { state: "loading" } | { state: "open"; text: string } | { state: "error"; message: string };
+export type NoticesBody =
+  | { state: "closed" }
+  | { state: "loading" }
+  | { state: "open"; text: string }
+  | { state: "error"; message: string };
 
-function NoticeRow({ id }: { id: NoticeId }) {
-  const text = t().about;
-  const [body, setBody] = useState<Body>({ state: "closed" });
+/** 「보기」를 누르면 고지 다섯 개를 한 번에 읽어 차례대로 한 칸에 펼친다(`loadNotices`). */
+function NoticesRow({ ids }: { ids: NoticeId[] }) {
+  const [body, setBody] = useState<NoticesBody>({ state: "closed" });
   const open = () => {
     setBody({ state: "loading" });
-    void commands.licenseNotice(id).then((r) =>
-      setBody(r.status === "ok" ? { state: "open", text: r.data } : { state: "error", message: commandErrorText(r.error) }),
+    void loadNotices(ids, commands.licenseNotice).then((r) =>
+      setBody(r.status === "ok" ? { state: "open", text: r.text } : { state: "error", message: commandErrorText(r.error) }),
     );
   };
+  return <NoticesRowView body={body} onOpen={open} onClose={() => setBody({ state: "closed" })} />;
+}
+
+/** `NoticesRow` 의 그리기. 훅이 없어 시험이 함수로 불러 요소 트리를 본다(「다시 시도」가 `onOpen` 에 이어지는지). */
+export function NoticesRowView({ body, onOpen, onClose }: { body: NoticesBody; onOpen: () => void; onClose: () => void }) {
+  const text = t().about;
   const shown = body.state !== "closed";
   return (
     <Row
-      label={text.notices[id].name}
-      hint={text.notices[id].detail}
+      label={text.licenses}
       below={
         body.state === "loading" ? (
           <Loading label={text.loading} />
         ) : body.state === "error" ? (
-          <ErrorState message={body.message} onRetry={open} />
+          <ErrorState message={body.message} onRetry={onOpen} />
         ) : body.state === "open" ? (
           <pre className="notice-text" tabIndex={0}>
             {body.text}
@@ -164,7 +172,7 @@ function NoticeRow({ id }: { id: NoticeId }) {
         ) : null
       }
     >
-      <button type="button" className="secondary" aria-expanded={shown} onClick={() => (shown ? setBody({ state: "closed" }) : open())}>
+      <button type="button" className="secondary" aria-expanded={shown} onClick={shown ? onClose : onOpen}>
         {shown ? text.hide : text.show}
       </button>
     </Row>

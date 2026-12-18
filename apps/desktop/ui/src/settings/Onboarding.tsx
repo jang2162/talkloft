@@ -968,7 +968,7 @@ function tryResultView(result: TryResult): { text: string; tone: "ok" | "warn" }
 
 /**
  * 9단계 업데이트 자동 확인(distribution.md 「자동 업데이트」, D-25). 고르는 그 자리에서 설정 창 「정보」와 같은 쓰기
- * (`set_auto_update_check`)로 저장한다. 처음 값은 꺼짐이고, 무엇이 어디로 가는지(GitHub 에 IP 가 보임)를 함께 보인다.
+ * (`set_auto_update_check`)로 저장한다. 처음 값은 꺼짐이다.
  */
 function UpdatesStep() {
   const text = t().about.update;
@@ -997,7 +997,6 @@ function UpdatesStep() {
           {on != null && <Switch label={text.auto} checked={on} onChange={pick} />}
         </Row>
       </Group>
-      <p className="hint">{text.manualHint}</p>
       {error && (
         <p className="tone-text tone-error" role="alert">
           {ob().updates.saveFailed}: {error}

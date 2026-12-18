@@ -12,7 +12,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { setLang } = await import("../i18n/index.ts");
 const { ApiKeys, KeyRow } = await import("./ApiKeys.tsx");
 const { Troubleshoot } = await import("./Troubleshoot.tsx");
-const { About, AboutBody } = await import("./About.tsx");
+const { About, AboutBody, NoticesRowView, UpdatesBody } = await import("./About.tsx");
 const { Transfer, HistoryPanel } = await import("./Transfer.tsx");
 const { Dictionary, Terms, Rules } = await import("./Dictionary.tsx");
 const { History, HistoryRow } = await import("./History.tsx");
@@ -227,18 +227,82 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
   );
 });
 
-test("정보: 판과 고지 다섯 개를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {
+// 아래 둘은 훅이 없는 부품을 함수로 불러 요소 트리를 본다(그려진 HTML 에는 콜백·속성 값이 남지 않는다). `Row` 의 `below` 처럼
+// `children` 밖 속성에 든 요소도 찾도록 모든 속성 값을 훑는다.
+type Element = { type: unknown; props: Record<string, unknown> };
+function elements(node: unknown, name: string): Element[] {
+  const found: Element[] = [];
+  const stack = [node];
+  while (stack.length) {
+    const next = stack.pop();
+    if (Array.isArray(next)) stack.push(...next);
+    else if (next && typeof next === "object" && "props" in next) {
+      const element = next as Element;
+      if (typeof element.type === "function" && element.type.name === name) found.push(element);
+      stack.push(...Object.values(element.props));
+    }
+  }
+  return found;
+}
+
+test("정보: about_view 의 고지 목록을 그대로 「오픈소스 라이선스」 줄에 넘긴다", () => {
+  const notices = ["third_party", "onnx_runtime_license", "onnx_runtime_notices", "cargo_licenses", "npm_licenses"];
+  const rows = elements(AboutBody({ view: { version: "0.1.1", notices } } as never), "NoticesRow");
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].props.ids, notices);
+});
+
+test("정보: 「보기」·「닫기」와 「다시 시도」가 여닫기에 이어진다", () => {
+  const onOpen = () => undefined;
+  const onClose = () => undefined;
+  const view = (body: unknown) => NoticesRowView({ body, onOpen, onClose } as never);
+  const button = (tree: unknown) => {
+    const row = elements(tree, "Row")[0];
+    return row.props.children as Element;
+  };
+  assert.equal(button(view({ state: "closed" })).props.onClick, onOpen);
+  assert.equal(button(view({ state: "open", text: "원문" })).props.onClick, onClose);
+  const error = elements(view({ state: "error", message: "못 읽었어요" }), "ErrorState");
+  assert.equal(error.length, 1);
+  assert.equal(error[0].props.onRetry, onOpen);
+  assert.equal(elements(view({ state: "loading" }), "Loading").length, 1);
+});
+
+test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세부(latest.json·IP·괄호 덧말)를 말하지 않는다", () => {
+  const update = {
+    current_version: "0.1.1",
+    configured: true,
+    auto_check: false,
+    last_checked_ms: null,
+    phase: { kind: "idle" },
+    restart_offer: false,
+    restart_waiting: true,
+  };
+  const about = createElement(UpdatesBody, { view: update, onChanged: () => undefined });
+  const step = createElement(Onboarding, { step: "updates", readiness: null });
+  for (const element of [about, step]) {
+    both(element, ["켜면 하루 한 번, 끄면 「업데이트 확인」을 누를 때만 확인해요."], ["On: once a day. Off: only when you press Check for Updates."]);
+    for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, element), /latest\.json|IP|그 밖에는|Otherwise/);
+  }
+  both(about, ["녹음·처리·미리보기가 끝나면 재시작할 수 있어요."], ["You can restart once recording, processing, and the preview are done."]);
+  for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, about), /다시 열 때도|next time the app opens/);
+});
+
+test("정보: 판 줄과 「오픈소스 라이선스」 줄 하나를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {
   both(createElement(About), ["정보"], ["About"]);
   const view = {
-    version: "0.1.0",
+    version: "0.1.1",
     notices: ["third_party", "onnx_runtime_license", "onnx_runtime_notices", "cargo_licenses", "npm_licenses"],
   };
-  both(
-    createElement(AboutBody, { view }),
-    ["Talkloft 0.1.0", "MIT 라이선스", "라이선스", "ONNX Runtime 1.24.2 제3자 고지", "Rust 라이브러리", "화면 라이브러리", "보기"],
-    ["Talkloft 0.1.0", "MIT licensed", "Licenses", "ONNX Runtime 1.24.2 third-party notices", "Rust libraries", "Window libraries", "View"],
-  );
+  const body = createElement(AboutBody, { view });
+  both(body, ["Talkloft 0.1.1", "오픈소스 라이선스", "보기"], ["Talkloft 0.1.1", "Open Source Licenses", "View"]);
+  for (const lang of ["ko", "en"] as const) {
+    const shown = text(lang, body);
+    // 판 줄은 판만 보이고, 고지마다 줄을 두지 않는다(고지 이름은 펼친 원문의 머리 줄에만 있다).
+    assert.doesNotMatch(shown, /MIT|ONNX Runtime|Rust|npm/);
+    assert.equal(shown.match(/보기|View/g)?.length, 1, shown);
+  }
   // 펼친 원문(<pre>)은 처음 그림에 없다.
   setLang("ko");
-  assert.doesNotMatch(renderToStaticMarkup(createElement(AboutBody, { view }) as never), /notice-text/);
+  assert.doesNotMatch(renderToStaticMarkup(body as never), /notice-text/);
 });

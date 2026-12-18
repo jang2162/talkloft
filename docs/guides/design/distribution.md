@@ -52,7 +52,7 @@ Windows는 개발 중 서명이 필요 없다.
 
 - Tauri 업데이터 플러그인을 쓴다. 확인 주소는 GitHub Releases의 `latest/download/latest.json`.
 - 업데이트 파일은 업데이터 전용 키(minisign)로 서명하고, 앱에는 공개키를 넣는다. 비밀키는 GitHub 저장소 비밀값과 오프라인 백업 두 곳에 둔다. 비밀키를 잃으면 기존 사용자에게 업데이트를 보낼 수 없다.
-- 확인 정책: "앱은 사용자가 시킨 일에만 네트워크를 쓴다"(구현 안내 규칙 11)에 맞춰, 첫 실행 안내(D-23)에서 "업데이트 자동 확인"을 묻는다. 켜면 하루 한 번 `latest.json`만 받는다(GitHub에 IP가 보인다는 점을 함께 적음). 끄면 설정 창의 "업데이트 확인"으로만 확인한다.
+- 확인 정책: "앱은 사용자가 시킨 일에만 네트워크를 쓴다"(구현 안내 규칙 11)에 맞춰, 첫 실행 안내(D-23)에서 "업데이트 자동 확인"을 묻는다. 켜면 하루 한 번 `latest.json`만 받는다. 끄면 설정 창의 "업데이트 확인"으로만 확인한다. 안내 단계와 「정보」의 설명은 「켜면 하루 한 번, 끄면 누를 때만 확인한다」 한 문장이고, 무엇을 받는지와 GitHub에 IP가 보인다는 것은 사용자 매뉴얼 「데이터가 가는 곳」(`docs/manual/*/data-and-privacy.md`)이 말한다.
 - 설치: 백그라운드로 받아 두고, 다음 재시작 때 적용한다. 녹음·처리·미리보기 중에는 재시작을 묻지 않는다.
 - 모델 카탈로그는 앱 업데이트로만 바뀐다(D-22). 새 모델이 추가돼도 사용자가 고르기 전에는 받지 않는다.
 - 지금 있는 것(2026-12-03, [판단 기록](../../superpowers/reports/2026-12-03-updater.md)):
@@ -134,7 +134,7 @@ macOS 서명 다섯이 모두 비어 있으면 `unsigned` 빌드가 나온다. �
 
 앱은 `releases/latest/download/latest.json`, 곧 게시된 최신 Release 의 파일만 본다. 초안인 동안은 아무도 받지 않고, 사람이 게시하는 순간 자동 확인을 켠 사용자에게 나간다.
 
-**저장소가 비공개인 동안에는 자동 업데이트가 동작하지 않는다.** 게시해도 그 주소는 로그인하지 않은 요청(앱의 요청)에 404 이고, 앱은 「업데이트 확인」에 「GitHub 에서 받을 수 있는 자동 업데이트 정보가 없다(아직 게시되지 않았거나 공개되지 않은 저장소)」를 보인다(`NoRelease`). 자동 확인은 하루 한 번 같은 404 를 받고 그 까닭을 「정보」 상태 줄과 로그(`reason=no_release`)에 남긴다. 앱에 토큰을 넣어 우회하지 않는다 — 공개하면 그대로 동작한다.
+**저장소가 비공개인 동안에는 자동 업데이트가 동작하지 않는다.** 게시해도 그 주소는 로그인하지 않은 요청(앱의 요청)에 404 이고, 앱은 「업데이트 확인」에 「GitHub 에 자동 업데이트 정보가 없다」와 「GitHub Releases 에서 직접 받으라」를 보인다(`NoRelease`). 자동 확인은 하루 한 번 같은 404 를 받고 그 까닭을 「정보」 상태 줄과 로그(`reason=no_release`)에 남긴다. 앱에 토큰을 넣어 우회하지 않는다 — 공개하면 그대로 동작한다.
 
 업데이터 갈래는 Developer ID 로 서명한 번들만 받는다. 판정은 `codesign -dvv` 의 첫 `Authority=` 줄로 하고(`scripts/codesign-kind.sh`), `-dv` 는 Authority 줄을 내지 않으므로 쓰지 않는다. 산출물의 꼴과 비밀값 규칙은 `scripts/tests/macos-updater-artifacts.sh`(CI `ui` 잡)가 시험 키로 본다.
 
@@ -163,7 +163,7 @@ TALKLOFT_NOTARY_PROFILE=talkloft-notary \
 - 지금 있는 것(2026-12-03, [판단 기록](../../superpowers/reports/2026-12-03-carryover.md)):
   - 의존 목록 두 개를 커밋한다: `notices/cargo-licenses.txt`(Cargo 의존, cargo-about. 설정 `notices/about.toml`, 꼴 `notices/cargo-licenses.hbs`)와 `notices/npm-licenses.txt`(설정 창 화면 코드의 npm 런타임 의존, `pnpm licenses` 와 각 패키지의 라이선스 파일 원문). `scripts/gen-licenses.sh` 가 만들고, CI(`ui` 잡)가 `--check` 로 잠금 파일과 맞는지 본다 — `Cargo.lock`·`pnpm-lock.yaml` 을 바꾸면 다시 만들어 함께 커밋한다. 빌드 때 만들지 않고 커밋하는 까닭은 리뷰가 바뀐 라이선스를 보고, 출시 빌드가 네트워크·도구 없이 같은 파일을 싣게 하려는 것이다. Cargo 목록은 데스크톱(Apple Silicon)과 Android 두 ABI 를 대상으로, 빌드·개발 의존과 우리 크레이트(`publish = false`)를 빼고 만든다. 허용 라이선스(`about.toml` 의 `accepted`) 밖의 의존이 들어오면 생성이 실패한다. cargo-about 판은 `mise.toml` 이 정한다.
   - 출시 번들 설정(`apps/desktop/src-tauri/tauri.bundle.conf.json`)이 다섯 파일을 `Contents/Resources/notices/` 에 싣는다: `THIRD_PARTY_NOTICES.md`, ONNX Runtime 1.24.2 의 `LICENSE`·`ThirdPartyNotices.txt`(원문은 Android 자산 `apps/android/app/src/main/assets/notices/` 하나를 함께 쓴다 — 데스크톱도 `ort` 가 받는 pyke 의 같은 판 미리 빌드본을 정적으로 링크한다), 두 의존 목록. 출시 스크립트가 번들을 만든 뒤와 서명 직전에 `scripts/check-bundle-notices.sh` 로 다섯 파일이 원본과 바이트까지 같은지, ONNX Runtime 두 파일의 sha256 이 `THIRD_PARTY_NOTICES.md` 의 값인지 본다. 빠지면 출시 빌드가 실패한다. 검사 표와 번들 설정이 맞는지는 `scripts/tests/check-bundle-notices.sh`(CI `ui` 잡)와 앱 시험(`about::tests`)이 본다.
-  - 설정 창 내비 「관리」 끝의 「정보」 화면이 앱 판과 다섯 고지를 보이고, 「보기」를 누르면 그 원문을 줄 아래에 펼친다(명령 `about_view`·`license_notice`. 화면은 고지 ID 로만 고르고 경로를 보내지 않는다). 개발 실행은 번들 리소스가 없어 저장소 원본을 읽는다(디버그 빌드만).
+  - 설정 창 내비 「관리」 끝의 「정보」 화면이 앱 판과 「오픈소스 라이선스」 줄 하나를 보인다. 「보기」를 누르면 다섯 고지를 한꺼번에 읽어 위 차례대로 한 칸에 펼친다 — 맨 앞에 「Talkloft — MIT 라이선스」 한 줄, 고지마다 그 이름을 머리 줄로 붙인다(`aboutLogic.ts` 의 `loadNotices`). 하나라도 못 읽으면 일부만 보이지 않고 오류와 「다시 시도」를 보인다(명령 `about_view`·`license_notice`. 화면은 고지 ID 로만 고르고 경로를 보내지 않는다). 개발 실행은 번들 리소스가 없어 저장소 원본을 읽는다(디버그 빌드만).
   - Android 의 「판 정보·라이선스」는 아직 Cargo 목록을 싣지 않는다([Android 앱](android.md) 「릴리스 확인」). 같은 `notices/cargo-licenses.txt` 를 자산으로 싣는 일이 남았다.
 
 ## 비공개 테스트 (Apple Developer 가입 전)

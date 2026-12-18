@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/getting-started.md @ v0.1.0 -->
+<!-- source: docs/manual/en/getting-started.md @ v0.1.1 -->
 # 시작하기
 
 Talkloft 를 설치하고, 설정 단계를 마치고, 다른 앱에 첫 문장을 받아씁니다. Mac 에서 Talkloft 를 처음 쓰는 사람을 위한 문서입니다.

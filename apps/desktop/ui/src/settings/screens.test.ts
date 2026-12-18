@@ -247,20 +247,21 @@ test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세
   for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, about), /다시 열 때도|next time the app opens/);
 });
 
-test("정보: 판과 고지 다섯 개를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {
+test("정보: 판 줄과 「오픈소스 라이선스」 줄 하나를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {
   both(createElement(About), ["정보"], ["About"]);
   const view = {
-    version: "0.1.0",
+    version: "0.1.1",
     notices: ["third_party", "onnx_runtime_license", "onnx_runtime_notices", "cargo_licenses", "npm_licenses"],
   };
-  both(
-    createElement(AboutBody, { view }),
-    ["Talkloft 0.1.0", "라이선스", "ONNX Runtime 1.24.2 제3자 고지", "Rust 라이브러리", "화면 라이브러리", "보기"],
-    ["Talkloft 0.1.0", "Licenses", "ONNX Runtime 1.24.2 third-party notices", "Rust libraries", "Window libraries", "View"],
-  );
-  // 판 줄은 판만 보인다.
-  for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, createElement(AboutBody, { view })), /MIT 라이선스|MIT licensed/);
+  const body = createElement(AboutBody, { view });
+  both(body, ["Talkloft 0.1.1", "오픈소스 라이선스", "보기"], ["Talkloft 0.1.1", "Open Source Licenses", "View"]);
+  for (const lang of ["ko", "en"] as const) {
+    const shown = text(lang, body);
+    // 판 줄은 판만 보이고, 고지마다 줄을 두지 않는다(고지 이름은 펼친 원문의 머리 줄에만 있다).
+    assert.doesNotMatch(shown, /MIT|ONNX Runtime|Rust|npm/);
+    assert.equal(shown.match(/보기|View/g)?.length, 1, shown);
+  }
   // 펼친 원문(<pre>)은 처음 그림에 없다.
   setLang("ko");
-  assert.doesNotMatch(renderToStaticMarkup(createElement(AboutBody, { view }) as never), /notice-text/);
+  assert.doesNotMatch(renderToStaticMarkup(body as never), /notice-text/);
 });

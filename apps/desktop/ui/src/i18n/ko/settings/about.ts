@@ -3,7 +3,9 @@
 export const about = {
   title: "정보",
   version: (v: string) => `Talkloft ${v}`,
-  licensesTitle: "라이선스",
+  licenses: "오픈소스 라이선스",
+  /** 합친 원문의 맨 앞 줄(`aboutLogic.ts`). */
+  appLicenseHeading: "Talkloft — MIT 라이선스",
   /** 업데이트 묶음(distribution.md 「자동 업데이트」, `updateLogic.ts`). */
   update: {
     title: "업데이트",
@@ -38,12 +40,12 @@ export const about = {
   show: "보기",
   hide: "닫기",
   loading: "불러오는 중…",
-  /** 고지마다 이름과 한 줄 설명(`NoticeId`). */
+  /** 합친 원문에서 고지마다 앞에 붙는 머리 줄(`NoticeId`). */
   notices: {
-    third_party: { name: "함께 넣은 코드와 모델", detail: "Handy, Silero VAD, opus-rs, ONNX Runtime" },
-    onnx_runtime_license: { name: "ONNX Runtime 1.24.2 라이선스", detail: "MIT" },
-    onnx_runtime_notices: { name: "ONNX Runtime 1.24.2 제3자 고지", detail: "ONNX Runtime 에 들어 있는 라이브러리" },
-    cargo_licenses: { name: "Rust 라이브러리", detail: "앱과 CLI 에 들어 있는 Cargo 의존" },
-    npm_licenses: { name: "화면 라이브러리", detail: "설정 창 등 화면 코드의 npm 의존" },
+    third_party: "함께 넣은 코드와 모델 (Handy, Silero VAD, opus-rs, ONNX Runtime)",
+    onnx_runtime_license: "ONNX Runtime 1.24.2 라이선스",
+    onnx_runtime_notices: "ONNX Runtime 1.24.2 제3자 고지",
+    cargo_licenses: "Rust 라이브러리",
+    npm_licenses: "화면 라이브러리 (npm)",
   },
 };

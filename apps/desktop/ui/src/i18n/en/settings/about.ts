@@ -3,7 +3,8 @@ import type { Messages } from "../../ko/index.ts";
 export const about = {
   title: "About",
   version: (v: string) => `Talkloft ${v}`,
-  licensesTitle: "Licenses",
+  licenses: "Open Source Licenses",
+  appLicenseHeading: "Talkloft — MIT License",
   update: {
     title: "Updates",
     current: "Current version",
@@ -38,10 +39,10 @@ export const about = {
   hide: "Close",
   loading: "Loading…",
   notices: {
-    third_party: { name: "Bundled code and models", detail: "Handy, Silero VAD, opus-rs, ONNX Runtime" },
-    onnx_runtime_license: { name: "ONNX Runtime 1.24.2 license", detail: "MIT" },
-    onnx_runtime_notices: { name: "ONNX Runtime 1.24.2 third-party notices", detail: "Libraries inside ONNX Runtime" },
-    cargo_licenses: { name: "Rust libraries", detail: "Cargo dependencies in the app and CLI" },
-    npm_licenses: { name: "Window libraries", detail: "npm dependencies of the settings window and other screens" },
+    third_party: "Bundled code and models (Handy, Silero VAD, opus-rs, ONNX Runtime)",
+    onnx_runtime_license: "ONNX Runtime 1.24.2 license",
+    onnx_runtime_notices: "ONNX Runtime 1.24.2 third-party notices",
+    cargo_licenses: "Rust libraries",
+    npm_licenses: "Window libraries (npm)",
   },
 } satisfies Messages["about"];

@@ -2,9 +2,7 @@ import type { Messages } from "../../ko/index.ts";
 
 export const about = {
   title: "About",
-  intro: "The Talkloft version, and the licenses of other software that ships with the app.",
   version: (v: string) => `Talkloft ${v}`,
-  appLicense: "Talkloft is MIT licensed.",
   licensesTitle: "Licenses",
   update: {
     title: "Updates",
@@ -14,8 +12,7 @@ export const about = {
     check: "Check for Updates",
     checking: "Checking…",
     auto: "Check for updates automatically",
-    autoHint: "When on, Talkloft downloads only the new-version info (latest.json) from GitHub once a day. GitHub sees this computer's IP address when it does. If there's a new version, the update file is downloaded too and applied the next time the app opens.",
-    manualHint: "When off, Talkloft checks only when you press Check for Updates. Otherwise it uses no network for updates.",
+    autoHint: "On: once a day. Off: only when you press Check for Updates.",
     status: {
       idle: "Not checked during this run yet",
       checking: "Checking for a new version",
@@ -25,17 +22,17 @@ export const about = {
       ready: (version: string) => `Version ${version} is downloaded. Restart the app to apply it.`,
     },
     failed: {
-      not_configured: "This build has no update signing key, so it can't check (a self-built app). Get new versions from GitHub Releases",
+      not_configured: "This build has no update signing key, so it can't check. Get new versions from GitHub Releases",
       network: "Couldn't connect to GitHub. Check your network and try again",
       bad_signature: "The downloaded update's signature doesn't match Talkloft's, so it wasn't installed. The file may have been altered",
       bad_manifest: "Couldn't read the new-version info. Try again in a moment",
-      no_release: "GitHub has no auto-update info (latest.json) this app can download (not published yet, or the repository isn't public). Download new versions from GitHub Releases",
+      no_release: "GitHub has no auto-update info. Download new versions from GitHub Releases",
       no_build_for_this_device: "The new version has no file for this Mac",
-      not_installable: "Not downloaded because this isn't the installed app (a development run)",
+      not_installable: "Not downloaded because this isn't the installed app",
       other: "Couldn't update. Report it with the diagnostics in Troubleshoot",
     },
     restart: "Restart Now",
-    restartWaiting: "You can restart once recording, processing, and the preview are done. It also applies the next time the app opens.",
+    restartWaiting: "You can restart once recording, processing, and the preview are done.",
   },
   show: "View",
   hide: "Close",

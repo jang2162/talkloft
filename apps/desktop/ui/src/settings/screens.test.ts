@@ -12,7 +12,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { setLang } = await import("../i18n/index.ts");
 const { ApiKeys, KeyRow } = await import("./ApiKeys.tsx");
 const { Troubleshoot } = await import("./Troubleshoot.tsx");
-const { About, AboutBody } = await import("./About.tsx");
+const { About, AboutBody, UpdatesBody } = await import("./About.tsx");
 const { Transfer, HistoryPanel } = await import("./Transfer.tsx");
 const { Dictionary, Terms, Rules } = await import("./Dictionary.tsx");
 const { History, HistoryRow } = await import("./History.tsx");
@@ -227,6 +227,26 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
   );
 });
 
+test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세부(latest.json·IP·괄호 덧말)를 말하지 않는다", () => {
+  const update = {
+    current_version: "0.1.1",
+    configured: true,
+    auto_check: false,
+    last_checked_ms: null,
+    phase: { kind: "idle" },
+    restart_offer: false,
+    restart_waiting: true,
+  };
+  const about = createElement(UpdatesBody, { view: update, onChanged: () => undefined });
+  const step = createElement(Onboarding, { step: "updates", readiness: null });
+  for (const element of [about, step]) {
+    both(element, ["켜면 하루 한 번, 끄면 「업데이트 확인」을 누를 때만 확인해요."], ["On: once a day. Off: only when you press Check for Updates."]);
+    for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, element), /latest\.json|IP|그 밖에는|Otherwise/);
+  }
+  both(about, ["녹음·처리·미리보기가 끝나면 재시작할 수 있어요."], ["You can restart once recording, processing, and the preview are done."]);
+  for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, about), /다시 열 때도|next time the app opens/);
+});
+
 test("정보: 판과 고지 다섯 개를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {
   both(createElement(About), ["정보"], ["About"]);
   const view = {
@@ -235,9 +255,11 @@ test("정보: 판과 고지 다섯 개를 두 언어로, 원문은 「보기」�
   };
   both(
     createElement(AboutBody, { view }),
-    ["Talkloft 0.1.0", "MIT 라이선스", "라이선스", "ONNX Runtime 1.24.2 제3자 고지", "Rust 라이브러리", "화면 라이브러리", "보기"],
-    ["Talkloft 0.1.0", "MIT licensed", "Licenses", "ONNX Runtime 1.24.2 third-party notices", "Rust libraries", "Window libraries", "View"],
+    ["Talkloft 0.1.0", "라이선스", "ONNX Runtime 1.24.2 제3자 고지", "Rust 라이브러리", "화면 라이브러리", "보기"],
+    ["Talkloft 0.1.0", "Licenses", "ONNX Runtime 1.24.2 third-party notices", "Rust libraries", "Window libraries", "View"],
   );
+  // 판 줄은 판만 보인다.
+  for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, createElement(AboutBody, { view })), /MIT 라이선스|MIT licensed/);
   // 펼친 원문(<pre>)은 처음 그림에 없다.
   setLang("ko");
   assert.doesNotMatch(renderToStaticMarkup(createElement(AboutBody, { view }) as never), /notice-text/);

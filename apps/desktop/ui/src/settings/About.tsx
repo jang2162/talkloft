@@ -19,7 +19,7 @@ export function About() {
   }, []);
   return (
     <section>
-      <Header title={text.title}>{text.intro}</Header>
+      <Header title={text.title} />
       <Updates />
       {view ? <AboutBody view={view} /> : <Loading />}
     </section>
@@ -112,7 +112,7 @@ export function UpdatesBody({ view, onChanged }: { view: UpdateView; onChanged: 
           </button>
         )}
       </Row>
-      <Row label={text.auto} hint={view.auto_check ? text.autoHint : `${text.autoHint} ${text.manualHint}`}>
+      <Row label={text.auto} hint={text.autoHint}>
         <Switch label={text.auto} checked={view.auto_check} onChange={toggle} />
       </Row>
     </Group>
@@ -125,7 +125,7 @@ export function AboutBody({ view }: { view: AboutView }) {
   return (
     <>
       <p>
-        <strong>{text.version(view.version)}</strong> · {text.appLicense}
+        <strong>{text.version(view.version)}</strong>
       </p>
       <Group title={text.licensesTitle}>
         {view.notices.map((id) => (

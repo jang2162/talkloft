@@ -988,7 +988,12 @@ impl SyncDriver {
         let token = self
             .read_secret(SYNC_TOKEN_SECRET)?
             .ok_or(SyncProblem::MissingSecret)?;
-        Ok((connection.server_url, token))
+        // 동기화 주소 검사는 `HTTPS://` 를 받지만 릴레이 주소 검사는 소문자 스킴만 받는다.
+        let server_url = match connection.server_url.split_once("://") {
+            Some((scheme, rest)) => format!("{}://{rest}", scheme.to_ascii_lowercase()),
+            None => connection.server_url,
+        };
+        Ok((server_url, token))
     }
 
     /// 동기화 서버에 릴레이가 있는지 기기 토큰으로 `/v1/info` 를 한 번 묻는다. 사람이 누르거나 연결하는 흐름에서만

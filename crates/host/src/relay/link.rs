@@ -13,13 +13,14 @@
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 use talkloft_config::KeyPath;
+use talkloft_config::config_file::SttProviderType;
 use talkloft_config::pipeline::{
     PipelineMode, RELAY_SECRET_PREFIX, relay_id_problem, relay_url_problem,
 };
 use talkloft_config::settings::Change;
 use talkloft_llm::relay_proto::{ConnectUri, UriError};
 
-use crate::secrets::SecretError;
+use crate::secrets::{SecretError, StoreError};
 use crate::settings::{Edit, LoadedSettings};
 use crate::sync::SYNC_TOKEN_SECRET;
 use crate::{Host, Secrets, SettingsReadError, SettingsWriteError, SettingsWritten};
@@ -89,11 +90,12 @@ pub fn connect(
 /// 연결하면 주소·토큰 칸만 바꾸고 그 릴레이의 다른 칸(시간 제한·비트율)은 그대로 둔다.
 ///
 /// 토큰은 받은 서버로만 간다(D-91). 같은 쓰기가, `keychain:relay-<id>` 를 `api_key` 로 쓰면서 주소의 origin 이 새 주소와
-/// 다른 제공자의 `api_key` 를 지운다. 저장된 설정이 그 이름을 다른 서버에 묶고 있으면(그런 제공자나 릴레이 칸) 새 토큰은
-/// 설정을 쓴 **뒤에** 넣는다 — 먼저 넣으면 그사이에 앱이 새 토큰을 옛 주소로 보낼 수 있다. 쓰는 동안에는 토큰을 비워
-/// 두어 앞 토큰도 새 주소로 가지 않는다.
+/// 다른 제공자의 `api_key` 를 지운다. 순서는 늘 앞 토큰 지우기 → 설정 쓰기 → 적용 확인 → 새 토큰 넣기다. 앱은 릴레이
+/// 토큰을 발화마다 새로 읽으므로, 실행 중 구성이 새 주소를 쓰기 전에 넣으면 새 토큰이 옛 주소로 간다. 그 사이의 발화는
+/// 토큰이 없어 실패하거나 단계별이 된다.
 ///
-/// 설정을 쓰지 못하면 앞 토큰으로 되돌린다(없었으면 지운다). 되돌리지 못하면 [`RelayLinkError::Restore`].
+/// 설정을 쓰지 못하면 앞 토큰으로 되돌린다. 되돌리지 못하면(앞 토큰을 읽지 못한 때 포함) [`RelayLinkError::Restore`].
+/// 설정을 쓴 뒤의 실패([`RelayLinkError::NotApplied`]·[`RelayLinkError::TokenNotStored`])는 토큰 없이 남는다.
 pub fn connect_token(
     target: &impl RelaySettings,
     relay_id: &str,
@@ -110,20 +112,43 @@ pub fn connect_token(
             problem,
         });
     }
+    // 아래 `set_api_key` 가 거절할 값은 아무것도 바꾸기 전에 거절한다.
+    if token.expose_secret().trim().is_empty() {
+        return Err(RelayLinkError::Secret(SecretError::EmptyKey));
+    }
     let set_now = target.stored_settings().map_err(RelayLinkError::Read)?.set;
     let pipeline = &set_now.config.pipeline;
-    let current = pipeline.relays.get(id);
-    let existed = current.is_some();
+    let existed = pipeline.relays.contains_key(id);
     let replaced = pipeline.relay.clone().filter(|current| current != id);
     let (kept, keys_removed): (Vec<_>, Vec<_>) = provider_addresses(&set_now, id)
         .into_iter()
         .partition(|(_, _, url)| url.as_deref().is_some_and(|url| same_origin(url, base_url)));
-    let bound_elsewhere = !keys_removed.is_empty()
-        || current.is_some_and(|relay| !same_origin(&relay.base_url, base_url));
     let keys_removed: Vec<(&'static str, String)> = keys_removed
         .into_iter()
         .map(|(role, provider, _)| (role, provider))
         .collect();
+    let key_required: Vec<String> = keys_removed
+        .iter()
+        .filter(|(role, provider)| {
+            *role == "stt"
+                && set_now.config.stt.providers.get(provider).is_some_and(|p| {
+                    matches!(
+                        p.kind,
+                        SttProviderType::Deepgram | SttProviderType::Elevenlabs
+                    )
+                })
+        })
+        .map(|(_, provider)| provider.clone())
+        .collect();
+    if !key_required.is_empty() {
+        tracing::info!(
+            relay = id,
+            "relay token is a required key of another server"
+        );
+        return Err(RelayLinkError::KeyRequired {
+            providers: key_required,
+        });
+    }
 
     let at = relay_path(id);
     let mut changes = if existed {
@@ -150,41 +175,40 @@ pub fn connect_token(
     }));
 
     let name = token_name(id);
-    // 덮기 전에 읽는다. 읽지 못하면 되돌릴 수 없으므로 아무것도 바꾸지 않는다.
-    let previous = target.secrets().store().get(&name).map_err(|source| {
-        RelayLinkError::Secret(SecretError::Store {
-            name: name.clone(),
-            source,
-        })
-    })?;
-    let store_new = || {
-        target
-            .secrets()
-            .set_api_key(&name, token.clone())
-            .map_err(RelayLinkError::Secret)
-    };
-    if bound_elsewhere {
-        target
-            .secrets()
-            .delete_api_key(&name)
-            .map_err(RelayLinkError::Secret)?;
-    } else {
-        store_new()?;
-    }
+    // 되돌릴 값. 읽지 못하는 항목이 다시 연결까지 막으면 고칠 길이 없으므로 이어 간다.
+    let previous = target.secrets().store().get(&name);
+    target
+        .secrets()
+        .delete_api_key(&name)
+        .map_err(RelayLinkError::Secret)?;
     let mut written = match target.write_settings(Edit::Screen(Change::Batch(changes))) {
         Ok(written) => written,
         Err(error) => return Err(put_back(target, id, previous, error)),
     };
-    if bound_elsewhere {
-        store_new()?;
-        // 앱은 쓰기 때 구성을 다시 만들며 제공자의 키를 읽는다. 키를 남긴 제공자가 있으면 토큰을 넣은 지금 한 번 더 쓴다.
-        if !kept.is_empty() {
-            match target.write_settings(Edit::Screen(in_use)) {
-                Ok(again) => written = again,
-                Err(error) => {
-                    tracing::warn!(relay = id, %error, "settings not reloaded after storing the relay token");
-                }
-            }
+    if !written.outcome.applied {
+        tracing::warn!(relay = id, "relay settings saved but not applied");
+        return Err(RelayLinkError::NotApplied {
+            reason: written
+                .outcome
+                .assembly_error
+                .map(|error| error.to_string()),
+            keys_removed,
+        });
+    }
+    if let Err(source) = target.secrets().set_api_key(&name, token) {
+        return Err(RelayLinkError::TokenNotStored {
+            source,
+            keys_removed,
+        });
+    }
+    // 앱은 쓰기 때 구성을 다시 만들며 제공자의 키를 읽는다. 키를 남긴 제공자가 있으면 토큰을 넣은 지금 한 번 더 쓴다.
+    if !kept.is_empty() {
+        match target.write_settings(Edit::Screen(in_use)) {
+            Ok(again) if again.outcome.applied => written = again,
+            _ => tracing::warn!(
+                relay = id,
+                "settings not reloaded after storing the relay token"
+            ),
         }
     }
     tracing::info!(
@@ -212,26 +236,21 @@ fn check_id(relay_id: &str) -> Result<(), RelayLinkError> {
     }
 }
 
-/// 설정을 쓰지 못한 뒤 `relay-<id>` 를 앞 값으로 되돌린다. 되돌리지 못하면 새 토큰이 옛 설정 곁에 남지 않게 지우기를
-/// 한 번 해 보고 그 사실을 알린다.
+/// 설정을 쓰지 못한 뒤, 먼저 지운 `relay-<id>` 를 앞 값으로 되돌린다. `previous` 는 지우기 전에 읽은 결과다.
 fn put_back(
     target: &impl RelaySettings,
     id: &str,
-    previous: Option<SecretString>,
+    previous: Result<Option<SecretString>, StoreError>,
     write: SettingsWriteError,
 ) -> RelayLinkError {
     let name = token_name(id);
-    let store = target.secrets().store();
-    let restored = match &previous {
-        Some(previous) => store.set(&name, previous),
-        None => store.delete(&name).map(|_| ()),
-    };
+    let restored = previous.and_then(|previous| match previous {
+        Some(previous) => target.secrets().store().set(&name, &previous),
+        None => Ok(()),
+    });
     match restored {
         Ok(()) => RelayLinkError::Write(write),
         Err(source) => {
-            if let Err(error) = store.delete(&name) {
-                tracing::warn!(relay = id, %error, "relay token not removed after a failed connect");
-            }
             tracing::warn!(relay = id, error = %source, "previous relay token not restored");
             RelayLinkError::Restore(SecretError::Store { name, source })
         }
@@ -350,8 +369,9 @@ pub struct Disconnected {
 }
 
 /// 연결 끊기: 이 릴레이가 `pipeline.relay` 면 `pipeline.mode` 를 `steps` 로(통합 처리였으면) 쓰고 `pipeline.relay` 를
-/// 지우고, `pipeline.relays.<id>` 를 지우고(한 번의 쓰기), 토큰을 지운다(D-74 「연결 끊기」). 없는 릴레이여도 토큰은
-/// 지운다. 설정에 있는 릴레이는 꼴을 보지 않는다 — 이 규칙 전에 가져오기로 들어온 대문자·점 ID 도 지울 수 있어야 한다.
+/// 지우고, `pipeline.relays.<id>` 를 지운다(한 번의 쓰기, D-74 「연결 끊기」). 토큰은 설정보다 **먼저** 지운다 — 뒤에
+/// 지우다 실패하면 설정에 릴레이가 없어 다시 끊을 때 사본을 찾지 못한다. 설정을 쓰지 못하면 토큰을 되돌린다. 없는
+/// 릴레이여도 토큰은 지운다. 설정에 있는 릴레이는 꼴을 보지 않는다 — 이 규칙 전에 가져오기로 들어온 대문자·점 ID 도 지울 수 있어야 한다.
 ///
 /// 게이트웨이로 쓰는 제공자(`api_key: keychain:relay-<id>`)는 지우지 않는다. 토큰이 없어지면 그 제공자는 키 없음이 되고
 /// 화면이 그 제공자를 알린다([`gateway_users`]).
@@ -389,19 +409,20 @@ pub fn disconnect(
             path: relay_path(id),
         });
     }
+    let name = token_name(id);
+    let previous = target.secrets().store().get(&name);
+    let token_deleted = target
+        .secrets()
+        .delete_api_key(&name)
+        .map_err(RelayLinkError::Secret)?;
     let written = if changes.is_empty() {
         None
     } else {
-        Some(
-            target
-                .write_settings(Edit::Screen(Change::Batch(changes)))
-                .map_err(RelayLinkError::Write)?,
-        )
+        match target.write_settings(Edit::Screen(Change::Batch(changes))) {
+            Ok(written) => Some(written),
+            Err(error) => return Err(put_back(target, id, previous, error)),
+        }
     };
-    let token_deleted = target
-        .secrets()
-        .delete_api_key(&token_name(id))
-        .map_err(RelayLinkError::Secret)?;
     tracing::info!(relay = id, token_deleted, "relay disconnected");
     Ok(Disconnected {
         token_deleted,
@@ -461,6 +482,28 @@ pub enum RelayLinkError {
     Secret(SecretError),
     #[error(transparent)]
     Write(SettingsWriteError),
+    /// 이 토큰을 필수 `api_key` 로 쓰는 `deepgram`·`elevenlabs` 제공자의 주소가 새 서버가 아니다. 키를 지우면 설정이
+    /// 검증에 걸리므로 아무것도 바꾸지 않는다(코드 `relay_key_required`).
+    #[error(
+        "STT 제공자 {} 가 이 릴레이 토큰을 다른 주소의 필수 키로 쓴다. 그 제공자의 `api_key` 를 바꾼 뒤 다시 연결한다",
+        .providers.join(", ")
+    )]
+    KeyRequired { providers: Vec<String> },
+    /// 설정은 저장했지만 앱이 적용하지 못해 앞 구성을 계속 쓴다. 릴레이 토큰은 없다(코드 `relay_not_applied`).
+    #[error(
+        "설정은 저장했지만 앱에 적용하지 못해 릴레이 토큰을 넣지 않았다. 설정의 오류를 고친 뒤 다시 연결한다{}",
+        .reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()
+    )]
+    NotApplied {
+        reason: Option<String>,
+        keys_removed: Vec<(&'static str, String)>,
+    },
+    /// 설정은 적용됐는데 새 토큰을 넣지 못했다. 다시 연결한다.
+    #[error("설정은 적용했지만 릴레이 토큰을 저장하지 못했다. 다시 연결한다: {source}")]
+    TokenNotStored {
+        source: SecretError,
+        keys_removed: Vec<(&'static str, String)>,
+    },
     /// 설정을 쓰지 못했는데 앞 토큰으로 되돌리지도 못했다. 그 릴레이는 다시 연결해야 한다.
     #[error("설정을 쓰지 못했고 앞 릴레이 토큰으로 되돌리지 못했다: {0}")]
     Restore(SecretError),
@@ -473,7 +516,13 @@ impl RelayLinkError {
             Self::RelayId(_) => "relay_id",
             Self::Uri(error) => uri_code(error),
             Self::Address { .. } => "invalid",
-            Self::Read(_) | Self::Secret(_) | Self::Write(_) | Self::Restore(_) => return None,
+            Self::KeyRequired { .. } => "relay_key_required",
+            Self::NotApplied { .. } => "relay_not_applied",
+            Self::Read(_)
+            | Self::Secret(_)
+            | Self::Write(_)
+            | Self::Restore(_)
+            | Self::TokenNotStored { .. } => return None,
         })
     }
 
@@ -482,6 +531,10 @@ impl RelayLinkError {
         match self {
             Self::RelayId(_) => "pipeline.relays".to_owned(),
             Self::Address { relay, .. } => format!("pipeline.relays.{relay}.base_url"),
+            Self::KeyRequired { providers } => providers
+                .first()
+                .map(|p| format!("stt.providers.{p}.api_key"))
+                .unwrap_or_default(),
             _ => String::new(),
         }
     }

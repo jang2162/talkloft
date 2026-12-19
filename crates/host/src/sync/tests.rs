@@ -1591,3 +1591,12 @@ async fn the_offer_tells_whether_to_preselect_and_whether_it_is_already_used() {
     let offer = driver.relay_offer().await.unwrap();
     assert!(!offer.preselected && offer.already_used);
 }
+
+#[test]
+fn an_upper_case_sync_scheme_is_given_to_the_relay_in_lower_case() {
+    let d = device("A");
+    connect_to(&d, "HTTPS://Sync.ts.net");
+    let (url, token) = d.host.sync().unwrap().relay_credentials().unwrap();
+    assert_eq!(url, "https://Sync.ts.net");
+    crate::relay::connect_token(&d.host, "home", &url, token).unwrap();
+}

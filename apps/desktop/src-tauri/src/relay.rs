@@ -442,7 +442,13 @@ pub fn link_refusal(error: RelayLinkError) -> std::result::Result<Vec<FieldError
         RelayLinkError::Uri(UriError::BaseUrl) => FieldErrorCode::RelayUriAddress,
         RelayLinkError::Address { .. } => FieldErrorCode::RelayAddress,
         RelayLinkError::Read(error) => return Err(CommandError::of_settings_read(error)),
-        RelayLinkError::Secret(error) | RelayLinkError::Restore(error) => {
+        // 문구는 작업 15 가 나눈다.
+        RelayLinkError::KeyRequired { .. } | RelayLinkError::NotApplied { .. } => {
+            return Err(CommandError::SettingsWrite);
+        }
+        RelayLinkError::Secret(error)
+        | RelayLinkError::Restore(error)
+        | RelayLinkError::TokenNotStored { source: error, .. } => {
             return Err(CommandError::Keychain.logged(error));
         }
         RelayLinkError::Write(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => {

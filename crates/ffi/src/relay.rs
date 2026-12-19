@@ -150,7 +150,9 @@ pub(crate) fn disconnect(host: &Host, relay_id: &str) -> Result<ApiKeyDeleted, T
 fn link_error(error: RelayLinkError) -> TalkloftError {
     match error {
         RelayLinkError::Read(error) => error.into(),
-        RelayLinkError::Secret(error) | RelayLinkError::Restore(error) => error.into(),
+        RelayLinkError::Secret(error)
+        | RelayLinkError::Restore(error)
+        | RelayLinkError::TokenNotStored { source: error, .. } => error.into(),
         RelayLinkError::Write(error) => error.into(),
         refused => config_error(refused.code().unwrap_or("invalid"), refused.key_path()),
     }

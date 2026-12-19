@@ -24,6 +24,8 @@ struct Recording {
     refused: Mutex<Option<String>>,
     /// 이 이름의 `get` 은 실패한다.
     locked: Mutex<Option<String>>,
+    /// 이 이름의 `delete` 는 실패한다.
+    undeletable: Mutex<Option<String>>,
 }
 
 impl Recording {
@@ -52,6 +54,9 @@ impl SecretStore for Recording {
         self.inner.set(name, value)
     }
     fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        if self.undeletable.lock().unwrap().as_deref() == Some(name) {
+            return Err(StoreError::new("undeletable"));
+        }
         self.inner.delete(name)
     }
 }
@@ -231,7 +236,8 @@ fn a_failed_write_leaves_neither_a_token_nor_a_relay_entry() {
     let error = connect(&opened.host, "home", &uri("https://relay.home.ts.net")).unwrap_err();
     assert!(matches!(error, RelayLinkError::Write(_)), "{error:?}");
     assert_eq!(error.code(), None);
-    assert_eq!(opened.sets(), ["relay-home"]);
+    // 설정을 쓰기 전에는 토큰을 넣지 않는다.
+    assert!(opened.sets().is_empty());
     assert_eq!(opened.token("relay-home"), None, "token left behind");
     assert_eq!(opened.pipeline(), before, "relay entry left behind");
 }
@@ -316,6 +322,8 @@ struct Watching<'a> {
     opened: &'a Opened,
     seen: Mutex<Vec<(String, String)>>,
     writes: Mutex<usize>,
+    /// 이 번째부터의 쓰기는 실패한다.
+    fail_from: Option<usize>,
 }
 
 impl<'a> Watching<'a> {
@@ -324,11 +332,17 @@ impl<'a> Watching<'a> {
             opened,
             seen: Mutex::default(),
             writes: Mutex::default(),
+            fail_from: None,
         }
     }
 
+    /// 저장된 설정과 실행 중 구성(릴레이 토큰은 발화마다 이 구성의 주소로 새로 읽는다) 둘 다 본다.
     fn look(&self) {
-        let set = self.opened.host.stored_settings().unwrap().set;
+        self.look_at(&self.opened.host.stored_settings().unwrap().set);
+        self.look_at(self.opened.host.assembly().config());
+    }
+
+    fn look_at(&self, set: &talkloft_config::ConfigSet) {
         let mut targets: Vec<(Option<talkloft_config::SecretRef>, String)> = Vec::new();
         for relay in set.config.pipeline.relays.values() {
             targets.push((Some(relay.token.clone()), relay.base_url.clone()));
@@ -363,8 +377,15 @@ impl RelaySettings for Watching<'_> {
         self.opened.host.stored_settings()
     }
     fn write_settings(&self, edit: Edit) -> Result<SettingsWritten, SettingsWriteError> {
-        *self.writes.lock().unwrap() += 1;
+        let count = {
+            let mut writes = self.writes.lock().unwrap();
+            *writes += 1;
+            *writes
+        };
         self.look();
+        if self.fail_from.is_some_and(|from| count >= from) {
+            return Err(SettingsWriteError::NoDatabase);
+        }
         let written = self.opened.host.write_settings(edit);
         self.look();
         written
@@ -655,4 +676,158 @@ fn put_named(opened: &Opened, name: &str, value: &str) {
         .inner
         .set(name, &SecretString::from(value))
         .unwrap();
+}
+
+/// 저장은 되지만 앱이 구성을 만들지 못하는 설정(검증은 지난다).
+fn break_assembly(opened: &Opened) {
+    opened.write("llm.providers.local.base_url", json!("not a url"));
+}
+
+fn connect_b(target: &impl RelaySettings) -> Result<Connected, RelayLinkError> {
+    connect_token(
+        target,
+        "home",
+        "https://b.ts.net",
+        SecretString::from(TOKEN),
+    )
+}
+
+#[test]
+fn a_token_is_not_stored_while_the_app_still_runs_the_old_settings() {
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+    gateway(&opened, "https://a.ts.net");
+    break_assembly(&opened);
+    let watching = Watching::new(&opened);
+    // 다시 눌러도(저장된 설정은 이미 새 주소다) 같다.
+    for removed in [2, 0] {
+        let error = connect_b(&watching).unwrap_err();
+        let RelayLinkError::NotApplied { keys_removed, .. } = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(keys_removed.len(), removed);
+        assert_eq!(error.code(), Some("relay_not_applied"));
+        assert!(!format!("{error:?} {error}").contains(TOKEN));
+        assert_eq!(opened.token("relay-home"), None);
+    }
+    watching.assert_never_sent("a.ts.net", TOKEN);
+    opened.write(
+        "llm.providers.local.base_url",
+        json!("http://127.0.0.1:1/v1"),
+    );
+    connect_b(&watching).unwrap();
+    watching.assert_never_sent("a.ts.net", TOKEN);
+    assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+}
+
+#[test]
+fn an_unreadable_previous_token_does_not_block_reconnecting() {
+    // 설정에 릴레이가 있을 때와, 읽지 못하는 항목만 남았을 때.
+    for existed in [true, false] {
+        let opened = open();
+        if existed {
+            connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+        }
+        put_old_token(&opened);
+        opened.store.lock(Some("relay-home"));
+        connect_b(&opened.host).unwrap();
+        opened.store.lock(None);
+        assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+    }
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+    put_old_token(&opened);
+    opened.store.lock(Some("relay-home"));
+    fail_settings_writes(&opened);
+    let error = connect_b(&opened.host).unwrap_err();
+    assert!(matches!(error, RelayLinkError::Restore(_)), "{error:?}");
+    opened.store.lock(None);
+    assert_eq!(opened.token("relay-home"), None);
+}
+
+#[test]
+fn a_token_that_cannot_be_stored_after_the_write_still_tells_which_keys_went() {
+    let opened = open();
+    gateway(&opened, "https://a.ts.net");
+    opened.store.refuse(TOKEN);
+    let error = connect_b(&opened.host).unwrap_err();
+    let RelayLinkError::TokenNotStored { keys_removed, .. } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(keys_removed.len(), 2);
+    assert!(!format!("{error:?} {error}").contains(TOKEN));
+    assert_eq!(opened.token("relay-home"), None);
+    assert_eq!(opened.pipeline()["relay"], "home");
+}
+
+#[test]
+fn a_failed_rebuild_write_still_leaves_the_relay_connected() {
+    let opened = open();
+    gateway(&opened, "https://b.ts.net");
+    let mut watching = Watching::new(&opened);
+    watching.fail_from = Some(2);
+    let connected = connect_b(&watching).unwrap();
+    assert!(connected.written.outcome.applied);
+    assert_eq!(*watching.writes.lock().unwrap(), 2);
+    assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+}
+
+#[test]
+fn a_blank_token_changes_nothing() {
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+    let before = opened.pipeline();
+    let error = connect_token(
+        &opened.host,
+        "home",
+        "https://b.ts.net",
+        SecretString::from("  "),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, RelayLinkError::Secret(SecretError::EmptyKey)),
+        "{error:?}"
+    );
+    assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+    assert_eq!(opened.pipeline(), before);
+}
+
+#[test]
+fn a_cloud_provider_that_needs_the_token_is_named_and_nothing_changes() {
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+    opened.write(
+        "stt.providers.dg",
+        json!({ "type": "deepgram", "api_key": "keychain:relay-home" }),
+    );
+    let before = opened.pipeline();
+    let error = connect_b(&opened.host).unwrap_err();
+    assert_eq!(error.code(), Some("relay_key_required"));
+    assert_eq!(error.key_path(), "stt.providers.dg.api_key");
+    assert!(error.to_string().contains("dg"), "{error}");
+    assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+    assert_eq!(opened.pipeline(), before);
+}
+
+#[test]
+fn a_disconnect_that_fails_halfway_can_be_run_again() {
+    let opened = open();
+    put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+    connect_b(&opened.host).unwrap();
+    let before = opened.pipeline();
+
+    *opened.store.undeletable.lock().unwrap() = Some("relay-home".to_owned());
+    let error = disconnect_synced(&opened.host).unwrap_err();
+    assert!(matches!(error, RelayLinkError::Secret(_)), "{error:?}");
+    assert_eq!(opened.pipeline(), before);
+    *opened.store.undeletable.lock().unwrap() = None;
+
+    let mut watching = Watching::new(&opened);
+    watching.fail_from = Some(1);
+    let error = disconnect_synced(&watching).unwrap_err();
+    assert!(matches!(error, RelayLinkError::Write(_)), "{error:?}");
+    assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+
+    assert_eq!(disconnect_synced(&opened.host).unwrap(), ["home"]);
+    assert_eq!(opened.token("relay-home"), None);
 }

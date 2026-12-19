@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { oneAtATime } from "./accountsLogic";
-import { api, ApiError } from "./api";
+import { api } from "./api";
 import { ConfirmDialog, failureOf } from "./ConfirmDialog";
 import { errorText, relaySummary } from "./format";
-import { type Key, t } from "./i18n/index.ts";
+import { t } from "./i18n/index.ts";
 import {
   type Draft,
   isDirty,
@@ -14,11 +14,10 @@ import {
   type Role,
   ROLES,
   savedOf,
-  toEntry,
-  toSave,
 } from "./relayLogic";
-import { initial, locate, type Located, reduceRelay, type State } from "./relayState";
-import type { RelayTestReply, RelayTestRequest, RelayView } from "./types";
+import { placeName, restoreRelay, saveRelay, testUpstream } from "./relayRequests";
+import { initial, locate, reduceRelay, type State } from "./relayState";
+import type { RelayView } from "./types";
 import { UpstreamRow } from "./UpstreamForm";
 
 /** 열 때, 「새로 고침」을 누를 때만 읽는다. 편집이 있으면 읽거나 되돌리기 전에 묻는다. */
@@ -58,54 +57,31 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     setGoto(null);
   }, [goto]);
 
-  // 긴 화면 아래에서 누른 뒤에도 결과가 보인다. 되돌리기 창이 초점을 돌려준 뒤에 옮긴다.
+  // 긴 화면 아래에서 누른 뒤에도 결과가 보인다. 창이 닫히며 돌려준 초점 뒤에 옮기고, 창만 닫은 것은 옮기지 않는다.
   useEffect(() => {
-    if ((notice || failure) && !asking) document.getElementById("relay-result")?.focus();
-  }, [notice, failure, asking]);
+    if (notice || failure) document.getElementById("relay-result")?.focus();
+  }, [notice, failure]);
 
   const save = () =>
     void once(async () => {
       if (!view || !draft) return;
       latest.current++;
       dispatch({ type: "saving" });
-      try {
-        const next = await api.post<RelayView>("/api/relay/save", toSave(view, draft));
-        dispatch({ type: "saved", view: next, notice: "saved" });
-      } catch (error) {
-        const { code, problems } = failureOf(error);
-        dispatch({ type: "saveFailed", failure: { code, places: locate(problems, draft) } });
-      }
+      dispatch(await saveRelay(api, view, draft));
     });
 
   const test = async (role: Role, item: Item) => {
     if (!view) return;
-    const body: RelayTestRequest = { role, entry: toEntry(savedOf(view, role, item), item) };
     dispatch({ type: "testing", item });
-    try {
-      const reply = await api.post<RelayTestReply>("/api/relay/test", body);
-      dispatch({ type: "tested", item, reply });
-    } catch (error) {
-      const { code, problems } = failureOf(error);
-      dispatch({ type: "tested", item, failure: { code, places: locate(problems, { stt: [item], llm: [item] }) } });
-    }
+    dispatch(await testUpstream(api, view, role, item));
   };
 
   const restore = async () => {
     if (!view?.previous) return;
-    try {
-      const next = await api.post<RelayView>("/api/relay/restore", { revision: view.revision });
-      latest.current++;
-      dispatch({ type: "saved", view: next, notice: "restored" });
-      setAsking(null);
-    } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      // 거절의 자리는 직전 판의 것이다.
-      const lines = locate(error.problems, view.previous).map((p) =>
-        p.role ? `${placeName(p)} — ${p.line}` : p.line,
-      );
-      if (error.code === "missing_key") lines.push(t("relayScreen.restoreKeyHint"));
-      throw new ApiError(error.status, error.code, lines);
-    }
+    const next = await restoreRelay(api, view);
+    latest.current++;
+    dispatch({ type: "saved", view: next, notice: "restored" });
+    setAsking(null);
   };
 
   return (
@@ -164,31 +140,6 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
       )}
     </>
   );
-}
-
-const FIELD_LABELS: Record<string, Key> = {
-  id: "relayScreen.field.id",
-  type: "relayScreen.field.type",
-  base_url: "relayScreen.field.base_url",
-  model: "relayScreen.field.model",
-  timeout_ms: "relayScreen.field.timeout_ms",
-  api_key: "relayScreen.field.api_key",
-  vocabulary: "relayScreen.field.vocabulary",
-  language: "relayScreen.field.language",
-  allow_cloud: "relayScreen.field.allow_cloud",
-};
-
-/** `정리 2번 「claude」 · API 키` */
-function placeName(place: Located): string {
-  const name = t("relayScreen.place", {
-    role: t(`relayScreen.${place.role!}`),
-    n: place.index + 1,
-    id: place.id ?? "?",
-  });
-  if (!place.field) return name;
-  // 모르는 칸은 서버가 적은 이름 그대로다.
-  const known = Object.hasOwn(FIELD_LABELS, place.field) ? t(FIELD_LABELS[place.field]) : place.field;
-  return `${name} · ${known}`;
 }
 
 export type ScreenProps = {
@@ -277,8 +228,8 @@ export function RelayScreen(props: ScreenProps) {
           )}
           {failure && (
             <div id="relay-result" tabIndex={-1} className="callout tone-error" role="alert">
-              <p>{errorText(failure.code)}</p>
-              {failure.code === "stale" && (
+              <p>{failure.code === "network" ? t("relayScreen.saveUnknown") : errorText(failure.code)}</p>
+              {(failure.code === "stale" || failure.code === "network") && (
                 <button type="button" className="secondary" onClick={onRefresh}>
                   {t("relayScreen.reload")}
                 </button>
@@ -289,8 +240,8 @@ export function RelayScreen(props: ScreenProps) {
                     <li key={i}>
                       {place.role && <>{placeName(place)} </>}
                       <code>{place.line}</code>{" "}
-                      {place.item && draft[place.role!].some((item) => item.uid === place.item!.uid) && (
-                        <button type="button" className="secondary" onClick={() => onGoto(place.item!.uid)}>
+                      {place.uid && draft[place.role!].some((item) => item.uid === place.uid) && (
+                        <button type="button" className="secondary" onClick={() => onGoto(place.uid!)}>
                           {t("relayScreen.goto")}
                         </button>
                       )}
@@ -310,9 +261,13 @@ export function RelayScreen(props: ScreenProps) {
             <div className={`callout tone-${summary!.tone}`}>
               {view.state === "missing_keys" && <p>{t("relay.hint.missing_keys")}</p>}
               <ul>
-                {view.problems.map((line, i) => (
+                {locate(view.problems, {
+                  stt: view.stt.map((entry) => entry.id),
+                  llm: view.llm.map((entry) => entry.id),
+                }).map((place, i) => (
                   <li key={i}>
-                    <code>{line}</code>
+                    {place.role && <>{placeName(place)} </>}
+                    <code>{place.line}</code>
                   </li>
                 ))}
               </ul>

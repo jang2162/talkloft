@@ -105,3 +105,21 @@ test("읽기 실패는 앞 초안을 둔다", () => {
 test("처음 상태의 초안은 toDraft 다", () => {
   assert.equal(loaded().draft?.llm.length, toDraft(view()).llm.length);
 });
+
+test("버린 키를 쥔 시험 결과와 거절은 상태에 남지 않고, 「이 항목으로」는 남는다", () => {
+  let s = loaded();
+  const typed = { ...items(s)[0], newKey: "sk-secret" };
+  s = reduceRelay(s, { type: "edit", draft: { ...s.draft!, llm: [typed, items(s)[1]] } });
+  s = reduceRelay(s, { type: "testing", item: typed });
+  s = reduceRelay(s, { type: "tested", item: typed, reply });
+  s = reduceRelay(s, { type: "saving" });
+  s = reduceRelay(s, { type: "saveFailed", failure: { code: "invalid", places: locate(["llm[0].model: x"], s.draft!) } });
+  s = reduceRelay(s, { type: "edit", draft: { ...s.draft!, llm: [{ ...typed, newKey: "" }, items(s)[1]] } });
+  assert.ok(!JSON.stringify(s).includes("sk-secret"));
+  assert.equal(s.failure?.places[0].uid, typed.uid);
+});
+
+test("자리에 칸이 없는 「missing field」는 문장에서 칸을 읽는다", () => {
+  const places = locate(["llm[0]: missing field `model`"], loaded().draft!);
+  assert.equal(places[0].field, "model");
+});

@@ -154,7 +154,7 @@ export const ko = {
   "relayScreen.checking": "확인 중",
   "relayScreen.notChecked": "상태 확인 안 함",
   "relayScreen.checkingHint": "「확인 중」인 항목은 잠시 뒤 「새로 고침」을 누릅니다.",
-  "relayScreen.issue.reenterKey": "주소나 종류가 바뀌어 키를 다시 넣어야 합니다.",
+  "relayScreen.issue.reenterKey": "주소나 종류가 바뀌었습니다. 키를 다시 넣거나 「키를 쓰지 않음」을 고릅니다.",
   "relayScreen.issue.confirmCloud": "나가는 곳을 확인해야 저장할 수 있습니다.",
   "relayScreen.field.id": "ID",
   "relayScreen.field.type": "종류",
@@ -197,6 +197,10 @@ export const ko = {
   "error.cloud_not_confirmed": "바깥으로 나가는 주소를 확인하지 않은 항목이 있습니다.",
   "error.invalid": "설정 값이 틀렸습니다.",
   "error.missing_key": "API 키를 읽지 못하는 항목이 있습니다.",
+  "relayScreen.keyServer": "서버에서 관리하는 키",
+  "relayScreen.keyServerNote": "이 키는 relay.yaml 의 env:·file: 참조입니다. 바꾸거나 「키를 쓰지 않음」을 고르면 참조가 빠지고, 콘솔에서는 새 참조를 적을 수 없습니다.",
+  "relayScreen.saveUnknown": "서버의 답을 받지 못했습니다. 저장됐을 수 있습니다. 다시 읽어 확인합니다.",
+  "relayScreen.moved": "{id}: {n}번째로 옮겼습니다.",
 } as const;
 
 export type Key = keyof typeof ko;

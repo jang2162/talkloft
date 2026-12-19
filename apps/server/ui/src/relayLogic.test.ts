@@ -201,3 +201,71 @@ test("빈칸만 넣은 키는 넣지 않은 것이다", () => {
   const moved = { ...setField(item, "base_url", "http://10.0.0.3/v1"), newKey: "  " };
   assert.deepEqual(issuesOf(saved, moved), ["reenterKey"]);
 });
+
+// 리뷰 수정 1: 버린 새 키는 알린다.
+const typedAt = (item: Item, url: string, key = "sk-new") => ({ ...setField(item, "base_url", url), newKey: key });
+
+test("새 항목: 주소를 고쳐 새 키를 버리면 키를 다시 정할 때까지 걸린다", () => {
+  const added = newItem("llm", toDraft(view()));
+  const moved = setField(typedAt(added, "http://10.0.0.1/v"), "base_url", "http://10.0.0.1/v1");
+  assert.equal(moved.newKey, "");
+  assert.deepEqual(issuesOf(undefined, moved), ["reenterKey"]);
+  // 주소를 되돌려도 키는 돌아오지 않고 계속 걸린다.
+  const back = setField(moved, "base_url", "http://10.0.0.1/v");
+  assert.equal(back.newKey, "");
+  assert.deepEqual(issuesOf(undefined, back), ["reenterKey"]);
+  assert.deepEqual(issuesOf(undefined, { ...back, newKey: "sk" }), []);
+  assert.deepEqual(issuesOf(undefined, { ...back, dropKey: true }), []);
+  assert.deepEqual(issuesOf(undefined, setField({ ...back, dropKey: true }, "base_url", "http://10.0.0.2/v1")), [
+    "reenterKey",
+  ]);
+});
+
+test("키를 먼저 넣고 주소를 처음 적어도 걸린다. 키를 넣은 적이 없으면 걸리지 않는다", () => {
+  const added = newItem("llm", toDraft(view()));
+  const first = setField({ ...added, newKey: "sk" }, "base_url", "http://10.0.0.1/v1");
+  assert.deepEqual(issuesOf(undefined, first), ["reenterKey"]);
+  assert.deepEqual(issuesOf(undefined, setField(added, "base_url", "http://10.0.0.1/v1")), []);
+});
+
+test("저장된 키가 없던 항목과 있던 항목도 같다", () => {
+  const v = view();
+  const none = toDraft(v).stt[0];
+  const moved = setField(typedAt(none, "http://10.0.0.1/v1"), "base_url", "http://10.0.0.2/v1");
+  assert.deepEqual(issuesOf(v.stt[0], moved), ["reenterKey"]);
+  // 저장한 주소로 돌아와도 버린 새 키를 말없이 옛 키로 갈음하지 않는다.
+  const { saved, item } = home();
+  const changed = { ...item, newKey: "sk" };
+  const back = setField(setField(changed, "base_url", "http://10.0.0.2/v1"), "base_url", saved.settings.base_url);
+  assert.deepEqual(issuesOf(saved, back), ["reenterKey"]);
+});
+
+test("종류를 바꿨다 돌아오면 저장 전의 값이 돌아오고 새 키는 돌아오지 않는다", () => {
+  const added = newItem("llm", toDraft(view()));
+  const url = "http://10.0.0.1/v1";
+  const typed = { ...setField(setField(added, "base_url", url), "model", "mine"), newKey: "sk" };
+  const there = setType(typed, "anthropic");
+  assert.equal(there.settings.model, undefined);
+  const back = setType(there, "openai_compatible");
+  assert.deepEqual(back.settings, typed.settings);
+  assert.equal(back.newKey, "");
+  assert.deepEqual(issuesOf(undefined, back), ["reenterKey"]);
+
+  const { saved, item } = home();
+  const edited = setField(item, "model", "not-saved-yet");
+  const again = setType(setType(edited, "anthropic", saved), "openai_compatible", saved);
+  assert.equal(again.settings.model, "not-saved-yet");
+  // 다른 종류에서 적은 값도 그 종류로 돌아가면 남아 있다.
+  const claude = setType(setType(setField(setType(item, "anthropic", saved), "model", "c"), "openai_compatible", saved), "anthropic", saved);
+  assert.equal(claude.settings.model, "c");
+});
+
+test("종류를 바꿨다 돌아와도 클라우드 확인은 그 주소에 묶인 것만", () => {
+  const added = newItem("llm", toDraft(view()));
+  const cloud = setField(added, "base_url", "https://a.example/v1");
+  const unconfirmed = setType(setType(cloud, "anthropic"), "openai_compatible");
+  assert.equal(toEntry(undefined, unconfirmed).allow_cloud, false);
+  const confirmed = setType(setType(confirmCloud(cloud, true), "anthropic"), "openai_compatible");
+  assert.equal(toEntry(undefined, confirmed).allow_cloud, true);
+  assert.equal(toEntry(undefined, setType(confirmCloud(cloud, true), "anthropic")).allow_cloud, false);
+});

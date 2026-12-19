@@ -19,6 +19,10 @@ export type Item = {
   newKey: string;
   /** 저장한 키를 쓰지 않는다. */
   dropKey: boolean;
+  /** 주소가 바뀌어 넣은 새 키를 버렸다. 새 키나 「쓰지 않음」을 정할 때까지 저장하지 않는다. */
+  keyDiscarded: boolean;
+  /** 종류를 바꾸며 비운 칸을 종류별로 둔다. 키는 두지 않는다. */
+  stash: Record<string, Settings>;
 };
 
 export type Draft = { revision: string; stt: Item[]; llm: Item[] };
@@ -126,6 +130,8 @@ function fromEntry(entry: RelayEntry): Item {
     confirmed: entry.allow_cloud && endpoint ? [endpoint] : [],
     newKey: "",
     dropKey: false,
+    keyDiscarded: false,
+    stash: {},
   };
 }
 
@@ -145,6 +151,8 @@ export function newItem(role: Role, draft: Draft): Item {
     confirmed: [],
     newKey: "",
     dropKey: false,
+    keyDiscarded: false,
+    stash: {},
   };
 }
 
@@ -154,8 +162,9 @@ export function savedOf(view: RelayView, role: Role, item: Item): RelayEntry | u
 
 /** 주소가 달라지면 앞 주소에 넣은 키와 「쓰지 않음」을 버린다. */
 function withSettings(item: Item, settings: Settings): Item {
-  const same = endpointOf(item.settings) === endpointOf(settings);
-  return { ...item, settings, ...(same ? {} : { newKey: "", dropKey: false }) };
+  if (endpointOf(item.settings) === endpointOf(settings)) return { ...item, settings };
+  const keyDiscarded = item.keyDiscarded || item.newKey.trim() !== "";
+  return { ...item, settings, newKey: "", dropKey: false, keyDiscarded };
 }
 
 /** `undefined` 와 빈 글은 칸을 지운다. */
@@ -166,14 +175,16 @@ export function setField(item: Item, field: string, value: unknown): Item {
   return withSettings(item, settings);
 }
 
-/** 저장된 종류로 돌아오면 비웠던 칸을 저장된 값으로 되살린다. */
+const kindFields = (settings: Settings): Settings =>
+  Object.fromEntries(KIND_FIELDS.filter((field) => field in settings).map((field) => [field, settings[field]]));
+
+/** 앞서 그 종류에 두었던 값을, 없으면 저장된 종류의 저장된 값을 되살린다. 키는 되살리지 않는다. */
 export function setType(item: Item, kind: string, saved?: RelayEntry): Item {
+  const stash = { ...item.stash, [kindOf(item.settings)]: kindFields(item.settings) };
   const settings: Settings = { ...item.settings, type: kind };
   for (const field of KIND_FIELDS) delete settings[field];
-  if (saved && kindOf(saved.settings) === kind) {
-    for (const field of KIND_FIELDS) if (field in saved.settings) settings[field] = saved.settings[field];
-  }
-  return withSettings(item, settings);
+  const stored = saved && kindOf(saved.settings) === kind ? kindFields(saved.settings) : {};
+  return { ...withSettings(item, { ...settings, ...(stash[kind] ?? stored) }), stash };
 }
 
 export function isConfirmed(item: Item): boolean {
@@ -193,7 +204,8 @@ export type Issue = "reenterKey" | "confirmCloud";
 /** 저장하기 전에 사람이 정해야 하는 것. */
 export function issuesOf(saved: RelayEntry | undefined, item: Item): Issue[] {
   const issues: Issue[] = [];
-  if (saved && !item.newKey.trim() && !item.dropKey && keyMustBeReentered(saved, item.settings)) issues.push("reenterKey");
+  const lost = item.keyDiscarded || (saved !== undefined && keyMustBeReentered(saved, item.settings));
+  if (lost && !item.newKey.trim() && !item.dropKey) issues.push("reenterKey");
   if (isCloud(item.settings) && !isConfirmed(item)) issues.push("confirmCloud");
   return issues;
 }

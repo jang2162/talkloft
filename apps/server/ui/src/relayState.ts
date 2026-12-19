@@ -10,19 +10,23 @@ export type Located = {
   index: number;
   id: string | null;
   field: string | null;
-  /** 보낸 목록의 항목. 직전 판의 자리면 `null`. */
+  /** 보낸 목록의 항목. 직전 판의 자리거나 그 뒤에 고쳤으면 `null`. */
   item: Item | null;
+  /** 「이 항목으로」가 가는 곳. 항목을 고쳐도 남는다. */
+  uid: string | null;
 };
 
 export function locate(problems: string[], lists: Record<Role, readonly (Item | string)[]>): Located[] {
   return problems.map((line) => {
     const found = /^(stt|llm)\[(\d+)\](?:\.([A-Za-z0-9_-]+))?/.exec(line);
-    if (!found) return { line, role: null, index: 0, id: null, field: null, item: null };
+    if (!found) return { line, role: null, index: 0, id: null, field: null, item: null, uid: null };
     const role = found[1] as Role;
     const index = Number(found[2]);
     const at = lists[role][index];
     const item = typeof at === "object" ? at : null;
-    return { line, role, index, id: item ? item.id : ((at as string) ?? null), field: found[3] ?? null, item };
+    // 빠진 칸은 자리에 없고 문장에만 있다.
+    const field = found[3] ?? /missing field `([A-Za-z0-9_]+)`/.exec(line)?.[1] ?? null;
+    return { line, role, index, id: item ? item.id : ((at as string) ?? null), field, item, uid: item?.uid ?? null };
   });
 }
 
@@ -69,6 +73,14 @@ export type Event =
 /** 새로 읽은 판. 앞 초안(새 키 포함)과 시험 결과를 버린다. */
 const fresh = (view: RelayView): State => ({ ...initial, view, draft: toDraft(view), loading: false });
 
+/** 초안에서 빠진 항목 객체를 놓는다. 그 안에는 버린 새 키가 있을 수 있다. */
+function forget(state: State, draft: Draft): State {
+  const live = new Set<Item>([...draft.stt, ...draft.llm]);
+  const tests = Object.fromEntries(Object.entries(state.tests).filter(([, tested]) => live.has(tested.item)));
+  const places = state.failure?.places.map((p) => (p.item && !live.has(p.item) ? { ...p, item: null } : p));
+  return { ...state, tests, failure: state.failure && { code: state.failure.code, places: places! } };
+}
+
 export function reduceRelay(state: State, event: Event): State {
   switch (event.type) {
     case "loading":
@@ -79,7 +91,7 @@ export function reduceRelay(state: State, event: Event): State {
       return { ...state, loading: false, loadFailed: event.code };
     case "edit":
       // 저장하는 동안의 편집은 답이 덮는다.
-      return state.saving ? state : { ...state, draft: event.draft, notice: null };
+      return state.saving ? state : { ...forget(state, event.draft), draft: event.draft, notice: null };
     case "saving":
       return { ...state, saving: true, failure: null, notice: null };
     case "saved":

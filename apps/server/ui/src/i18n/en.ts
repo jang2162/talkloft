@@ -157,7 +157,7 @@ export const en: Record<Key, string> = {
   "relayScreen.checking": "Checking",
   "relayScreen.notChecked": "Not health-checked",
   "relayScreen.checkingHint": "For entries shown as Checking, press Refresh in a moment.",
-  "relayScreen.issue.reenterKey": "The address or type changed, so enter the key again.",
+  "relayScreen.issue.reenterKey": "The address or type changed. Enter the key again or choose Use no key.",
   "relayScreen.issue.confirmCloud": "Confirm where data goes before saving.",
   "relayScreen.field.id": "ID",
   "relayScreen.field.type": "Type",
@@ -200,4 +200,8 @@ export const en: Record<Key, string> = {
   "error.cloud_not_confirmed": "Some entry sends data outside and is not confirmed.",
   "error.invalid": "Some setting is invalid.",
   "error.missing_key": "Some entry has an API key that cannot be read.",
+  "relayScreen.keyServer": "Key managed on the server",
+  "relayScreen.keyServerNote": "This key is an env: or file: reference in relay.yaml. Replacing it or choosing Use no key removes the reference, and the console cannot write a new one.",
+  "relayScreen.saveUnknown": "No reply from the server. The settings may have been saved. Reload to check.",
+  "relayScreen.moved": "{id}: moved to position {n}.",
 };

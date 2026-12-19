@@ -1,5 +1,5 @@
 // 추론 서버 항목 하나: 목록의 줄과 그 아래의 폼. 편집은 곧바로 초안에 담긴다.
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { errorText } from "./format";
 import { type Key, t } from "./i18n/index.ts";
 import {
@@ -24,6 +24,7 @@ import {
   setField,
   setType,
 } from "./relayLogic";
+import { testLine } from "./relayRequests";
 import { problemsAt, testOf, type Tested } from "./relayState";
 import type { ScreenProps } from "./Relay";
 import type { RelayEntry, RelayView } from "./types";
@@ -46,7 +47,8 @@ function keyLabel(view: RelayView, role: Role, saved: RelayEntry | undefined, it
   if (item.newKey.trim()) return "relayScreen.keyNew";
   if (isUnreadable(view, role, item)) return "relayScreen.keyUnreadable";
   const kept = saved && saved.key !== "none" && !item.dropKey && !keyMustBeReentered(saved, item.settings);
-  return kept ? "relayScreen.keySaved" : "relayScreen.keyNone";
+  if (!kept) return "relayScreen.keyNone";
+  return saved.key === "server" ? "relayScreen.keyServer" : "relayScreen.keySaved";
 }
 
 /** 저장한 그대로일 때만 상태를 보인다. 클라우드는 서버가 확인하지 않는다. */
@@ -70,7 +72,14 @@ export function UpstreamRow(props: RowProps) {
   const noTest = running || issues.includes("reenterKey");
   const [tone, status] = statusOf(saved, item);
   const of = (label: string) => `${label}: ${item.id}`;
-  const reorder = (to: number) => onEdit({ ...draft, [role]: move(list, index, to) });
+  // 줄은 `uid` 로 남으므로 여기 적은 말이 옮긴 뒤에 읽힌다.
+  const [moved, setMoved] = useState("");
+  const reorder = (to: number) => {
+    const next = move(list, index, to);
+    if (next === list) return;
+    setMoved(t("relayScreen.moved", { id: item.id, n: to + 1 }));
+    onEdit({ ...draft, [role]: next });
+  };
   const model = typeof item.settings.model === "string" ? item.settings.model : DEFAULT_MODEL[kindOf(item.settings)];
 
   return (
@@ -140,6 +149,9 @@ export function UpstreamRow(props: RowProps) {
           {t("relayScreen.remove")}
         </button>
       </div>
+      <span className="visually-hidden" role="status">
+        {moved}
+      </span>
       <div className="notes">
         {isCloud(item.settings) && <p className="hint">{t("relayScreen.fee")}</p>}
         {issues.map((issue) => (
@@ -167,7 +179,7 @@ function Result({ tested }: { tested: Tested }) {
       <p className="callout tone-error">
         {errorText(failure.code)}{" "}
         {failure.places.map((place) => (
-          <code key={place.line}>{place.line}</code>
+          <code key={place.line}>{testLine(place)}</code>
         ))}
       </p>
     );
@@ -188,6 +200,8 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
   const kind = kindOf(settings);
   const kinds = KINDS[role].includes(kind) ? KINDS[role] : [...KINDS[role], kind];
   const value = (field: string) => String(settings[field] ?? "");
+  const savedKey = saved !== undefined && saved.key !== "none";
+  const reenter = issuesOf(saved, item).includes("reenterKey");
 
   const text = (field: "base_url" | "model" | "language", placeholder?: string, type = "text") => (
     <label className="field">
@@ -269,7 +283,8 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
           onChange={(e) => onChange({ ...item, newKey: e.target.value, dropKey: false })}
         />
       </label>
-      {saved && saved.key !== "none" && !item.newKey && <p className="hint">{t("relayScreen.keyHidden")}</p>}
+      {saved?.key === "server" && <p className="hint">{t("relayScreen.keyServerNote")}</p>}
+      {saved?.key === "saved" && !item.newKey && !reenter && <p className="hint">{t("relayScreen.keyHidden")}</p>}
       {item.newKey && (
         <p className="hint">
           {t("relayScreen.keyTyped")}{" "}
@@ -285,7 +300,7 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
           </button>
         </p>
       )}
-      {saved && saved.key !== "none" && !item.newKey && (
+      {(savedKey || item.keyDiscarded) && !item.newKey && (
         <label className="check">
           <input type="checkbox" checked={item.dropKey} onChange={(e) => onChange({ ...item, dropKey: e.target.checked })} />
           {t("relayScreen.keyDrop")}

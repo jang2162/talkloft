@@ -17,6 +17,7 @@ jobs:
   rust:
     name: rust (macos-latest)
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # 인자 없이 부르면 rust-toolchain.toml 의 버전과 컴포넌트를 설치한다.
@@ -36,6 +37,7 @@ jobs:
   rust-windows:
     name: rust (windows-latest, check only)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: rustup toolchain install
@@ -56,6 +58,7 @@ jobs:
   rust-linux:
     name: rust (ubuntu-latest, OS 비의존 크레이트)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server -p talkloft-opus -p talkloft-relay-proto -p talkloft-relay
     steps:
@@ -114,6 +117,7 @@ jobs:
     name: ffi bindings + JVM tests (macos-latest)
     # workspace.md 「테스트와 CI」가 macOS 로 정했다.
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: rustup toolchain install
@@ -140,6 +144,7 @@ jobs:
   android:
     name: android build + app (ubuntu-latest)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: apps/android
@@ -196,6 +201,7 @@ jobs:
 
   ui:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
@@ -219,6 +225,8 @@ jobs:
       # (distribution.md 「라이선스 고지」). 다르면 `scripts/gen-licenses.sh` 로 다시 만들어 커밋한다.
       - run: scripts/gen-licenses.sh --check
       - run: scripts/tests/check-bundle-notices.sh
+      # 출시 번들의 판·번들 식별자·실행 파일 이름 검사(distribution.md 「공개 배포: macOS」).
+      - run: scripts/tests/check-bundle-plist.sh
       # 출시의 자동 업데이트 갈래: 비밀값이 없으면 건너뛰고, 일부만이면 실패하고, 시험 키로는 업데이터가 읽는 꼴의
       # .app.tar.gz·.sig·latest.json 을 만드는지(distribution.md 「출시 빌드 과정」).
       - run: scripts/tests/macos-updater-artifacts.sh

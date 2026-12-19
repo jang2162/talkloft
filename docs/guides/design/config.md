@@ -21,7 +21,7 @@
 | macOS | `~/Library/Application Support/talkloft/data/` |
 | Windows | `%LOCALAPPDATA%\talkloft\` |
 
-- 데이터 폴더에는 설정 DB `settings.db`, 기록 DB `talkloft.db`, 모델 `models/`, 로그 `logs/`, 이 기기 ID 파일 `device_id`([storage](storage.md#device))를 둔다.
+- 데이터 폴더에는 설정 DB `settings.db`, 기록 DB `talkloft.db`, 모델 `models/`, 로그 `logs/`, 이 기기 ID 파일 `device_id`([storage](storage.md#device))를 둔다. 녹음 중 낮춘 볼륨의 표시 `lowered-volume.json`([단축키와 프로필](hotkeys-profiles.md) 「녹음 중 미디어」)도 여기 두며, 낮춘 동안에만 있다.
 - 데이터 폴더의 위치는 `talkloft-runtime`(`paths`)이 정하고 앱과 CLI가 같은 함수를 쓴다. 위 표에 없는 OS는 위치를 지어내지 않고 오류로 알린다. 그런 환경에서 CLI는 경로를 인자(`--data-dir`, `--db` 등)로 받는다.
 - 설정 폴더는 두지 않는다. 앱은 macOS `~/Library/Application Support/talkloft/`, Windows `%APPDATA%\talkloft\`의 YAML을 읽지 않는다. YAML은 사용자가 고른 곳으로 내보내고, 고른 곳에서 가져온다.
 
@@ -42,6 +42,7 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
 
 audio:
   input_device: default    # 장치 이름 또는 default
+  media_during_recording: keep  # keep | pause | lower_volume. 녹음하는 동안 재생 중인 미디어(D-89, macOS 만)
 
 vad:
   backend: silero          # silero | earshot
@@ -487,6 +488,7 @@ flowchart LR
 | --- | --- | --- |
 | 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `paste_last`, `retry_last`, `fix_last`), 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-68) | `hotkeys.*` |
 | 기본 설정 · 입력 | 입력 장치(목록에서 고르기, 기본 장치)와 음량 막대 | `audio.input_device` |
+| 기본 설정 · 입력 | 녹음 중 미디어(그대로 두기·일시 정지·볼륨 낮추기) — [단축키와 프로필](hotkeys-profiles.md) 「녹음 중 미디어」. macOS 가 아니면 보이지 않는다(D-89) | `audio.media_during_recording` |
 | 기본 설정 · 입력 | 받아쓰기 언어(주 언어 팩), 섞어 쓰는 언어, 언어 자동 감지 — [언어 팩](language-packs.md) 「설정 창」 | 사전 몫 `language.primary`·`language.mixed`, `stt.language`(자동 감지 `null`, 끄면 지움) |
 | 홈 · 화면 | 화면 언어(시스템 언어, 한국어, English, D-70) | `ui.language` |
 | 기본 설정 · 음성 인식 | STT 모델: 카탈로그 모델 고르기, 또는 GGUF 파일 고르기(절대 경로) | `stt.providers.<stt.default>.model`·`model_path`(하나를 쓰면 다른 하나는 지운다) |

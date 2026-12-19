@@ -23,11 +23,12 @@ use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::preview::PreviewDraft;
 use talkloft_core::selection::SelectionContext;
 use talkloft_core::{
-    AudioSource, CancelToken, ChainEntry, Cleaner, ErrorKind, IntegratedPipeline, LlmCapabilities,
-    LlmChain, LlmProvider, LlmRequest, LlmResult, Outcome, OutputMode, PipelineProvider,
-    PipelineResult, PipelineSession, PipelineStart, PreviewRecord, ProfileChoice, ProfileMatcher,
-    ProfileSource, ProviderError, RecordingSession, Sensitive, SessionOutput, SttCapabilities,
-    SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TraceRecorder, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, ErrorKind,
+    IntegratedPipeline, LlmCapabilities, LlmChain, LlmProvider, LlmRequest, LlmResult, Outcome,
+    OutputMode, PipelineProvider, PipelineResult, PipelineSession, PipelineStart, PreviewRecord,
+    ProfileChoice, ProfileMatcher, ProfileSource, ProviderError, RecordingSession, Sensitive,
+    SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, Trace,
+    TraceContext, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyBusy, HotkeyCommand,
@@ -84,6 +85,58 @@ pub trait Recording: AudioSource {
     /// 녹음을 멈추고 녹음 전체(VAD 를 거치지 않은 16 kHz 모노)를 돌려받는다. 메모리에만 둔다(구현 안내 규칙 4).
     /// 이미 멈췄거나 정지가 실패했으면 `None` 이다. 조각 스트림은 [`AudioSource::stop`] 과 똑같이 끝난다.
     fn stop_and_take(&self) -> Option<Arc<[f32]>>;
+}
+
+/// 녹음이 마이크를 쥔 동안 `guard` 를 든다. 멈추면(`stop`·`stop_and_take`) 놓고, 멈추지 않고 버려져도 놓는다. 그 뒤의
+/// 처리(STT·LLM)는 마이크를 쓰지 않으므로 기다리지 않는다.
+pub fn hold_while_recording(
+    inner: Arc<dyn Recording>,
+    guard: impl Send + 'static,
+) -> Arc<dyn Recording> {
+    Arc::new(HeldRecording {
+        inner,
+        guard: Mutex::new(Some(guard)),
+    })
+}
+
+struct HeldRecording<G> {
+    inner: Arc<dyn Recording>,
+    guard: Mutex<Option<G>>,
+}
+
+impl<G> HeldRecording<G> {
+    fn release(&self) {
+        let guard = self
+            .guard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(guard);
+    }
+}
+
+#[async_trait]
+impl<G: Send> AudioSource for HeldRecording<G> {
+    fn input_device(&self) -> Option<String> {
+        self.inner.input_device()
+    }
+
+    async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError> {
+        self.inner.next_chunk().await
+    }
+
+    fn stop(&self) {
+        self.inner.stop();
+        self.release();
+    }
+}
+
+impl<G: Send> Recording for HeldRecording<G> {
+    fn stop_and_take(&self) -> Option<Arc<[f32]>> {
+        let pcm = self.inner.stop_and_take();
+        self.release();
+        pcm
+    }
 }
 
 /// 설정의 STT 제공자 이름으로 체인을 준다. 모델이 없어 녹음해도 전사할 수 없으면 `Err`(사유).

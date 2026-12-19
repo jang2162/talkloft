@@ -185,7 +185,9 @@ fn unset_config_keys_are_written_as_commented_defaults() {
     let text = text_of(&files, Part::Config);
     assert!(text.contains("\nvad:\n  # backend: silero  # 기본값\n  pause_ms: 300\n  # max_chunk_ms: 12000  # 기본값\n"), "{text}");
     assert!(
-        text.contains("\n# audio:  # 기본값\n#   input_device: default\n"),
+        text.contains(
+            "\n# audio:  # 기본값\n#   input_device: default\n#   media_during_recording: keep\n"
+        ),
         "{text}"
     );
     // `stt.language` 의 내장 기본값은 「생략 = 받아쓰기 언어 팩 따름」이다. 키를 찾을 수 있게 고른 팩(내장 기본 `ko`)의 값을

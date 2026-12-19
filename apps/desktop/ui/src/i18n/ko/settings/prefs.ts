@@ -20,6 +20,14 @@ export const prefs = {
     levelPaused: "창을 다시 누르면 마이크를 열어요",
     levelHint: "말해 보면 막대가 움직여요",
     levelMeter: "마이크 음량",
+    media: "미디어",
+    mediaDuringRecording: "녹음 중 미디어",
+    mediaModes: { keep: "그대로 두기", pause: "일시 정지", lower_volume: "볼륨 낮추기" },
+    mediaHints: {
+      keep: "재생 중인 음악이나 영상을 건드리지 않아요",
+      pause: "녹음이 끝나면 다시 틀어요. 원래 멈춰 있던 것은 틀지 않아요",
+      lower_volume: "Mac 전체 볼륨을 20%로 낮췄다가 되돌려요. 통화 소리도 함께 작아져요",
+    },
     language: "언어",
     /** 주 언어 팩(D-76). 홈의 「화면 언어」와 헷갈리지 않게 「받아쓰기 언어」라 부른다(D-70). */
     dictationLanguage: "받아쓰기 언어",

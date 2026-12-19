@@ -18,9 +18,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use talkloft_core::{AudioChunk, AudioError, AudioSource, async_trait};
-
-use crate::dictation::{NotStarted, Recording};
+use crate::dictation::{NotStarted, Recording, hold_while_recording};
 
 /// 녹음 길이 상한(playground.md 「입력과 다시 돌리기」, 근거는 판단 기록 `docs/superpowers/reports/2026-11-26-playground-record-c.md`
 /// 「구현 중에 코디네이터가 정한 것」). 플레이그라운드는 짧은 발화로 칸을 바꿔 보는 곳이고 오디오를 메모리에만 둔다
@@ -265,57 +263,14 @@ pub fn begin_dictation(
     open: impl FnOnce() -> Result<Arc<dyn Recording>, NotStarted>,
 ) -> Result<Arc<dyn Recording>, NotStarted> {
     let hold = mic.dictation_started();
-    let inner = open()?;
-    Ok(Arc::new(HeldRecording {
-        inner,
-        hold: Mutex::new(Some(hold)),
-    }))
-}
-
-/// 보유를 든 받아쓰기 녹음. 멈추면(`stop`·`stop_and_take`) 보유를 놓는다 — 그 뒤의 처리(STT·LLM)는 마이크를 쓰지 않는다.
-struct HeldRecording {
-    inner: Arc<dyn Recording>,
-    hold: Mutex<Option<MicHold>>,
-}
-
-impl HeldRecording {
-    fn release(&self) {
-        let hold = self
-            .hold
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        drop(hold);
-    }
-}
-
-#[async_trait]
-impl AudioSource for HeldRecording {
-    fn input_device(&self) -> Option<String> {
-        self.inner.input_device()
-    }
-
-    async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError> {
-        self.inner.next_chunk().await
-    }
-
-    fn stop(&self) {
-        self.inner.stop();
-        self.release();
-    }
-}
-
-impl Recording for HeldRecording {
-    fn stop_and_take(&self) -> Option<Arc<[f32]>> {
-        let pcm = self.inner.stop_and_take();
-        self.release();
-        pcm
-    }
+    Ok(hold_while_recording(open()?, hold))
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use talkloft_core::{AudioChunk, AudioError, AudioSource, async_trait};
 
     use super::*;
     use crate::events::NotReadyReason;

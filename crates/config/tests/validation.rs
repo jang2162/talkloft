@@ -133,6 +133,39 @@ fn effort_fields_are_optional_and_read_by_provider_type() {
     assert_eq!(providers["plain"].effort, None);
 }
 
+/// 녹음 중 미디어(D-89): 세 값만 받고, 생략하면 그대로 두기다. 모르는 값은 다른 방식으로 바꾸지 않고 오류다.
+#[test]
+fn media_during_recording_takes_three_values() {
+    use talkloft_config::config_file::MediaDuringRecording;
+    let text = |value: &str| format!("version: 1\naudio: {{ media_during_recording: {value} }}\n");
+    for (value, expected) in [
+        ("keep", MediaDuringRecording::Keep),
+        ("pause", MediaDuringRecording::Pause),
+        ("lower_volume", MediaDuringRecording::LowerVolume),
+    ] {
+        let loaded = load(&sources(&text(value), MINIMAL)).unwrap();
+        assert_eq!(loaded.value.config.audio.media_during_recording, expected);
+    }
+    let omitted = load(&sources(
+        "version: 1\naudio: { input_device: USB }\n",
+        MINIMAL,
+    ))
+    .unwrap();
+    assert_eq!(
+        omitted.value.config.audio.media_during_recording,
+        MediaDuringRecording::Keep
+    );
+    for value in ["mute", "toggle", "20"] {
+        let errors = errors(&sources(&text(value), MINIMAL));
+        find(
+            &errors,
+            "config.yaml",
+            "audio.media_during_recording",
+            Severity::Error,
+        );
+    }
+}
+
 #[test]
 fn effort_values_follow_the_provider_api() {
     use talkloft_config::config_file::{AnthropicEffort, ReasoningEffort};

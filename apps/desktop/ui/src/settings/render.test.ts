@@ -12,6 +12,7 @@ const { setLang, t } = await import("../i18n/index.ts");
 const { Sidebar } = await import("./Settings.tsx");
 const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
+const { MediaGroup } = await import("./Preferences.tsx");
 const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
 const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
@@ -56,6 +57,23 @@ test("홈의 화면 언어 칸: 시스템·한국어·English, 언어 이름은 
   const en = render("en", group);
   for (const text of ["App language", "System", "한국어", "English"]) assert.ok(en.includes(text), text);
   assert.match(en, /aria-checked="true" tabindex="0">English</, "고른 값");
+});
+
+test("녹음 중 미디어: 세 방식 가운데 저장된 값이 골라져 있고, 볼륨 낮추기는 통화 소리도 작아진다고 알린다", () => {
+  const results = { saved: () => false, note: () => null, set: () => {} };
+  const row = (value: string, origin: string) =>
+    createElement(MediaGroup, { media: { value, origin }, store: async () => null, results } as never);
+  const ko = render("ko", row("lower_volume", "stored"));
+  for (const text of ["녹음 중 미디어", "그대로 두기", "일시 정지", "통화 소리도 함께 작아져요"]) assert.ok(ko.includes(text), text);
+  assert.match(ko, /aria-checked="true" tabindex="0">볼륨 낮추기</);
+  const en = render("en", row("pause", "stored"));
+  assert.match(en, /aria-checked="true" tabindex="0">Pause</);
+  assert.ok(en.includes("Anything already paused stays paused"));
+  assert.doesNotMatch(en, /\p{Script=Hangul}/u);
+  // 되돌리기 아이콘은 저장한 값이 있을 때만 있다.
+  const buttons = (html: string) => html.split("<button").length - 1;
+  assert.equal(buttons(render("ko", row("keep", "default"))), 3);
+  assert.equal(buttons(ko), 4);
 });
 
 const cleanupLlm = {

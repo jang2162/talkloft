@@ -4,6 +4,7 @@ import {
   events,
   type HotkeyField,
   type InputDevices,
+  type MediaSetting,
   type ScreenEdit,
   type ScreenView,
   type SpeechEdit,
@@ -18,6 +19,7 @@ import {
   dictationRecording,
   hotkeyAllowsNone,
   levelPreviewController,
+  mediaModeSplit,
   micPreviewWanted,
   recordModeSplit,
   LEVEL_PREVIEW_QUEUE,
@@ -44,7 +46,7 @@ export type Store<E> = (field: string, edit: E) => Promise<SaveResult>;
 
 /**
  * 「기본 설정」(config.md 「1단계 설정 화면」·「정리 방식(LLM)」·「음성 인식(STT) 방식」, D-68 「기본 설정」). 탭 셋: 입력(단축키·
- * 녹음 방식·마이크·언어), 음성 인식(방식·모델·원격 서버), 정리(LLM 방식·키·서버). 칸을 바꾸면 그 값 하나를 쓰기 경로로 저장하고,
+ * 녹음 방식·마이크·녹음 중 미디어·언어), 음성 인식(방식·모델·원격 서버), 정리(LLM 방식·키·서버). 칸을 바꾸면 그 값 하나를 쓰기 경로로 저장하고,
  * 저장되면 칸 옆 체크 표시, 검증 오류면 칸 아래에 고정하고 저장하지 않는다. 바뀐 칸(설정 DB에 사용자 값이 있는 칸)에만 점과
  * 되돌리기 아이콘을 둔다.
  */
@@ -119,6 +121,8 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
       </Group>
 
       <MicGroup view={view} store={store} results={results} />
+
+      {view.media_during_recording && <MediaGroup media={view.media_during_recording} store={store} results={results} />}
 
       <DictationLanguage view={view} store={store} results={results} />
 
@@ -205,6 +209,34 @@ function MicGroup({ view, store, results }: { view: ScreenView; store: Store<Scr
         note={meter.error ? { text: meter.error, tone: "error", details: [] } : null}
       >
         <LevelBars levels={meter.levels} />
+      </Row>
+    </Group>
+  );
+}
+
+/** 녹음 중 미디어(D-89). 동작하지 않는 OS 에서는 값이 없어 그리지 않는다. */
+export function MediaGroup({ media, store, results }: { media: MediaSetting; store: Store<ScreenEdit>; results: RowResults }) {
+  const text = t().prefs.input;
+  const field = "media_during_recording";
+  return (
+    <Group title={text.media}>
+      <Row
+        label={text.mediaDuringRecording}
+        hint={text.mediaHints[media.value]}
+        saved={results.saved(field)}
+        note={results.note(field)}
+        changed={{
+          origin: media.origin,
+          onReset: () => void store(field, { kind: "reset", field }),
+          field: text.mediaDuringRecording,
+        }}
+      >
+        <Split
+          label={text.mediaDuringRecording}
+          options={mediaModeSplit()}
+          value={media.value}
+          onChange={(mode) => void store(field, { kind: "set_media_during_recording", mode })}
+        />
       </Row>
     </Group>
   );

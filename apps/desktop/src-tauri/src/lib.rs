@@ -14,6 +14,7 @@ pub mod diagnostics;
 pub mod dictation;
 pub mod events;
 pub mod history;
+pub mod media;
 pub mod model_setup;
 pub mod onboarding;
 pub mod playground;
@@ -228,6 +229,10 @@ pub fn run() {
                         .dictation
                         .close_preview_on_exit(std::time::Duration::from_secs(1)),
                 );
+            }
+            // 녹음 중에 끝내도 멈춘 미디어·낮춘 볼륨을 되돌린다(D-89). 되돌릴 것이 없으면 바로 끝난다.
+            if let Ok(services) = app.state::<shell::Shell>().services() {
+                services.media.finish(std::time::Duration::from_secs(3));
             }
             // 받아 둔 업데이트를 설치한다(다음 시작부터 새 판, distribution.md 「자동 업데이트」). 받을 때 확인한 서명을
             // 설치 직전에 한 번 더 확인한다. 실패하면 지금 판이 그대로 남고 로그에 까닭이 남는다.

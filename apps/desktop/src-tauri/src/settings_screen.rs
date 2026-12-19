@@ -16,6 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
+use talkloft_config::config_file::MediaDuringRecording;
 use talkloft_config::settings::{
     Change, Changes, Entry, ExportFile, ExportOptions, ImportMode, ImportOptions, Imported, Part,
     PartPreview, Preview, Settings, SttModel, export, import, read_import_files,
@@ -91,6 +92,41 @@ pub struct HotkeyField {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct TextSetting {
     pub value: String,
+    pub origin: Origin,
+}
+
+/// 「녹음 중 미디어」(`audio.media_during_recording`, D-89).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaMode {
+    Keep,
+    Pause,
+    LowerVolume,
+}
+
+impl From<MediaDuringRecording> for MediaMode {
+    fn from(mode: MediaDuringRecording) -> Self {
+        match mode {
+            MediaDuringRecording::Keep => Self::Keep,
+            MediaDuringRecording::Pause => Self::Pause,
+            MediaDuringRecording::LowerVolume => Self::LowerVolume,
+        }
+    }
+}
+
+impl From<MediaMode> for MediaDuringRecording {
+    fn from(mode: MediaMode) -> Self {
+        match mode {
+            MediaMode::Keep => Self::Keep,
+            MediaMode::Pause => Self::Pause,
+            MediaMode::LowerVolume => Self::LowerVolume,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct MediaSetting {
+    pub value: MediaMode,
     pub origin: Origin,
 }
 
@@ -194,6 +230,8 @@ pub struct ScreenView {
     pub record_mode: TextSetting,
     /// `audio.input_device`(장치 이름 또는 `default`).
     pub input_device: TextSetting,
+    /// `audio.media_during_recording`. 동작하지 않는 OS 에서는 `None` 이고 화면이 그 칸을 보이지 않는다(D-89).
+    pub media_during_recording: Option<MediaSetting>,
     pub stt: SttView,
     /// STT 요청의 실제 언어(생략이면 주 언어 팩의 것, D-76).
     pub language: LanguageSetting,
@@ -306,6 +344,10 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
             value: config.audio.input_device.clone(),
             origin: origin(has("audio.input_device")),
         },
+        media_during_recording: talkloft_platform::media::SUPPORTED.then(|| MediaSetting {
+            value: config.audio.media_during_recording.into(),
+            origin: origin(has(MEDIA_KEY)),
+        }),
         stt: SttView {
             provider,
             model,
@@ -431,6 +473,7 @@ pub enum ScreenField {
     Hotkey(HotkeyName),
     RecordMode,
     InputDevice,
+    MediaDuringRecording,
     Language,
     /// 「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`).
     ApiModel,
@@ -459,6 +502,10 @@ pub enum ScreenEdit {
     /// 목록에서 고른 장치 이름. `default` 는 시스템 기본 장치다.
     SetInputDevice {
         name: String,
+    },
+    /// 「녹음 중 미디어」.
+    SetMediaDuringRecording {
+        mode: MediaMode,
     },
     /// 카탈로그 모델. `model_path` 는 지운다.
     SetCatalogModel {
@@ -739,6 +786,9 @@ pub fn change_for(
             }
             set("audio.input_device", json!(name))
         }
+        ScreenEdit::SetMediaDuringRecording { mode } => {
+            set(MEDIA_KEY, json!(MediaDuringRecording::from(*mode)))
+        }
         ScreenEdit::SetCatalogModel { id } => {
             let stt = &loaded.set.config.stt;
             let provider = format!("stt.providers.{}", stt.default);
@@ -785,6 +835,7 @@ pub fn change_for(
             ScreenField::Hotkey(other) => remove(&hotkey_path(*other)),
             ScreenField::RecordMode => remove("hotkeys.record.mode"),
             ScreenField::InputDevice => remove("audio.input_device"),
+            ScreenField::MediaDuringRecording => remove(MEDIA_KEY),
             ScreenField::Language => remove("stt.language"),
             ScreenField::ApiModel => set(llm::API_MODEL_KEY, json!(llm::DEFAULT_API_MODEL)),
             ScreenField::TypingCpm => remove(TYPING_CPM_KEY),
@@ -903,6 +954,9 @@ pub fn model_refusal(
         None => FieldError::new(part, path, problem.to_string()),
     }
 }
+
+/// 「입력」 탭의 녹음 중 미디어 칸.
+const MEDIA_KEY: &str = "audio.media_during_recording";
 
 /// 「통계」 탭의 타이핑 속도 칸.
 const TYPING_CPM_KEY: &str = "stats.typing_cpm";

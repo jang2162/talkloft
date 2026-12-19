@@ -190,7 +190,7 @@ async fn every_api_path_needs_a_login() {
         assert_eq!(console.get(path, "").await.status, 401, "GET {path}");
     }
     let reply = console.get("/assets/../api/overview", "").await;
-    assert_eq!(reply.status, 404);
+    assert_eq!(reply.status, 401);
     assert!(reply.json().get("accounts").is_none());
     let read = [("host", HOST)];
     let reply = console.send("HEAD", "/api/overview", &read, "").await;
@@ -211,8 +211,10 @@ async fn every_api_path_needs_a_login() {
     let page = console.get("/", "").await;
     assert_eq!(page.status, 200);
     assert!(page.header("content-type").starts_with("text/html"));
-    assert_eq!(console.get("/assets/none.js", "").await.status, 404);
+    // 목록에 없는 `/assets/` 경로는 로그인 없이 어느 처리기에도 가지 않는다.
+    assert_eq!(console.get("/assets/none.js", "").await.status, 401);
     let cookie = console.login().await;
+    assert_eq!(console.get("/assets/none.js", &cookie).await.status, 404);
     assert_eq!(console.get("/api/unknown", &cookie).await.status, 404);
 }
 
@@ -485,6 +487,34 @@ async fn every_reply_carries_the_security_headers() {
         if api {
             assert_eq!(reply.header("cache-control"), "no-store");
         }
+    }
+}
+
+/// 화면이 빌드돼 있으면 첫 화면이 부르는 파일까지 본다. 없으면 안내 화면뿐이다.
+#[tokio::test]
+async fn screen_files_carry_the_security_headers() {
+    let console = console();
+    let page = console.get("/", "").await;
+    let html = String::from_utf8_lossy(&page.body).into_owned();
+    let mut paths: Vec<&str> = html
+        .split(['"', '\''])
+        .filter(|part| part.starts_with("/assets/") || *part == "/favicon.svg")
+        .collect();
+    if !html.contains("console UI was not built") {
+        assert!(paths.iter().any(|p| p.ends_with(".js")), "{html}");
+        assert!(paths.iter().any(|p| p.ends_with(".css")), "{html}");
+    }
+    paths.extend(["/", "/index.html"]);
+    for path in paths {
+        let reply = console.get(path, "").await;
+        assert_eq!(reply.status, 200, "{path}");
+        assert_eq!(
+            reply.header("content-security-policy"),
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "{path}"
+        );
+        assert_eq!(reply.header("x-content-type-options"), "nosniff", "{path}");
+        assert_eq!(reply.header("referrer-policy"), "no-referrer", "{path}");
     }
 }
 

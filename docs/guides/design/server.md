@@ -5,7 +5,7 @@
 
 `talkloft-server` 는 동기화 서버와 모델 릴레이를 한 프로세스, 한 주소로 연다. 이 문서는 실행·명령·계정 DB·역할·옮기기·배포의 원본이다. 동기화의 규칙과 와이어는 [동기화](sync.md), 통합 처리·게이트웨이·`relay.yaml` 은 [모델 릴레이와 통합 처리](relay.md)가 원본이다.
 
-브라우저 관리 콘솔(D-91 「관리자 콘솔」)은 서버 쪽 API(아래 「콘솔 접근」의 로그인·개요·계정·초대·기기, 「릴레이 API」)만 있고 화면은 아직 없다. 지금 관리는 아래 명령과 `relay.yaml` 편집이다.
+브라우저 관리 콘솔(D-91 「관리자 콘솔」)은 서버 쪽 API(아래 「콘솔 접근」의 로그인·개요·계정·초대·기기, 「릴레이 API」)가 있고, 화면은 로그인과 개요까지다(아래 「화면」). 계정·릴레이 관리는 아래 명령과 `relay.yaml` 편집이다.
 
 ## 크레이트
 
@@ -73,7 +73,7 @@
 - **`Host`:** 모든 요청(화면 파일 포함)의 `Host` 는 루프백이거나 공개 주소의 호스트다. 아니면 403 `bad_host` 다.
 - **바꾸는 요청:** `GET`·`HEAD` 가 아니면 `Origin` 이 공개 주소의 origin 이거나, 루프백 `Host` 에 `http://<Host>` 여야 한다(403 `bad_origin`). 본문은 `Content-Type: application/json` 만 받고(415 `not_json`) 256 KiB 까지다(413 `too_large`).
 - **로그인:** `POST /api/login {"key"}`. 쿠키 `talkloft_admin_session` 은 `HttpOnly`·`SameSite=Strict`·`Path=/` 이고 `Origin` 이 `https` 면 `Secure` 다. 30분 쓰지 않거나, 12시간이 지나거나, 서버가 다시 뜨거나, 관리자 키를 다시 만들면(다른 프로세스에서도) 끝난다. 쿠키는 포트를 구분하지 않아 같은 호스트의 다른 서비스도 받는다. 믿지 않는 서비스가 있는 호스트면 콘솔에 따로 호스트 이름을 준다.
-- **로그인 없이 되는 것:** `/api/login` 과 화면 파일(`/`, `/index.html`, `/assets/…`)뿐이다. 나머지는 없는 경로까지 401 `not_logged_in` 이다.
+- **로그인 없이 되는 것:** `/api/login` 과 화면 파일의 `GET`·`HEAD` 뿐이다. 화면 파일은 `/`, `/index.html` 과 실행 파일에 넣은 파일의 정확한 경로다. 나머지는 없는 경로(목록에 없는 `/assets/…` 포함)까지 401 `not_logged_in` 이다.
 - **응답:** 모두 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
 
 | API | 답 |
@@ -104,6 +104,16 @@
 - **입력:** 이름이 규칙에 어긋나면 422 `bad_name`, `expires_in_days` 가 1~90 밖이면 422 `bad_expiry` 다. 초대의 `account_name` 은 비울 수 없다. 모든 요청 본문은 모르는 칸이 있으면 400 `bad_request` 다.
 - **꺼진 역할:** `TALKLOFT_ROLES` 로 동기화를 끈 서버에서 초대·복구 초대, 릴레이를 끈 서버에서 릴레이 기기 만들기는 409 `role_off` 이고 아무것도 만들지 않는다. 그 링크가 가리키는 주소가 404 이기 때문이다. 명령 줄은 만든다.
 - **감사 로그:** 바꾸는 요청마다 한 일, 대상 ID, 결과를 남긴다. 기기의 대상은 `<계정 ID>/<기기 ID>` 이고 옮기기에 성공하면 뒤에 `><새 계정 ID>` 를 붙인다. 요청이 끊겨도 시작한 일의 줄은 남는다. 본문을 읽지 못한 요청은 남기지 않는다.
+
+### 화면
+
+`apps/server/ui`(React + Vite, pnpm 워크스페이스의 `talkloft-server-ui`)를 `pnpm --filter talkloft-server-ui build` 로 빌드하면 `apps/server/build.rs` 가 `ui/dist` 의 파일을 실행 파일에 넣는다. 빌드한 화면이 없어도 `cargo build`·`cargo test` 는 되고 `/` 는 「빌드되지 않았다」는 안내를 낸다. `TALKLOFT_REQUIRE_UI=1` 이면 화면 없이는 빌드가 실패한다(이미지 빌드가 쓴다).
+
+- **화면 주소:** 해시다(`#/`, `#/accounts`, `#/relay`). 계정·릴레이 화면은 아직 안내 한 줄이다.
+- **요청:** 화면은 열 때와 사람이 「새로 고침」을 누를 때만 읽는다. 되풀이해 부르면 30분 만료가 오지 않는다.
+- **관리자 키:** 로그인 요청에만 쓰고 상태·저장소·주소에 남기지 않는다. 브라우저에 저장하는 것은 고른 화면 언어뿐이다.
+- **CSP:** 인라인 `script`·`style` 과 `data:` 를 쓰지 않는다. 바깥 주소에서 받는 것이 없다.
+- **개발:** 콘솔을 `TALKLOFT_ADMIN_LISTEN=127.0.0.1:8788` 로 띄우고 `pnpm --filter talkloft-server-ui dev` 를 연다(`/api` 를 콘솔로 넘긴다).
 
 ### 릴레이 API
 
@@ -206,7 +216,7 @@
 
 ## 배포
 
-이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
+이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). Node 단계가 콘솔 화면을 빌드해 실행 파일에 넣는다. `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
 
 `apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 공개 주소 `TALKLOFT_PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
 
@@ -253,7 +263,7 @@ docker compose up -d
 
 | 파일 | 보는 것 |
 | --- | --- |
-| `admin_login.rs` | 콘솔의 요청 검사, 로그인 만료, 개요, 콘솔 포트 열기 |
+| `admin_login.rs` | 콘솔의 요청 검사, 로그인 만료, 개요, 콘솔 포트 열기, 화면 파일의 응답 머리 |
 | `admin_relay.rs` | 콘솔의 릴레이 API(읽기·저장·되돌리기·시험), 응답·로그에 비밀이 없는지 |
 | `relay_store.rs` | `relay.yaml` 저장·되돌리기, 키 파일. 저장 단계마다의 실패는 `src/relay_store/save/tests.rs` |
 | `device.rs` | 한 포트의 경로 가르기, 토큰 하나, 릴레이 기기의 동기화 401, 역할 |

@@ -60,7 +60,7 @@ impl RunningRelay {
         }
     }
 
-    /// `token create` 가 보이는 연결 URI.
+    /// `device create` 가 보이는 연결 URI.
     pub(crate) fn uri(&self) -> String {
         format!("talkloft-relay:1:{}:{}", self.token, self.url)
     }

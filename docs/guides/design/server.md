@@ -37,16 +37,16 @@
 - `SIGHUP` 이면 `relay/relay.yaml` 을 다시 읽는다. 릴레이를 끈 서버도 신호를 받고 계속 돈다.
 - **`relay.yaml` 이 틀리거나 키를 읽지 못해도 서버는 뜬다.** 처음이면 릴레이에 추론 서버가 없는 상태가 되고, 다시 읽기였으면 앞 업스트림을 계속 쓴다. 까닭은 자리(`llm[0].api_key`)와 함께 로그에 줄마다 남고 주소·비밀은 싣지 않는다. 파일이 없거나 업스트림이 없는 것은 오류가 아니다.
 - 릴레이 폴더는 0700 으로 만든다. 만들거나 권한을 바꾸지 못하면(root 소유, 읽기 전용 마운트) 로그에 남기고 이어서 설정을 읽는다 — 동기화는 릴레이 폴더와 상관없이 돈다.
-- **데이터 폴더에 `server.db` 가 없고 옛 `sync.db`·`relay.db` 나 끝나지 않은 옮기기(`.migrate-*`)가 있으면 시작하지 않는다.** 그냥 열면 빈 서버로 떠 모든 기기가 401 이 된다. 관리 명령도 같다.
+- **데이터 폴더에 `server.db` 가 없고 옛 `sync.db`·`relay.db` 나 끝나지 않은 옮기기(`.migrate-*`)가 있으면 시작하지 않는다.** 그냥 열면 빈 서버로 떠 모든 기기가 401 이 된다. DB 를 여는 명령도 같다.
 - `talkloft-server health` 는 `TALKLOFT_LISTEN` 의 `/healthz` 를 부른다(`0.0.0.0` 은 `127.0.0.1` 로).
 
 ## 명령
 
-서버가 도는 동안 같은 데이터 폴더로 부른다(컨테이너면 `docker compose exec server talkloft-server …`). 링크·토큰·관리자 키는 만든 때 한 번만 표준 출력에 찍고, DB 에는 SHA-256 만 둔다.
+서버가 도는 동안 같은 데이터 폴더로 부른다(컨테이너면 `docker compose exec server talkloft-server …`). 링크·토큰·관리자 키는 만든 때 한 번만 표준 출력에 찍고, DB 에는 SHA-256 만 둔다. 컨테이너에서는 공개 주소의 기본값이 비어 있으므로 `.env` 에 넣는다(아래 「배포」).
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `invite create [--name 이름] [--note 글] [--no-relay] [--expires-in-days N] [--public-url URL]` | 새 계정 초대(기본 7일, 한 번). `--name` 이 없으면 메모가 계정 이름이 된다. 릴레이 허용이 기본이고 `--no-relay` 로 끈다 |
+| `invite create [--name 이름] [--note 글] [--no-relay] [--expires-in-days N] [--public-url URL]` | 새 계정 초대(기본 7일, 한 번). `--name` 이 없으면 메모가 계정 이름이 된다. 릴레이 허용이 기본이고 `--no-relay` 로 끈다. 공개 주소(`--public-url` 또는 `TALKLOFT_PUBLIC_URL`)가 있으면 초대 링크를, 없으면 코드만 보인다 |
 | `invite create --recover <계정 ID>` | 복구 초대 `…/recover/<코드>`([동기화](sync.md) 「복구」). 그 계정에 복구본이 없으면 경고한다 |
 | `invite list` · `invite delete <id>` | 초대 목록·지우기 |
 | `account list` | 이름, 기기 수, 릴레이 허용, 마지막 접속, 행 수, 순번, 키 판, 복구본 유무 |
@@ -54,7 +54,7 @@
 | `account rename <id> 이름` · `account relay <id> on\|off` | 이름 바꾸기, 릴레이 허용 |
 | `account delete <id> --yes` | 계정과 기기·봉투·복구본을 지운다 |
 | `device list [--account <id>]` | 해제한 기기 포함, 종류(`full`·`relay`) |
-| `device create --account <id> --name 이름 [--public-url URL]` | 릴레이만 쓰는 기기. 토큰, 연결 링크 `talkloft-relay:`, 터미널 QR. 계정의 릴레이가 꺼져 있으면 경고한다 |
+| `device create --account <id> --name 이름 [--public-url URL]` | 릴레이만 쓰는 기기. 토큰을 보이고, 공개 주소(`--public-url` 또는 `TALKLOFT_PUBLIC_URL`)가 있으면 연결 링크 `talkloft-relay:` 와 터미널 QR 도 보인다. 데스크톱은 링크만 받으므로 기기를 연결하려면 공개 주소가 필요하다. 계정의 릴레이가 꺼져 있으면 경고한다 |
 | `device move <계정 ID> <기기 ID> --to <계정 ID>` | 릴레이 기기를 다른 계정으로. 토큰은 그대로다 |
 | `device revoke <계정 ID> <기기 ID>` | 기기 해제. 동기화와 릴레이가 함께 끊긴다 |
 | `check-config` | `relay/relay.yaml` 을 읽고 키 참조까지 풀어 본다 |
@@ -82,6 +82,7 @@
 ### 기기의 종류와 릴레이
 
 - **기기 토큰 하나로 동기화와 릴레이를 모두 쓴다.** 릴레이는 해제하지 않은 기기이고 계정의 `relay_enabled` 가 참일 때만 받는다. 아니면 401이다.
+- 기기를 해제하면 그 토큰은 다음 요청부터 401이다. 이미 열린 릴레이 세션의 다음 조각도 같다.
 - `relay` 기기는 동기화 주소에서 401이다. 운영자가 `device create` 로 만든다. 동기화 키를 가진 적이 없어 해제해도 키 교체 권유에 세지 않는다.
 - `relay` 기기는 앱의 기기 목록(`/v1/devices`)에도 보이고 앱에서 해제할 수 있다. 와이어에 종류 칸이 없어 서버가 이름 뒤에 ` · relay` 를 붙여 보낸다.
 - `relay` 기기가 있는 계정에 같은 기기 ID 로 동기화를 연결하면 그 기기는 `full` 이 된다.
@@ -124,7 +125,7 @@
 
 이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
 
-`apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
+`apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 공개 주소 `TALKLOFT_PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
 
 **TLS:** 서버는 HTTP 로만 듣는다. compose 예시는 포트를 `127.0.0.1` 에만 연다. 다른 기기에 직접 열 때는 `TALKLOFT_BIND` 에 이 기계의 사설망(Tailscale) 주소를 넣거나, 앞에 리버스 프록시 + HTTPS 를 둔다.
 
@@ -133,6 +134,8 @@
 새 서버를 처음 올리기 전에 옛 볼륨을 읽기 전용으로 붙여 옮긴다. 올린 뒤에는 `server.db` 가 있어 거절된다. 옛 볼륨 이름은 `docker volume ls` 로 본다. `apps/server` 에서:
 
 ```sh
+# 옛 컨테이너를 멈추고 지운다. -v 는 쓰지 않는다 — 옮길 원본 볼륨이 지워진다.
+docker compose -p sync-server down --remove-orphans
 docker compose run --rm --build \
   -v <옛 동기화 볼륨>:/old/sync:ro \
   -v <옛 릴레이 볼륨>:/old/relay:ro \
@@ -140,6 +143,8 @@ docker compose run --rm --build \
   server migrate --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
 docker compose up -d
 ```
+
+`sync-server` 는 옛 compose 의 프로젝트 이름(그 파일이 있던 폴더 이름)이다. 다른 이름으로 올렸으면 `docker compose ls -a` 에서 보고 `-p` 를 바꾼다.
 
 옛 서버 컨테이너가 도는 동안 `migrate` 를 돌리면 다른 컨테이너에서도 잠금이 보여 거절한다. 리눅스 VM 의 도커(colima, virtiofs)에서 이름 있는 볼륨과 호스트 폴더 마운트 둘 다, 원본을 읽기·쓰기와 `:ro` 어느 쪽으로 붙여도 그렇다. 다시 재는 방법: 한 컨테이너가 2판 `sync.db` 를 WAL 로 연 채 두고, 같은 자리를 붙인 이미지 컨테이너에서 `migrate --sync-data` 를 돌려 `is in use` 가 나오는지 본다. 그 밖의 조합(Docker Desktop, NFS 같은 네트워크 파일 시스템)은 확인하지 않았다.
 

@@ -142,7 +142,7 @@ sequenceDiagram
 
 ### 연결 URI
 
-`talkloft-relay:<판>:<토큰>:<릴레이 주소>`(예: `talkloft-relay:1:AbCd…:https://relay.home.ts.net`). `ConnectUri::parse`·`to_uri` 가 읽고 쓴다. 토큰은 base64url 글자(`[A-Za-z0-9_-]`) 16~128자이고 `:` 가 없어, 주소를 맨 뒤에 두면 주소 안의 `:` 를 감싸지 않아도 된다. 판이 이 앱보다 새로우면 `NewerVersion` 이다. `https` 가 아닌 주소를 받아도 되는지는 URI 가 아니라 설정 검증이 본다(아래). `token create` 가 글자와 QR 로 한 번 보이고(작업 C), Android 는 QR 로, 데스크톱은 글자 붙여넣기로 읽는다. 토큰은 `SecretStore` 의 `relay-<id>` 에 두고 설정에는 `keychain:relay-<id>` 참조만 둔다(규칙 5).
+`talkloft-relay:<판>:<토큰>:<릴레이 주소>`(예: `talkloft-relay:1:AbCd…:https://relay.home.ts.net`). `ConnectUri::parse`·`to_uri` 가 읽고 쓴다. 토큰은 base64url 글자(`[A-Za-z0-9_-]`) 16~128자이고 `:` 가 없어, 주소를 맨 뒤에 두면 주소 안의 `:` 를 감싸지 않아도 된다. 판이 이 앱보다 새로우면 `NewerVersion` 이다. `https` 가 아닌 주소를 받아도 되는지는 URI 가 아니라 설정 검증이 본다(아래). [통합 서버](server.md)의 `device create` 가 공개 주소가 있으면 글자와 QR 로 한 번 보이고, Android 는 QR 로, 데스크톱은 글자 붙여넣기로 읽는다. 토큰은 `SecretStore` 의 `relay-<id>` 에 두고 설정에는 `keychain:relay-<id>` 참조만 둔다(규칙 5).
 
 ## 기기 쪽 설정
 
@@ -235,7 +235,7 @@ flowchart LR
 
 - 전송 표시는 현재형이다(「말한 오디오, 사전과 말투·지시문이 릴레이(host)로 전송돼요」). 데스크톱 받아쓰기가 통합 처리를 쓰기 전(2026-11-28~12-01)에 두었던 「이 판의 데스크톱은 아직 단계별」 경고와 `DESKTOP_USES_INTEGRATED`·`RelayScreenView.steps_disclosure` 는 작업 E 음성 부분이 걷었다.
 - 화면은 릴레이 하나를 다룬다: `pipeline.relay`(있는 릴레이일 때), 없으면 `pipeline.relays` 의 첫 것. 연결하는 ID 는 그 릴레이의 ID, 없으면 `home` 이다(URI 에는 ID 가 없다). 그래서 데스크톱에서 다른 링크를 붙이면 새 릴레이가 늘지 않고 그 릴레이의 주소·토큰이 바뀐다(부작용 ②를 「다른 링크로 다시 연결」 카드가 알린다).
-- **연결 전:** 「릴레이에 연결」 카드 — 연결 링크(`talkloft-relay:`) 붙여넣기(비밀 칸, 연결하면 비운다). 거절은 칸 거절 코드(D-70): `relay_uri_scheme`·`relay_uri_version`·`relay_uri_newer`·`relay_uri_token`·`relay_uri_address`·`relay_address`(`http` 인데 루프백·사설망이 아님)·`relay_id`. 카드 아래에 부작용 ①(「동기화로 받은 통합 처리 프로필은 연결하는 즉시 릴레이를 쓴다」)을 적는다. 주소 + 토큰을 따로 넣는 칸은 첫 판에 두지 않았다(링크 하나로 충분하고 `token create` 가 늘 링크를 보인다).
+- **연결 전:** 「릴레이에 연결」 카드 — 연결 링크(`talkloft-relay:`) 붙여넣기(비밀 칸, 연결하면 비운다). 거절은 칸 거절 코드(D-70): `relay_uri_scheme`·`relay_uri_version`·`relay_uri_newer`·`relay_uri_token`·`relay_uri_address`·`relay_address`(`http` 인데 루프백·사설망이 아님)·`relay_id`. 카드 아래에 부작용 ①(「동기화로 받은 통합 처리 프로필은 연결하는 즉시 릴레이를 쓴다」)을 적는다. 주소 + 토큰을 따로 넣는 칸은 첫 판에 두지 않았다(링크 하나로 충분하고 `device create` 는 공개 주소가 있으면 링크를 보인다).
 - **연결 뒤:** 주소와 「연결 확인」(누를 때, 그리고 화면을 연 때 한 번 — D-74 「업스트림 상태(그 화면을 연 때의 `/v1/info` 한 번)」, 규칙 11). 실패는 `RelayCheckFailure::code` 로 문구를 고르고, 묶음을 읽지 못하는 릴레이(`reads_this_bundle` 거짓)면 「릴레이 이미지를 올린다」 경고. 「통합 처리로 받아쓰기」 스위치(`pipeline.mode`, 칸 쓰기 `set_integrated` — 켜기는 쓰는 릴레이가 없으면 `no_relay`, 끄기는 키를 지운다)와 자기 방식이 통합 처리인 프로필 목록(부작용 ①). 전송 표시(`relay_disclosure` 를 기기 설정으로: 나가는 것과 릴레이 호스트, 연결 확인 뒤면 자체 서버 수·클라우드 회사 이름·업스트림 줄과 「릴레이의 자기 신고」). 「다른 링크로 다시 연결」. 「연결 끊기」(화면 안 확인 한 번).
 - **해제 안내(D-74 「대가」 기기 목록 둘):** 「연결 끊기」 카드에 「릴레이를 해제하면 이 기기의 토큰을 지운다」, 「릴레이 서버의 토큰은 남는다 — 잃은 기기는 `talkloft-relay token revoke <기기 이름>`」, 동기화에 연결했으면 「동기화 화면의 기기 목록에서도 해제한다」를 적는다. 「동기화」 화면의 기기 목록에도 「릴레이도 쓰면 릴레이 서버에서 토큰도 해제한다」를 적는다. 게이트웨이로 쓰는 제공자가 있으면 「끊으면 키가 없어진다」. 앱 문구의 `talkloft-relay token …` 명령은 [통합 서버](server.md)에는 없다 — 거기서는 `device revoke` 다.
 - **릴레이 주소 쓰기:** 이미 다른 주소가 있으면 누른 뒤 「지금 주소(X)를 릴레이 게이트웨이(Y)로 바꾸고 키도 바꿔요. 앞 주소는 되돌릴 수 없어요」를 보이고 한 번 더 받는다(주소가 없거나 이미 게이트웨이면 바로 쓴다). `llm.providers.local` 이 `openai_compatible` 이 아니면(가져온 `anthropic` 등) 주소·키만이 아니라 제공자를 게이트웨이로 통째로 쓴다. 기본 설정 「음성 인식」 탭의 「내 서버」 칸과 「정리」 탭의 자체 서버 칸에 둔다([설정](config.md) 「설정 화면: 음성 인식(STT) 방식」·「정리 방식(LLM)」).

@@ -12,6 +12,7 @@ import {
   fieldErrorText,
   hotkeyText,
   hotkeyTitles,
+  yieldsToText,
   languages,
   languageLabel,
   partLabel,
@@ -33,7 +34,7 @@ import {
   modelListFailureText,
   profileLlmText,
 } from "./screen.ts";
-import type { FieldError, FieldErrorCode } from "../bindings.ts";
+import type { FieldError, FieldErrorCode, YieldView } from "../bindings.ts";
 import { setLang } from "../i18n/index.ts";
 import { fieldErrors as koFieldErrors } from "../i18n/ko/fieldErrors.ts";
 import { readFileSync } from "node:fs";
@@ -43,7 +44,67 @@ test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 �
   assert.equal(hotkeyText({ action: "record", keys: "right_option", origin: "default" }, true), "오른쪽 ⌥ Option");
   assert.equal(hotkeyTitles().record, "녹음");
   assert.equal(hotkeyTitles().edit_selection, "선택 텍스트 고치기");
-  assert.equal(Object.keys(hotkeyTitles()).length, 6);
+  assert.equal(hotkeyTitles().preview_once, "이번만 미리보기");
+  assert.equal(hotkeyTitles().finish_recording, "녹음 끝내고 제출");
+  assert.equal(Object.keys(hotkeyTitles()).length, 8);
+});
+
+test("겹친 단축키: 진 줄의 까닭과 거부 문구가 상대의 이름을 말한다", () => {
+  const profiles = [{ id: "work", name: "업무", name_is_default: false }];
+  const cases: [YieldView, string, string, string, string][] = [
+    [
+      { kind: "hotkey", name: "cancel" },
+      "녹음·처리 취소와 같은 키라서 지금은 쓰지 않아요",
+      "녹음·처리 취소에서 이미 쓰는 키예요",
+      "Not used now: same key as Cancel recording or processing",
+      "Already used by Cancel recording or processing",
+    ],
+    [
+      { kind: "hotkey", name: "finish_recording" },
+      "녹음 끝내고 제출과 같은 키라서 지금은 쓰지 않아요",
+      "녹음 끝내고 제출에서 이미 쓰는 키예요",
+      "Not used now: same key as Finish and submit",
+      "Already used by Finish and submit",
+    ],
+    [
+      { kind: "profile", id: "work" },
+      "업무 프로필과 같은 키라서 지금은 쓰지 않아요",
+      "업무 프로필에서 이미 쓰는 키예요",
+      "Not used now: same key as the 업무 profile",
+      "Already used by the 업무 profile",
+    ],
+    [
+      { kind: "drop_selection" },
+      "선택 텍스트 빼기와 같은 키라서 지금은 쓰지 않아요",
+      "선택 텍스트 빼기에서 이미 쓰는 키예요",
+      "Not used now: same key as Remove selected text",
+      "Already used by Remove selected text",
+    ],
+  ];
+  const refused = (by: YieldView): FieldError => ({
+    part: "config",
+    path: "hotkeys.preview_once",
+    message: "셸 문장",
+    code: { kind: "hotkey_taken", by },
+  });
+  for (const [by, koReason, koTaken] of cases) {
+    assert.equal(yieldsToText(by, profiles), koReason);
+    assert.equal(fieldErrorMessage(refused(by), profiles), koTaken);
+    assert.deepEqual(savedMessage({ status: "rejected", errors: [refused(by)] }, profiles).details, [
+      `hotkeys.preview_once: ${koTaken}`,
+    ]);
+  }
+  setLang("en");
+  try {
+    for (const [by, , , enReason, enTaken] of cases) {
+      assert.equal(yieldsToText(by, profiles), enReason);
+      assert.equal(fieldErrorMessage(refused(by), profiles), enTaken);
+    }
+  } finally {
+    setLang("ko");
+  }
+  // 프로필 목록이 없는 화면에서는 `id` 로 부른다.
+  assert.equal(fieldErrorMessage(refused({ kind: "profile", id: "work" })), "work 프로필에서 이미 쓰는 키예요");
 });
 
 test("언어: 한국어, 영어, 자동 감지(null)", () => {
@@ -78,14 +139,16 @@ test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫�
   assert.equal(fieldErrorText({ part: "config", path: "", message: "키 경로가 아니다" }), "키 경로가 아니다");
 });
 
-test("칸 거절 코드: 한국어 사전은 47개 모두 셸 문장과 같다", () => {
+test("칸 거절 코드: 한국어 사전은 셸 문장과 같다(줄 이름을 보이는 hotkey_taken 만 다르다)", () => {
   // 셸 `field_error.rs` 의 `shell_sentences_match_the_committed_list` 가 이 파일이 셸 문장과 같은지 본다.
   const shell: { code: FieldErrorCode; message: string }[] = JSON.parse(
     readFileSync(new URL("../i18n/ko/fieldErrors.shell.json", import.meta.url), "utf8"),
   );
   assert.deepEqual(shell.map((e) => e.code.kind).sort(), Object.keys(koFieldErrors).sort(), "셸 목록과 한국어 사전의 kind");
   const error = (code: FieldErrorCode): FieldError => ({ part: "config", path: "", message: "셸 문장", code });
-  for (const { code, message } of shell) assert.equal(fieldErrorMessage(error(code)), message, code.kind);
+  const same = shell.filter((e) => e.code.kind !== "hotkey_taken");
+  assert.equal(same.length, 47);
+  for (const { code, message } of same) assert.equal(fieldErrorMessage(error(code)), message, code.kind);
 });
 
 test("칸 거절 코드: 영어 화면은 영어, 코드가 없으면 셸 문장 그대로", () => {

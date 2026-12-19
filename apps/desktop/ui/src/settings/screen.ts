@@ -30,10 +30,11 @@ import type {
   Saved,
   SpeechMode,
   SttDisclosureView,
+  YieldView,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
 import { lookup, t } from "../i18n/index.ts";
-import { profileName } from "../i18n/profileName.ts";
+import { type NamedProfile, profileName } from "../i18n/profileName.ts";
 
 // 설정 화면(config.md 「1단계 설정 화면」·「설정 화면: 정리 방식(LLM)」)의 상태 → 문구. `screen.test.ts` 가 시험한다.
 
@@ -46,6 +47,26 @@ export function hotkeyTitles(): Record<HotkeyName, string> {
 
 export function hotkeyText(field: HotkeyField, mac: boolean): string {
   return field.keys == null ? t().common.none : keyLabel(field.keys, mac);
+}
+
+/** 겹친 상대의 이름: 단축키 줄의 이름, 프로필, 선택 텍스트 빼기. 목록에 없는 프로필은 `id` 로 부른다. */
+function ownerName(by: YieldView, profiles: readonly NamedProfile[]): string {
+  const text = t().common.hotkey;
+  switch (by.kind) {
+    case "hotkey":
+      return hotkeyTitles()[by.name];
+    case "profile": {
+      const profile = profiles.find((p) => p.id === by.id);
+      return text.ownerProfile(profile ? profileName(profile) : by.id);
+    }
+    case "drop_selection":
+      return text.ownerDropSelection;
+  }
+}
+
+/** 다른 단축키와 같은 키라 쓰지 않는 줄(`HotkeyField.yields_to`)의 까닭. */
+export function yieldsToText(to: YieldView, profiles: readonly NamedProfile[] = []): string {
+  return t().common.hotkey.yieldsTo(ownerName(to, profiles));
 }
 
 export const MODES = ["hybrid", "push_to_talk", "toggle", "double_tap"] as const;
@@ -79,9 +100,9 @@ export function deviceOptions(devices: InputDevice[], configured: string): { val
 }
 
 /** 칸 옆 오류 한 줄(설정 화면과 첫 실행 안내가 같이 쓴다). 칸 대부분은 기기 설정이라 다른 몫일 때만 몫 이름을 붙인다. */
-export function fieldErrorText(error: FieldError): string {
+export function fieldErrorText(error: FieldError, profiles: readonly NamedProfile[] = []): string {
   const where = [error.part === "config" ? "" : partLabel(error.part), error.path].filter(Boolean).join(" ");
-  const message = fieldErrorMessage(error);
+  const message = fieldErrorMessage(error, profiles);
   return where ? `${where}: ${message}` : message;
 }
 
@@ -89,15 +110,17 @@ export function fieldErrorText(error: FieldError): string {
  * 칸 거절의 이유. 코드가 있으면(화면에서 고칠 수 있는 칸의 거절, D-70) 지금 언어의 문장이고, 없으면(설정 검증 진단 등)
  * 셸의 한국어 문장 그대로다.
  */
-export function fieldErrorMessage(error: FieldError): string {
-  return error.code ? fieldErrorCodeText(error.code) : error.message;
+export function fieldErrorMessage(error: FieldError, profiles: readonly NamedProfile[] = []): string {
+  return error.code ? fieldErrorCodeText(error.code, profiles) : error.message;
 }
 
-function fieldErrorCodeText(code: FieldErrorCode): string {
+function fieldErrorCodeText(code: FieldErrorCode, profiles: readonly NamedProfile[]): string {
   const text = t().fieldErrors;
   switch (code.kind) {
     case "keys_unknown":
       return text.keys_unknown(code.notation);
+    case "hotkey_taken":
+      return text.hotkey_taken(ownerName(code.by, profiles));
     case "unknown_hotkey_mode":
       return text.unknown_hotkey_mode(code.value);
     case "unknown_value":
@@ -129,7 +152,10 @@ function fieldErrorCodeText(code: FieldErrorCode): string {
 }
 
 /** 칸 저장 결과. 저장하지 않았으면 오류 줄(키 경로와 이유)을 그 칸 옆에 보인다. */
-export function savedMessage(result: Saved | { status: "error"; error: CommandError }): {
+export function savedMessage(
+  result: Saved | { status: "error"; error: CommandError },
+  profiles: readonly NamedProfile[] = [],
+): {
   text: string;
   tone: Tone;
   details: string[];
@@ -141,7 +167,7 @@ export function savedMessage(result: Saved | { status: "error"; error: CommandEr
         ? { text: text.savedWithWarnings, tone: "warn", details: result.warnings }
         : { text: text.saved, tone: "ok", details: [] };
     case "rejected":
-      return { text: text.notSaved, tone: "error", details: result.errors.map(fieldErrorText) };
+      return { text: text.notSaved, tone: "error", details: result.errors.map((e) => fieldErrorText(e, profiles)) };
     case "error":
       return { text: text.saveFailed(commandErrorText(result.error)), tone: "error", details: [] };
   }

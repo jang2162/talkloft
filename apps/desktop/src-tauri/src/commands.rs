@@ -788,13 +788,12 @@ pub fn practice_info(shell: State<'_, Shell>) -> Result<PracticeInfo> {
 }
 
 /// 누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
-/// 부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다. `none` 은 그 칸에 「없음」이 있는가다
-/// (있으면 수정 키 없는 Delete 가 `none`, 없으면 Delete 는 아무것도 하지 않는다, D-68).
+/// 부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
 #[tauri::command]
 #[specta::specta]
-pub async fn record_hotkey(shell: State<'_, Shell>, none: bool) -> Result<RecordedHotkey> {
+pub async fn record_hotkey(shell: State<'_, Shell>) -> Result<RecordedHotkey> {
     let services = Arc::clone(services(&shell)?);
-    blocking(move || services.record_hotkey(none)).await?
+    blocking(move || services.record_hotkey()).await?
 }
 
 /// 기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`).

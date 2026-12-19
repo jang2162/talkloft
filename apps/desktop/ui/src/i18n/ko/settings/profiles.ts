@@ -92,6 +92,7 @@ export const profiles = {
     hotkeyHint: "어느 앱에서든 이 프로필로 녹음",
     none: "없음",
     setHotkey: "단축키 정하기",
+    removeHotkey: (name: string) => `${name} 전용 단축키 제거`,
     clearOverride: "이 기기 덮어쓰기 지우기",
     overrideOff: "이 기기에서는 전용 단축키를 꺼 두었어요",
     overrideKeys: (keys: string) => `이 기기에서는 ${keys} 로 덮어써요`,

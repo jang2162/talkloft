@@ -1,6 +1,7 @@
 import type { CatalogChoice, CommandError, HotkeyName, KeysChanged, MediaMode, PillState, Saved, SpeechMode } from "../bindings.ts";
 import { bytes, type Tone } from "../format.ts";
 import { t } from "../i18n/index.ts";
+import type { NamedProfile } from "../i18n/profileName.ts";
 import { languages, savedMessage } from "./screen.ts";
 
 // 「기본 설정」 3탭(config.md 「1단계 설정 화면」, D-68 「기본 설정」)의 상태 → 칸 표시. `prefsLogic.test.ts` 가 시험한다.
@@ -12,12 +13,15 @@ export type RowNote = { text: string; tone: Tone; details: string[] };
  * 칸 하나의 저장 결과를 칸에 보일 것으로. 저장했으면 체크 표시(`saved`), 경고가 붙었으면 그것도 고정한다. 저장하지 않았으면
  * (거부·오류) 체크 없이 오류만 고정한다(config.md 「설정 창의 틀」 「저장은 한 가지다」).
  */
-export function rowFeedback(result: Saved | { status: "error"; error: CommandError } | null): {
+export function rowFeedback(
+  result: Saved | { status: "error"; error: CommandError } | null,
+  profiles: readonly NamedProfile[] = [],
+): {
   saved: boolean;
   note: RowNote | null;
 } {
   if (result == null) return { saved: false, note: null };
-  const message = savedMessage(result);
+  const message = savedMessage(result, profiles);
   if (result.status === "saved") return { saved: true, note: message.tone === "ok" ? null : message };
   return { saved: false, note: message };
 }
@@ -30,10 +34,10 @@ export function commitText(draft: string, stored: string | null): string | null 
 }
 
 /**
- * 그 단축키 칸에 「없음」(기록 중 수정 키 없는 Delete)이 있는가. 녹음 단축키에는 없다 — 받아쓰기를 못 하게 된다(필요하면
- * 가져오기로 넣는다, config.md 「1단계 설정 화면」).
+ * 그 단축키 칸에 제거 단추를 두는가. 녹음 단축키에는 없다 — 받아쓰기를 못 하게 된다(필요하면 가져오기로 「없음」을 넣는다,
+ * config.md 「1단계 설정 화면」).
  */
-export function hotkeyAllowsNone(action: HotkeyName): boolean {
+export function hotkeyRemovable(action: HotkeyName): boolean {
   return action !== "record";
 }
 

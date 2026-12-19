@@ -38,6 +38,16 @@
   },
   {
     "code": {
+      "by": {
+        "kind": "hotkey",
+        "name": "cancel"
+      },
+      "kind": "hotkey_taken"
+    },
+    "message": "`hotkeys.cancel` 에서 이미 쓰는 키다"
+  },
+  {
+    "code": {
       "kind": "unknown_hotkey_mode",
       "value": "x"
     },

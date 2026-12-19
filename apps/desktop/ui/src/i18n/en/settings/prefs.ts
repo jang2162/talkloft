@@ -35,6 +35,8 @@ export const prefs = {
   hotkeyTitles: {
     record: "Record",
     cancel: "Cancel recording or processing",
+    preview_once: "Preview this one",
+    finish_recording: "Finish and submit",
     paste_last: "Paste last result again",
     retry_last: "Reprocess last utterance",
     fix_last: "Fix last result",

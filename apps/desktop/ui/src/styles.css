@@ -3064,6 +3064,22 @@ kbd.big {
   margin: 16px 4px 0;
 }
 
+/* 키캡과 제거 단추는 한 줄에 붙어 다닌다. 좁으면 키캡 글자가 줄을 바꾼다. */
+.keycap-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.keycap-group button.keycap {
+  min-width: 0;
+}
+
+.keycap-group button.icon-button {
+  flex: none;
+}
+
 /* 단축키 키캡: 누르면 기록한다. 비어 있으면(기본값 없음) 「단축키 정하기」 단추 꼴. */
 button.keycap {
   display: inline-flex;

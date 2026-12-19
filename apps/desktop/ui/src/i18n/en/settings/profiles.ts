@@ -88,6 +88,7 @@ export const profiles = {
     hotkeyHint: "Records with this profile in any app",
     none: "None",
     setHotkey: "Set shortcut",
+    removeHotkey: (name: string) => `Remove the shortcut for the ${name} profile`,
     clearOverride: "Remove this device's override",
     overrideOff: "The profile shortcut is turned off on this device",
     overrideKeys: (keys: string) => `Overridden with ${keys} on this device`,

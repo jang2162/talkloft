@@ -536,6 +536,260 @@ fn always_registered_hotkeys_refuse_typing_keys_but_cancel_does_not() {
     );
 }
 
+/// 「이번만 미리보기」·「녹음 끝내고 제출」은 `cancel` 바로 뒤에 온다. 셋은 녹음·처리 중에만 등록하는 키다.
+#[test]
+fn the_two_recording_keys_have_rows_right_after_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let view = view(&runtime);
+    let rows: Vec<(HotkeyName, Option<&str>)> = view
+        .hotkeys
+        .iter()
+        .map(|h| (h.action, h.keys.as_deref()))
+        .collect();
+    assert_eq!(rows.len(), 8);
+    assert_eq!(
+        rows[..4],
+        [
+            (HotkeyName::Record, Some("right_option")),
+            (HotkeyName::Cancel, Some("escape")),
+            (HotkeyName::PreviewOnce, Some("tab")),
+            (HotkeyName::FinishRecording, Some("enter")),
+        ]
+    );
+    assert!(view.hotkeys.iter().all(|h| h.yields_to.is_none()));
+    assert_eq!(
+        serde_json::to_value(HotkeyName::FinishRecording).unwrap(),
+        json!("finish_recording")
+    );
+}
+
+fn set_hotkey(runtime: &Runtime, action: HotkeyName, keys: &str) -> Saved {
+    edit(
+        runtime,
+        ScreenEdit::SetHotkey {
+            action,
+            keys: keys.into(),
+        },
+    )
+}
+
+/// 거부가 겹침 하나이고 그 상대가 `by` 인지, 아무것도 쓰지 않았는지 본다.
+fn refused_as_taken(runtime: &Runtime, action: HotkeyName, keys: &str, by: YieldView) {
+    let before = stored(runtime);
+    let errors = rejected_errors(set_hotkey(runtime, action, keys));
+    assert_eq!(
+        errors,
+        [FieldError::config(
+            &format!("hotkeys.{}", action.key()),
+            FieldErrorCode::HotkeyTaken { by }
+        )],
+        "{action:?} {keys}"
+    );
+    assert_eq!(stored(runtime), before, "{action:?} {keys}");
+}
+
+#[test]
+fn the_recording_keys_accept_typing_keys_and_the_others_still_refuse_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    for (action, keys) in [
+        (HotkeyName::PreviewOnce, "space"),
+        (HotkeyName::FinishRecording, "tab"),
+        (HotkeyName::PreviewOnce, "enter"),
+    ] {
+        let (view, warnings) = saved(set_hotkey(&runtime, action, keys));
+        assert_eq!(field(&view, action).keys.as_deref(), Some(keys));
+        assert_eq!(field(&view, action).origin, Origin::Stored);
+        assert_eq!(field(&view, action).yields_to, None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+    let errors = rejected_errors(set_hotkey(&runtime, HotkeyName::PasteLast, "tab"));
+    assert_eq!(
+        errors[0].code,
+        Some(FieldErrorCode::TypingKey),
+        "{errors:?}"
+    );
+}
+
+/// 새로 저장하는 값이 녹음 중 두 키와 겹치면 어느 쪽을 저장하든 거부한다.
+#[test]
+fn a_new_overlap_with_a_recording_key_is_refused_from_either_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let hotkey = |name| YieldView::Hotkey { name };
+    use HotkeyName::{Cancel, FinishRecording, PasteLast, PreviewOnce, Record};
+    refused_as_taken(&runtime, PreviewOnce, "escape", hotkey(Cancel));
+    refused_as_taken(&runtime, Cancel, "tab", hotkey(PreviewOnce));
+    refused_as_taken(&runtime, Cancel, "return", hotkey(FinishRecording));
+    refused_as_taken(
+        &runtime,
+        FinishRecording,
+        "backspace",
+        YieldView::DropSelection,
+    );
+    // 기록기는 macOS delete 키(백스페이스 자리)를 `delete` 로 적는다.
+    refused_as_taken(&runtime, PreviewOnce, "delete", YieldView::DropSelection);
+    // 둘끼리 겹쳐도 어느 쪽을 저장하든 거부한다.
+    refused_as_taken(&runtime, FinishRecording, "tab", hotkey(PreviewOnce));
+    refused_as_taken(&runtime, PreviewOnce, "enter", hotkey(FinishRecording));
+    // 늘 등록되는 단축키도 같다.
+    saved(set_hotkey(&runtime, FinishRecording, "f5"));
+    refused_as_taken(&runtime, PasteLast, "f5", hotkey(FinishRecording));
+    let before = stored(&runtime);
+    let errors = rejected_errors(set_hotkey(&runtime, Record, "f5"));
+    assert_eq!(errors[0].path, "hotkeys.record.keys");
+    assert_eq!(
+        errors[0].code,
+        Some(FieldErrorCode::HotkeyTaken {
+            by: hotkey(FinishRecording)
+        })
+    );
+    assert_eq!(stored(&runtime), before);
+    // 켜진 프로필의 전용 단축키(기본 설정의 AI 코딩 도구 `right_cmd`)와도 겹친다.
+    refused_as_taken(
+        &runtime,
+        PreviewOnce,
+        "right_cmd",
+        YieldView::Profile {
+            id: "ai_coding".into(),
+        },
+    );
+}
+
+/// 업데이트 전에 `cancel: tab` 을 저장해 둔 사용자: 새 기본 키가 지고 그 줄에 까닭이 보인다. 이미 있는 겹침은 어느 칸의
+/// 저장도 막지 않는다.
+#[test]
+fn a_stored_overlap_is_explained_on_its_row_and_blocks_no_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    import_hotkeys(&runtime, json!({ "cancel": "tab" }));
+    let shown = view(&runtime);
+    let preview = field(&shown, HotkeyName::PreviewOnce);
+    assert_eq!(preview.keys.as_deref(), Some("tab"));
+    assert_eq!(preview.origin, Origin::Default);
+    assert_eq!(
+        preview.yields_to,
+        Some(YieldView::Hotkey {
+            name: HotkeyName::Cancel
+        })
+    );
+    assert_eq!(field(&shown, HotkeyName::Cancel).yields_to, None);
+
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetInputDevice {
+            name: "USB 마이크".into(),
+        },
+    ));
+    for (action, keys) in [
+        (HotkeyName::PasteLast, "ctrl+alt+v"),
+        (HotkeyName::FinishRecording, "f5"),
+        // 같은 키를 다시 저장하는 것은 새 겹침이 아니다.
+        (HotkeyName::Cancel, "tab"),
+    ] {
+        saved(set_hotkey(&runtime, action, keys));
+    }
+    // 겹친 줄을 다른 키로 바꾸면 다시 쓴다.
+    let (view, warnings) = saved(set_hotkey(&runtime, HotkeyName::PreviewOnce, "f6"));
+    assert_eq!(field(&view, HotkeyName::PreviewOnce).yields_to, None);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// 이미 진 줄은 같은 키를 다시 저장해도, 그 키를 다른 칸에 새로 저장해도 막지 않는다. 새로 생긴 겹침이 아니다.
+#[test]
+fn an_already_unused_key_is_not_a_new_overlap() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    import_hotkeys(
+        &runtime,
+        json!({ "cancel": "tab", "finish_recording": "backspace" }),
+    );
+    let (view, _) = saved(set_hotkey(&runtime, HotkeyName::PreviewOnce, "tab"));
+    assert_eq!(
+        field(&view, HotkeyName::PreviewOnce).yields_to,
+        Some(YieldView::Hotkey {
+            name: HotkeyName::Cancel
+        })
+    );
+    assert_eq!(
+        field(&view, HotkeyName::FinishRecording).yields_to,
+        Some(YieldView::DropSelection)
+    );
+    let (view, _) = saved(set_hotkey(&runtime, HotkeyName::Cancel, "backspace"));
+    assert_eq!(
+        field(&view, HotkeyName::FinishRecording).yields_to,
+        Some(YieldView::Hotkey {
+            name: HotkeyName::Cancel
+        })
+    );
+}
+
+/// 이긴 키를 풀었더니 진 키 둘이 서로 겹친다. 저장한 칸이 만든 겹침이 아니므로 막지 않는다.
+#[test]
+fn freeing_a_key_is_saved_even_if_two_waiting_keys_then_overlap() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    import_hotkeys(
+        &runtime,
+        json!({ "cancel": "f5", "preview_once": "f5", "finish_recording": "f5" }),
+    );
+    let (view, _) = saved(set_hotkey(&runtime, HotkeyName::Cancel, "escape"));
+    assert_eq!(field(&view, HotkeyName::PreviewOnce).yields_to, None);
+    assert_eq!(
+        field(&view, HotkeyName::FinishRecording).yields_to,
+        Some(YieldView::Hotkey {
+            name: HotkeyName::PreviewOnce
+        })
+    );
+}
+
+/// 제거(「없음」)는 저장된 값으로 보이고 되돌리기가 기본 키를 돌려준다. 되돌린 기본 키가 저장된 다른 키와 겹치면 거부하지
+/// 않고 까닭만 보인다.
+#[test]
+fn a_removed_recording_key_comes_back_with_reset_even_if_it_then_yields() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let remove = ScreenEdit::NoHotkey {
+        action: HotkeyName::PreviewOnce,
+    };
+    let reset = ScreenEdit::Reset {
+        field: ScreenField::Hotkey(HotkeyName::PreviewOnce),
+    };
+    let row = |view: &ScreenView| field(view, HotkeyName::PreviewOnce).clone();
+
+    let (view, _) = saved(edit(&runtime, remove.clone()));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.preview_once"),
+        Some(&Value::Null)
+    );
+    assert_eq!(
+        row(&view),
+        HotkeyField {
+            action: HotkeyName::PreviewOnce,
+            keys: None,
+            origin: Origin::Stored,
+            yields_to: None,
+        }
+    );
+    let (view, _) = saved(edit(&runtime, reset.clone()));
+    assert_eq!(config_at(&stored(&runtime), "hotkeys.preview_once"), None);
+    assert_eq!(row(&view).keys.as_deref(), Some("tab"));
+    assert_eq!(row(&view).origin, Origin::Default);
+
+    // 제거한 사이에 `Tab` 을 취소로 정했다.
+    saved(edit(&runtime, remove));
+    saved(set_hotkey(&runtime, HotkeyName::Cancel, "tab"));
+    let (view, _) = saved(edit(&runtime, reset));
+    assert_eq!(row(&view).keys.as_deref(), Some("tab"));
+    assert_eq!(
+        row(&view).yields_to,
+        Some(YieldView::Hotkey {
+            name: HotkeyName::Cancel
+        })
+    );
+}
+
 /// D-68 「기본 설정」: 「선택 텍스트 고치기」(`edit_selection`) 칸. 키만 고르고 방식은 저장된 값을 둔다. 「없음」·되돌리기도
 /// 녹음 칸처럼 키 자리만 바꾼다 — 방식을 정해 둔 사용자가 「없음」을 눌러도 방식이 지워지지 않는다.
 #[test]

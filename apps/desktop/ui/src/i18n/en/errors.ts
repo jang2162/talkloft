@@ -73,7 +73,6 @@ export const errors = {
       "Can't record without the speech detection model (Silero VAD). Set vad.backend to earshot in the settings, or point TALKLOFT_SILERO_MODEL at the model file",
     sync_trouble: (problem: string) => `Sync keeps failing: ${problem}`,
     hotkey_failed: (keys: string, action: string, reason: string) => `Couldn't register shortcut ${keys} (${action}). ${reason}`,
-    previewTab: "Preview Tab",
     hotkeyStart: {
       not_yet: "Shortcuts aren't registered yet",
       accessibility: "Couldn't register shortcuts without Accessibility permission",

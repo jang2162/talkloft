@@ -10,6 +10,7 @@ use serde::Serialize;
 use specta::Type;
 use talkloft_platform::hotkey::KeysError;
 
+use super::YieldView;
 use crate::model_setup::ModelProblem;
 
 /// 칸 거절 하나의 까닭. 값(모르는 값, `id`, 모델 이름)은 사용자가 적었거나 고른 것이다.
@@ -30,6 +31,10 @@ pub enum FieldErrorCode {
     TypingKey,
     /// 늘 등록되는 단축키에 수정 키 없는 마우스 왼쪽·오른쪽 단추(D-36).
     MouseButton,
+    /// 녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다.
+    HotkeyTaken {
+        by: YieldView,
+    },
     /// 녹음·프로필 단축키 방식이 `HotkeyMode` 의 값이 아니다.
     UnknownHotkeyMode {
         value: String,
@@ -135,6 +140,16 @@ impl FieldErrorCode {
             Self::KeysUnknown { notation } => KeysError::Unknown(notation.clone()).to_string(),
             Self::TypingKey => talkloft_config::hotkey::TYPING_KEY_REFUSAL.to_owned(),
             Self::MouseButton => talkloft_config::hotkey::MOUSE_BUTTON_REFUSAL.to_owned(),
+            Self::HotkeyTaken { by } => match by {
+                YieldView::Hotkey { name } => {
+                    format!("`hotkeys.{}` 에서 이미 쓰는 키다", name.key())
+                }
+                YieldView::Profile { id } => format!("프로필 `{id}` 에서 이미 쓰는 키다"),
+                YieldView::DropSelection => format!(
+                    "녹음 중 선택 텍스트를 빼는 고정 키 `{}` 이다",
+                    talkloft_config::DROP_SELECTION_KEYS
+                ),
+            },
             Self::UnknownHotkeyMode { value } => format!("모르는 방식 `{value}`"),
             Self::UnknownValue { value } => format!("모르는 값 `{value}`"),
             Self::InputDeviceEmpty => "장치 이름이 비었다".to_owned(),
@@ -249,6 +264,11 @@ mod tests {
             KeysUnknown { notation: x() },
             TypingKey,
             MouseButton,
+            HotkeyTaken {
+                by: YieldView::Hotkey {
+                    name: crate::settings_screen::HotkeyName::Cancel,
+                },
+            },
             UnknownHotkeyMode { value: x() },
             UnknownValue { value: x() },
             InputDeviceEmpty,
@@ -297,7 +317,7 @@ mod tests {
     }
 
     /// 코드마다의 셸 문장을 `ui/src/i18n/ko/fieldErrors.shell.json` 에 적어 두고, UI 시험(`settings/screen.test.ts`
-    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 47개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
+    /// 「칸 거절 코드」)이 그 파일로 한국어 사전을 대조한다(`hotkey_taken` 만 빼고 — 화면은 키 경로 대신 줄 이름을 보인다). 셸 문장을 바꾸면 이 시험이, 한국어 사전만
     /// 바꾸면 UI 시험이 실패한다. 커밋된 파일은 코드를 달기 전의 문장 그대로다.
     ///
     /// 셸 문장을 일부러 바꿨으면 `TALKLOFT_WRITE_FIELD_ERRORS=1 cargo test -p talkloft-app field_error` 로 파일을 다시

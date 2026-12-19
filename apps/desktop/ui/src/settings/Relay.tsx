@@ -145,7 +145,7 @@ function ConnectCard({
         return;
       }
       if (r.data.status === "rejected") {
-        setError(r.data.errors.map(fieldErrorText));
+        setError(r.data.errors.map((e) => fieldErrorText(e)));
         return;
       }
       // 링크에는 토큰이 있다 — 연결했으면 칸을 비운다.

@@ -122,10 +122,9 @@ export const commands = {
 	practiceInfo: () => typedError<PracticeInfo, CommandError>(__TAURI_INVOKE("practice_info")),
 	/**
 	 *  누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
-	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다. `none` 은 그 칸에 「없음」이 있는가다
-	 *  (있으면 수정 키 없는 Delete 가 `none`, 없으면 Delete 는 아무것도 하지 않는다, D-68).
+	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
 	 */
-	recordHotkey: (none: boolean) => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey", { none })),
+	recordHotkey: () => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey")),
 	/**  기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`). */
 	cancelHotkeyRecording: () => typedError<null, CommandError>(__TAURI_INVOKE("cancel_hotkey_recording")),
 	/**  시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`. */
@@ -736,6 +735,8 @@ export type FieldErrorCode =
 { kind: "typing_key" } | 
 /**  늘 등록되는 단축키에 수정 키 없는 마우스 왼쪽·오른쪽 단추(D-36). */
 { kind: "mouse_button" } | 
+/**  녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다. */
+{ kind: "hotkey_taken"; by: YieldView } | 
 /**  녹음·프로필 단축키 방식이 `HotkeyMode` 의 값이 아니다. */
 { kind: "unknown_hotkey_mode"; value: string } | 
 /**  프로필 출력 칸(`output.mode`·`on_focus_change`·`restore`)의 값이 그 열거형의 값이 아니다. */
@@ -895,10 +896,16 @@ export type HotkeyField = {
 	/**  지금 쓰는 키(설정 표기, `right_option` 등). `None` 이면 단축키 없음. */
 	keys: string | null,
 	origin: Origin,
+	/**  다른 단축키와 같은 키라 지금 쓰지 않으면 그 상대. `preview_once`·`finish_recording` 에만 있다. */
+	yields_to: YieldView | null,
 };
 
-/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여섯, D-68). */
-export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last" | 
+/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여덟, D-68). */
+export type HotkeyName = "record" | "cancel" | 
+/**  「이번만 미리보기」. 녹음 중에만 등록한다. */
+"preview_once" | 
+/**  「녹음 끝내고 제출」. 녹음 중에만 등록한다. */
+"finish_recording" | "paste_last" | "retry_last" | "fix_last" | 
 /**  「선택 텍스트 고치기」(D-20). 기본값은 없다. */
 "edit_selection";
 
@@ -2194,8 +2201,6 @@ export type RecordStyle =
 export type RecordedHotkey = 
 /**  설정 표기(`right_option`, `ctrl+alt+space`). */
 { kind: "keys"; keys: string } | 
-/**  「없음」: 기록 중에 수정 키 없이 Delete 를 눌렀다(D-68). 「없음」을 받는 칸에서만 온다. */
-{ kind: "none" } | 
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
 
@@ -2790,6 +2795,13 @@ export type UpdateView = {
 	/**  받아 둔 새 판이 있지만 녹음·처리·미리보기 중이라 재시작을 묻지 않는다. */
 	restart_waiting: boolean,
 };
+
+/**  단축키가 겹친 상대. 화면이 이름으로 바꿔 보인다. */
+export type YieldView = { kind: "hotkey"; name: HotkeyName } | 
+/**  그 프로필의 전용 단축키. */
+{ kind: "profile"; id: string } | 
+/**  선택 텍스트 빼기의 고정 키(`backspace`). */
+{ kind: "drop_selection" };
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

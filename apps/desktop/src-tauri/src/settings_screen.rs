@@ -16,12 +16,14 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
-use talkloft_config::config_file::MediaDuringRecording;
+use talkloft_config::config_file::{Config, MediaDuringRecording};
 use talkloft_config::settings::{
     Change, Changes, Entry, ExportFile, ExportOptions, ImportMode, ImportOptions, Imported, Part,
     PartPreview, Preview, Settings, SttModel, export, import, read_import_files,
 };
-use talkloft_config::{ConfigSet, Diagnostic, KeyPath, Platform, SecretRef};
+use talkloft_config::{
+    ConfigSet, Diagnostic, HotkeyAction, HotkeyBinding, KeyPath, Platform, SecretRef, YieldedTo,
+};
 use talkloft_engine::catalog::{Catalog, Recommended};
 use talkloft_runtime::secrets::SecretError;
 use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview};
@@ -41,12 +43,16 @@ pub enum Origin {
     Stored,
 }
 
-/// 화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여섯, D-68).
+/// 화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여덟, D-68).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum HotkeyName {
     Record,
     Cancel,
+    /// 「이번만 미리보기」. 녹음 중에만 등록한다.
+    PreviewOnce,
+    /// 「녹음 끝내고 제출」. 녹음 중에만 등록한다.
+    FinishRecording,
     PasteLast,
     RetryLast,
     FixLast,
@@ -55,9 +61,11 @@ pub enum HotkeyName {
 }
 
 impl HotkeyName {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Record,
         Self::Cancel,
+        Self::PreviewOnce,
+        Self::FinishRecording,
         Self::PasteLast,
         Self::RetryLast,
         Self::FixLast,
@@ -73,12 +81,138 @@ impl HotkeyName {
         match self {
             Self::Record => "record",
             Self::Cancel => "cancel",
+            Self::PreviewOnce => "preview_once",
+            Self::FinishRecording => "finish_recording",
             Self::PasteLast => "paste_last",
             Self::RetryLast => "retry_last",
             Self::FixLast => "fix_last",
             Self::EditSelection => "edit_selection",
         }
     }
+
+    fn action(self) -> HotkeyAction {
+        match self {
+            Self::Record => HotkeyAction::Record,
+            Self::Cancel => HotkeyAction::Cancel,
+            Self::PreviewOnce => HotkeyAction::Preview,
+            Self::FinishRecording => HotkeyAction::Finish,
+            Self::PasteLast => HotkeyAction::PasteLast,
+            Self::RetryLast => HotkeyAction::RetryLast,
+            Self::FixLast => HotkeyAction::FixLast,
+            Self::EditSelection => HotkeyAction::EditSelection,
+        }
+    }
+
+    fn binding(self, config: &mut Config) -> &mut Option<HotkeyBinding> {
+        let hotkeys = &mut config.hotkeys;
+        match self {
+            Self::Record => &mut hotkeys.record,
+            Self::Cancel => &mut hotkeys.cancel,
+            Self::PreviewOnce => &mut hotkeys.preview_once,
+            Self::FinishRecording => &mut hotkeys.finish_recording,
+            Self::PasteLast => &mut hotkeys.paste_last,
+            Self::RetryLast => &mut hotkeys.retry_last,
+            Self::FixLast => &mut hotkeys.fix_last,
+            Self::EditSelection => &mut hotkeys.edit_selection,
+        }
+    }
+}
+
+/// 단축키가 겹친 상대. 화면이 이름으로 바꿔 보인다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum YieldView {
+    Hotkey {
+        name: HotkeyName,
+    },
+    /// 그 프로필의 전용 단축키.
+    Profile {
+        id: String,
+    },
+    /// 선택 텍스트 빼기의 고정 키(`backspace`).
+    DropSelection,
+}
+
+impl YieldView {
+    fn of(action: &HotkeyAction) -> Option<Self> {
+        match action {
+            HotkeyAction::Profile(id) => Some(Self::Profile { id: id.clone() }),
+            HotkeyAction::DropSelection => Some(Self::DropSelection),
+            action => HotkeyName::ALL
+                .into_iter()
+                .find(|name| name.action() == *action)
+                .map(|name| Self::Hotkey { name }),
+        }
+    }
+}
+
+/// `set` 에서 다른 단축키와 겹쳐 쓰지 않는 단축키(`preview_once`·`finish_recording`)와 그 상대.
+fn yields(set: &ConfigSet) -> Vec<(HotkeyAction, YieldView)> {
+    let registered = set.hotkeys();
+    set.yielded_hotkeys()
+        .into_iter()
+        .filter_map(|yielded| {
+            let to = match &yielded.to {
+                YieldedTo::DropSelection => YieldView::DropSelection,
+                YieldedTo::Hotkey(origin) => {
+                    YieldView::of(&registered.iter().find(|h| h.origin == *origin)?.action)?
+                }
+            };
+            Some((yielded.action, to))
+        })
+        .collect()
+}
+
+/// 이 기기에서 `action` 에 걸린 키(정규형). 겹쳐서 진 것도 센다.
+fn bound_keys(set: &ConfigSet, action: &HotkeyAction) -> Option<String> {
+    let registered = set.hotkeys().into_iter().map(|h| (h.action, h.keys));
+    let yielded = set
+        .yielded_hotkeys()
+        .into_iter()
+        .map(|h| (h.action, h.keys));
+    registered
+        .chain(yielded)
+        .find(|(bound, _)| bound == action)
+        .and_then(|(_, keys)| talkloft_config::hotkey::canonical_keys(&keys).ok())
+}
+
+/// `action` 의 키를 `edit` 로 바꿔 저장하면 `preview_once`·`finish_recording` 과 **새로** 겹치는가. 겹치면 그 상대를 실은
+/// 거절이다. 단축키를 저장하는 세 길(설정 화면, 프로필의 전용 단축키, 첫 실행 안내)이 같이 쓴다.
+///
+/// 설정 검증은 이 겹침을 경고로만 낸다 — 오류로 하면 이미 저장된 설정(`cancel: tab`)이 새 기본 키 때문에 읽히지 않는다.
+/// 그래서 사람이 새로 저장할 때만 여기서 막는다. 이미 있던 겹침과 이 저장에서 바뀌지 않은 키는 막지 않는다.
+pub fn hotkey_taken(
+    current: &ConfigSet,
+    action: &HotkeyAction,
+    edit: impl FnOnce(&mut ConfigSet),
+) -> Option<FieldErrorCode> {
+    let mut next = current.clone();
+    edit(&mut next);
+    if bound_keys(current, action) == bound_keys(&next, action) {
+        return None;
+    }
+    let after = yields(&next);
+    if let Some((_, to)) = after.iter().find(|(yielded, _)| yielded == action) {
+        return Some(FieldErrorCode::HotkeyTaken { by: to.clone() });
+    }
+    let edited = YieldView::of(action)?;
+    let before = yields(current);
+    after
+        .iter()
+        .find(|(yielded, to)| *to == edited && !before.iter().any(|(was, _)| was == yielded))
+        .and_then(|(yielded, _)| YieldView::of(yielded))
+        .map(|by| FieldErrorCode::HotkeyTaken { by })
+}
+
+/// 설정 화면의 단축키 칸 `name` 에 `keys` 를 저장할 때의 [`hotkey_taken`].
+pub fn screen_hotkey_taken(
+    current: &ConfigSet,
+    name: HotkeyName,
+    keys: &str,
+) -> Option<FieldErrorCode> {
+    hotkey_taken(current, &name.action(), |set| {
+        *name.binding(&mut set.config) = Some(HotkeyBinding::new(keys, Default::default()));
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -87,6 +221,8 @@ pub struct HotkeyField {
     /// 지금 쓰는 키(설정 표기, `right_option` 등). `None` 이면 단축키 없음.
     pub keys: Option<String>,
     pub origin: Origin,
+    /// 다른 단축키와 같은 키라 지금 쓰지 않으면 그 상대. `preview_once`·`finish_recording` 에만 있다.
+    pub yields_to: Option<YieldView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -262,12 +398,15 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
     let config = &loaded.set.config;
     let has = |dotted: &str| stored_at(stored, dotted).is_some();
 
+    let yields = yields(&loaded.set);
     let hotkeys = HotkeyName::ALL
         .into_iter()
         .map(|action| {
             let binding = match action {
                 HotkeyName::Record => &config.hotkeys.record,
                 HotkeyName::Cancel => &config.hotkeys.cancel,
+                HotkeyName::PreviewOnce => &config.hotkeys.preview_once,
+                HotkeyName::FinishRecording => &config.hotkeys.finish_recording,
                 HotkeyName::PasteLast => &config.hotkeys.paste_last,
                 HotkeyName::RetryLast => &config.hotkeys.retry_last,
                 HotkeyName::FixLast => &config.hotkeys.fix_last,
@@ -288,6 +427,10 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
                 action,
                 keys: binding.as_ref().and_then(|b| b.keys.clone()),
                 origin: origin(stored),
+                yields_to: yields
+                    .iter()
+                    .find(|(yielded, _)| *yielded == action.action())
+                    .map(|(_, to)| to.clone()),
             }
         })
         .collect();
@@ -745,12 +888,16 @@ pub fn change_for(
                 Ok(hotkey) => hotkey,
                 Err(error) => return refuse(&dotted, FieldErrorCode::of_keys(&error)),
             };
-            // 늘 등록되는 단축키는 입력 키를 받지 않는다(D-36). `cancel` 은 녹음·처리 중에만 등록되어(`escape` 가 기본값)
-            // 예외다. 쓰기 경로의 설정 검증도 같은 판정으로 거부하지만, 여기서 거르면 사용자가 고른 키 경로로 바로 보인다.
-            if *action != HotkeyName::Cancel
+            // 늘 등록되는 단축키는 입력 키를 받지 않는다(D-36). 녹음·처리 중에만 등록하는 셋(`cancel`·`preview_once`·
+            // `finish_recording`)은 예외다. 쓰기 경로의 설정 검증도 같은 판정으로 거부하지만, 여기서 거르면 사용자가 고른
+            // 키 경로로 바로 보인다.
+            if !action.action().only_while_busy()
                 && let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey)
             {
                 return Err(vec![hotkey_refusal("config", &dotted, reason)]);
+            }
+            if let Some(taken) = screen_hotkey_taken(&loaded.set, *action, keys) {
+                return refuse(&dotted, taken);
             }
             binding(
                 &format!("hotkeys.{}", action.key()),

@@ -1165,6 +1165,12 @@ export type Navigate = {
 	route: string,
 };
 
+/**  앱이 설정을 적용하지 못한 까닭. `code` 는 [`talkloft_runtime::AssemblyError::code`] 이고 화면이 문구를 고른다. */
+export type NotAppliedReason = {
+	code: string,
+	provider: string,
+};
+
 /**  [`Notice::NotReady`] 의 까닭. */
 export type NotReadyReason = 
 /**  이 STT 모델을 아직 받지 않았다. */
@@ -2228,7 +2234,7 @@ keys_removed: GatewayUserView[]; view: RelayScreenView } | { status: "rejected";
 /**  이 릴레이의 토큰이 다른 서버 제공자의 필수 키다. 아무것도 바꾸지 않았다. */
 { status: "key_required"; providers: string[] } | 
 /**  설정은 저장했지만 앱이 적용하지 못했다. 릴레이 토큰이 없다. */
-{ status: "not_applied"; reason: string | null; replaced_other: boolean; keys_removed: GatewayUserView[]; view: RelayScreenView } | 
+{ status: "not_applied"; reason: NotAppliedReason | null; replaced_other: boolean; keys_removed: GatewayUserView[]; view: RelayScreenView } | 
 /**  설정은 적용했지만 보안 저장소에 토큰을 넣지 못했다. */
 { status: "token_not_stored"; replaced_other: boolean; keys_removed: GatewayUserView[]; view: RelayScreenView };
 

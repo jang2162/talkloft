@@ -593,12 +593,15 @@ fn link_failures_keep_what_the_screen_has_to_tell() {
     let removed = vec![("stt", "gpu".to_owned())];
     assert_eq!(
         crate::relay::link_error(RelayLinkError::NotApplied {
-            reason: Some("까닭".into()),
+            reason: Some(talkloft_host::AssemblyError::UnknownLlmProvider(
+                "gw".into()
+            )),
             keys_removed: removed.clone(),
         }),
         TalkloftError::RelayUnfinished {
             code: "relay_not_applied".into(),
-            reason: Some("까닭".into()),
+            reason: Some("unknown_llm_provider".into()),
+            provider: Some("gw".into()),
             keys_removed: vec!["stt.providers.gpu".into()],
             replaced_other: false,
         }
@@ -611,6 +614,7 @@ fn link_failures_keep_what_the_screen_has_to_tell() {
         TalkloftError::RelayUnfinished {
             code: "relay_token_not_stored".into(),
             reason: None,
+            provider: None,
             keys_removed: vec!["stt.providers.gpu".into()],
             replaced_other: false,
         }

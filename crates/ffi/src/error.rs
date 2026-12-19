@@ -27,13 +27,14 @@ pub enum TalkloftError {
     /// 동기화 실패(작업 D).
     #[error("sync: {code}")]
     Sync { code: String },
-    /// 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 에 까닭)·
+    /// 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 은 구성 오류 코드, `provider` 는 그 제공자 ID)·
     /// `relay_token_not_stored`(보안 저장소에 넣지 못함). `keys_removed` 는 `api_key` 를 지운 제공자의 키 경로,
     /// `replaced_other` 는 `RelayUseView` 와 같은 뜻이다.
     #[error("relay unfinished: {code}")]
     RelayUnfinished {
         code: String,
         reason: Option<String>,
+        provider: Option<String>,
         keys_removed: Vec<String>,
         replaced_other: bool,
     },
@@ -107,18 +108,13 @@ impl From<HostError> for TalkloftError {
 }
 
 pub(crate) fn assembly_error(error: &AssemblyError) -> TalkloftError {
-    match error {
-        AssemblyError::UnknownLlmProvider(_) => TalkloftError::config("unknown_llm_provider", ""),
-        AssemblyError::LlmProvider { provider, .. } => {
-            TalkloftError::config("llm_provider", format!("llm.providers.{provider}"))
-        }
-        AssemblyError::UnknownRemoteStt(_) => {
-            TalkloftError::config("unknown_remote_stt", "stt.remote")
-        }
-        AssemblyError::RemoteStt { provider, .. } => {
-            TalkloftError::config("remote_stt", format!("stt.providers.{provider}"))
-        }
-    }
+    let key_path = match error {
+        AssemblyError::UnknownLlmProvider(_) => String::new(),
+        AssemblyError::LlmProvider { provider, .. } => format!("llm.providers.{provider}"),
+        AssemblyError::UnknownRemoteStt(_) => "stt.remote".to_owned(),
+        AssemblyError::RemoteStt { provider, .. } => format!("stt.providers.{provider}"),
+    };
+    TalkloftError::config(error.code(), key_path)
 }
 
 impl From<SettingsWriteError> for TalkloftError {

@@ -177,8 +177,8 @@ test("연결 실패 셋은 서로 다른 할 일을 알리고, 지운 키의 제
   const keyRequired = linkFailureLines({ status: "key_required", providers: ["dg"] }).join(" ");
   assert.match(keyRequired, /dg/);
   assert.match(keyRequired, /키를 바꾼/);
-  const notApplied = linkFailureLines({ status: "not_applied", reason: "까닭 줄", replaced_other: false, keys_removed: removed, view: view() }).join(" ");
-  assert.match(notApplied, /까닭 줄/);
+  const notApplied = linkFailureLines({ status: "not_applied", reason: { code: "llm_provider", provider: "gate" }, replaced_other: false, keys_removed: removed, view: view() }).join(" ");
+  assert.match(notApplied, /LLM 제공자 gate/);
   assert.match(notApplied, /설정 오류를 고치고 다시 연결/);
   assert.match(notApplied, /정리 local/);
   const notStored = linkFailureLines({ status: "token_not_stored", replaced_other: false, keys_removed: removed, view: view() }).join(" ");

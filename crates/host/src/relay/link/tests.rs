@@ -707,6 +707,11 @@ fn a_token_is_not_stored_while_the_app_still_runs_the_old_settings() {
         };
         assert_eq!(keys_removed.len(), removed);
         assert_eq!(error.code(), Some("relay_not_applied"));
+        assert!(matches!(
+            &error,
+            RelayLinkError::NotApplied { reason: Some(why), .. }
+                if why.provider() == "local" && why.code() == "llm_provider"
+        ));
         assert!(!format!("{error:?} {error}").contains(TOKEN));
         assert_eq!(opened.token("relay-home"), None);
     }

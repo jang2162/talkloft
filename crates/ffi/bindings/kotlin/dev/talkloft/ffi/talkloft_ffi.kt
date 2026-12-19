@@ -9316,7 +9316,7 @@ sealed class TalkloftException: kotlin.Exception() {
     }
     
     /**
-     * 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 에 까닭)·
+     * 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 은 구성 오류 코드, `provider` 는 그 제공자 ID)·
      * `relay_token_not_stored`(보안 저장소에 넣지 못함). `keys_removed` 는 `api_key` 를 지운 제공자의 키 경로,
      * `replaced_other` 는 `RelayUseView` 와 같은 뜻이다.
      */
@@ -9326,12 +9326,14 @@ sealed class TalkloftException: kotlin.Exception() {
         
         val `reason`: kotlin.String?, 
         
+        val `provider`: kotlin.String?, 
+        
         val `keysRemoved`: List<kotlin.String>, 
         
         val `replacedOther`: kotlin.Boolean
         ) : TalkloftException() {
         override val message
-            get() = "code=${ `code` }, reason=${ `reason` }, keysRemoved=${ `keysRemoved` }, replacedOther=${ `replacedOther` }"
+            get() = "code=${ `code` }, reason=${ `reason` }, provider=${ `provider` }, keysRemoved=${ `keysRemoved` }, replacedOther=${ `replacedOther` }"
     }
     
     /**
@@ -9395,6 +9397,7 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
             7 -> TalkloftException.RelayUnfinished(
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 FfiConverterSequenceString.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
@@ -9444,6 +9447,7 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 4UL
                 + FfiConverterString.allocationSize(value.`code`)
                 + FfiConverterOptionalString.allocationSize(value.`reason`)
+                + FfiConverterOptionalString.allocationSize(value.`provider`)
                 + FfiConverterSequenceString.allocationSize(value.`keysRemoved`)
                 + FfiConverterBoolean.allocationSize(value.`replacedOther`)
             )
@@ -9496,6 +9500,7 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 buf.putInt(7)
                 FfiConverterString.write(value.`code`, buf)
                 FfiConverterOptionalString.write(value.`reason`, buf)
+                FfiConverterOptionalString.write(value.`provider`, buf)
                 FfiConverterSequenceString.write(value.`keysRemoved`, buf)
                 FfiConverterBoolean.write(value.`replacedOther`, buf)
                 Unit

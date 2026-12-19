@@ -288,7 +288,7 @@ class SyncScreensTest {
     @Test
     fun aRelayFailureKeepsSyncAndMovesOn() {
         fake.sync.hasRelay = true
-        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_token_not_stored", null, listOf("llm.providers.gw"), true)
+        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_token_not_stored", null, null, listOf("llm.providers.gw"), true)
         connectOnScreen()
         click("sync_next")
         compose.waitForIdle()

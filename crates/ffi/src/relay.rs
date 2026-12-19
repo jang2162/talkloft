@@ -249,7 +249,8 @@ pub(crate) fn link_error(error: RelayLinkError) -> TalkloftError {
             keys_removed,
         } => TalkloftError::RelayUnfinished {
             code: "relay_not_applied".to_owned(),
-            reason,
+            reason: reason.as_ref().map(|error| error.code().to_owned()),
+            provider: reason.as_ref().map(|error| error.provider().to_owned()),
             keys_removed: provider_paths(keys_removed),
             replaced_other: false,
         },
@@ -261,6 +262,7 @@ pub(crate) fn link_error(error: RelayLinkError) -> TalkloftError {
             TalkloftError::RelayUnfinished {
                 code: "relay_token_not_stored".to_owned(),
                 reason: None,
+                provider: None,
                 keys_removed: provider_paths(keys_removed),
                 replaced_other: false,
             }

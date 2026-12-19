@@ -566,7 +566,7 @@ class ScreensTest {
 
     @Test
     fun aFailureAfterTheSettingsChangedRefreshesTheScreen() {
-        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_not_applied", "why it failed", listOf("llm.providers.gw"), false)
+        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_not_applied", "llm_provider", "gate", listOf("llm.providers.gw"), false)
         val env = env()
         compose.setContent { RelayScreen(fake, env) {} }
         type("relay_uri", "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net")
@@ -574,7 +574,7 @@ class ScreensTest {
         compose.waitForIdle()
         compose.onNodeWithTag("relay_row_home").assertExists()
         compose.onNodeWithText("Fix the settings error", substring = true).assertExists()
-        compose.onNodeWithText("why it failed", substring = true).assertExists()
+        compose.onNodeWithText("Couldn't set up the LLM provider gate", substring = true).assertExists()
         compose.onNodeWithText("llm.providers.gw", substring = true).assertExists()
     }
 }

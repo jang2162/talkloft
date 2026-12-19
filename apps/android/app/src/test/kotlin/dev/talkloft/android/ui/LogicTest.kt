@@ -225,7 +225,7 @@ class LogicTest {
             "relay_not_applied" to dev.talkloft.android.R.string.err_relay_not_applied,
             "relay_token_not_stored" to dev.talkloft.android.R.string.err_relay_token_not_stored,
         )) {
-            assertEquals(code, res, errorMessage(dev.talkloft.ffi.TalkloftException.RelayUnfinished(code, null, emptyList(), false)).resId)
+            assertEquals(code, res, errorMessage(dev.talkloft.ffi.TalkloftException.RelayUnfinished(code, null, null, emptyList(), false)).resId)
         }
         assertEquals(dev.talkloft.android.R.string.err_relay_uri_newer, cfg("relay_uri_newer"))
         assertEquals(dev.talkloft.android.R.string.err_invalid_address, cfg("invalid", "pipeline.relays.home.base_url"))

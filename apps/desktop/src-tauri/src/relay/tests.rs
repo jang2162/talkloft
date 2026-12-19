@@ -519,14 +519,19 @@ fn using_the_server_relay_over_another_one_says_so() {
 #[test]
 fn connect_failures_keep_what_the_screen_has_to_say() {
     let not_applied = link_refusal(RelayLinkError::NotApplied {
-        reason: Some("llm.providers.local: 키가 없다".to_owned()),
+        reason: Some(talkloft_runtime::AssemblyError::UnknownLlmProvider(
+            "local".to_owned(),
+        )),
         keys_removed: vec![("llm", "local".to_owned())],
     })
     .unwrap();
     assert_eq!(
         not_applied,
         LinkFailure::NotApplied {
-            reason: Some("llm.providers.local: 키가 없다".to_owned()),
+            reason: Some(NotAppliedReason {
+                code: "unknown_llm_provider".to_owned(),
+                provider: "local".to_owned(),
+            }),
             keys_removed: vec![GatewayUserView {
                 part: GatewayPart::Llm,
                 provider: "local".to_owned()

@@ -22,7 +22,12 @@ export const relay = {
     keyRequired: (providers: string) =>
       `제공자(${providers})는 키가 꼭 필요한데 지금 릴레이 토큰을 키로 써서 연결하지 않았어요. 그 제공자의 키를 바꾼 뒤 다시 연결하세요.`,
     notApplied: "설정은 저장했지만 앱이 적용하지 못해 릴레이 토큰을 두지 않았어요. 설정 오류를 고치고 다시 연결하세요.",
-    notAppliedReason: (reason: string) => `까닭: ${reason}`,
+    notAppliedReason: {
+      unknown_llm_provider: (p: string) => `LLM 제공자 ${p} 가 설정에 없어요.`,
+      llm_provider: (p: string) => `LLM 제공자 ${p} 를 만들지 못했어요. 주소와 종류를 확인해 주세요.`,
+      unknown_remote_stt: (p: string) => `원격 STT 제공자 ${p} 가 설정에 없어요.`,
+      remote_stt: (p: string) => `원격 STT 제공자 ${p} 를 만들지 못했어요. 주소와 종류를 확인해 주세요.`,
+    },
     tokenNotStored: "설정은 바뀌었지만 키체인에 토큰을 넣지 못했어요. 다시 연결하세요.",
   },
   /** D-91 「앱의 연결」: 동기화 서버의 릴레이를 함께 쓴다(연결 흐름과 「릴레이」 화면의 단추). */

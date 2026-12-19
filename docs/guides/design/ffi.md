@@ -222,7 +222,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 | 갈래 | `code` (작업 B 가 내는 것) |
 | --- | --- |
 | `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, 릴레이 `relay_uri_*`·`relay_id`·`unknown_relay`·`relay_key_required`(「릴레이」) |
-| `RelayUnfinished { code, reason?, keysRemoved, replacedOther }` | `relay_not_applied`(설정은 저장했지만 앱이 적용하지 못함, `reason` 은 host 가 준 까닭)·`relay_token_not_stored`(설정은 적용했지만 토큰을 저장하지 못함). 둘 다 설정이 이미 바뀐 뒤다 |
+| `RelayUnfinished { code, reason?, provider?, keysRemoved, replacedOther }` | `relay_not_applied`(설정은 저장했지만 앱이 적용하지 못함, `reason` 은 구성 오류 코드 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, `provider` 는 그 제공자 ID — 문장은 Rust 로그에만 남긴다)·`relay_token_not_stored`(설정은 적용했지만 토큰을 저장하지 못함). 둘 다 설정이 이미 바뀐 뒤다 |
 | `Storage { code }` | `history_db`(`report_insert` 가 기록 DB 에 쓰지 못함), `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
 | `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
 | `NotReady { reason }` | `no_stt`·`no_local_stt`·`vad_failed`·`busy`(「받아쓰기 세션」) |

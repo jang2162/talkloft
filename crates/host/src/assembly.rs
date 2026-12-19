@@ -51,6 +51,26 @@ pub enum AssemblyError {
     },
 }
 
+impl AssemblyError {
+    /// 화면이 문구를 고르는 코드(D-70). ffi 의 `assemblyCode` 와 릴레이 적용 실패의 까닭이 같은 값이다.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownLlmProvider(_) => "unknown_llm_provider",
+            Self::LlmProvider { .. } => "llm_provider",
+            Self::UnknownRemoteStt(_) => "unknown_remote_stt",
+            Self::RemoteStt { .. } => "remote_stt",
+        }
+    }
+
+    /// 까닭이 된 제공자 ID.
+    pub fn provider(&self) -> &str {
+        match self {
+            Self::UnknownLlmProvider(provider) | Self::UnknownRemoteStt(provider) => provider,
+            Self::LlmProvider { provider, .. } | Self::RemoteStt { provider, .. } => provider,
+        }
+    }
+}
+
 /// STT 경로 이름을 푼 칸(D-55, providers.md 「STT 방식과 체인」). 이름만으로 풀리므로 받아쓰기 흐름이 쥔 구성과
 /// 푸는 구성이 달라도 같은 칸이 나온다.
 #[derive(Debug, Clone, PartialEq, Eq)]

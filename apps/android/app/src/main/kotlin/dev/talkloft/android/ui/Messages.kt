@@ -53,11 +53,20 @@ fun errorMessage(error: Throwable): Message = when (error) {
 /** 화면에 함께 알리는 문구들. */
 class Notice(val lines: List<Message>, val error: Boolean)
 
+/** 적용하지 못한 까닭(구성 오류 코드). 모르는 코드면 적지 않는다. */
+private fun relayReason(code: String?): Int? = when (code) {
+    "unknown_llm_provider" -> R.string.relay_reason_unknown_llm_provider
+    "llm_provider" -> R.string.relay_reason_llm_provider
+    "unknown_remote_stt" -> R.string.relay_reason_unknown_remote_stt
+    "remote_stt" -> R.string.relay_reason_remote_stt
+    else -> null
+}
+
 /** 릴레이 연결 실패: 할 일, 그리고 설정이 바뀐 뒤의 실패면 까닭과 지운 키. */
 fun relayFailureMessages(error: Throwable): List<Message> = buildList {
     add(errorMessage(error))
     if (error is TalkloftException.RelayUnfinished) {
-        error.reason?.let { add(Message(R.string.relay_failure_reason, it)) }
+        relayReason(error.reason)?.let { add(Message(it, error.provider.orEmpty())) }
         addAll(keysRemovedMessages(error.keysRemoved))
         if (error.replacedOther) add(Message(R.string.relay_replaced_other))
     }

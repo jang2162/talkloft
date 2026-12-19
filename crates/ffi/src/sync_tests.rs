@@ -570,6 +570,7 @@ async fn a_token_that_cannot_be_stored_is_told_apart_and_sync_stays() {
         TalkloftError::RelayUnfinished {
             code: "relay_token_not_stored".into(),
             reason: None,
+            provider: None,
             keys_removed: vec!["llm.providers.gw".into()],
             replaced_other: true,
         }

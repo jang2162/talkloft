@@ -8,6 +8,7 @@ import type {
   RelayScreenView,
   SyncDisconnectView,
   SyncRelayOfferView,
+  NotAppliedReason,
 } from "../bindings.ts";
 import { commandErrorText } from "../format.ts";
 import { lookup, t } from "../i18n/index.ts";
@@ -104,13 +105,20 @@ export function relayConnectedLines(result: Extract<RelayConnected, { status: "c
 }
 
 /** 연결하지 못한 까닭과 할 일. */
+/** 적용하지 못한 까닭(구성 오류 코드와 제공자). 모르는 코드면 적지 않는다. */
+function reasonLines(reason: NotAppliedReason | null): string[] {
+  const texts = t().relay.connect.notAppliedReason;
+  if (!reason || !Object.hasOwn(texts, reason.code)) return [];
+  return [texts[reason.code as keyof typeof texts](reason.provider)];
+}
+
 export function linkFailureLines(result: Exclude<RelayConnected, { status: "connected" }>): string[] {
   const text = t().relay.connect;
   if (result.status === "rejected") return result.errors.map(fieldErrorText);
   if (result.status === "key_required") return [text.keyRequired(result.providers.join(", "))];
   const lines =
     result.status === "not_applied"
-      ? [text.notApplied, ...(result.reason ? [text.notAppliedReason(result.reason)] : [])]
+      ? [text.notApplied, ...reasonLines(result.reason)]
       : [text.tokenNotStored];
   if (result.keys_removed.length > 0) lines.push(text.keysRemoved(providerNames(result.keys_removed)));
   if (result.replaced_other) lines.push(text.replacedOther);

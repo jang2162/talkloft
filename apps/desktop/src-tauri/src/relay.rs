@@ -457,7 +457,10 @@ pub fn link_refusal(error: RelayLinkError) -> std::result::Result<LinkFailure, C
             keys_removed,
         } => {
             return Ok(LinkFailure::NotApplied {
-                reason,
+                reason: reason.map(|error| NotAppliedReason {
+                    code: error.code().to_owned(),
+                    provider: error.provider().to_owned(),
+                }),
                 keys_removed: provider_views(keys_removed),
             });
         }
@@ -529,6 +532,13 @@ pub(crate) fn view(services: &Services) -> Result<RelayScreenView> {
     ))
 }
 
+/// 앱이 설정을 적용하지 못한 까닭. `code` 는 [`talkloft_runtime::AssemblyError::code`] 이고 화면이 문구를 고른다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NotAppliedReason {
+    pub code: String,
+    pub provider: String,
+}
+
 /// 연결 결과. 거절이면 그 칸 옆 오류. `NotApplied`·`TokenNotStored` 는 설정이 이미 바뀐 뒤라 새 화면 값을 함께 싣는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -551,7 +561,7 @@ pub enum RelayConnected {
     },
     /// 설정은 저장했지만 앱이 적용하지 못했다. 릴레이 토큰이 없다.
     NotApplied {
-        reason: Option<String>,
+        reason: Option<NotAppliedReason>,
         replaced_other: bool,
         keys_removed: Vec<GatewayUserView>,
         view: Box<RelayScreenView>,
@@ -572,7 +582,7 @@ pub enum LinkFailure {
         providers: Vec<String>,
     },
     NotApplied {
-        reason: Option<String>,
+        reason: Option<NotAppliedReason>,
         keys_removed: Vec<GatewayUserView>,
     },
     TokenNotStored {

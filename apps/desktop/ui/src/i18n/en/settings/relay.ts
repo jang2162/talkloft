@@ -22,7 +22,12 @@ export const relay = {
     keyRequired: (providers: string) =>
       `Not connected: the provider (${providers}) requires a key and currently uses the relay token as that key. Change its key, then connect again.`,
     notApplied: "The settings were saved but the app could not apply them, so no relay token is stored. Fix the settings error and connect again.",
-    notAppliedReason: (reason: string) => `Reason: ${reason}`,
+    notAppliedReason: {
+      unknown_llm_provider: (p: string) => `The LLM provider ${p} isn't in the settings.`,
+      llm_provider: (p: string) => `Couldn't set up the LLM provider ${p}. Check its address and type.`,
+      unknown_remote_stt: (p: string) => `The remote STT provider ${p} isn't in the settings.`,
+      remote_stt: (p: string) => `Couldn't set up the remote STT provider ${p}. Check its address and type.`,
+    },
     tokenNotStored: "The settings changed but the token could not be stored in the keychain. Connect again.",
   },
   syncRelay: {

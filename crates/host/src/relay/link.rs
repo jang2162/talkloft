@@ -10,6 +10,7 @@
 //! 쓰기는 [`RelaySettings`] 로 한다. 데스크톱은 단축키·STT 뒤처리를 하는 앱의 쓰기 경로를, ffi 는 [`Host`] 를 넘긴다.
 //! 토큰은 URI 를 읽자마자 `SecretString` 으로 감싸고 로그·오류 어디에도 싣지 않는다.
 
+use crate::AssemblyError;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 use talkloft_config::KeyPath;
@@ -186,12 +187,15 @@ pub fn connect_token(
         Err(error) => return Err(put_back(target, id, previous, error)),
     };
     if !written.outcome.applied {
-        tracing::warn!(relay = id, "relay settings saved but not applied");
+        let reason = written.outcome.assembly_error;
+        let why = reason.as_ref().map(ToString::to_string);
+        tracing::warn!(
+            relay = id,
+            reason = why.as_deref(),
+            "relay settings saved but not applied"
+        );
         return Err(RelayLinkError::NotApplied {
-            reason: written
-                .outcome
-                .assembly_error
-                .map(|error| error.to_string()),
+            reason,
             keys_removed,
         });
     }
@@ -550,10 +554,10 @@ pub enum RelayLinkError {
     /// 설정은 저장했지만 앱이 적용하지 못해 앞 구성을 계속 쓴다. 릴레이 토큰은 없다(코드 `relay_not_applied`).
     #[error(
         "설정은 저장했지만 앱에 적용하지 못해 릴레이 토큰을 넣지 않았다. 설정의 오류를 고친 뒤 다시 연결한다{}",
-        .reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()
+        .reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default()
     )]
     NotApplied {
-        reason: Option<String>,
+        reason: Option<AssemblyError>,
         keys_removed: Vec<(&'static str, String)>,
     },
     /// 설정은 적용됐는데 새 토큰을 넣지 못했다. 다시 연결한다.

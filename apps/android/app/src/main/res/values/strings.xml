@@ -461,7 +461,10 @@
     <string name="err_relay_key_required">Not connected: %1$s requires a key and currently uses the relay token as that key. Change that provider\'s key, then connect again.</string>
     <string name="err_relay_not_applied">The settings were saved but the app could not apply them, so no relay token is stored. Fix the settings error and connect again.</string>
     <string name="err_relay_token_not_stored">The settings changed but the token could not be stored in this device\'s secure storage. Connect again.</string>
-    <string name="relay_failure_reason">Reason: %1$s</string>
+    <string name="relay_reason_unknown_llm_provider">The LLM provider %1$s isn\'t in the settings.</string>
+    <string name="relay_reason_llm_provider">Couldn\'t set up the LLM provider %1$s. Check its address and type.</string>
+    <string name="relay_reason_unknown_remote_stt">The remote STT provider %1$s isn\'t in the settings.</string>
+    <string name="relay_reason_remote_stt">Couldn\'t set up the remote STT provider %1$s. Check its address and type.</string>
     <string name="relay_keys_removed">Removed the key from providers (%1$s) whose address is not the new server.</string>
     <string name="relay_replaced_other">The old relay server still lists this device. Ask its operator to revoke the old relay device.</string>
     <string name="relay_shared_device">This relay uses the same device token as sync. Revoking this device on the server cuts off both sync and relay. Revoke a lost device from the device list on the “Sync” screen.</string>

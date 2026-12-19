@@ -55,6 +55,6 @@ test("오류 코드의 문구", () => {
   assert.equal(errorText("bad_key"), t("error.bad_key"));
   assert.equal(errorText("network"), t("error.network"));
   assert.equal(errorText("bad_host"), t("error.bad_host"));
-  assert.equal(errorText("internal"), t("error.other", { code: "internal" }));
+  assert.equal(errorText("too_large"), t("error.other", { code: "too_large" }));
   assert.equal(errorText("toString"), t("error.other", { code: "toString" }));
 });

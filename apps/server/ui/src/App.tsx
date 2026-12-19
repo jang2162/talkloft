@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useSyncExternalStore } from "react";
+import { Accounts } from "./Accounts";
 import { api, ApiError } from "./api";
 import { errorText, type Route, routeOf } from "./format";
 import { type Key, type Lang, t } from "./i18n/index.ts";
@@ -109,9 +110,11 @@ export function App() {
         {session === "in" &&
           (route === "overview" ? (
             <Overview />
+          ) : route === "accounts" ? (
+            <Accounts />
           ) : (
             <>
-              <h1 tabIndex={-1}>{t(route === "accounts" ? "nav.accounts" : "nav.relay")}</h1>
+              <h1 tabIndex={-1}>{t("nav.relay")}</h1>
               <p className="hint">{t("soon.body")}</p>
             </>
           ))}

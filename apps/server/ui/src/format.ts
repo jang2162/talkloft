@@ -35,6 +35,16 @@ const ERRORS: Record<string, Key> = {
   network: "error.network",
   bad_host: "error.bad_host",
   bad_origin: "error.bad_origin",
+  not_found: "error.not_found",
+  bad_name: "error.bad_name",
+  not_relay_device: "error.not_relay_device",
+  bad_expiry: "error.bad_expiry",
+  no_public_url: "error.no_public_url",
+  role_off: "error.role_off",
+  no_recovery_key: "error.no_recovery_key",
+  name_mismatch: "error.name_mismatch",
+  internal: "error.internal",
+  bad_request: "error.bad_request",
 };
 
 export function errorText(code: string): string {

@@ -1,7 +1,7 @@
 # 미리보기 에디터와 음성 수정 설계
 
 - 날짜: 2026-12-20
-- 상태: 검토 중
+- 상태: 승인 (2026-12-20, 사용자)
 - 바뀌는 설계 문서: [플로팅 UI](../../guides/design/floating-ui.md), [단축키와 프로필](../../guides/design/hotkeys-profiles.md), [설정](../../guides/design/config.md), [제공자 인터페이스](../../guides/design/providers.md), [선택 텍스트 맥락](../../guides/design/selection-context.md), [저장소](../../guides/design/storage.md), [Android 앱](../../guides/design/android.md), [FFI](../../guides/design/ffi.md)
 
 표기: **(사용자)** 는 사용자가 정한 것, **(작성자)** 는 작성자가 정하고 사용자가 고칠 수 있는 것이다. 표시가 없는 문장은 지금 동작의 설명이거나 앞 결정에서 따라 나오는 것이다.

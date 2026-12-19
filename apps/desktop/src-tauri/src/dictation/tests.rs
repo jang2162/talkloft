@@ -1015,7 +1015,11 @@ async fn recording_is_transcribed_replaced_and_pasted_into_the_starting_app() {
 
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
     let pills = rig.ui.pills.lock().unwrap().clone();
     assert!(
@@ -1569,9 +1573,11 @@ async fn retry_last_reprocesses_the_last_recording_with_current_settings() {
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
         vec![
-            HotkeyBusy::All,
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
             HotkeyBusy::Idle,
-            HotkeyBusy::All,
+            // 다시 처리는 녹음이 없다.
+            HotkeyBusy::CancelOnly,
             HotkeyBusy::Idle
         ]
     );
@@ -1812,7 +1818,11 @@ async fn retry_that_cannot_start_tells_why_and_stays_idle() {
     );
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
 }
 
@@ -1930,10 +1940,16 @@ async fn clipboard_notice_of_the_previous_utterance_shows_after_the_next_recordi
             earlier: true,
         })
     );
-    // 첫 녹음에 켜고(같은 단계는 다시 넘기지 않는다), 둘 다 끝난 뒤 한 번 내린다.
+    // 앞 발화를 처리하는 중에 다음 녹음이 시작돼 녹음 단계로 돌아가고, 둘 다 끝난 뒤 한 번 내린다.
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
 }
 
@@ -3221,7 +3237,7 @@ async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
     );
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::CancelOnly]
+        vec![HotkeyBusy::Recording, HotkeyBusy::CancelOnly]
     );
     assert_eq!(
         view.segments
@@ -3658,7 +3674,7 @@ async fn a_record_hotkey_while_a_preview_is_open_respeaks_the_selected_segment()
     // 다시 말하기도 녹음이라 `cancel`·`Tab` 이 모두 등록된다. 패널 뒤에 기다리는 받아쓰기로 세지 않는다.
     assert_eq!(
         rig.hotkeys.busy.lock().unwrap().last(),
-        Some(&HotkeyBusy::All)
+        Some(&HotkeyBusy::Recording)
     );
     assert_eq!(view.waiting, 0);
     assert!(matches!(
@@ -4281,7 +4297,7 @@ async fn the_global_cancel_closes_a_lone_panel_and_keeps_its_result() {
     rig.wait_preview().await;
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::CancelOnly]
+        vec![HotkeyBusy::Recording, HotkeyBusy::CancelOnly]
     );
 
     rig.dictation
@@ -4314,7 +4330,7 @@ async fn the_global_cancel_is_registered_only_while_the_panel_lacks_key() {
     let processing = rig.speak();
     rig.wait_preview().await;
     let busy = || rig.hotkeys.busy.lock().unwrap().clone();
-    assert_eq!(busy(), vec![HotkeyBusy::All, HotkeyBusy::CancelOnly]);
+    assert_eq!(busy(), vec![HotkeyBusy::Recording, HotkeyBusy::CancelOnly]);
 
     rig.dictation.preview_key_changed(true);
     assert_eq!(busy().last(), Some(&HotkeyBusy::Idle));
@@ -4324,7 +4340,7 @@ async fn the_global_cancel_is_registered_only_while_the_panel_lacks_key() {
     assert_eq!(
         busy(),
         vec![
-            HotkeyBusy::All,
+            HotkeyBusy::Recording,
             HotkeyBusy::CancelOnly,
             HotkeyBusy::Idle,
             HotkeyBusy::CancelOnly,
@@ -4507,10 +4523,11 @@ async fn global_cancel_with_another_utterance(wait: Duration) {
     assert_eq!(view.waiting, 1);
     tokio::time::sleep(wait).await;
     assert!(rig.output.pasted_texts().is_empty());
-    // 뒤 발화가 처리 중이라 바쁨은 그대로다.
+    // 뒤 발화가 처리 중이라 패널이 키를 가져도 `cancel` 은 남는다.
+    rig.dictation.preview_key_changed(true);
     assert_eq!(
         rig.hotkeys.busy.lock().unwrap().last(),
-        Some(&HotkeyBusy::All)
+        Some(&HotkeyBusy::CancelOnly)
     );
     rig.dictation
         .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
@@ -4817,10 +4834,14 @@ async fn a_selection_in_an_editable_field_is_context_and_is_not_overwritten() {
             relay: false
         })]
     );
-    // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 처리가 끝나기 전에 바로 내린다(`All`).
+    // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 처리가 끝나기 전에 바로 내린다(`CancelOnly`).
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Selection,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
 
     let row = rig.row(&done.id);
@@ -4918,7 +4939,11 @@ async fn no_selection_keeps_plain_dictation() {
     assert_eq!(recording_selections(&rig), vec![None]);
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
     let row = rig.row(&done.id);
     assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
@@ -5139,7 +5164,12 @@ async fn backspace_while_recording_drops_the_selection() {
     );
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Selection,
+            HotkeyBusy::Recording,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
     // 맥락 없이 처리한다: 프롬프트·STT 용어·기록·입력 위치 모두.
     assert!(!last_user(&rig).contains("SELECTED_TEXT"));
@@ -5273,6 +5303,48 @@ async fn reclean_from_the_preview_keeps_the_selection_context() {
     within(processing).await.unwrap();
 }
 
+/// 단축키 단계는 녹음과 처리를 나눈다: 녹음 중은 `Recording`(선택 텍스트를 넣었으면 `Selection`), 키를 떼고 처리하는 동안은
+/// `CancelOnly` 다. 앞 발화를 처리하는 중에 새로 녹음하면 녹음 쪽을 따른다.
+#[tokio::test]
+async fn the_busy_level_separates_recording_from_processing() {
+    for (selected, recording) in [
+        (false, HotkeyBusy::Recording),
+        (true, HotkeyBusy::Selection),
+    ] {
+        let output = FakeOutput::new(vec![slack()]);
+        let rig = selection_rig(
+            "auto",
+            if selected {
+                output.selecting(SELECTED, true)
+            } else {
+                output
+            },
+        );
+        rig.llm.set(FakeLlm::new(
+            "anthropic-fast",
+            vec![LlmStep {
+                delay: Duration::from_millis(200),
+                result: Ok(CLEANED),
+            }],
+        ));
+        let level = || *rig.hotkeys.busy.lock().unwrap().last().unwrap();
+
+        assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+        assert_eq!(level(), recording);
+        let first = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+        assert_eq!(level(), HotkeyBusy::CancelOnly);
+
+        assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+        assert_eq!(level(), recording);
+        let second = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+        assert_eq!(level(), HotkeyBusy::CancelOnly);
+
+        within(first).await.unwrap();
+        within(second).await.unwrap();
+        assert_eq!(level(), HotkeyBusy::Idle);
+    }
+}
+
 /// 선택을 넣은 녹음을 취소해도 `Backspace` 는 녹음과 함께 바로 내린다.
 #[tokio::test]
 async fn cancelling_a_recording_with_a_selection_drops_backspace_at_once() {
@@ -5286,7 +5358,7 @@ async fn cancelling_a_recording_with_a_selection_drops_backspace_at_once() {
     assert!(!rig.dictation.is_recording());
     assert_eq!(
         rig.hotkeys.busy.lock().unwrap()[..2],
-        [HotkeyBusy::Selection, HotkeyBusy::All]
+        [HotkeyBusy::Selection, HotkeyBusy::CancelOnly]
     );
     for _ in 0..200 {
         if rig.hotkeys.busy.lock().unwrap().last() == Some(&HotkeyBusy::Idle) {
@@ -5296,7 +5368,11 @@ async fn cancelling_a_recording_with_a_selection_drops_backspace_at_once() {
     }
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![
+            HotkeyBusy::Selection,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle
+        ]
     );
     assert!(rig.output.pasted_texts().is_empty());
 }
@@ -5803,7 +5879,7 @@ async fn backspace_does_not_drop_the_command_selection() {
     assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Command));
     assert_eq!(
         rig.hotkeys.busy.lock().unwrap().first(),
-        Some(&HotkeyBusy::All)
+        Some(&HotkeyBusy::Recording)
     );
 }
 

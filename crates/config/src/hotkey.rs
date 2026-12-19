@@ -71,7 +71,7 @@ pub const PREVIEW_KEYS: &str = "tab";
 pub const DROP_SELECTION_KEYS: &str = "backspace";
 
 impl HotkeyAction {
-    /// 녹음·처리 중에만 등록하는 동작(`cancel`, 미리보기 `Tab`, 선택 텍스트 빼기 `Backspace`). 늘 등록하면 모든 앱에서
+    /// 녹음이나 처리 중에만 등록하는 동작(`cancel`, 미리보기 `Tab`, 선택 텍스트 빼기 `Backspace`). 늘 등록하면 모든 앱에서
     /// 그 키가 막힌다. 어느 것을 언제 등록할지는 platform `HotkeyBusy` 가 정한다.
     pub fn only_while_busy(&self) -> bool {
         matches!(self, Self::Cancel | Self::Preview | Self::DropSelection)

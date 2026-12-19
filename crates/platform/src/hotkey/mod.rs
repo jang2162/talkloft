@@ -10,7 +10,7 @@ pub use keys::{parse_keys, to_handy_notation, KeysError};
 pub use record::{capture_keys, record_key_refusal, to_config_notation, Captured};
 pub use router::{
     CommandKind, HotkeyBusy, HotkeyCommand, HotkeyRouter, KeyRegistrar, RegisterError,
-    RegistrationReport,
+    RegistrationReport, HELD_KEY_LIMIT,
 };
 pub use service::{HotkeyError, HotkeyService};
 pub use trigger::{KeyEdge, RecordTrigger, TriggerCommand};

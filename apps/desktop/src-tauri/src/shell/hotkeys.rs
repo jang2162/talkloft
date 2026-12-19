@@ -292,8 +292,8 @@ pub fn action_name(action: &HotkeyAction) -> String {
 }
 
 /// 설정의 단축키 목록에 녹음 중 `Tab`(이번 발화만 미리보기, D-51)을 더한다. 설정 칸이 없는 고정 키이고 `cancel` 처럼
-/// 녹음·처리 중에만 등록된다(platform `HotkeyAction::only_while_busy`). 미리보기 패널만 열린 동안은 `cancel` 과 달리 등록하지
-/// 않는다(D-59, platform `HotkeyBusy::CancelOnly`). 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
+/// 바쁠 때만 등록된다(platform `HotkeyAction::only_while_busy`). `cancel` 과 달리 녹음 중에만이고, 처리 중이나 미리보기
+/// 패널만 열린 동안(platform `HotkeyBusy::CancelOnly`)은 등록하지 않는다. 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
 /// 겹쳐 뒤의 것(이것)의 등록이 거절된다 — 그때 `Tab` 은 취소다.
 ///
 /// 선택 텍스트 빼기 `Backspace`(D-20)도 같은 방식으로 더한다. 선택 텍스트를 맥락으로 넣은 녹음 중에만 등록된다(platform

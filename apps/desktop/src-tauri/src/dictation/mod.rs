@@ -359,20 +359,20 @@ struct State {
     retry_in_flight: Option<UtteranceId>,
     /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
     carried: Vec<Notice>,
-    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel`·`Tab` 등록)에 넣지 않는다 — 패널만 열려
+    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel` 등록)에 넣지 않는다 — 패널만 열려
     /// 있고 패널이 키를 잃었으면 `cancel` 만 등록하고(D-59) 전역 `cancel` 은 패널을 `Esc` 와 같게 닫는다.
     preview: Option<OpenPreview>,
 }
 
 impl State {
-    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel`·`Tab` 등록).
+    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel` 등록).
     fn processing_besides_panel(&self) -> bool {
         self.processing_count_besides_panel() > 0
     }
 
-    /// 단축키를 어디까지 등록할지(D-59): 녹음이나 패널 말고 처리 중인 발화가 있으면 `cancel`·`Tab` 둘 다, 패널만 열려
-    /// 있고 키를 잃었으면 `cancel` 만, 아니면 내린다. 패널이 키를 가진 동안은 등록하지 않는다 — 막기 모드라 등록하면
-    /// 패널의 `Esc`(고치기 취소·전체 편집 취소·돌아가기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
+    /// 단축키를 어디까지 등록할지(D-59): 녹음 중이면 녹음 중에만 쓰는 키까지, 패널 말고 처리 중인 발화가 있거나 패널만
+    /// 열려 있고 키를 잃었으면 `cancel` 만, 아니면 내린다. 패널만 열려 있고 키를 가진 동안은 등록하지 않는다 — 막기
+    /// 모드라 등록하면 패널의 `Esc`(고치기 취소·전체 편집 취소·돌아가기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
     fn busy_level(&self) -> HotkeyBusy {
         if self
             .recording
@@ -382,9 +382,11 @@ impl State {
             // 선택 텍스트를 맥락으로 넣은 녹음 중에만 `Backspace`(빼기)를 등록한다(D-20). 명령 방식은 선택 텍스트가 고칠
             // 대상이라 뺄 뜻이 없어 등록하지 않는다 — 대상 앱의 `Backspace` 를 가로채지 않는다.
             HotkeyBusy::Selection
-        } else if self.recording.is_some() || self.processing_besides_panel() {
-            HotkeyBusy::All
-        } else if self.preview.as_ref().is_some_and(|open| !open.has_key) {
+        } else if self.recording.is_some() {
+            HotkeyBusy::Recording
+        } else if self.processing_besides_panel()
+            || self.preview.as_ref().is_some_and(|open| !open.has_key)
+        {
             HotkeyBusy::CancelOnly
         } else {
             HotkeyBusy::Idle
@@ -1404,8 +1406,8 @@ impl Dictation {
             job.audio = Some(pcm);
         }
         self.lock().processing.insert(job.id, job.cancel.clone());
-        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Backspace`(선택 텍스트 빼기, D-20)를 처리 내내 쥐고
-        // 있지 않게(키를 뗀 뒤·취소 뒤 모두). 처리가 남아 있으므로 `All` 이다.
+        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Tab`·`Backspace` 를 처리 내내 쥐고 있지 않게(키를 뗀
+        // 뒤·취소 뒤 모두). 처리가 남아 있으므로 `cancel` 만 둔다.
         self.sync_busy();
         self.spawn_processing(session, job, released_at)
     }
@@ -1933,9 +1935,8 @@ impl Dictation {
     /// 패널이 뜰 때까지(앞 패널이 닫히기를 기다린 시간은 뺀다), 편집 시간은 `preview_ms` 로 따로 남긴다(「지연 기준」).
     /// 패널이 떴으면 취소·입력 실패여도 `latency_ms` 를 남긴다(storage.md).
     ///
-    /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `Tab` 단축키를 내린다. `cancel` 은 패널이 키를 잃은 동안에만 둔다
-    /// (D-59, 다른 처리가 남았으면 둘 다 그대로 둔다) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역 `cancel` 로
-    /// 닫을 수 있게, 패널이 키를 가진 동안은 패널의 `Esc` 가 모드대로 동작하게. 띄운 직후는 키를 얻었다는 알림
+    /// `cancel` 은 패널이 키를 잃은 동안에만 둔다(D-59, 다른 처리가 남았으면 그대로 둔다) — 패널이 키를 잃어도 전역
+    /// `cancel` 로 닫을 수 있게, 패널이 키를 가진 동안은 패널의 `Esc` 가 모드대로 동작하게. 띄운 직후는 키를 얻었다는 알림
     /// ([`Dictation::preview_key_changed`])이 오기 전이라 키가 없는 것으로 보고 `cancel` 을 둔다.
     ///
     /// 입력으로 끝나면 패널의 차례(`turn`)를 쥔 채 돌려준다 — 그 입력을 마칠 때까지 다른 패널·입력이 끼어들지 않게.
@@ -2002,7 +2003,7 @@ impl Dictation {
             });
             state.recording.is_some()
         };
-        // 패널만 남으면 `Tab` 을 내리고, 키를 얻기 전까지 `cancel` 만 둔다(D-59).
+        // 패널만 남아도 키를 얻기 전까지 `cancel` 은 둔다(D-59).
         self.sync_busy();
         if !recording {
             self.ports.ui.pill(PillState::Hidden);
@@ -2276,8 +2277,8 @@ impl Dictation {
         }
     }
 
-    /// 녹음 중 `Tab`: 녹음 중인 발화를 이번만 미리보기로 바꾼다(floating-ui.md 「입력 방식」). 녹음 중이 아니면(처리
-    /// 중에만 등록돼 있을 때) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
+    /// 녹음 중 `Tab`: 녹음 중인 발화를 이번만 미리보기로 바꾼다(floating-ui.md 「입력 방식」). 녹음 중이 아니면(녹음이
+    /// 끝나는 순간에 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
     fn preview_this_time(&self) {
         match &self.lock().recording {
             Some(active) => {

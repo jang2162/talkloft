@@ -229,9 +229,9 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
     }
 
     /// Shadow the Cancel binding only while a recording and sustained Secure Input overlap,
-    /// mirroring when the cancel hotkey itself is registered. talkloft: the preview `Tab`
-    /// ([`HotkeyAction::only_while_busy`]) follows the same rule, and while only the preview panel is
-    /// open ([`HotkeyBusy::CancelOnly`], D-59) only Cancel is shadowed.
+    /// mirroring when the cancel hotkey itself is registered. talkloft: the other busy-only
+    /// bindings ([`HotkeyAction::only_while_busy`]) follow [`HotkeyBusy::allows`], so only Cancel is
+    /// shadowed while processing or while only the preview panel is open (D-59).
     pub fn set_busy(&mut self, busy: HotkeyBusy) {
         self.busy = busy;
         if self.sustained {
@@ -997,7 +997,7 @@ mod tests {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
         fallback.set_bindings(bindings());
         fallback.set_sustained(true);
-        fallback.set_busy(HotkeyBusy::All);
+        fallback.set_busy(HotkeyBusy::Recording);
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
         fallback.set_busy(HotkeyBusy::Idle);
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
@@ -1011,8 +1011,13 @@ mod tests {
         fallback.set_bindings(list);
         fallback.set_sustained(true);
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
-        fallback.set_busy(HotkeyBusy::All);
+        fallback.set_busy(HotkeyBusy::Recording);
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
+        // 처리 중에는 `cancel` 만 남는다.
+        fallback.set_busy(HotkeyBusy::CancelOnly);
+        let live = actions(&fallback.registrar().live);
+        assert!(live.contains(&HotkeyAction::Cancel));
+        assert!(!live.contains(&HotkeyAction::Preview));
     }
 
     /// talkloft D-59: while only the preview panel is open, Cancel is shadowed but `Tab` is not.
@@ -1036,7 +1041,7 @@ mod tests {
         fallback.set_bindings(bindings());
         fallback.set_sustained(true);
         let before = fallback.registrar().registrations;
-        fallback.set_busy(HotkeyBusy::All);
+        fallback.set_busy(HotkeyBusy::Recording);
         assert_eq!(
             fallback.registrar().registrations,
             before + 1,

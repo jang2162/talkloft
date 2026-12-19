@@ -109,7 +109,11 @@ pub fn router_with_clock(server: Arc<Server>, clock: Clock) -> Router {
         sessions: login::Sessions::default(),
         clock,
     });
-    // 경로는 아래 두 `layer` 보다 위에 더한다. 뒤에 더한 경로는 검사를 지나지 않는다.
+    guarded(routes(), console)
+}
+
+/// 콘솔의 모든 경로. 새 경로는 여기에만 더한다 — [`guarded`] 가 바깥에서 검사를 건다.
+fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/session", get(login::session))
         .route("/api/login", post(login::login))
@@ -120,6 +124,11 @@ pub fn router_with_clock(server: Arc<Server>, clock: Clock) -> Router {
         .method_not_allowed_fallback(async || {
             AdminError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
         })
+}
+
+/// axum 의 `layer` 는 그 앞에 더한 경로에만 걸려, 경로를 다 모은 뒤에 한 번 건다.
+fn guarded(routes: Router<Shared>, console: Shared) -> Router {
+    routes
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
             console.clone(),

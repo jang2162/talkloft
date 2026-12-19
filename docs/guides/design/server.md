@@ -50,7 +50,7 @@
 - **공개 주소:** `https` 이거나, 루프백(`localhost` 포함)·Tailscale(`100.64.0.0/10`)의 `http` 다. 사용자 이름·비밀번호는 넣지 않는다. 일반 사설망의 평문 `http` 는 받지 않으므로 그런 서버는 SSH 터널로 루프백에 붙는다.
 - **`Host`:** 모든 요청(화면 파일 포함)의 `Host` 는 루프백이거나 공개 주소의 호스트다. 아니면 403 `bad_host` 다.
 - **바꾸는 요청:** `GET`·`HEAD` 가 아니면 `Origin` 이 공개 주소의 origin 이거나, 루프백 `Host` 에 `http://<Host>` 여야 한다(403 `bad_origin`). 본문은 `Content-Type: application/json` 만 받고(415 `not_json`) 256 KiB 까지다(413 `too_large`).
-- **로그인:** `POST /api/login {"key"}`. 쿠키 `talkloft_admin_session` 은 `HttpOnly`·`SameSite=Strict`·`Path=/` 이고 `Origin` 이 `https` 면 `Secure` 다. 30분 쓰지 않거나, 12시간이 지나거나, 서버가 다시 뜨거나, 관리자 키를 다시 만들면(다른 프로세스에서도) 끝난다.
+- **로그인:** `POST /api/login {"key"}`. 쿠키 `talkloft_admin_session` 은 `HttpOnly`·`SameSite=Strict`·`Path=/` 이고 `Origin` 이 `https` 면 `Secure` 다. 30분 쓰지 않거나, 12시간이 지나거나, 서버가 다시 뜨거나, 관리자 키를 다시 만들면(다른 프로세스에서도) 끝난다. 쿠키는 포트를 구분하지 않아 같은 호스트의 다른 서비스도 받는다. 믿지 않는 서비스가 있는 호스트면 콘솔에 따로 호스트 이름을 준다.
 - **로그인 없이 되는 것:** `/api/login` 과 화면 파일(`/`, `/index.html`, `/assets/…`)뿐이다. 나머지는 없는 경로까지 401 `not_logged_in` 이다.
 - **응답:** 모두 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
 

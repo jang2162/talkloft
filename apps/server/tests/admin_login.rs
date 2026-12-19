@@ -176,6 +176,36 @@ async fn every_api_path_needs_a_login() {
             );
         }
     }
+    // 검사와 라우터가 갈려 보일 만한 꼴. 화면 파일이 아닌 것은 로그인 없이 열리지 않는다.
+    for path in [
+        "/api/overview/",
+        "//api/overview",
+        "/%61pi/overview",
+        "/api%2Foverview",
+        "/API/overview",
+        "/api/overview;x",
+        "/Assets/x",
+        "/index.html/",
+    ] {
+        assert_eq!(console.get(path, "").await.status, 401, "GET {path}");
+    }
+    let reply = console.get("/assets/../api/overview", "").await;
+    assert_eq!(reply.status, 404);
+    assert!(reply.json().get("accounts").is_none());
+    let read = [("host", HOST)];
+    let reply = console.send("HEAD", "/api/overview", &read, "").await;
+    assert_eq!(reply.status, 401);
+    for method in ["OPTIONS", "TRACE", "PUT", "PROPFIND"] {
+        let reply = console.send(method, "/api/overview", &read, "").await;
+        assert_eq!(reply.status, 403, "{method}");
+        let headers = [
+            ("host", HOST),
+            ("origin", ORIGIN),
+            ("content-type", "application/json"),
+        ];
+        let reply = console.send(method, "/api/overview", &headers, "").await;
+        assert_eq!(reply.status, 401, "{method}");
+    }
     // 열어 둔 것은 로그인과 화면 파일뿐이다.
     assert_eq!(console.get("/api/login", "").await.status, 405);
     let page = console.get("/", "").await;
@@ -302,6 +332,14 @@ async fn an_unknown_host_is_refused() {
         "127.0.0.1.evil.example",
         "192.168.0.10:8788",
         "100.64.0.7:8788",
+        "localhost.",
+        "admin.example.",
+        "0.0.0.0",
+        "127.1",
+        "::1",
+        "[::ffff:127.0.0.1]",
+        "foo.localhost",
+        "%6cocalhost",
         "",
     ];
     for host in refused {

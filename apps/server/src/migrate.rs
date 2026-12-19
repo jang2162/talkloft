@@ -16,8 +16,6 @@ use crate::relay_store::{CONFIG_FILE, RELAY_DIR, prepare_private_dir};
 /// 옮기는 동안 대상 안에 두는 임시 폴더의 이름 앞부분.
 const WORK_PREFIX: &str = ".migrate-";
 
-const STILL_RUNNING: &str = "the old server is still running; stop it and migrate again";
-
 /// 옛 릴레이의 토큰을 받는 계정의 이름.
 const RELAY_ACCOUNT_NAME: &str = "가져온 릴레이 기기";
 
@@ -262,8 +260,15 @@ fn copy_database(from: &Path, to: &Path) -> anyhow::Result<()> {
 
 /// `between` 은 복사와 견주기 사이에 돈다. 시험이 그 사이에 원본을 바꾼다.
 fn copy_database_with(from: &Path, to: &Path, between: impl FnOnce()) -> anyhow::Result<()> {
+    // 원본이 둘이라 어느 서버를 멈출지 파일로 알린다.
+    let still_running = || {
+        format!(
+            "the old server is still running ({} is in use); stop it and migrate again",
+            from.display()
+        )
+    };
     #[cfg(unix)]
-    ensure!(!is_locked(from)?, STILL_RUNNING);
+    ensure!(!is_locked(from)?, still_running());
     // `fs::copy` 는 읽기 전용 권한까지 옮기므로 내용만 옮긴다.
     for suffix in ["", "-wal"] {
         let source = with_suffix(from, suffix);
@@ -284,7 +289,7 @@ fn copy_database_with(from: &Path, to: &Path, between: impl FnOnce()) -> anyhow:
         let source = read_if_present(&with_suffix(from, suffix))?;
         ensure!(
             source == read_if_present(&with_suffix(to, suffix))?,
-            STILL_RUNNING
+            still_running()
         );
     }
     Ok(())

@@ -21,7 +21,10 @@ fn write(conn: &Connection, rows: u32) {
 
 fn still_running(result: anyhow::Result<()>) {
     let error = result.expect_err("a changed source must fail").to_string();
-    assert!(error.contains("still running"), "{error}");
+    assert!(
+        error.contains("still running") && error.contains("sync.db"),
+        "{error}"
+    );
 }
 
 #[test]

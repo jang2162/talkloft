@@ -3,6 +3,7 @@
 mod support;
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
@@ -459,6 +460,7 @@ fn references_that_cannot_be_read_are_reported() {
     }
 }
 
+#[cfg(unix)]
 /// 원본을 쥔 다른 프로세스 노릇. 아래 시험이 이 시험 바이너리를 다시 띄운다.
 #[test]
 #[ignore = "a helper process for a_source_held_by_another_process_is_refused"]
@@ -474,9 +476,11 @@ fn hold_a_source() {
     let _ = std::io::stdin().read_line(&mut String::new());
 }
 
+#[cfg(unix)]
 /// 그 PID 로만 끝낸다.
 struct Holder(std::process::Child);
 
+#[cfg(unix)]
 impl Holder {
     fn new(db: &Path) -> Self {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -494,6 +498,7 @@ impl Holder {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Holder {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -511,7 +516,11 @@ fn a_source_held_by_another_process_is_refused() {
         let holder = Holder::new(&db);
         let before = (tree(&old.sync()), tree(&old.relay()));
         let error = migrate(&old.target(), &old.all(), NOW).unwrap_err();
-        assert!(format!("{error:#}").contains("still running"), "{error:#}");
+        let shown = format!("{error:#}");
+        assert!(
+            shown.contains("still running") && shown.contains(&db.display().to_string()),
+            "{shown}"
+        );
         assert_eq!(names(&old.target()), Vec::<String>::new(), "{file}");
         assert_eq!((tree(&old.sync()), tree(&old.relay())), before, "{file}");
 

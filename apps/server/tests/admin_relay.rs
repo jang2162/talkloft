@@ -256,6 +256,16 @@ async fn an_empty_relay_reads_as_empty() {
     );
 }
 
+/// `status` 는 상태 확인이 뒤에서 바꿔, 두 답 사이에 `unchecked` 가 `down` 이 된다.
+fn without_status(mut reply: Value) -> Value {
+    for role in ["stt", "llm"] {
+        for item in reply[role].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("status");
+        }
+    }
+    reply
+}
+
 #[tokio::test]
 async fn a_saved_entry_reads_back_and_restores() {
     let console = console().await;
@@ -284,7 +294,10 @@ async fn a_saved_entry_reads_back_and_restores() {
         ["up", "down", "unchecked"].contains(&item["status"].as_str().unwrap()),
         "{item}"
     );
-    assert_eq!(reply, console.relay().await);
+    assert_eq!(
+        without_status(reply.clone()),
+        without_status(console.relay().await)
+    );
 
     // 받은 `settings` 를 그대로 돌려보내면 잃는 칸이 없다.
     let back = entry("a", item["settings"].clone(), keep());

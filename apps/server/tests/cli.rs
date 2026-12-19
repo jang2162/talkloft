@@ -390,7 +390,12 @@ struct Serve {
 
 impl Serve {
     fn start(data_dir: &Path, roles: Option<&str>) -> Self {
+        Self::start_with(data_dir, roles, &[])
+    }
+
+    fn start_with(data_dir: &Path, roles: Option<&str>, envs: &[(&str, &str)]) -> Self {
         let mut command = binary(data_dir);
+        command.envs(envs.iter().copied());
         command
             .args(["serve", "--listen", "127.0.0.1:0"])
             .stdout(Stdio::piped())
@@ -481,4 +486,23 @@ fn empty_roles_mean_the_default() {
     let line = server.wait_for("talkloft-server listening");
     assert!(line.contains("sync=true relay=true"), "{line}");
     assert!(!line.contains("127.0.0.1:0 "), "{line}");
+}
+
+/// 듣는다는 로그가 나온 때에는 이미 신호를 받는다. 기기 포트와 콘솔 포트가 모두 멈춰야 `stopped` 가 찍힌다.
+#[cfg(unix)]
+#[test]
+fn a_stop_signal_right_after_listening_stops_both_ports_cleanly() {
+    for signal in ["-INT", "-TERM"] {
+        for _ in 0..5 {
+            let dir = tempfile::tempdir().unwrap();
+            let admin = [("TALKLOFT_ADMIN_LISTEN", "127.0.0.1:0")];
+            let mut server = Serve::start_with(dir.path(), None, &admin);
+            server.wait_for("admin console listening");
+            server.wait_for("talkloft-server listening");
+            server.signal(signal);
+            server.wait_for("talkloft-server stopped");
+            let status = server.child.wait().unwrap();
+            assert!(status.success(), "{signal}: {status}");
+        }
+    }
 }

@@ -288,6 +288,8 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
     runtime.block_on(async move {
         let server = Arc::new(Server::open(options)?);
         reload_on_hangup(server.relay.clone())?;
+        let stop_devices = shutdown_signal()?;
+        let stop_admin = shutdown_signal()?;
         let listener = tokio::net::TcpListener::bind(listen)
             .await
             .with_context(|| format!("listen on {listen}"))?;
@@ -309,10 +311,10 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
             relay = roles.relay,
             "talkloft-server listening"
         );
-        let devices = talkloft_server::run(&server, listener, shutdown_signal());
+        let devices = talkloft_server::run(&server, listener, stop_devices);
         let admin = async {
             match console {
-                Some(console) => run_admin(server.clone(), console, shutdown_signal()).await,
+                Some(console) => run_admin(server.clone(), console, stop_admin).await,
                 None => Ok(()),
             }
         };
@@ -342,25 +344,27 @@ fn reload_on_hangup(_: Option<Arc<RelayStore>>) -> std::io::Result<()> {
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut s) => {
-                s.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
+/// 멈추라는 신호(`SIGTERM`, ctrl_c)를 받을 준비. 부른 때부터 받으므로 「listening」 로그보다 먼저 부른다 — 그 뒤에
+/// 등록하면 사이에 온 신호가 기본 동작으로 프로세스를 끝낸다. 포트마다 하나씩 만든다.
+#[cfg(unix)]
+fn shutdown_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
         }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
-    }
+    })
+}
+
+#[cfg(not(unix))]
+fn shutdown_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    let mut ctrl_c = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        ctrl_c.recv().await;
+    })
 }
 
 fn health(listen: SocketAddr) -> anyhow::Result<()> {

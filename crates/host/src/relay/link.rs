@@ -1,10 +1,11 @@
 //! 릴레이 연결·끊기(D-74 「기기 쪽 설정과 화면」). 데스크톱 「릴레이」 화면과 Android ffi(`connect_relay`·`disconnect_relay`)가
 //! 같은 규칙을 쓴다: 연결 URI(`talkloft-relay:`) 읽기, 릴레이 ID 꼴(config `relay_id_problem`), 주소 사전 검사(config
 //! `relay_url_problem`, 토큰을 넣기 전에), 토큰은 보안 저장소의 `relay-<id>` 에만(설정에는 `keychain:relay-<id>` 참조만,
-//! 규칙 5), 같은 ID 로 다시 연결하면 주소·토큰 칸만 바꿈, 실패하면 새 릴레이의 토큰을 걷음, 끊기의 순서.
+//! 규칙 5), 같은 ID 로 다시 연결하면 주소·토큰 칸만 바꿈, 토큰은 받은 서버로만 감, 실패하면 앞 토큰으로 되돌림, 끊기의
+//! 순서. 동기화 기기 토큰으로 잇는 길(D-91 「앱의 연결」)도 [`connect_token`] 하나를 지난다.
 //!
 //! 설정은 한 번의 쓰기(`Change::Batch`)로 쓴다 — 쓰기 경로가 끝 상태 하나만 검증하고 실패하면 아무것도 쓰지 않으므로,
-//! 「토큰 없는 릴레이 칸」 같은 반쯤 쓴 상태가 생기지 않는다. 남는 되돌리기는 보안 저장소의 토큰뿐이다.
+//! 반쯤 쓴 설정이 생기지 않는다. 남는 되돌리기는 보안 저장소의 토큰뿐이다.
 //!
 //! 쓰기는 [`RelaySettings`] 로 한다. 데스크톱은 단축키·STT 뒤처리를 하는 앱의 쓰기 경로를, ffi 는 [`Host`] 를 넘긴다.
 //! 토큰은 URI 를 읽자마자 `SecretString` 으로 감싸고 로그·오류 어디에도 싣지 않는다.
@@ -20,6 +21,7 @@ use talkloft_llm::relay_proto::{ConnectUri, UriError};
 
 use crate::secrets::SecretError;
 use crate::settings::{Edit, LoadedSettings};
+use crate::sync::SYNC_TOKEN_SECRET;
 use crate::{Host, Secrets, SettingsReadError, SettingsWriteError, SettingsWritten};
 
 /// 연결·끊기가 쓰는 것: 저장된 설정 읽기, 쓰기 경로, 보안 저장소.
@@ -61,31 +63,46 @@ pub struct Connected {
     pub reconnected: bool,
     /// `pipeline.relay` 가 다른 릴레이를 가리키고 있었다(그 릴레이의 설정·토큰은 남는다). 「쓰는 릴레이를 바꾼다」.
     pub replaced: Option<String>,
+    /// 이 릴레이의 토큰을 키로 쓰지만 주소가 새 서버가 아니어서 `api_key` 를 지운 제공자. `(stt|llm, 제공자 ID)`.
+    pub keys_removed: Vec<(&'static str, String)>,
     pub written: SettingsWritten,
 }
 
-/// 연결: URI 를 읽고, ID 꼴과 주소를 설정 검증과 같은 규칙으로 보고, 토큰을 보안 저장소의 `relay-<id>` 에 넣고, 설정에
-/// `pipeline.relays.<id>`(`base_url`, `token: keychain:relay-<id>`)와 `pipeline.relay: <id>` 를 한 번에 쓴다(쓰기 경로,
-/// D-27). `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」는 사람이 따로 고른다(규칙 6).
-///
-/// 같은 ID 로 다시 연결하면 주소·토큰 칸만 바꾸고 그 릴레이의 다른 칸(시간 제한·비트율)은 그대로 둔다. 설정을 쓰지
-/// 못했고 새 릴레이였으면 넣은 토큰을 지운다(다시 연결이면 이미 덮인 앞 토큰을 되돌릴 값이 없어 그대로 둔다).
+/// 연결 URI 로 잇기: URI 를 읽고 [`connect_token`] 을 부른다.
 pub fn connect(
     target: &impl RelaySettings,
     relay_id: &str,
     uri: &SecretString,
 ) -> Result<Connected, RelayLinkError> {
-    if let Some(problem) = relay_id_problem(relay_id) {
-        tracing::info!(problem, "relay id refused");
-        return Err(RelayLinkError::RelayId(problem));
-    }
-    let id = relay_id;
+    check_id(relay_id)?;
     let parsed = ConnectUri::parse(uri.expose_secret()).map_err(|error| {
         tracing::info!(%error, "relay connection link refused");
         RelayLinkError::Uri(error)
     })?;
     let token = SecretString::from(parsed.token);
-    if let Some(problem) = relay_url_problem(&parsed.base_url) {
+    connect_token(target, relay_id, &parsed.base_url, token)
+}
+
+/// 연결: ID 꼴과 주소를 설정 검증과 같은 규칙으로 보고, 토큰을 보안 저장소의 `relay-<id>` 에 넣고, 설정에
+/// `pipeline.relays.<id>`(`base_url`, `token: keychain:relay-<id>`)와 `pipeline.relay: <id>` 를 한 번에 쓴다(쓰기 경로,
+/// D-27). `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」는 사람이 따로 고른다(규칙 6). 같은 ID 로 다시
+/// 연결하면 주소·토큰 칸만 바꾸고 그 릴레이의 다른 칸(시간 제한·비트율)은 그대로 둔다.
+///
+/// 토큰은 받은 서버로만 간다(D-91). 같은 쓰기가, `keychain:relay-<id>` 를 `api_key` 로 쓰면서 주소의 origin 이 새 주소와
+/// 다른 제공자의 `api_key` 를 지운다. 저장된 설정이 그 이름을 다른 서버에 묶고 있으면(그런 제공자나 릴레이 칸) 새 토큰은
+/// 설정을 쓴 **뒤에** 넣는다 — 먼저 넣으면 그사이에 앱이 새 토큰을 옛 주소로 보낼 수 있다. 쓰는 동안에는 토큰을 비워
+/// 두어 앞 토큰도 새 주소로 가지 않는다.
+///
+/// 설정을 쓰지 못하면 앞 토큰으로 되돌린다(없었으면 지운다). 되돌리지 못하면 [`RelayLinkError::Restore`].
+pub fn connect_token(
+    target: &impl RelaySettings,
+    relay_id: &str,
+    base_url: &str,
+    token: SecretString,
+) -> Result<Connected, RelayLinkError> {
+    check_id(relay_id)?;
+    let id = relay_id;
+    if let Some(problem) = relay_url_problem(base_url) {
         tracing::info!(relay = id, problem, "relay address refused");
         // 쓰기 경로의 전체 검증이 같은 칸에서 내는 오류와 같다. 토큰을 넣기 전에 막는다.
         return Err(RelayLinkError::Address {
@@ -93,55 +110,234 @@ pub fn connect(
             problem,
         });
     }
-    let pipeline = target
-        .stored_settings()
-        .map_err(RelayLinkError::Read)?
-        .set
-        .config
-        .pipeline
-        .clone();
-    let existed = pipeline.relays.contains_key(id);
-    let replaced = pipeline.relay.filter(|current| current != id);
-    let name = token_name(id);
-    target
-        .secrets()
-        .set_api_key(&name, token)
-        .map_err(RelayLinkError::Secret)?;
+    let set_now = target.stored_settings().map_err(RelayLinkError::Read)?.set;
+    let pipeline = &set_now.config.pipeline;
+    let current = pipeline.relays.get(id);
+    let existed = current.is_some();
+    let replaced = pipeline.relay.clone().filter(|current| current != id);
+    let (kept, keys_removed): (Vec<_>, Vec<_>) = provider_addresses(&set_now, id)
+        .into_iter()
+        .partition(|(_, _, url)| url.as_deref().is_some_and(|url| same_origin(url, base_url)));
+    let bound_elsewhere = !keys_removed.is_empty()
+        || current.is_some_and(|relay| !same_origin(&relay.base_url, base_url));
+    let keys_removed: Vec<(&'static str, String)> = keys_removed
+        .into_iter()
+        .map(|(role, provider, _)| (role, provider))
+        .collect();
+
     let at = relay_path(id);
     let mut changes = if existed {
         vec![
-            set(at.clone().key("base_url"), json!(parsed.base_url)),
+            set(at.clone().key("base_url"), json!(base_url)),
             set(at.key("token"), json!(token_reference(id))),
         ]
     } else {
         vec![set(
             at,
-            json!({ "base_url": parsed.base_url, "token": token_reference(id) }),
+            json!({ "base_url": base_url, "token": token_reference(id) }),
         )]
     };
-    changes.push(set(KeyPath::parse("pipeline.relay"), json!(id)));
-    match target.write_settings(Edit::Screen(Change::Batch(changes))) {
-        Ok(written) => {
-            tracing::info!(
-                relay = id,
-                reconnected = existed,
-                replaced = replaced.is_some(),
-                "relay connected"
-            );
-            Ok(Connected {
-                reconnected: existed,
-                replaced,
-                written,
-            })
+    let in_use = set(KeyPath::parse("pipeline.relay"), json!(id));
+    changes.push(in_use.clone());
+    changes.extend(keys_removed.iter().map(|(role, provider)| {
+        Change::RemoveKey {
+            path: KeyPath::root()
+                .key(*role)
+                .key("providers")
+                .key(provider)
+                .key("api_key"),
         }
-        Err(error) => {
-            // 새 릴레이였으면 설정 없는 토큰을 남기지 않는다.
-            if !existed && let Err(error) = target.secrets().delete_api_key(&name) {
-                tracing::warn!(relay = id, %error, "relay token not removed after a failed connect");
+    }));
+
+    let name = token_name(id);
+    // 덮기 전에 읽는다. 읽지 못하면 되돌릴 수 없으므로 아무것도 바꾸지 않는다.
+    let previous = target.secrets().store().get(&name).map_err(|source| {
+        RelayLinkError::Secret(SecretError::Store {
+            name: name.clone(),
+            source,
+        })
+    })?;
+    let store_new = || {
+        target
+            .secrets()
+            .set_api_key(&name, token.clone())
+            .map_err(RelayLinkError::Secret)
+    };
+    if bound_elsewhere {
+        target
+            .secrets()
+            .delete_api_key(&name)
+            .map_err(RelayLinkError::Secret)?;
+    } else {
+        store_new()?;
+    }
+    let mut written = match target.write_settings(Edit::Screen(Change::Batch(changes))) {
+        Ok(written) => written,
+        Err(error) => return Err(put_back(target, id, previous, error)),
+    };
+    if bound_elsewhere {
+        store_new()?;
+        // 앱은 쓰기 때 구성을 다시 만들며 제공자의 키를 읽는다. 키를 남긴 제공자가 있으면 토큰을 넣은 지금 한 번 더 쓴다.
+        if !kept.is_empty() {
+            match target.write_settings(Edit::Screen(in_use)) {
+                Ok(again) => written = again,
+                Err(error) => {
+                    tracing::warn!(relay = id, %error, "settings not reloaded after storing the relay token");
+                }
             }
-            Err(RelayLinkError::Write(error))
         }
     }
+    tracing::info!(
+        relay = id,
+        reconnected = existed,
+        replaced = replaced.is_some(),
+        keys_removed = keys_removed.len(),
+        "relay connected"
+    );
+    Ok(Connected {
+        reconnected: existed,
+        replaced,
+        keys_removed,
+        written,
+    })
+}
+
+fn check_id(relay_id: &str) -> Result<(), RelayLinkError> {
+    match relay_id_problem(relay_id) {
+        Some(problem) => {
+            tracing::info!(problem, "relay id refused");
+            Err(RelayLinkError::RelayId(problem))
+        }
+        None => Ok(()),
+    }
+}
+
+/// 설정을 쓰지 못한 뒤 `relay-<id>` 를 앞 값으로 되돌린다. 되돌리지 못하면 새 토큰이 옛 설정 곁에 남지 않게 지우기를
+/// 한 번 해 보고 그 사실을 알린다.
+fn put_back(
+    target: &impl RelaySettings,
+    id: &str,
+    previous: Option<SecretString>,
+    write: SettingsWriteError,
+) -> RelayLinkError {
+    let name = token_name(id);
+    let store = target.secrets().store();
+    let restored = match &previous {
+        Some(previous) => store.set(&name, previous),
+        None => store.delete(&name).map(|_| ()),
+    };
+    match restored {
+        Ok(()) => RelayLinkError::Write(write),
+        Err(source) => {
+            if let Err(error) = store.delete(&name) {
+                tracing::warn!(relay = id, %error, "relay token not removed after a failed connect");
+            }
+            tracing::warn!(relay = id, error = %source, "previous relay token not restored");
+            RelayLinkError::Restore(SecretError::Store { name, source })
+        }
+    }
+}
+
+/// 이 릴레이의 토큰을 키로 쓰는 제공자와 그 제공자가 실제로 요청을 보내는 주소. `(stt|llm, 제공자 ID, 주소)`. 생략한
+/// 주소는 그 종류의 기본 주소이고, 알 수 없으면 `None` 이다.
+fn provider_addresses(
+    set: &talkloft_config::ConfigSet,
+    id: &str,
+) -> Vec<(&'static str, String, Option<String>)> {
+    gateway_users(set, id)
+        .into_iter()
+        .map(|(role, provider)| {
+            let url = if role == "stt" {
+                set.config.stt.providers.get(&provider).and_then(|p| {
+                    p.base_url
+                        .clone()
+                        .or_else(|| p.kind.default_base_url().map(str::to_owned))
+                })
+            } else {
+                set.config
+                    .llm
+                    .providers
+                    .get(&provider)
+                    .and_then(|p| p.base_url.clone())
+            };
+            (role, provider, url)
+        })
+        .collect()
+}
+
+/// 두 주소의 origin(스킴·호스트·포트)이 같은가. 어느 한쪽이라도 읽지 못하면 다르다 — 새 토큰이 모르는 곳으로 가는 쪽이
+/// 더 나쁘다.
+pub(crate) fn same_origin(a: &str, b: &str) -> bool {
+    origin(a).is_some_and(|a| origin(b) == Some(a))
+}
+
+/// `http(s)` 주소의 origin. 스킴·호스트의 대소문자, 호스트 끝의 점, 기본 포트를 정규화한다. 요청을 보내는 URL 파서와
+/// 다르게 읽을 수 있는 글자(`\`, `%`, userinfo, 공백)가 있으면 `None` 이다.
+fn origin(url: &str) -> Option<(String, String, u16)> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.contains(['@', '\\', '%']) || authority.contains(char::is_whitespace) {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        match after {
+            "" => (host, None),
+            _ => (host, Some(after.strip_prefix(':')?)),
+        }
+    } else {
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
+    };
+    let port = match port {
+        None | Some("") => default_port,
+        Some(port) => port.parse().ok()?,
+    };
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    (!host.is_empty()).then_some((scheme, host, port))
+}
+
+/// 값이 동기화 기기 토큰과 같은 릴레이(D-91 「끊기」). 동기화에 연결하지 않았으면(기기 토큰 없음) 비어 있다. 토큰을 읽지
+/// 못하면 오류다 — 「같은 릴레이 없음」으로 보면 끊을 때 사본이 남는다.
+pub fn synced_relays(target: &impl RelaySettings) -> Result<Vec<String>, RelayLinkError> {
+    let read = |name: &str| {
+        target.secrets().store().get(name).map_err(|source| {
+            RelayLinkError::Secret(SecretError::Store {
+                name: name.to_owned(),
+                source,
+            })
+        })
+    };
+    let Some(device) = read(SYNC_TOKEN_SECRET)? else {
+        return Ok(Vec::new());
+    };
+    let set = target.stored_settings().map_err(RelayLinkError::Read)?.set;
+    let mut ids = Vec::new();
+    for id in set.config.pipeline.relays.keys() {
+        if read(&token_name(id))?
+            .is_some_and(|copy| copy.expose_secret().trim() == device.expose_secret().trim())
+        {
+            ids.push(id.clone());
+        }
+    }
+    Ok(ids)
+}
+
+/// [`synced_relays`] 를 모두 끊는다. 동기화를 끊기 **전에** 부른다(끊고 나면 견줄 토큰이 없다). 끊은 ID 를 돌려준다.
+pub fn disconnect_synced(target: &impl RelaySettings) -> Result<Vec<String>, RelayLinkError> {
+    let ids = synced_relays(target)?;
+    for id in &ids {
+        disconnect(target, id)?;
+    }
+    Ok(ids)
 }
 
 /// 끊은 결과.
@@ -265,6 +461,9 @@ pub enum RelayLinkError {
     Secret(SecretError),
     #[error(transparent)]
     Write(SettingsWriteError),
+    /// 설정을 쓰지 못했는데 앞 토큰으로 되돌리지도 못했다. 그 릴레이는 다시 연결해야 한다.
+    #[error("설정을 쓰지 못했고 앞 릴레이 토큰으로 되돌리지 못했다: {0}")]
+    Restore(SecretError),
 }
 
 impl RelayLinkError {
@@ -274,7 +473,7 @@ impl RelayLinkError {
             Self::RelayId(_) => "relay_id",
             Self::Uri(error) => uri_code(error),
             Self::Address { .. } => "invalid",
-            Self::Read(_) | Self::Secret(_) | Self::Write(_) => return None,
+            Self::Read(_) | Self::Secret(_) | Self::Write(_) | Self::Restore(_) => return None,
         })
     }
 

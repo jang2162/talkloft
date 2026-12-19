@@ -20,13 +20,34 @@ const TOKEN: &str = "AbCdEfGhIjKlMnOpQrStUv-CANARY_0123";
 struct Recording {
     inner: MemorySecretStore,
     sets: Mutex<Vec<String>>,
+    /// 이 값을 넣는 `set` 은 거절한다.
+    refused: Mutex<Option<String>>,
+    /// 이 이름의 `get` 은 실패한다.
+    locked: Mutex<Option<String>>,
+}
+
+impl Recording {
+    fn refuse(&self, value: &str) {
+        *self.refused.lock().unwrap() = Some(value.to_owned());
+    }
+
+    fn lock(&self, name: Option<&str>) {
+        *self.locked.lock().unwrap() = name.map(str::to_owned);
+    }
 }
 
 impl SecretStore for Recording {
     fn get(&self, name: &str) -> Result<Option<SecretString>, StoreError> {
+        if self.locked.lock().unwrap().as_deref() == Some(name) {
+            return Err(StoreError::new("locked"));
+        }
         self.inner.get(name)
     }
     fn set(&self, name: &str, value: &SecretString) -> Result<(), StoreError> {
+        use secrecy::ExposeSecret;
+        if self.refused.lock().unwrap().as_deref() == Some(value.expose_secret()) {
+            return Err(StoreError::new("refused"));
+        }
         self.sets.lock().unwrap().push(name.to_owned());
         self.inner.set(name, value)
     }
@@ -219,11 +240,12 @@ fn a_failed_write_leaves_neither_a_token_nor_a_relay_entry() {
 fn a_failed_reconnect_keeps_the_relay_usable() {
     let opened = open();
     connect(&opened.host, "home", &uri("https://relay.home.ts.net")).unwrap();
+    put_old_token(&opened);
     let before = opened.pipeline();
     fail_settings_writes(&opened);
     connect(&opened.host, "home", &uri("https://relay2.home.ts.net")).unwrap_err();
     // 다시 연결이면 토큰을 지우지 않는다 — 지우면 남은 설정이 토큰 없는 릴레이가 된다.
-    assert!(opened.token("relay-home").is_some());
+    assert_eq!(opened.token("relay-home").as_deref(), Some(OLD_TOKEN));
     assert_eq!(opened.pipeline(), before);
 }
 
@@ -284,4 +306,353 @@ fn gateway_users_are_the_providers_keyed_by_the_relay_token() {
         [("stt", "remote".to_owned()), ("llm", "local".to_owned())]
     );
     assert!(gateway_users(&set, "office").is_empty());
+}
+
+const OLD_TOKEN: &str = "OldOldOldOldOldOldOld-CANARY_9999";
+
+/// 설정 쓰기 직전과 직후에 「저장된 설정 + 지금 보안 저장소」로 앱이 토큰을 보낼 수 있는 `(주소, 토큰)` 을 적는다.
+/// 그때 앱이 구성을 다시 만들거나 릴레이 토큰을 읽으면 그대로 나간다.
+struct Watching<'a> {
+    opened: &'a Opened,
+    seen: Mutex<Vec<(String, String)>>,
+    writes: Mutex<usize>,
+}
+
+impl<'a> Watching<'a> {
+    fn new(opened: &'a Opened) -> Self {
+        Self {
+            opened,
+            seen: Mutex::default(),
+            writes: Mutex::default(),
+        }
+    }
+
+    fn look(&self) {
+        let set = self.opened.host.stored_settings().unwrap().set;
+        let mut targets: Vec<(Option<talkloft_config::SecretRef>, String)> = Vec::new();
+        for relay in set.config.pipeline.relays.values() {
+            targets.push((Some(relay.token.clone()), relay.base_url.clone()));
+        }
+        for p in set.config.stt.providers.values() {
+            targets.push((p.api_key.clone(), p.base_url.clone().unwrap_or_default()));
+        }
+        for p in set.config.llm.providers.values() {
+            targets.push((p.api_key.clone(), p.base_url.clone().unwrap_or_default()));
+        }
+        let mut seen = self.seen.lock().unwrap();
+        for (reference, url) in targets {
+            if let Some(talkloft_config::SecretRef::Keychain(name)) = reference
+                && let Some(token) = self.opened.token(&name)
+            {
+                seen.push((url, token));
+            }
+        }
+    }
+
+    fn assert_never_sent(&self, host: &str, token: &str) {
+        let seen = self.seen.lock().unwrap();
+        assert!(
+            !seen.iter().any(|(url, t)| url.contains(host) && t == token),
+            "token visible to {host}"
+        );
+    }
+}
+
+impl RelaySettings for Watching<'_> {
+    fn stored_settings(&self) -> Result<LoadedSettings, SettingsReadError> {
+        self.opened.host.stored_settings()
+    }
+    fn write_settings(&self, edit: Edit) -> Result<SettingsWritten, SettingsWriteError> {
+        *self.writes.lock().unwrap() += 1;
+        self.look();
+        let written = self.opened.host.write_settings(edit);
+        self.look();
+        written
+    }
+    fn secrets(&self) -> &Secrets {
+        self.opened.host.secrets()
+    }
+}
+
+/// 게이트웨이 제공자(stt·llm) 둘을 `base` 에 두고 `keychain:relay-home` 을 쓰게 한다.
+fn gateway(opened: &Opened, base: &str) {
+    opened.write(
+        "stt.providers.remote",
+        json!({ "type": "openai_compatible", "base_url": format!("{base}/v1"), "model": "relay", "api_key": "keychain:relay-home" }),
+    );
+    opened.write(
+        "llm.providers.gate",
+        json!({ "type": "openai_compatible", "base_url": format!("{base}/v1"), "model": "relay", "api_key": "keychain:relay-home" }),
+    );
+}
+
+fn key_of_provider(opened: &Opened, role: &str, id: &str) -> Option<String> {
+    let set = opened.host.stored_settings().unwrap().set;
+    let key = match role {
+        "stt" => set.config.stt.providers[id].api_key.clone(),
+        _ => set.config.llm.providers[id].api_key.clone(),
+    };
+    key.map(|k| match k {
+        talkloft_config::SecretRef::Keychain(name) => name,
+        other => panic!("{other:?}"),
+    })
+}
+
+fn put_old_token(opened: &Opened) {
+    opened
+        .store
+        .inner
+        .set("relay-home", &SecretString::from(OLD_TOKEN))
+        .unwrap();
+}
+
+#[test]
+fn a_new_token_is_not_sent_to_the_old_server() {
+    // 토큰으로 잇기와 링크로 잇기 둘 다, 그리고 앞 릴레이 칸이 있거나(다시 연결) 없는(끊은 뒤) 때.
+    for by_link in [false, true] {
+        for existed in [false, true] {
+            let opened = open();
+            if existed {
+                connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+                put_old_token(&opened);
+            }
+            gateway(&opened, "https://a.ts.net");
+            let watching = Watching::new(&opened);
+            let connected = if by_link {
+                connect(&watching, "home", &uri("https://b.ts.net")).unwrap()
+            } else {
+                connect_token(
+                    &watching,
+                    "home",
+                    "https://b.ts.net",
+                    SecretString::from(TOKEN),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                connected.keys_removed,
+                [("stt", "remote".to_owned()), ("llm", "gate".to_owned())],
+                "{by_link} {existed}"
+            );
+            assert_eq!(key_of_provider(&opened, "stt", "remote"), None);
+            assert_eq!(key_of_provider(&opened, "llm", "gate"), None);
+            watching.assert_never_sent("a.ts.net", TOKEN);
+            // 앞 서버의 토큰도 새 서버로 가지 않는다.
+            watching.assert_never_sent("b.ts.net", OLD_TOKEN);
+            assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
+            assert_eq!(*watching.writes.lock().unwrap(), 1);
+            assert!(!format!("{connected:?}").contains(TOKEN));
+        }
+    }
+}
+
+#[test]
+fn a_gateway_on_the_same_server_keeps_its_key() {
+    let opened = open();
+    gateway(&opened, "https://B.ts.net.:443");
+    let connected = connect_token(
+        &opened.host,
+        "home",
+        "https://b.ts.net/",
+        SecretString::from(TOKEN),
+    )
+    .unwrap();
+    assert!(connected.keys_removed.is_empty(), "{connected:?}");
+    assert_eq!(
+        key_of_provider(&opened, "stt", "remote").as_deref(),
+        Some("relay-home")
+    );
+}
+
+#[test]
+fn only_the_same_scheme_host_and_port_keeps_a_key() {
+    for other in [
+        "http://127.0.0.1:2",
+        "https://127.0.0.1:1",
+        "http://localhost:1",
+    ] {
+        let opened = open();
+        gateway(&opened, other);
+        let connected = connect_token(
+            &opened.host,
+            "home",
+            "http://127.0.0.1:1",
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        assert_eq!(connected.keys_removed.len(), 2, "{other}");
+    }
+    // 읽지 못하는 주소는 다른 서버로 본다.
+    for unreadable in [
+        "",
+        "b.ts.net",
+        "https://x@b.ts.net",
+        "https://b.ts.net\\x",
+        "https://b.ts.net:x",
+    ] {
+        assert_eq!(origin(unreadable), None, "{unreadable}");
+    }
+    assert_eq!(origin("HTTP://[::1]:80/a"), origin("http://[::1]"));
+}
+
+/// 키를 남기는 제공자와 지울 제공자가 함께면, 새 토큰을 넣은 뒤 한 번 더 써서 앱이 남은 제공자를 키 있게 다시 만든다.
+#[test]
+fn a_kept_gateway_is_rebuilt_after_the_new_token_is_stored() {
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+    opened.write(
+        "stt.providers.remote",
+        json!({ "type": "openai_compatible", "base_url": "https://b.ts.net/v1", "model": "relay", "api_key": "keychain:relay-home" }),
+    );
+    let watching = Watching::new(&opened);
+    connect_token(
+        &watching,
+        "home",
+        "https://b.ts.net",
+        SecretString::from(TOKEN),
+    )
+    .unwrap();
+    assert_eq!(*watching.writes.lock().unwrap(), 2);
+    watching.assert_never_sent("a.ts.net", TOKEN);
+}
+
+#[test]
+fn a_failed_write_puts_the_previous_token_back() {
+    // 다시 연결(같은 서버·다른 서버)은 앞 토큰으로, 새 릴레이는 아무것도 남기지 않는다.
+    for new_url in ["https://a.ts.net", "https://b.ts.net"] {
+        let opened = open();
+        connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+        put_old_token(&opened);
+        let before = opened.pipeline();
+        fail_settings_writes(&opened);
+        let error =
+            connect_token(&opened.host, "home", new_url, SecretString::from(TOKEN)).unwrap_err();
+        assert!(matches!(error, RelayLinkError::Write(_)), "{error:?}");
+        assert_eq!(opened.token("relay-home").as_deref(), Some(OLD_TOKEN));
+        assert_eq!(opened.pipeline(), before);
+
+        let error =
+            connect_token(&opened.host, "other", new_url, SecretString::from(TOKEN)).unwrap_err();
+        assert!(matches!(error, RelayLinkError::Write(_)), "{error:?}");
+        assert_eq!(opened.token("relay-other"), None);
+    }
+}
+
+#[test]
+fn a_token_that_cannot_be_put_back_is_reported_and_the_new_one_is_not_left() {
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://a.ts.net")).unwrap();
+    put_old_token(&opened);
+    fail_settings_writes(&opened);
+    opened.store.refuse(OLD_TOKEN);
+    let error = connect_token(
+        &opened.host,
+        "home",
+        "https://a.ts.net",
+        SecretString::from(TOKEN),
+    )
+    .unwrap_err();
+    assert!(matches!(error, RelayLinkError::Restore(_)), "{error:?}");
+    assert_eq!(error.code(), None);
+    let text = format!("{error:?} {error}");
+    assert!(!text.contains(TOKEN) && !text.contains(OLD_TOKEN), "{text}");
+    assert_eq!(opened.token("relay-home"), None);
+}
+
+#[test]
+fn connecting_does_not_change_the_pipeline_mode() {
+    let opened = open();
+    opened.write("pipeline.mode", json!("steps"));
+    connect_token(
+        &opened.host,
+        "home",
+        "https://b.ts.net",
+        SecretString::from(TOKEN),
+    )
+    .unwrap();
+    assert_eq!(opened.pipeline()["mode"], "steps");
+}
+
+#[test]
+fn disconnecting_sync_takes_the_shared_relay_with_it() {
+    let opened = open();
+    // 동기화에 연결하지 않았으면 같은 토큰이 없다.
+    connect_token(
+        &opened.host,
+        "home",
+        "https://b.ts.net",
+        SecretString::from(TOKEN),
+    )
+    .unwrap();
+    assert!(synced_relays(&opened.host).unwrap().is_empty());
+
+    opened
+        .store
+        .inner
+        .set(crate::sync::SYNC_TOKEN_SECRET, &SecretString::from(TOKEN))
+        .unwrap();
+    connect(&opened.host, "office", &uri("https://office.ts.net")).unwrap();
+    put_named(&opened, "relay-office", OLD_TOKEN);
+    connect_token(
+        &opened.host,
+        "home",
+        "https://b.ts.net",
+        SecretString::from(TOKEN),
+    )
+    .unwrap();
+    opened.write("pipeline.mode", json!("integrated"));
+    assert_eq!(synced_relays(&opened.host).unwrap(), ["home"]);
+    assert_eq!(disconnect_synced(&opened.host).unwrap(), ["home"]);
+    let pipeline = opened.pipeline();
+    assert_eq!(pipeline["mode"], "steps");
+    assert_eq!(pipeline.get("relay"), None);
+    assert!(pipeline["relays"].get("home").is_none());
+    assert!(pipeline["relays"]["office"].is_object());
+    assert_eq!(opened.token("relay-home"), None);
+    assert_eq!(opened.token("relay-office").as_deref(), Some(OLD_TOKEN));
+}
+
+#[test]
+fn a_token_that_cannot_be_read_is_an_error_not_an_empty_list() {
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://b.ts.net")).unwrap();
+    for name in [crate::sync::SYNC_TOKEN_SECRET, "relay-home"] {
+        put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+        opened.store.lock(Some(name));
+        for result in [synced_relays(&opened.host), disconnect_synced(&opened.host)] {
+            assert!(
+                matches!(result, Err(RelayLinkError::Secret(_))),
+                "{name} {result:?}"
+            );
+        }
+        opened.store.lock(None);
+    }
+    assert!(opened.pipeline()["relays"]["home"].is_object());
+}
+
+#[test]
+fn disconnecting_only_the_relay_leaves_sync_connected() {
+    let opened = open();
+    put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+    connect_token(
+        &opened.host,
+        "home",
+        "https://b.ts.net",
+        SecretString::from(TOKEN),
+    )
+    .unwrap();
+    disconnect(&opened.host, "home").unwrap();
+    assert_eq!(opened.token("relay-home"), None);
+    assert_eq!(
+        opened.token(crate::sync::SYNC_TOKEN_SECRET).as_deref(),
+        Some(TOKEN)
+    );
+}
+
+fn put_named(opened: &Opened, name: &str, value: &str) {
+    opened
+        .store
+        .inner
+        .set(name, &SecretString::from(value))
+        .unwrap();
 }

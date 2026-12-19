@@ -39,6 +39,8 @@ pub use talkloft_sync::{FirstSyncCounts, LINK_CODE_SCHEME};
 
 use std::path::PathBuf;
 
+use talkloft_llm::RelayCheckError;
+use talkloft_llm::relay_proto::RelayInfo;
 use talkloft_store::DeviceId;
 
 use crate::host::DB_FILE;
@@ -655,6 +657,64 @@ impl SyncOutcome {
     }
 }
 
+/// 동기화 서버의 릴레이를 함께 쓰자는 제안(D-91 「앱의 연결」).
+#[derive(Clone, PartialEq, Eq)]
+pub struct RelayOffer {
+    /// 동기화 서버 주소(릴레이 주소이기도 하다). 화면에만 보인다 — 로그에 남기지 않는다.
+    pub server_url: String,
+    pub info: RelayInfo,
+    /// 「이 서버의 릴레이도 쓰기」의 처음 값: 쓰는 릴레이가 없으면 참.
+    pub preselected: bool,
+    /// 지금 쓰는 릴레이가 이미 이 서버의 것이다(같은 origin, 같은 기기 토큰).
+    pub already_used: bool,
+}
+
+// 서버 주소는 로그에 남기지 않으므로 찍지 않는다.
+impl std::fmt::Debug for RelayOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelayOffer")
+            .field("upstreams", &self.info.upstreams.len())
+            .field("preselected", &self.preselected)
+            .field("already_used", &self.already_used)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 제안하지 못한 까닭.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RelayOfferFailure {
+    #[error("동기화 서버에 연결하지 않았다")]
+    NotConnected,
+    /// 릴레이가 없는 옛 서버(404), 이 기기에 릴레이를 열지 않은 계정(401), 추론 서버가 하나도 없는 서버.
+    #[error("이 서버에는 쓸 릴레이가 없다")]
+    NoRelay,
+    #[error("{0}")]
+    Check(RelayCheckError),
+    #[error("{0}")]
+    Problem(SyncProblem),
+}
+
+impl RelayOfferFailure {
+    /// 화면·ffi 가 쓰는 분류 이름.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotConnected => "not_connected",
+            Self::NoRelay => "no_relay",
+            Self::Check(error) => error.code(),
+            Self::Problem(problem) => problem.kind(),
+        }
+    }
+}
+
+impl From<SyncProblem> for RelayOfferFailure {
+    fn from(problem: SyncProblem) -> Self {
+        match problem {
+            SyncProblem::NotConnected => Self::NotConnected,
+            other => Self::Problem(other),
+        }
+    }
+}
+
 /// 새 기기에 건넬 연결 코드(QR 과 같은 글자). 동기화 키가 들어 있어 지워지는 버퍼다.
 pub struct LinkCodeText {
     pub text: Zeroizing<String>,
@@ -917,6 +977,54 @@ impl SyncDriver {
         let transport = HttpTransport::new(&connection.server_url)?
             .with_device_token(token.expose_secret().to_owned());
         Ok((transport, key, connection))
+    }
+
+    /// `(동기화 서버 주소, 기기 토큰)`. 이 서버의 릴레이를 함께 쓸 때 [`crate::relay::connect_token`] 에 넘긴다.
+    pub fn relay_credentials(&self) -> Result<(String, SecretString), SyncProblem> {
+        let connection = self
+            .sync_store()?
+            .sync_connection()?
+            .ok_or(SyncProblem::NotConnected)?;
+        let token = self
+            .read_secret(SYNC_TOKEN_SECRET)?
+            .ok_or(SyncProblem::MissingSecret)?;
+        Ok((connection.server_url, token))
+    }
+
+    /// 동기화 서버에 릴레이가 있는지 기기 토큰으로 `/v1/info` 를 한 번 묻는다. 사람이 누르거나 연결하는 흐름에서만
+    /// 부른다(규칙 11).
+    pub async fn relay_offer(&self) -> Result<RelayOffer, RelayOfferFailure> {
+        let (server_url, token) = self.relay_credentials()?;
+        let info = match talkloft_llm::relay_info(&server_url, Some(&token)).await {
+            Ok(info) => info,
+            Err(RelayCheckError::Unauthorized | RelayCheckError::Status(404)) => {
+                return Err(RelayOfferFailure::NoRelay);
+            }
+            Err(error) => return Err(RelayOfferFailure::Check(error)),
+        };
+        if info.upstreams.is_empty() {
+            return Err(RelayOfferFailure::NoRelay);
+        }
+        let set = crate::settings::read_checked(&self.sync_store()?, self.platform())
+            .map_err(|e| SyncProblem::Store(e.to_string()))?
+            .set;
+        let pipeline = &set.config.pipeline;
+        let in_use = pipeline
+            .relay
+            .as_deref()
+            .and_then(|id| pipeline.relays.get(id).map(|relay| (id, relay)));
+        let already_used = match in_use {
+            Some((id, relay)) if crate::relay::same_origin(&relay.base_url, &server_url) => self
+                .read_secret(&crate::relay::token_name(id))?
+                .is_some_and(|copy| copy.expose_secret() == token.expose_secret()),
+            _ => false,
+        };
+        Ok(RelayOffer {
+            preselected: pipeline.relay.is_none(),
+            already_used,
+            server_url,
+            info,
+        })
     }
 
     /// 기기 토큰만 실은 전송(키가 없어도 된다 — 복구 암호문구로 키를 되찾을 때).

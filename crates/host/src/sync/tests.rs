@@ -1483,3 +1483,111 @@ async fn a_rotation_cut_after_the_key_switch_resets_progress_on_the_next_sync() 
     assert!(server.rows().values().all(|(_, e)| e.key_version == 2));
     assert!(!driver.has_pending());
 }
+
+/// 동기화에 `server_url` 로 연결한 상태(HTTP 로 묻는 시험용).
+fn connect_to(d: &Device, server_url: &str) {
+    let mut store = d.host.sync().unwrap().sync_store().unwrap();
+    talkloft_sync::connect(
+        &mut store,
+        server_url,
+        ACCOUNT,
+        d.host.device_id(),
+        UnixMillis::now(),
+    )
+    .unwrap();
+    d.secrets
+        .set(SYNC_TOKEN_SECRET, &SecretString::from("device-token"))
+        .unwrap();
+}
+
+async fn info_server(status: u16, body: Value) -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::path("/v1/info"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer device-token",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(body))
+        .mount(&server)
+        .await;
+    server
+}
+
+fn info(upstreams: Value) -> Value {
+    json!({ "protocol": talkloft_llm::relay_proto::PROTOCOL_VERSION, "relay_version": "0.1.1",
+        "bundle_schema": 1, "upstreams": upstreams })
+}
+
+fn one_upstream() -> Value {
+    json!([{ "id": "stt", "role": "stt", "destination": { "kind": "own_server" },
+        "host": "127.0.0.1:1", "retention": "not_stored", "status": "up" }])
+}
+
+#[tokio::test]
+async fn the_offer_is_none_for_old_or_closed_servers() {
+    let d = device("A");
+    let driver = d.host.sync().unwrap();
+    assert!(matches!(
+        driver.relay_offer().await,
+        Err(RelayOfferFailure::NotConnected)
+    ));
+    assert_eq!(
+        driver.relay_credentials().unwrap_err(),
+        SyncProblem::NotConnected
+    );
+    for (status, body) in [(404, json!({})), (401, json!({})), (200, info(json!([])))] {
+        let d = device("A");
+        let server = info_server(status, body).await;
+        connect_to(&d, &server.uri());
+        let failure = d.host.sync().unwrap().relay_offer().await.unwrap_err();
+        assert!(matches!(failure, RelayOfferFailure::NoRelay), "{status}");
+        assert_eq!(failure.code(), "no_relay");
+    }
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    connect_to(&d, &closed);
+    let failure = d.host.sync().unwrap().relay_offer().await.unwrap_err();
+    assert!(
+        matches!(failure, RelayOfferFailure::Check(RelayCheckError::Connect)),
+        "{failure:?}"
+    );
+    assert!(!format!("{failure:?} {failure}").contains("device-token"));
+}
+
+#[tokio::test]
+async fn the_offer_tells_whether_to_preselect_and_whether_it_is_already_used() {
+    let d = device("A");
+    let server = info_server(200, info(one_upstream())).await;
+    connect_to(&d, &server.uri());
+    let driver = d.host.sync().unwrap();
+    let (url, token) = driver.relay_credentials().unwrap();
+    assert_eq!(
+        (url.as_str(), token.expose_secret()),
+        (server.uri().as_str(), "device-token")
+    );
+
+    let offer = driver.relay_offer().await.unwrap();
+    assert_eq!(offer.server_url, server.uri());
+    assert_eq!(offer.info.upstreams.len(), 1);
+    assert!(offer.preselected && !offer.already_used);
+    let shown = format!("{offer:?}");
+    assert!(!shown.contains(&server.uri()) && !shown.contains("device-token"));
+
+    // 다른 릴레이를 쓰고 있으면 처음 값이 꺼짐이다.
+    let other = crate::relay::connect_token(
+        &d.host,
+        "office",
+        "https://office.ts.net",
+        SecretString::from("office-token"),
+    )
+    .unwrap();
+    assert!(other.replaced.is_none());
+    let offer = driver.relay_offer().await.unwrap();
+    assert!(!offer.preselected && !offer.already_used);
+
+    crate::relay::connect_token(&d.host, "home", &url, token).unwrap();
+    let offer = driver.relay_offer().await.unwrap();
+    assert!(!offer.preselected && offer.already_used);
+}

@@ -442,7 +442,9 @@ pub fn link_refusal(error: RelayLinkError) -> std::result::Result<Vec<FieldError
         RelayLinkError::Uri(UriError::BaseUrl) => FieldErrorCode::RelayUriAddress,
         RelayLinkError::Address { .. } => FieldErrorCode::RelayAddress,
         RelayLinkError::Read(error) => return Err(CommandError::of_settings_read(error)),
-        RelayLinkError::Secret(error) => return Err(CommandError::Keychain.logged(error)),
+        RelayLinkError::Secret(error) | RelayLinkError::Restore(error) => {
+            return Err(CommandError::Keychain.logged(error));
+        }
         RelayLinkError::Write(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => {
             return Ok(FieldError::from_diagnostics(&diagnostics));
         }

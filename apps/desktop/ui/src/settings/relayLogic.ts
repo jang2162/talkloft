@@ -6,6 +6,7 @@ import type {
   RelayConnected,
   RelayProfileView,
   RelayScreenView,
+  SyncDisconnectView,
   SyncRelayOfferView,
 } from "../bindings.ts";
 import { commandErrorText } from "../format.ts";
@@ -112,7 +113,15 @@ export function linkFailureLines(result: Exclude<RelayConnected, { status: "conn
       ? [text.notApplied, ...(result.reason ? [text.notAppliedReason(result.reason)] : [])]
       : [text.tokenNotStored];
   if (result.keys_removed.length > 0) lines.push(text.keysRemoved(providerNames(result.keys_removed)));
+  if (result.replaced_other) lines.push(text.replacedOther);
   return lines;
+}
+
+/** 연결 흐름의 제안 자리에 적을 한 줄. 묻는 중(`null`)과 릴레이 없음 밖의 실패에만 있다. */
+export function offerStatusLine(offer: SyncRelayOfferView | null): string | null {
+  const text = t().relay.syncRelay;
+  if (offer === null) return text.asking;
+  return offer.status === "none" && offer.code !== "no_relay" ? text.offerFailed : null;
 }
 
 /** 제안을 보일 때: 서버에 쓸 릴레이가 있고 아직 쓰고 있지 않다. */
@@ -159,4 +168,27 @@ export function showSyncRelayButton(view: RelayScreenView, shared: string[] | nu
 /** 동기화를 끊으면 함께 끊기는 릴레이. 없으면 `null`. */
 export function sharedRelayLine(ids: string[]): string | null {
   return ids.length > 0 ? t().sync.disconnect.shared(ids.join(", ")) : null;
+}
+
+/** `syncSharedRelays` 의 답. 읽지 못하면 `null`(모름) — 빈 목록으로 보면 「같은 릴레이 없음」이 된다. */
+export function sharedFromResult(result: { status: "ok"; data: string[] } | { status: "error" }): string[] | null {
+  return result.status === "ok" ? result.data : null;
+}
+
+/** 동기화 끊기의 결과: 릴레이에 막힘(까닭), 동기화를 못 끊음, 끊음. `force` 는 「그래도 끊기」로 부른 것. */
+export function disconnectOutcome(
+  result: SyncDisconnectView,
+  force: boolean,
+): { kind: "blocked" | "failed" | "done"; text: string } {
+  const text = t().sync.disconnect;
+  if (result.status === "relay_blocked") {
+    const reason = result.errors.map(fieldErrorText).join(" ") || commandErrorText(result.error);
+    return { kind: "blocked", text: reason };
+  }
+  if (result.status === "sync_failed") {
+    return { kind: "failed", text: text.syncFailed(commandErrorText(result.error), result.relays.join(", ")) };
+  }
+  const lines = [result.revoked ? text.done : text.doneNotRevoked];
+  if (force) lines.push(text.tokenMayRemain);
+  return { kind: "done", text: lines.join(" ") };
 }

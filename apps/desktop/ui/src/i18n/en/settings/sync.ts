@@ -156,7 +156,7 @@ export const sync = {
     revoke: "Remove",
     revokeConfirm: (name: string) => `Remove “${name}”? That device has to be linked again to sync.`,
     revokeHint: "A removed device can no longer reach the server. The sync key and values on it stay.",
-    relayNote: "This server's relay uses the same device token, so revoking a device cuts off both sync and relay. If you use a separately hosted relay, revoke the device there too (see the “Relay” screen).",
+    relayNote: "A device that uses this server's relay with the same device token loses both sync and relay when revoked. A relay connected with a link has to be revoked separately (see the “Relay” screen).",
     rotateAdvice: (n: number) =>
       `${count(n, "removed device")} still ${plural(n, "knows", "know")} the current sync key. If a device was lost, change the key with “Change the sync key” below.`,
     empty: "No devices",
@@ -188,6 +188,7 @@ export const sync = {
     blocked: (reason: string) => `The relay could not be disconnected, so sync is still connected: ${reason}`,
     blockedHint: "“Disconnect anyway” disconnects sync. The relay token may then remain on this device.",
     force: "Disconnect anyway",
+    syncFailed: (reason: string, ids: string) => `${reason}. The relay (${ids}) is already disconnected.`,
     tokenMayRemain: "A relay token may remain on this device. Check the “Relay” screen.",
     done: "Disconnected.",
     doneNotRevoked: "Cleared on this device. The server could not be reached, so it may still list this device.",

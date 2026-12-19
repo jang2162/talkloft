@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   commands,
   events,
@@ -13,8 +13,14 @@ import { commandErrorText } from "../format";
 import { formatDateTime, t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { DisclosureBody } from "./Relay";
-import { leaveScopes, offerVisible, relayWanted, sharedRelayLine } from "./relayLogic";
-import { fieldErrorText } from "./screen";
+import {
+  disconnectOutcome,
+  leaveScopes,
+  offerStatusLine,
+  offerVisible,
+  relayWanted,
+  sharedRelayLine,
+} from "./relayLogic";
 import { ErrorState, Header, Loading } from "./shared";
 import {
   type ConnectOrigin,
@@ -359,12 +365,13 @@ function ConnectFlow({
 }) {
   const text = t().sync.steps;
   useEffect(() => () => void commands.syncLeaveFlow(), []);
-  // 「이 서버의 릴레이도 쓰기」의 제안. 묻지 못했으면 `null` 로 두고 동기화 연결을 잇는다.
+  // 「이 서버의 릴레이도 쓰기」의 제안. 묻는 중에는 `null` 이고, 묻지 못해도 동기화 연결은 잇는다.
   const [offer, setOffer] = useState<SyncRelayOfferView | null>(null);
   const [choice, setChoice] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (step === "scopes") void commands.syncRelayOffer().then((r) => r.status === "ok" && setOffer(r.data));
+    if (step !== "scopes") return;
+    void commands.syncRelayOffer().then((r) => setOffer(r.status === "ok" ? r.data : { status: "none", code: "command" }));
   }, [step]);
   const next = () => {
     setBusy(true);
@@ -396,7 +403,7 @@ function ConnectFlow({
   return <FirstSync onDone={(data) => { onView(data); onStep(null); }} />;
 }
 
-/** 연결 흐름의 「이 서버의 릴레이도 쓰기」와 전송 표시. 제안이 없으면 아무것도 보이지 않는다. */
+/** 연결 흐름의 「이 서버의 릴레이도 쓰기」와 전송 표시. 제안이 없으면 묻는 중이나 실패의 한 줄만 보인다. */
 export function RelayOfferChoice({
   offer,
   checked,
@@ -406,7 +413,14 @@ export function RelayOfferChoice({
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
-  if (!offerVisible(offer)) return null;
+  if (!offerVisible(offer)) {
+    const line = offerStatusLine(offer);
+    return line ? (
+      <p className="hint" role="status">
+        {line}
+      </p>
+    ) : null;
+  }
   const text = t().relay.syncRelay;
   return (
     <Group title={text.title}>
@@ -945,14 +959,16 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
         setError(commandErrorText(r.error));
         return;
       }
-      if (r.data.status === "relay_blocked") {
-        const reason = r.data.errors.map(fieldErrorText).join(" ") || commandErrorText(r.data.error);
-        setBlocked(reason);
+      const outcome = disconnectOutcome(r.data, force);
+      if (outcome.kind === "blocked") {
+        setBlocked(outcome.text);
         return;
       }
-      const lines = [r.data.revoked ? text.done : text.doneNotRevoked];
-      if (force) lines.push(text.tokenMayRemain);
-      const done = lines.join(" ");
+      if (outcome.kind === "failed") {
+        setError(outcome.text);
+        return;
+      }
+      const done = outcome.text;
       // 상태를 다시 읽지 못하면 화면이 바뀌지 않아 이 카드가 남는다. 그때는 카드에 결과를 둔다.
       void commands.syncStatus().then((s) => {
         if (s.status === "ok") onDone(s.data, done);
@@ -965,18 +981,14 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
       {blocked !== null ? (
         <DisconnectBlocked reason={blocked} busy={busy} onForce={() => disconnect(true)} onCancel={() => setBlocked(null)} />
       ) : confirming ? (
-        <>
-          <SharedRelayNote shared={shared} error={sharedError} />
-          <ConfirmStep
-            message={text.confirm}
-            confirm={text.yes}
-            cancel={text.no}
-            busy={busy}
-            returnFocus={button}
-            onConfirm={() => disconnect(false)}
-            onCancel={() => setConfirming(false)}
-          />
-        </>
+        <DisconnectConfirm
+          shared={shared}
+          error={sharedError}
+          busy={busy}
+          returnFocus={button}
+          onConfirm={() => disconnect(false)}
+          onCancel={() => setConfirming(false)}
+        />
       ) : (
         <div className="actions">
           <button ref={button} type="button" className="secondary" onClick={ask}>
@@ -991,6 +1003,40 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
       )}
       {error && <ErrorState message={error} />}
     </Group>
+  );
+}
+
+/** 끊기 확인. 함께 끊기는 릴레이의 목록이나 그 오류가 올 때까지 「끊기」를 잠근다. */
+export function DisconnectConfirm({
+  shared,
+  error,
+  busy,
+  returnFocus,
+  onConfirm,
+  onCancel,
+}: {
+  shared: string[] | null;
+  error: string | null;
+  busy: boolean;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const text = t().sync.disconnect;
+  return (
+    <>
+      <SharedRelayNote shared={shared} error={error} />
+      <ConfirmStep
+        message={text.confirm}
+        confirm={text.yes}
+        cancel={text.no}
+        busy={busy}
+        waiting={shared === null && error === null}
+        returnFocus={returnFocus}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    </>
   );
 }
 

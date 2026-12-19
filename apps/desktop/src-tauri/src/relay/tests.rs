@@ -593,9 +593,10 @@ async fn a_sync_disconnect_releases_the_relays_first() {
                     Err(RelayBlocked {
                         error: CommandError::Keychain,
                         errors: Vec::new(),
+                        released: Vec::new(),
                     })
                 } else {
-                    Ok(())
+                    Ok(Vec::new())
                 })
             },
             async {
@@ -611,5 +612,146 @@ async fn a_sync_disconnect_releases_the_relays_first() {
             disconnected,
             "{view:?}"
         );
+    }
+}
+
+/// 릴레이를 끊은 뒤 동기화 끊기가 실패하면 끊은 것을 함께 알린다. 끊은 것이 없으면 명령 오류 그대로다.
+#[tokio::test]
+async fn a_failed_sync_disconnect_says_which_relays_are_already_gone() {
+    let home = || vec!["home".to_owned()];
+    let failed = || async { Err::<bool, _>(CommandError::Keychain) };
+    let expected = SyncDisconnectView::SyncFailed {
+        error: CommandError::Keychain,
+        relays: home(),
+    };
+    let view = disconnect_releasing_relays(false, async { Ok(Ok(home())) }, failed()).await;
+    assert_eq!(view, Ok(expected.clone()));
+    let partly = async {
+        Ok(Err(RelayBlocked {
+            error: CommandError::SettingsWrite,
+            errors: Vec::new(),
+            released: home(),
+        }))
+    };
+    let view = disconnect_releasing_relays(true, partly, failed()).await;
+    assert_eq!(view, Ok(expected));
+    let view = disconnect_releasing_relays(false, async { Ok(Ok(Vec::new())) }, failed()).await;
+    assert_eq!(view, Err(CommandError::Keychain));
+}
+
+/// 첫 쓰기만 되는 설정.
+struct WritesOnce<'a>(&'a Runtime, std::cell::Cell<u32>);
+
+impl RelaySettings for WritesOnce<'_> {
+    fn stored_settings(&self) -> std::result::Result<LoadedSettings, SettingsReadError> {
+        self.0.host().stored_settings()
+    }
+
+    fn write_settings(
+        &self,
+        edit: Edit,
+    ) -> std::result::Result<SettingsWritten, SettingsWriteError> {
+        self.1.set(self.1.get() + 1);
+        if self.1.get() > 1 {
+            return Err(SettingsWriteError::NoDatabase);
+        }
+        self.0.host().write_settings(edit)
+    }
+
+    fn secrets(&self) -> &Secrets {
+        self.0.secrets()
+    }
+}
+
+#[test]
+fn a_half_done_release_reports_only_what_it_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    hold_device_token(&runtime);
+    for id in ["home", "office"] {
+        host_relay::connect_token(runtime.host(), id, SERVER, SecretString::from(DEVICE_TOKEN))
+            .unwrap();
+    }
+    let target = WritesOnce(&runtime, std::cell::Cell::new(0));
+    let failure = release_synced_relays(&target).unwrap_err();
+    assert_eq!(failure.released, ["home"]);
+}
+
+/// 다시 시도(토큰 없이 남은 같은 주소의 릴레이)는 다른 릴레이가 아니고, 주소나 토큰이 다르면 다른 릴레이다.
+#[test]
+fn another_relay_means_another_origin_or_another_token() {
+    for (address, token, delete, other) in [
+        (SERVER, DEVICE_TOKEN, true, false),
+        (SERVER, "link-token-0123456789", false, true),
+        ("https://office.ts.net", DEVICE_TOKEN, true, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        host_relay::connect_token(
+            runtime.host(),
+            DESKTOP_RELAY_ID,
+            address,
+            SecretString::from(token),
+        )
+        .unwrap();
+        if delete {
+            runtime
+                .secrets()
+                .delete_api_key(&host_relay::token_name(DESKTOP_RELAY_ID))
+                .unwrap();
+        }
+        assert_eq!(
+            use_server(&runtime).replaced_other,
+            other,
+            "{address} delete={delete}"
+        );
+    }
+}
+
+#[test]
+fn the_screen_result_carries_the_replaced_relay_and_the_removed_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    connect_fake(&runtime);
+    write(&runtime, gateway_llm_change(&set(&runtime)).unwrap());
+    let used = use_server(&runtime);
+    let shown = || Ok(screen_view(&set(&runtime), None, true));
+    let removed = vec![GatewayUserView {
+        part: GatewayPart::Llm,
+        provider: "local".to_owned(),
+    }];
+    match connected_view(used.result, used.replaced_other, shown).unwrap() {
+        RelayConnected::Connected {
+            replaced_other,
+            keys_removed,
+            ..
+        } => {
+            assert!(replaced_other);
+            assert_eq!(keys_removed, removed);
+        }
+        other => panic!("{other:?}"),
+    }
+    for failure in [
+        LinkFailure::NotApplied {
+            reason: None,
+            keys_removed: removed.clone(),
+        },
+        LinkFailure::TokenNotStored {
+            keys_removed: removed.clone(),
+        },
+    ] {
+        match connected_view(Err(failure), true, shown).unwrap() {
+            RelayConnected::NotApplied {
+                replaced_other,
+                keys_removed,
+                ..
+            }
+            | RelayConnected::TokenNotStored {
+                replaced_other,
+                keys_removed,
+                ..
+            } => assert!(replaced_other && keys_removed == removed),
+            other => panic!("{other:?}"),
+        }
     }
 }

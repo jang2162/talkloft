@@ -286,7 +286,7 @@ fn provider_addresses(
 
 /// 두 주소의 origin(스킴·호스트·포트)이 같은가. 어느 한쪽이라도 읽지 못하면 다르다 — 새 토큰이 모르는 곳으로 가는 쪽이
 /// 더 나쁘다.
-pub(crate) fn same_origin(a: &str, b: &str) -> bool {
+pub fn same_origin(a: &str, b: &str) -> bool {
     origin(a).is_some_and(|a| origin(b) == Some(a))
 }
 

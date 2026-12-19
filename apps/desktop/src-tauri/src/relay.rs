@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
@@ -552,11 +552,13 @@ pub enum RelayConnected {
     /// 설정은 저장했지만 앱이 적용하지 못했다. 릴레이 토큰이 없다.
     NotApplied {
         reason: Option<String>,
+        replaced_other: bool,
         keys_removed: Vec<GatewayUserView>,
         view: Box<RelayScreenView>,
     },
     /// 설정은 적용했지만 보안 저장소에 토큰을 넣지 못했다.
     TokenNotStored {
+        replaced_other: bool,
         keys_removed: Vec<GatewayUserView>,
         view: Box<RelayScreenView>,
     },
@@ -650,7 +652,7 @@ pub fn connect_flow(target: &impl RelaySettings, uri: &SecretString) -> Result<L
 /// 동기화 서버의 릴레이를 함께 쓴 결과.
 pub struct UsedSyncRelay {
     pub result: LinkResult,
-    /// 그 자리의 릴레이가 이 기기 토큰을 쓰던 것이 아니었다.
+    /// 그 자리에 다른 릴레이가 있었다([`replaces_other`]).
     pub replaced_other: bool,
 }
 
@@ -664,13 +666,39 @@ pub fn use_sync_relay(
         .stored_settings()
         .map_err(CommandError::of_settings_read)?;
     let (id, existed) = connect_id(&loaded.set);
-    // 지금 토큰을 읽지 못해도 연결은 이어 간다(망가진 항목을 고치는 길이다).
-    let replaced_other =
-        existed && !host_relay::synced_relays(target).is_ok_and(|shared| shared.contains(&id));
+    let replaced_other = existed && replaces_other(target, &loaded.set, &id, server_url, &token);
     Ok(UsedSyncRelay {
         result: link_result(host_relay::connect_token(target, &id, server_url, token))?,
         replaced_other,
     })
+}
+
+/// 있던 릴레이 `id` 가 지금 잇는 것과 다른가: 주소의 origin 이 다르거나(읽지 못하면 다르다), 이 기기 토큰이 아닌 토큰이
+/// 있다. 토큰이 없고 origin 이 같으면 앞 연결이 토큰을 두지 못한 것이라 같은 릴레이다. 토큰을 읽지 못하면 다르다고 본다 —
+/// 해제 부탁을 한 번 더 보이는 쪽이 빠뜨리는 쪽보다 낫다. 연결은 어느 쪽이든 이어 간다(망가진 항목을 고치는 길이다).
+fn replaces_other(
+    target: &impl RelaySettings,
+    set: &ConfigSet,
+    id: &str,
+    server_url: &str,
+    token: &SecretString,
+) -> bool {
+    let same_address = set
+        .config
+        .pipeline
+        .relays
+        .get(id)
+        .is_some_and(|relay| host_relay::same_origin(&relay.base_url, server_url));
+    !same_address
+        || target
+            .secrets()
+            .store()
+            .get(&host_relay::token_name(id))
+            .map_or(true, |stored| {
+                stored.is_some_and(|stored| {
+                    stored.expose_secret().trim() != token.expose_secret().trim()
+                })
+            })
 }
 
 /// 연결 결과를 화면 값으로. 설정이 바뀐 결과에만 `view` 를 부른다.
@@ -693,10 +721,12 @@ pub(crate) fn connected_view(
             keys_removed,
         }) => RelayConnected::NotApplied {
             reason,
+            replaced_other,
             keys_removed,
             view: Box::new(view()?),
         },
         Err(LinkFailure::TokenNotStored { keys_removed }) => RelayConnected::TokenNotStored {
+            replaced_other,
             keys_removed,
             view: Box::new(view()?),
         },
@@ -779,6 +809,8 @@ pub struct RelayBlocked {
     pub error: CommandError,
     /// 설정 검증이 거절했으면 그 칸 오류.
     pub errors: Vec<FieldError>,
+    /// 실패하기 전에 끊은 릴레이.
+    pub released: Vec<String>,
 }
 
 fn blocked(error: RelayLinkError) -> RelayBlocked {
@@ -787,7 +819,11 @@ fn blocked(error: RelayLinkError) -> RelayBlocked {
         Ok(_) => (CommandError::SettingsWrite, Vec::new()),
         Err(error) => (error, Vec::new()),
     };
-    RelayBlocked { error, errors }
+    RelayBlocked {
+        error,
+        errors,
+        released: Vec::new(),
+    }
 }
 
 /// 이 기기의 동기화 토큰을 쓰는 릴레이 ID. 동기화를 끊으면 함께 끊긴다.
@@ -799,7 +835,19 @@ pub fn shared_relays(target: &impl RelaySettings) -> Result<Vec<String>> {
 pub fn release_synced_relays(
     target: &impl RelaySettings,
 ) -> std::result::Result<Vec<String>, RelayBlocked> {
-    host_relay::disconnect_synced(target).map_err(blocked)
+    // 실패하면 host 는 어디까지 끊었는지 알려 주지 않으므로, 앞의 목록 가운데 설정에서 사라진 것을 센다.
+    let before = host_relay::synced_relays(target).map_err(blocked)?;
+    host_relay::disconnect_synced(target).map_err(|error| {
+        let mut failure = blocked(error);
+        if let Ok(loaded) = target.stored_settings() {
+            let left = &loaded.set.config.pipeline.relays;
+            failure.released = before
+                .into_iter()
+                .filter(|id| !left.contains_key(id))
+                .collect();
+        }
+        failure
+    })
 }
 
 /// 동기화 끊기의 결과.
@@ -815,23 +863,42 @@ pub enum SyncDisconnectView {
         error: CommandError,
         errors: Vec<FieldError>,
     },
+    /// 릴레이를 끊은 뒤 동기화를 끊지 못했다.
+    SyncFailed {
+        error: CommandError,
+        /// 이미 끊은 릴레이.
+        relays: Vec<String>,
+    },
 }
 
 /// 릴레이를 먼저 끊고(끊고 나면 견줄 토큰이 없다) 동기화를 끊는다. `force` 면 릴레이를 못 끊어도 이어 간다.
 pub async fn disconnect_releasing_relays(
     force: bool,
-    release: impl Future<Output = Result<std::result::Result<(), RelayBlocked>>>,
+    release: impl Future<Output = Result<std::result::Result<Vec<String>, RelayBlocked>>>,
     disconnect: impl Future<Output = Result<bool>>,
 ) -> Result<SyncDisconnectView> {
-    if let Err(RelayBlocked { error, errors }) = release.await? {
-        if !force {
-            return Ok(SyncDisconnectView::RelayBlocked { error, errors });
+    let released = match release.await? {
+        Ok(released) => released,
+        Err(RelayBlocked {
+            error,
+            errors,
+            released,
+        }) => {
+            if !force {
+                return Ok(SyncDisconnectView::RelayBlocked { error, errors });
+            }
+            tracing::warn!(kind = ?error, "sync disconnect goes on with a relay token left");
+            released
         }
-        tracing::warn!(kind = ?error, "sync disconnect goes on with a relay token left");
+    };
+    match disconnect.await {
+        Ok(revoked) => Ok(SyncDisconnectView::Disconnected { revoked }),
+        Err(error) if !released.is_empty() => Ok(SyncDisconnectView::SyncFailed {
+            error,
+            relays: released,
+        }),
+        Err(error) => Err(error),
     }
-    Ok(SyncDisconnectView::Disconnected {
-        revoked: disconnect.await?,
-    })
 }
 
 /// 연결 확인: 화면이 다루는 릴레이에 `/v1/info` 를 한 번 묻는다. 그 릴레이의 토큰만 읽는다.

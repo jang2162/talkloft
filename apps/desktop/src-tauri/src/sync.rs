@@ -729,7 +729,7 @@ pub async fn sync_disconnect(shell: State<'_, Shell>, force: bool) -> Result<Syn
                 if !released.as_ref().is_ok_and(Vec::is_empty) {
                     services.reload_keys();
                 }
-                released.map(|_| ())
+                released
             })
             .await
         }

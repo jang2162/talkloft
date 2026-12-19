@@ -412,6 +412,7 @@ export function ConfirmStep({
   confirm,
   cancel = t().common.cancel,
   busy = false,
+  waiting = false,
   returnFocus,
   onConfirm,
   onCancel,
@@ -420,6 +421,8 @@ export function ConfirmStep({
   confirm: string;
   cancel?: string;
   busy?: boolean;
+  /** 확인 단추만 잠근다(알릴 것을 읽는 중). 「취소」는 눌리고 포커스를 받는다. */
+  waiting?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
   onConfirm: () => void;
   onCancel: () => void;
@@ -447,7 +450,7 @@ export function ConfirmStep({
       }}
     >
       <span id={`${id}-message`}>{message}</span>
-      <button type="button" className="danger" disabled={busy} onClick={onConfirm}>
+      <button type="button" className="danger" disabled={busy || waiting} onClick={onConfirm}>
         {confirm}
       </button>
       <button ref={cancelRef} type="button" className="secondary" disabled={busy} onClick={onCancel}>

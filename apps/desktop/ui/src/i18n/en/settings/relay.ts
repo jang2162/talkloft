@@ -37,6 +37,7 @@ export const relay = {
     connected: "Connected this server's relay.",
     alreadyUsed: "This server's relay is already in use.",
     none: "This server has no relay to use.",
+    offerFailed: "Could not check this server's relay. You can try again on the “Relay” screen.",
     onlyRelayFailed: "Sync is connected; only the relay failed. You can try again on the “Relay” screen.",
   },
   status: {

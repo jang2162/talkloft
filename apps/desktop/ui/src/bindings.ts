@@ -2228,9 +2228,9 @@ keys_removed: GatewayUserView[]; view: RelayScreenView } | { status: "rejected";
 /**  이 릴레이의 토큰이 다른 서버 제공자의 필수 키다. 아무것도 바꾸지 않았다. */
 { status: "key_required"; providers: string[] } | 
 /**  설정은 저장했지만 앱이 적용하지 못했다. 릴레이 토큰이 없다. */
-{ status: "not_applied"; reason: string | null; keys_removed: GatewayUserView[]; view: RelayScreenView } | 
+{ status: "not_applied"; reason: string | null; replaced_other: boolean; keys_removed: GatewayUserView[]; view: RelayScreenView } | 
 /**  설정은 적용했지만 보안 저장소에 토큰을 넣지 못했다. */
-{ status: "token_not_stored"; keys_removed: GatewayUserView[]; view: RelayScreenView };
+{ status: "token_not_stored"; replaced_other: boolean; keys_removed: GatewayUserView[]; view: RelayScreenView };
 
 export type RelayConnectionView = {
 	id: string,
@@ -2619,7 +2619,11 @@ export type SyncDisconnectView = { status: "disconnected";
 /**  서버에서 이 기기를 해제했다. */
 revoked: boolean } | 
 /**  함께 끊을 릴레이를 끊지 못해 동기화를 두었다. 「그래도 끊기」(`force`)로 끊을 수 있다. */
-{ status: "relay_blocked"; error: CommandError; errors: FieldError[] };
+{ status: "relay_blocked"; error: CommandError; errors: FieldError[] } | 
+/**  릴레이를 끊은 뒤 동기화를 끊지 못했다. */
+{ status: "sync_failed"; error: CommandError; 
+/**  이미 끊은 릴레이. */
+relays: string[] };
 
 export type SyncErrorView = {
 	/**  [`SyncProblem::kind`]: 화면이 문구를 고른다. */

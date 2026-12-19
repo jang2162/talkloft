@@ -8,15 +8,18 @@ import {
   connectInputOk,
   disclosureLines,
   disconnectNotes,
+  disconnectOutcome,
   gatewayReplaceText,
   gatewayUsersLine,
   integratedProfilesLine,
   leaveScopes,
   linkFailureLines,
   offerNoneText,
+  offerStatusLine,
   offerVisible,
   relayConnectedLines,
   relayWanted,
+  sharedFromResult,
   sharedRelayLine,
   showSyncRelayButton,
 } from "./relayLogic.ts";
@@ -174,11 +177,11 @@ test("연결 실패 셋은 서로 다른 할 일을 알리고, 지운 키의 제
   const keyRequired = linkFailureLines({ status: "key_required", providers: ["dg"] }).join(" ");
   assert.match(keyRequired, /dg/);
   assert.match(keyRequired, /키를 바꾼/);
-  const notApplied = linkFailureLines({ status: "not_applied", reason: "까닭 줄", keys_removed: removed, view: view() }).join(" ");
+  const notApplied = linkFailureLines({ status: "not_applied", reason: "까닭 줄", replaced_other: false, keys_removed: removed, view: view() }).join(" ");
   assert.match(notApplied, /까닭 줄/);
   assert.match(notApplied, /설정 오류를 고치고 다시 연결/);
   assert.match(notApplied, /정리 local/);
-  const notStored = linkFailureLines({ status: "token_not_stored", keys_removed: removed, view: view() }).join(" ");
+  const notStored = linkFailureLines({ status: "token_not_stored", replaced_other: false, keys_removed: removed, view: view() }).join(" ");
   assert.match(notStored, /다시 연결/);
   assert.doesNotMatch(notStored, /설정 오류/);
   assert.match(notStored, /정리 local/);
@@ -210,4 +213,37 @@ test("같은 기기 토큰의 릴레이: 해제하면 동기화와 릴레이가 
   assert.doesNotMatch(shared, /기기 목록이 둘/);
   assert.equal(sharedRelayLine([]), null);
   assert.match(sharedRelayLine(["home"])!, /home/);
+});
+
+test("다른 릴레이를 바꾸다 실패해도 옛 기기 해제를 부탁하라고 알린다", () => {
+  for (const status of ["not_applied", "token_not_stored"] as const) {
+    const base = { status, reason: null, keys_removed: [], view: view() };
+    assert.match(linkFailureLines({ ...base, replaced_other: true }).join(" "), /옛 릴레이 기기 해제/);
+    assert.doesNotMatch(linkFailureLines({ ...base, replaced_other: false }).join(" "), /옛 릴레이/);
+  }
+});
+
+test("연결 흐름의 제안 자리: 묻는 중과 no_relay 밖의 실패에만 한 줄", () => {
+  assert.equal(offerStatusLine(null), "확인하는 중…");
+  assert.match(offerStatusLine({ status: "none", code: "timeout" })!, /「릴레이」 화면에서 다시/);
+  assert.match(offerStatusLine({ status: "none", code: "command" })!, /「릴레이」 화면에서 다시/);
+  assert.equal(offerStatusLine({ status: "none", code: "no_relay" }), null);
+  assert.equal(offerStatusLine(offer({ already_used: true })), null);
+});
+
+test("함께 끊기는 릴레이를 읽지 못하면 모름이라 단추를 숨긴다", () => {
+  assert.deepEqual(sharedFromResult({ status: "ok", data: ["home"] }), ["home"]);
+  assert.equal(sharedFromResult({ status: "error" }), null);
+});
+
+test("동기화 끊기의 결과: 막힌 까닭, 이미 끊은 릴레이, 「그래도 끊기」의 토큰 안내", () => {
+  const blocked = disconnectOutcome({ status: "relay_blocked", error: { kind: "keychain" }, errors: [] }, false);
+  assert.equal(blocked.kind, "blocked");
+  assert.match(blocked.text, /키체인/);
+  const failed = disconnectOutcome({ status: "sync_failed", error: { kind: "keychain" }, relays: ["home"] }, false);
+  assert.equal(failed.kind, "failed");
+  assert.match(failed.text, /키체인.*릴레이\(home\)는 이미 끊었어요/);
+  const done = disconnectOutcome({ status: "disconnected", revoked: true }, false);
+  assert.deepEqual(done, { kind: "done", text: "연결을 끊었어요." });
+  assert.match(disconnectOutcome({ status: "disconnected", revoked: true }, true).text, /릴레이 토큰이 이 기기에 남아/);
 });

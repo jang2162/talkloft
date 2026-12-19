@@ -31,7 +31,7 @@ use crate::Assembly;
 use crate::secrets::SecretError;
 
 mod link;
-pub(crate) use link::same_origin;
+pub use link::same_origin;
 pub use link::{
     Connected, Disconnected, RelayLinkError, RelaySettings, connect, connect_token, disconnect,
     disconnect_synced, gateway_users, synced_relays, token_name, token_reference, uri_code,

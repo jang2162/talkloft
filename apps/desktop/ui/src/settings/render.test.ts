@@ -16,7 +16,7 @@ const { MediaGroup } = await import("./Preferences.tsx");
 const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
 const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
-const { DisconnectBlocked, RelayOfferChoice, SharedRelayNote, SyncScreen } = await import("./Sync.tsx");
+const { DisconnectBlocked, DisconnectConfirm, RelayOfferChoice, SharedRelayNote, SyncScreen } = await import("./Sync.tsx");
 const { KeyRow } = await import("./ApiKeys.tsx");
 const { commandGate } = await import("./logic.ts");
 const { PipelineModeRow } = await import("./Profiles.tsx");
@@ -434,9 +434,11 @@ test("연결 흐름: 제안이 있을 때만 「이 서버의 릴레이도 쓰�
   assert.ok(ko.includes("릴레이(home.ts.net)로 전송돼요"), ko);
   assert.match(ko, /<input type="checkbox" checked=""/);
   assert.doesNotMatch(render("ko", choice({ ...offerView, preselected: false }, false)), /checked=""/);
-  for (const offer of [null, { status: "none", code: "connect" }, { ...offerView, already_used: true }]) {
+  for (const offer of [{ status: "none", code: "no_relay" }, { ...offerView, already_used: true }]) {
     assert.equal(render("ko", choice(offer, false)), "");
   }
+  assert.ok(render("ko", choice(null, false)).includes("확인하는 중…"));
+  assert.ok(render("ko", choice({ status: "none", code: "connect" }, false)).includes("「릴레이」 화면에서 다시"));
   assert.doesNotMatch(render("en", choice(offerView, true)), /\p{Script=Hangul}/u);
 });
 
@@ -457,4 +459,13 @@ test("릴레이: 동기화에 연결했고 그 릴레이를 안 쓸 때만 「�
   assert.ok(render("ko", screen(synced, [])).includes("동기화 서버의 릴레이 쓰기"));
   assert.ok(!render("ko", screen(synced, ["home"])).includes("동기화 서버의 릴레이 쓰기"));
   assert.ok(!render("ko", screen(relayView, [])).includes("동기화 서버의 릴레이 쓰기"));
+});
+
+test("동기화 끊기 확인: 함께 끊기는 릴레이를 읽기 전에는 「끊기」만 잠근다", () => {
+  const confirm = (shared: string[] | null, error: string | null) =>
+    render("ko", createElement(DisconnectConfirm, { shared, error, busy: false, onConfirm: noop, onCancel: noop }));
+  assert.match(confirm(null, null), /class="danger" disabled="">끊기<\/button><button type="button" class="secondary">/);
+  for (const html of [confirm([], null), confirm(null, "오류")]) {
+    assert.match(html, /class="danger">끊기<\/button>/);
+  }
 });

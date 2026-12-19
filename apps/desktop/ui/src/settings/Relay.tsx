@@ -21,6 +21,7 @@ import {
   linkFailureLines,
   offerNoneText,
   relayConnectedLines,
+  sharedFromResult,
   showSyncRelayButton,
 } from "./relayLogic";
 import { ErrorState, Header, Loading } from "./shared";
@@ -37,7 +38,7 @@ export function Relay() {
   const [load, setLoad] = useState<Load<RelayScreenView>>({ state: "loading" });
   const [check, setCheck] = useState<RelayCheckView | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  // 동기화와 같은 기기 토큰을 쓰는 릴레이. 읽기 전에는 `null`.
+  // 동기화와 같은 기기 토큰을 쓰는 릴레이. 읽기 전이나 읽지 못했으면 `null`.
   const [shared, setShared] = useState<string[] | null>(null);
   const read = useCallback(() => void commands.relayScreen().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
@@ -52,7 +53,7 @@ export function Relay() {
   }, [connected]);
   const data = load.state === "ready" ? load.data : null;
   useEffect(() => {
-    if (data) void commands.syncSharedRelays().then((r) => setShared(r.status === "ok" ? r.data : []));
+    if (data) void commands.syncSharedRelays().then((r) => setShared(sharedFromResult(r)));
   }, [data]);
   if (load.state === "loading") return <Loading />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;

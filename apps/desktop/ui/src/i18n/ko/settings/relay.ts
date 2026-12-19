@@ -38,6 +38,7 @@ export const relay = {
     connected: "이 서버의 릴레이를 연결했어요.",
     alreadyUsed: "이미 이 서버의 릴레이를 쓰고 있어요.",
     none: "이 서버에는 쓸 릴레이가 없어요.",
+    offerFailed: "이 서버의 릴레이를 확인하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.",
     onlyRelayFailed: "동기화는 연결됐고 릴레이만 연결하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.",
   },
   status: {

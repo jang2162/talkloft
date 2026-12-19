@@ -1,5 +1,9 @@
 <p align="center"><b>English</b> | <a href="README.ko.md">한국어</a></p>
 
+<p align="center">
+  <img src="docs/manual/images/logo.png" width="120" alt="">
+</p>
+
 <h1 align="center">Talkloft</h1>
 
 <p align="center">Speak, and polished text lands at your cursor. You choose where it runs: your device, your server, or your own API keys.</p>

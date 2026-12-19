@@ -30,6 +30,7 @@ import dev.talkloft.android.ui.DiagnosticsFacts
 import dev.talkloft.android.ui.OnboardingStore
 import dev.talkloft.android.ui.SyncHooks
 import dev.talkloft.android.ui.TalkloftAppContent
+import dev.talkloft.android.ui.TalkloftTheme
 import dev.talkloft.ffi.SyncTrigger
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
         val start = intent?.getStringExtra(EXTRA_DEST)?.let(Dest::of)
         setContent {
             val state by app.core.collectAsState()
-            MaterialTheme {
+            TalkloftTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     when (val s = state) {
                         is CoreState.Ready -> TalkloftAppContent(s.talkloft, env, start)
@@ -147,5 +148,5 @@ fun statusMessage(state: CoreState): StatusMessage = when (state) {
 @Preview
 @Composable
 private fun CoreStatusPreview() {
-    MaterialTheme { CoreStatus(CoreState.Ready(FakeTalkloft())) }
+    TalkloftTheme { CoreStatus(CoreState.Ready(FakeTalkloft())) }
 }

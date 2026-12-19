@@ -214,9 +214,8 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
     <div className="wizard">
       <aside className="wizard-side">
         <p className="brand">
-          <span className="brand-mark">
-            <Icon name="mic" />
-          </span>
+          {/* 옆 글자가 앱 이름이 아니라 「시작하기」라 그림이 앱 이름을 전한다. */}
+          <img className="brand-mark" src="/favicon.svg" alt="Talkloft" />
           {ob().brand}
         </p>
         <ol className="wizard-steps" aria-label={ob().stepsLabel}>

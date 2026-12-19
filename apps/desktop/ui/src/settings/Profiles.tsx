@@ -18,6 +18,7 @@ import {
 } from "../bindings";
 import { commandErrorText, keyLabel, modeLabel } from "../format";
 import { t } from "../i18n/index.ts";
+import { DEFAULT_COLOR } from "../pill/view.ts";
 import { KeycapRow } from "./HotkeyRecorder";
 import { downloadView } from "./logic";
 import { recordModeSplit } from "./prefsLogic";
@@ -85,9 +86,6 @@ function tabs(): { id: ProfileTab; label: string }[] {
   const text = px().tabs;
   return (["target", "dictation", "cleanup", "output"] as const).map((id) => ({ id, label: text[id] }));
 }
-
-/** 색을 정하지 않은 프로필의 점·색 칸(녹음 알약의 기본 색과 같은 강조색). */
-const DEFAULT_COLOR = "#7c5cff";
 
 /** 작은 창(「새로」·복제). 복제면 고른 프로필에서 시작한다. */
 type DialogState = { copyFrom: ProfileView | null } | null;

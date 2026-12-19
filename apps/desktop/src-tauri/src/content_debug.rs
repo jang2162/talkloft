@@ -69,7 +69,7 @@ pub fn tray_text(status: &ContentDebugStatus, lang: crate::ui_language::Lang) ->
     })
 }
 
-/// 트레이 아이콘 오른쪽 위에 빨간 점(흰 테두리)을 그린 RGBA. 이미지 자산 없이 앱 아이콘에서 만든다.
+/// 트레이 아이콘 오른쪽 위에 빨간 점(흰 테두리)을 그린 RGBA. 점만 따로 그린 이미지 자산을 두지 않고 앱 아이콘에서 만든다.
 pub fn badge_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut out = rgba.to_vec();
     let (w, h) = (f64::from(width), f64::from(height));

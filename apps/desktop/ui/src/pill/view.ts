@@ -6,12 +6,15 @@ import type { IconName } from "../iconPaths.ts";
 
 // 알약 상태 → 화면에 보일 것(floating-ui.md 「상태와 화면」의 1단계 범위). 순수 함수라 `view.test.ts` 가 시험한다.
 
-/** 프로필에 `display.color` 가 없을 때. 설정 파일 예시(config.md 「profiles.yaml」)의 색과 같다. */
-export const DEFAULT_COLOR = "#7c5cff";
+/**
+ * 프로필에 `display.color` 가 없을 때의 색: 로고 기본색(D-90). 알약·프로필 화면·기록 줄이 함께 쓰고, 설정 파일 예시
+ * (config.md 「profiles.yaml」)의 색과 같다. 색 고르기 칸(`<input type="color">`)이 `#rrggbb` 만 받아 CSS 토큰으로 두지 못한다.
+ */
+export const DEFAULT_COLOR = "#0083a3";
 /** 알약 바탕(styles.css 의 `--pill-bg`). 프로필 색이 글자로 읽히는지 이 바탕에 대고 잰다. */
-export const PILL_BG = { light: "#fcfcfe", dark: "#1d1c23" } as const;
+export const PILL_BG = { light: "#fbfdfe", dark: "#192124" } as const;
 /** 알약 글자색(styles.css 의 `--fg`). */
-export const PILL_FG = { light: "#18171f", dark: "#eeedf3" } as const;
+export const PILL_FG = { light: "#141a1d", dark: "#eaf0f2" } as const;
 export type Theme = keyof typeof PILL_BG;
 
 /** 녹음 줄에 보일 조각 텍스트의 최대 글자 수. 화면은 넘친 앞쪽을 잘라 보이므로 이만큼이면 한 줄을 넘는다. */

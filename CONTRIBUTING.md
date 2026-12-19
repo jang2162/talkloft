@@ -65,6 +65,7 @@ Generated files are checked against their sources. Never edit them by hand. Rege
 | --- | --- |
 | `apps/desktop/ui/src/bindings.ts` | `cargo run -p talkloft-app --example export_bindings` |
 | `crates/ffi/bindings/kotlin/` | `scripts/gen-ffi-bindings.sh` |
+| `apps/desktop/src-tauri/icons/` (except `source/`), `docs/manual/images/logo.png` | `mise exec -- node scripts/gen-icons.mjs` (macOS only, not checked by CI) |
 | `packs/pack.schema.json` | `talkloft packs schema --output packs/pack.schema.json` |
 | `packs/<id>/prompt-snapshot.txt` | `TALKLOFT_WRITE_PACK_SNAPSHOTS=1 cargo test -p talkloft-core --test language_packs` |
 

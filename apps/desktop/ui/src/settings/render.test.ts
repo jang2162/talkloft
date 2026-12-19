@@ -44,6 +44,11 @@ test("내비: 한국어와 영어로 묶음 이름·준비 상태·녹음 단축
   assert.doesNotMatch(en, /\p{Script=Hangul}/u);
 });
 
+test("내비 머리의 로고는 장식이다: 옆 글자가 앱 이름이라 두 번 읽지 않는다", () => {
+  const html = render("ko", createElement(Sidebar, { section: "home", readiness: null, attention: null, recordKeys: null }));
+  assert.match(html, /<p class="brand"><img class="brand-mark" src="\/favicon\.svg" alt=""\/>talkloft<\/p>/);
+});
+
 test("홈의 화면 언어 칸: 시스템·한국어·English, 언어 이름은 그 언어로 쓴다", () => {
   const group = createElement(UiLanguageGroup, { view: { ui_language: { value: "en", origin: "stored" } }, save: async () => null });
   const ko = render("ko", group);

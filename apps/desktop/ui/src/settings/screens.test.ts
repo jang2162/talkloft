@@ -135,6 +135,11 @@ test("설정 도우미: 단계 이름·첫 화면 언어 고르기·권한 단�
   );
 });
 
+test("설정 도우미 머리의 로고는 앱 이름으로 읽힌다: 옆 글자는 「시작하기」다", () => {
+  const html = renderToStaticMarkup(createElement(Onboarding, { step: "intro", readiness: null }));
+  assert.match(html, /<p class="brand"><img class="brand-mark" src="\/favicon\.svg" alt="Talkloft"\/>시작하기<\/p>/);
+});
+
 test("설정 도우미 언어 고르기는 첫 화면에만 있다", () => {
   const first = text("ko", createElement(Onboarding, { step: "intro", readiness: null }));
   assert.ok(first.includes("화면 언어"));

@@ -36,8 +36,10 @@ services:
       TALKLOFT_ROLES: ${TALKLOFT_ROLES:-}
       # 관리자 콘솔(D-91)은 기본이 꺼짐이다. 켜려면 아래 줄의 주석을 풀고 키를 만든다:
       #   docker compose exec server talkloft-server admin-key create
-      # 지금 서버에는 콘솔이 아직 없어, 켜도 8788 은 열리지 않는다.
+      # 콘솔은 로그인과 개요 API 까지 있고 화면은 아직 없다.
       # TALKLOFT_ADMIN_LISTEN: 0.0.0.0:8788
+      # 콘솔을 루프백이 아닌 주소(앞단의 https, Tailscale)로 열 때만 브라우저가 보는 주소를 적는다.
+      # TALKLOFT_ADMIN_PUBLIC_URL: https://talk-admin.example
       # 클라우드 업스트림 키는 relay.yaml 에 `api_key: env:<변수>` 나 `file:/run/secrets/<이름>` 으로 가리킨다.
       # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:

@@ -20,6 +20,8 @@ fn binary(data_dir: &Path) -> Command {
         "TALKLOFT_LISTEN",
         "TALKLOFT_PUBLIC_URL",
         "TALKLOFT_ROLES",
+        "TALKLOFT_ADMIN_LISTEN",
+        "TALKLOFT_ADMIN_PUBLIC_URL",
     ] {
         command.env_remove(name);
     }

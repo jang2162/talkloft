@@ -1,6 +1,7 @@
 //! `talkloft-server`: 동기화 서버와 모델 릴레이를 한 프로세스, 한 포트로 연다(D-91). 두 라이브러리를 함께 아는 것은
 //! 이 크레이트뿐이다. 동기화는 암호문만, 릴레이는 평문을 메모리에서만 다루는 규칙은 각 라이브러리가 지킨다.
 
+pub mod admin;
 pub mod device;
 pub mod migrate;
 pub mod relay_store;
@@ -135,6 +136,28 @@ pub async fn run(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     axum::serve(listener, server.device_router())
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+/// 콘솔을 켰으면 그 포트를 연다. 열지 못하면 오류다 — 기기 포트만 뜬 채로 넘어가지 않는다.
+pub async fn bind_admin(server: &Server) -> anyhow::Result<Option<tokio::net::TcpListener>> {
+    let Some(admin) = &server.options.admin else {
+        return Ok(None);
+    };
+    let listener = tokio::net::TcpListener::bind(admin.listen)
+        .await
+        .with_context(|| format!("open the admin console on {}", admin.listen))?;
+    Ok(Some(listener))
+}
+
+/// 콘솔의 포트로 듣는다.
+pub async fn run_admin(
+    server: Arc<Server>,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, admin::router(server))
         .with_graceful_shutdown(shutdown)
         .await
 }

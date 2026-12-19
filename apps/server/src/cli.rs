@@ -4,15 +4,20 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use talkloft_relay::{RelayConfig, Upstreams};
 use talkloft_relay_proto::ConnectUri;
+use talkloft_server::admin::check_public_url;
 use talkloft_server::migrate::{MigrateSources, migrate, unfinished};
 use talkloft_server::relay_store::RELAY_DIR;
-use talkloft_server::{DEFAULT_LISTEN, RelayStore, Roles, Server, ServerOptions, open_db};
+use talkloft_server::{
+    AdminOptions, DEFAULT_LISTEN, RelayStore, Roles, Server, ServerOptions, bind_admin, open_db,
+    run_admin,
+};
 use talkloft_sync_proto::path;
 use talkloft_sync_server::db::{Access, NewInvite};
 use talkloft_sync_server::{Db, now_ms};
@@ -50,6 +55,12 @@ enum Command {
         /// 켜는 쪽: `sync,relay`(기본), `sync`, `relay`.
         #[arg(long, env = "TALKLOFT_ROLES")]
         roles: Option<String>,
+        /// 관리자 콘솔의 듣기 주소. 없으면 콘솔을 열지 않는다.
+        #[arg(long, env = "TALKLOFT_ADMIN_LISTEN")]
+        admin_listen: Option<String>,
+        /// 브라우저가 콘솔에 닿는 주소. `https` 이거나 루프백·Tailscale 의 `http`.
+        #[arg(long, env = "TALKLOFT_ADMIN_PUBLIC_URL")]
+        admin_public_url: Option<String>,
     },
     /// 서버가 응답하는지 본다(컨테이너 상태 확인). 0.0.0.0 은 127.0.0.1 로 묻는다.
     Health {
@@ -207,6 +218,8 @@ impl Cli {
                 listen,
                 public_url,
                 roles,
+                admin_listen,
+                admin_public_url,
             } => {
                 // compose 는 정하지 않은 값을 빈 값으로 넘긴다.
                 let given = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
@@ -216,13 +229,16 @@ impl Cli {
                     .parse::<Roles>()
                     .map_err(anyhow::Error::msg)
                     .context("TALKLOFT_ROLES")?;
+                let admin = given(admin_listen)
+                    .map(|listen| admin_options(&listen, given(admin_public_url)))
+                    .transpose()?;
                 serve(
                     listen,
                     ServerOptions {
                         data_dir: self.data_dir,
                         roles,
                         public_url: given(public_url),
-                        admin: None,
+                        admin,
                     },
                 )
             }
@@ -255,6 +271,16 @@ impl Cli {
     }
 }
 
+fn admin_options(listen: &str, public_url: Option<String>) -> anyhow::Result<AdminOptions> {
+    Ok(AdminOptions {
+        listen: listen.trim().parse().context("TALKLOFT_ADMIN_LISTEN")?,
+        public_url: public_url
+            .map(|url| check_public_url(url.trim()))
+            .transpose()
+            .context("TALKLOFT_ADMIN_PUBLIC_URL")?,
+    })
+}
+
 fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -264,11 +290,19 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
         .init();
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async move {
-        let server = Server::open(options)?;
+        let server = Arc::new(Server::open(options)?);
         reload_on_hangup(server.relay.clone())?;
         let listener = tokio::net::TcpListener::bind(listen)
             .await
             .with_context(|| format!("listen on {listen}"))?;
+        let console = bind_admin(&server).await?;
+        if let Some(console) = &console {
+            let listen = console.local_addr()?;
+            tracing::info!(%listen, "admin console listening");
+            if server.db.admin_key_hash()?.is_none() {
+                tracing::warn!("no admin key yet; run `talkloft-server admin-key create`");
+            }
+        }
         let roles = server.options.roles;
         // 포트 0 으로 열었으면 실제 포트를 남긴다.
         let listen = listener.local_addr()?;
@@ -279,7 +313,14 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
             relay = roles.relay,
             "talkloft-server listening"
         );
-        talkloft_server::run(&server, listener, shutdown_signal()).await?;
+        let devices = talkloft_server::run(&server, listener, shutdown_signal());
+        let admin = async {
+            match console {
+                Some(console) => run_admin(server.clone(), console, shutdown_signal()).await,
+                None => Ok(()),
+            }
+        };
+        tokio::try_join!(devices, admin)?;
         tracing::info!("talkloft-server stopped");
         anyhow::Ok(())
     })
@@ -288,7 +329,7 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
 /// `SIGHUP` 이면 `relay.yaml` 을 다시 읽는다. 릴레이가 꺼져 있어도 받는다 — 받지 않으면 신호의 기본 동작이
 /// 프로세스를 끝낸다.
 #[cfg(unix)]
-fn reload_on_hangup(relay: Option<std::sync::Arc<RelayStore>>) -> std::io::Result<()> {
+fn reload_on_hangup(relay: Option<Arc<RelayStore>>) -> std::io::Result<()> {
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     tokio::spawn(async move {
         while hangup.recv().await.is_some() {
@@ -301,7 +342,7 @@ fn reload_on_hangup(relay: Option<std::sync::Arc<RelayStore>>) -> std::io::Resul
 }
 
 #[cfg(not(unix))]
-fn reload_on_hangup(_: Option<std::sync::Arc<RelayStore>>) -> std::io::Result<()> {
+fn reload_on_hangup(_: Option<Arc<RelayStore>>) -> std::io::Result<()> {
     Ok(())
 }
 

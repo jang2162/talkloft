@@ -5,13 +5,13 @@
 
 `talkloft-server` 는 동기화 서버와 모델 릴레이를 한 프로세스, 한 주소로 연다. 이 문서는 실행·명령·계정 DB·역할·옮기기·배포의 원본이다. 동기화의 규칙과 와이어는 [동기화](sync.md), 통합 처리·게이트웨이·`relay.yaml` 은 [모델 릴레이와 통합 처리](relay.md)가 원본이다.
 
-브라우저 관리 콘솔(D-91 「관리자 콘솔」·「콘솔 접근」)과 웹에서 넣는 API 키(D-91 「릴레이 설정과 API 키」)는 서버에 아직 없다. 지금 관리는 아래 명령과 `relay.yaml` 편집이다.
+브라우저 관리 콘솔(D-91 「관리자 콘솔」)은 아래 「콘솔 접근」의 로그인과 개요 API 까지 있고 화면은 아직 없다. 계정·릴레이 API 와 웹에서 넣는 API 키(D-91 「릴레이 설정과 API 키」)도 아직 없다. 지금 관리는 아래 명령과 `relay.yaml` 편집이다.
 
 ## 크레이트
 
 | 크레이트 | 담는 것 |
 | --- | --- |
-| `apps/server`(`talkloft-server`) | 실행 파일. 두 라우터를 한 포트에 합치기, 릴레이의 토큰 확인을 계정 DB 로 하기, `relay.yaml` 읽기, 명령, 옮기기 |
+| `apps/server`(`talkloft-server`) | 실행 파일. 두 라우터를 한 포트에 합치기, 릴레이의 토큰 확인을 계정 DB 로 하기, `relay.yaml` 읽기, 명령, 옮기기, 콘솔(`src/admin/`) |
 | `apps/sync-server`(`talkloft-sync-server`) | 라이브러리. 동기화 HTTP 와 계정 DB |
 | `apps/relay`(`talkloft-relay`) | 라이브러리. 통합 처리·게이트웨이. 토큰 저장소가 없고 「토큰 → 계정 ID·기기 ID」를 trait `TokenAuth` 로 받는다 |
 
@@ -33,12 +33,35 @@
 | `--listen` | `TALKLOFT_LISTEN` | `127.0.0.1:8787` | 기기 주소의 듣기 주소 |
 | `--public-url` | `TALKLOFT_PUBLIC_URL` | 없음 | 기기가 이 서버에 닿는 주소. 초대·연결 링크의 앞부분 |
 | `--roles` | `TALKLOFT_ROLES` | `sync,relay` | 위 「주소와 역할」 |
+| `--admin-listen` | `TALKLOFT_ADMIN_LISTEN` | 없음(콘솔 꺼짐) | 콘솔의 듣기 주소. 보통 8788. 아래 「콘솔 접근」 |
+| `--admin-public-url` | `TALKLOFT_ADMIN_PUBLIC_URL` | 없음 | 브라우저가 콘솔에 닿는 주소 |
 
 - `SIGHUP` 이면 `relay/relay.yaml` 을 다시 읽는다. 릴레이를 끈 서버도 신호를 받고 계속 돈다.
 - **`relay.yaml` 이 틀리거나 키를 읽지 못해도 서버는 뜬다.** 처음이면 릴레이에 추론 서버가 없는 상태가 되고, 다시 읽기였으면 앞 업스트림을 계속 쓴다. 까닭은 자리(`llm[0].api_key`)와 함께 로그에 줄마다 남고 주소·비밀은 싣지 않는다. 파일이 없거나 업스트림이 없는 것은 오류가 아니다.
 - 릴레이 폴더는 0700 으로 만든다. 만들거나 권한을 바꾸지 못하면(root 소유, 읽기 전용 마운트) 로그에 남기고 이어서 설정을 읽는다 — 동기화는 릴레이 폴더와 상관없이 돈다.
 - **데이터 폴더에 `server.db` 가 없고 옛 `sync.db`·`relay.db` 나 끝나지 않은 옮기기(`.migrate-*`)가 있으면 시작하지 않는다.** 그냥 열면 빈 서버로 떠 모든 기기가 401 이 된다. DB 를 여는 명령도 같다.
 - `talkloft-server health` 는 `TALKLOFT_LISTEN` 의 `/healthz` 를 부른다(`0.0.0.0` 은 `127.0.0.1` 로).
+
+## 콘솔 접근
+
+콘솔에 들어온 사람은 앞으로의 받아쓰기를 빼낼 수 있다(D-91 「대가」). 그래서 기본이 꺼짐이고 기기 주소와 다른 포트다.
+
+- **여는 때:** `TALKLOFT_ADMIN_LISTEN` 이 있을 때만이다(빈 값은 꺼짐). 그 포트를 열지 못하거나 공개 주소가 아래 조건에 맞지 않으면 `serve` 는 까닭을 내고 끝난다. 관리자 키가 없으면 시작 로그가 `admin-key create` 를 알린다.
+- **공개 주소:** `https` 이거나, 루프백(`localhost` 포함)·Tailscale(`100.64.0.0/10`)의 `http` 다. 사용자 이름·비밀번호는 넣지 않는다. 일반 사설망의 평문 `http` 는 받지 않으므로 그런 서버는 SSH 터널로 루프백에 붙는다.
+- **`Host`:** 모든 요청(화면 파일 포함)의 `Host` 는 루프백이거나 공개 주소의 호스트다. 아니면 403 `bad_host` 다.
+- **바꾸는 요청:** `GET`·`HEAD` 가 아니면 `Origin` 이 공개 주소의 origin 이거나, 루프백 `Host` 에 `http://<Host>` 여야 한다(403 `bad_origin`). 본문은 `Content-Type: application/json` 만 받고(415 `not_json`) 256 KiB 까지다(413 `too_large`).
+- **로그인:** `POST /api/login {"key"}`. 쿠키 `talkloft_admin_session` 은 `HttpOnly`·`SameSite=Strict`·`Path=/` 이고 `Origin` 이 `https` 면 `Secure` 다. 30분 쓰지 않거나, 12시간이 지나거나, 서버가 다시 뜨거나, 관리자 키를 다시 만들면(다른 프로세스에서도) 끝난다.
+- **로그인 없이 되는 것:** `/api/login` 과 화면 파일(`/`, `/index.html`, `/assets/…`)뿐이다. 나머지는 없는 경로까지 401 `not_logged_in` 이다.
+- **응답:** 모두 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
+
+| API | 답 |
+| --- | --- |
+| `GET /api/session` | 로그인돼 있으면 204, 아니면 401 |
+| `POST /api/login` `{"key"}` | 204 와 쿠키. 키가 틀리면 401 `bad_key` |
+| `POST /api/logout` `{}` | 204. 그 로그인만 끝난다 |
+| `GET /api/overview` | `version`, `roles{sync,relay}`, `public_url`(기기 주소), `accounts`, `devices`(해제하지 않은 기기), `relay{state, problems, configured, running}` |
+
+`relay.state` 는 `off`(역할이 꺼짐)·`empty`·`ready`·`missing_keys`·`invalid` 이고 지금 파일을 읽은 결과다. `configured` 는 그 파일에 적힌 업스트림 수(읽지 못하면 0), `running` 은 도는 업스트림 수다 — 파일을 고치고 다시 읽지 않았으면 둘이 다를 수 있다.
 
 ## 명령
 
@@ -155,6 +178,7 @@ docker compose up -d
 - 시작 때 듣는 주소, 데이터 폴더, 켜진 역할. `relay.yaml` 을 읽은 결과.
 - 동기화 요청마다 한 줄: 방법, 요청 종류(경로 틀, 예: `/invite/{code}`. 주소 자체는 코드가 들 수 있어 남기지 않는다), HTTP 상태, 요청·응답 크기, 계정·기기 ID, 오류 종류, 걸린 시간. 요청 본문·머리말·`row_id`·컬렉션은 남기지 않는다. 성공한 `/healthz` 는 남기지 않는다.
 - 릴레이의 줄은 [모델 릴레이](relay.md) 「로그」.
+- 콘솔에서 한 일마다 한 줄(대상 `talkloft_server::admin`): 때, 한 일, 대상 ID, 결과. 로그인·실패한 로그인·로그아웃도 남긴다. 관리자 키·쿠키 값·`Origin`·`Host` 는 남기지 않는다.
 
 ## 백업과 되돌리기
 
@@ -169,6 +193,7 @@ docker compose up -d
 
 | 파일 | 보는 것 |
 | --- | --- |
+| `admin_login.rs` | 콘솔의 요청 검사, 로그인 만료, 개요, 콘솔 포트 열기 |
 | `device.rs` | 한 포트의 경로 가르기, 토큰 하나, 릴레이 기기의 동기화 401, 역할 |
 | `startup.rs` | 옛 데이터 폴더 거절, 틀린 `relay.yaml`, 다시 읽기 실패, 릴레이 폴더 권한 |
 | `cli.rs` | 명령, `SIGHUP` |

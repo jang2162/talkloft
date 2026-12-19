@@ -227,9 +227,13 @@ use MediaDuringRecording::{Keep, LowerVolume, Pause};
 fn keep_never_calls_the_os() {
     let (os, dir) = (FakeOs::default(), dir());
     let media = media(&os, dir.path());
-    start(&media, Keep).stop();
-    drop(start(&media, MediaDuringRecording::default()));
-    settle(&media);
+    for mode in [Keep, MediaDuringRecording::default()] {
+        let recording = start(&media, mode);
+        // 녹음 중에 본다. 바로 끝낸 녹음은 어느 방식이든 OS 를 부르지 않을 수 있다.
+        settle(&media);
+        recording.stop();
+        settle(&media);
+    }
     media.finish(Duration::from_secs(10));
     assert_eq!(os.lock().calls, 0);
 }
@@ -434,7 +438,7 @@ fn an_unplugged_device_is_restored_when_it_comes_back() {
 fn the_volume_is_not_lowered_without_a_mark() {
     let (os, dir) = (FakeOs::default(), dir());
     let media = media(&os, &dir.path().join("missing"));
-    drop(start(&media, LowerVolume));
+    let _recording = start(&media, LowerVolume);
     settle(&media);
     assert_eq!(os.acts(), [""; 0]);
 }

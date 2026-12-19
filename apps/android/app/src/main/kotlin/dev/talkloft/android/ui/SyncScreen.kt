@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import dev.talkloft.android.R
@@ -106,7 +107,7 @@ fun SyncEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
                 }
                 refresh()
             }
-            DisconnectCard(talkloft, disconnected)
+            DisconnectCard(talkloft, refresh, disconnected)
         }
         flow != null && status.firstPending -> ConnectFlow(talkloft, status, flow!!, origin, refresh, { notice = it }) { next ->
             flow = next
@@ -483,7 +484,7 @@ private fun Connected(
     LinkDevice(talkloft, env)
     RecoveryForm(talkloft, title = R.string.sync_recovery_change_title, hint = R.string.sync_recovery_change_hint, skippable = false) {}
     RotateKey(talkloft, refresh)
-    DisconnectCard(talkloft, disconnected)
+    DisconnectCard(talkloft, refresh, disconnected)
 }
 
 /** 기기 목록. 서버에 묻는 일이라 누를 때만 읽는다. */
@@ -626,23 +627,21 @@ private fun RotateKey(talkloft: Talkloft, refresh: () -> Unit) {
 
 /**
  * 「연결 끊기」. 끊으면 주기 작업도 지운다([AppEnv.sync] 의 `ensureSchedule`). 같은 기기 토큰의 릴레이는 함께 끊기고, 못 끊으면
- * 까닭을 보이고 「그래도 끊기」를 받는다(D-91). 끊고 나면 이 카드가 사라지므로 결과 문구는 [onDisconnected] 가 보인다.
+ * 까닭을 보이고 「그래도 끊기」를 받는다(D-91). 어느 결과든 상태를 다시 읽는다([refresh]) — 실패해도 host 가 연결을 먼저
+ * 지웠거나 릴레이 일부를 끊었을 수 있다. 그러면 이 카드가 사라질 수 있어 결과 문구는 [onDisconnected] 가 보인다.
  */
 @Composable
-private fun DisconnectCard(talkloft: Talkloft, onDisconnected: (Notice) -> Unit) {
+private fun DisconnectCard(talkloft: Talkloft, refresh: () -> Unit, onDisconnected: (Notice) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var confirming by remember { mutableStateOf(false) }
     // 함께 끊기는 릴레이. 읽기 전에는 `null` 이고, 목록이나 그 오류가 올 때까지 「끊기」를 잠근다.
     var shared by remember { mutableStateOf<List<String>?>(null) }
     var sharedError by remember { mutableStateOf<Message?>(null) }
     var blocked by remember { mutableStateOf<String?>(null) }
-    var message by remember { mutableStateOf<Message?>(null) }
-    var failedAfterRelays by remember { mutableStateOf<SyncDisconnectView.SyncFailed?>(null) }
     var busy by remember { mutableStateOf(false) }
     fun ask() {
         confirming = true
-        message = null
-        failedAfterRelays = null
         shared = null
         sharedError = null
         scope.launch {
@@ -669,11 +668,20 @@ private fun DisconnectCard(talkloft: Talkloft, onDisconnected: (Notice) -> Unit)
                             }
                             onDisconnected(Notice(lines, error = false))
                         }
-                        is SyncDisconnectView.RelayBlocked -> blocked = result.cause
-                        is SyncDisconnectView.SyncFailed -> failedAfterRelays = result
+                        is SyncDisconnectView.RelayBlocked -> {
+                            blocked = result.cause
+                            refresh()
+                        }
+                        is SyncDisconnectView.SyncFailed -> {
+                            val reason = context.getString(syncProblemMessage(result.code).resId)
+                            val relays = result.relays.joinToString(", ")
+                            onDisconnected(
+                                Notice(listOf(Message(R.string.sync_disconnect_sync_failed, reason, relays)), error = true),
+                            )
+                        }
                     }
                 }
-                .onFailure { message = errorMessage(it) }
+                .onFailure { onDisconnected(Notice(listOf(errorMessage(it)), error = true)) }
             confirming = false
             busy = false
         }
@@ -710,10 +718,5 @@ private fun DisconnectCard(talkloft: Talkloft, onDisconnected: (Notice) -> Unit)
             }
             TextButton(onClick = { confirming = false }, modifier = Modifier.testTag("sync_disconnect_no")) { Text(stringResource(R.string.sync_keep)) }
         }
-    }
-    MessageLine(message, error = true)
-    failedAfterRelays?.let {
-        val reason = stringResource(syncProblemMessage(it.code).resId)
-        MessageLine(Message(R.string.sync_disconnect_sync_failed, reason, it.relays.joinToString(", ")), error = true)
     }
 }

@@ -1,6 +1,8 @@
 package dev.talkloft.android.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -194,7 +196,18 @@ fun RelayEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
 
 @Composable
 fun NoticeLines(notice: Notice?) {
-    notice?.lines?.forEach { MessageLine(it, error = notice.error) }
+    if (notice != null) MessageLines(notice.lines, notice.error)
+}
+
+/** 누른 단추의 결과 문구. 화면 밖일 수 있어 새 문구가 오면 그 자리까지 스크롤한다. */
+@Composable
+private fun MessageLines(lines: List<Message>, error: Boolean) {
+    if (lines.isEmpty()) return
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(lines) { requester.bringIntoView() }
+    Column(Modifier.bringIntoViewRequester(requester)) {
+        lines.forEach { MessageLine(it, error = error) }
+    }
 }
 
 /**
@@ -266,7 +279,7 @@ private fun SyncRelayCard(
         ) { Text(stringResource(R.string.sync_relay_ask)) }
     }
     MessageLine(busy)
-    for (line in lines) MessageLine(line, error = true)
+    MessageLines(lines, error = true)
 }
 
 /** 연결 링크 칸(QR 또는 붙여넣기, 토큰이 들어 있어 가린 칸)과 릴레이 이름. [onUnfinished] 는 설정이 바뀐 뒤의 실패다. */
@@ -311,7 +324,7 @@ fun RelayConnectForm(
     ActionButton(stringResource(R.string.relay_connect_button), tag = "relay_connect", enabled = uri.isNotBlank() && id.isNotBlank()) {
         connect(uri)
     }
-    for (line in lines) MessageLine(line, error = true)
+    MessageLines(lines, error = true)
 }
 
 @Composable

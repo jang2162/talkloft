@@ -1,7 +1,8 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import type { PipelineDisclosureView, RelayScreenView } from "../bindings.ts";
+import type { PipelineDisclosureView, RelayScreenView,
+  SyncView, } from "../bindings.ts";
 import { setLang } from "../i18n/index.ts";
 import {
   checkLine,
@@ -22,6 +23,7 @@ import {
   sharedFromResult,
   sharedRelayLine,
   showSyncRelayButton,
+  settleDisconnect,
 } from "./relayLogic.ts";
 
 afterEach(() => setLang("ko"));
@@ -246,4 +248,27 @@ test("동기화 끊기의 결과: 막힌 까닭, 이미 끊은 릴레이, 「그
   const done = disconnectOutcome({ status: "disconnected", revoked: true }, false);
   assert.deepEqual(done, { kind: "done", text: "연결을 끊었어요." });
   assert.match(disconnectOutcome({ status: "disconnected", revoked: true }, true).text, /릴레이 토큰이 이 기기에 남아/);
+});
+
+test("끊기는 어느 결과든 상태를 다시 읽는다. 막힘·못 끊음·명령 오류도", async () => {
+  const fresh = { connection: null } as unknown as SyncView;
+  let reads = 0;
+  const read = async () => {
+    reads += 1;
+    return { status: "ok" as const, data: fresh };
+  };
+  const results = [
+    { status: "ok" as const, data: { status: "disconnected" as const, revoked: true } },
+    { status: "ok" as const, data: { status: "relay_blocked" as const, error: { kind: "keychain" as const }, errors: [] } },
+    { status: "ok" as const, data: { status: "sync_failed" as const, error: { kind: "keychain" as const }, relays: ["home"] } },
+    { status: "error" as const, error: { kind: "keychain" as const } },
+  ];
+  const settled = [];
+  for (const result of results) settled.push(await settleDisconnect(result, false, read));
+  assert.equal(reads, 4);
+  assert.deepEqual(settled.map((s) => s.kind), ["done", "blocked", "failed", "failed"]);
+  assert.ok(settled.every((s) => s.view === fresh));
+  assert.match(settled[3]!.text, /키체인/);
+  const unread = await settleDisconnect(results[0]!, false, async () => ({ status: "error" as const }));
+  assert.equal(unread.view, null);
 });

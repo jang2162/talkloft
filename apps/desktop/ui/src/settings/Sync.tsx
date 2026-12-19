@@ -14,11 +14,11 @@ import { formatDateTime, t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { DisclosureBody } from "./Relay";
 import {
-  disconnectOutcome,
   leaveScopes,
   offerStatusLine,
   offerVisible,
   relayWanted,
+  settleDisconnect,
   sharedRelayLine,
 } from "./relayLogic";
 import { ErrorState, Header, Loading } from "./shared";
@@ -120,6 +120,14 @@ export function SyncScreen({
     onRelayNotice(null);
     onNotice({ tone: "ok", text: done });
   };
+  const failed = (data: SyncView, message: string) => {
+    onView(data);
+    if (!data.connection) {
+      onFlow(null);
+      onRelayNotice(null);
+    }
+    onNotice({ tone: "error", text: message });
+  };
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
@@ -152,7 +160,7 @@ export function SyncScreen({
       ) : keyTrouble(view) === "missing" ? (
         <>
           <UnlockCard trouble="missing" onUnlocked={unlocked} />
-          <Disconnect onDone={disconnected} />
+          <Disconnect onView={onView} onDone={disconnected} onFailed={failed} />
         </>
       ) : flow ? (
         <ConnectFlow
@@ -172,6 +180,7 @@ export function SyncScreen({
           onView={onView}
           onUnlocked={unlocked}
           onDisconnected={disconnected}
+          onDisconnectFailed={failed}
           onRecoverySaved={() => onNotice(null)}
         />
       )}
@@ -638,12 +647,14 @@ function Connected({
   onView,
   onUnlocked,
   onDisconnected,
+  onDisconnectFailed,
   onRecoverySaved,
 }: {
   view: SyncView;
   onView: (view: SyncView) => void;
   onUnlocked: (view: SyncView, fresh: boolean | null) => void;
   onDisconnected: (view: SyncView, done: string) => void;
+  onDisconnectFailed: (view: SyncView, message: string) => void;
   onRecoverySaved: () => void;
 }) {
   const text = t().sync;
@@ -698,7 +709,7 @@ function Connected({
       <LinkDevice />
       <RecoveryForm title={text.recovery.title} hint={text.recovery.hint} onSaved={onRecoverySaved} />
       <RotateKey onView={onView} />
-      <Disconnect onDone={onDisconnected} />
+      <Disconnect onView={onView} onDone={onDisconnected} onFailed={onDisconnectFailed} />
     </>
   );
 }
@@ -926,10 +937,18 @@ function LinkDevice() {
 
 /**
  * 「연결 끊기」. 브라우저 확인 창 대신 화면 안에서 한 번 더 묻는다. 끊으면 화면이 「서버에 연결」 카드로 바뀌어 이 카드가
- * 사라지므로 결과 문구(서버에서 해제하지 못함 포함)는 부르는 쪽이 보인다. 같은 기기 토큰의 릴레이는 함께 끊기고, 못 끊으면
+ * 사라지므로 결과 문구(서버에서 해제하지 못함 포함)는 부르는 쪽이 보인다. 실패해도 연결이 지워졌을 수 있어 같다. 같은 기기 토큰의 릴레이는 함께 끊기고, 못 끊으면
  * 까닭을 보이고 「그래도 끊기」를 받는다.
  */
-function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void }) {
+function Disconnect({
+  onView,
+  onDone,
+  onFailed,
+}: {
+  onView: (view: SyncView) => void;
+  onDone: (view: SyncView, done: string) => void;
+  onFailed: (view: SyncView, message: string) => void;
+}) {
   const text = t().sync.disconnect;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -951,29 +970,24 @@ function Disconnect({ onDone }: { onDone: (view: SyncView, done: string) => void
   const disconnect = (force: boolean) => {
     setBusy(true);
     setError(null);
-    void commands.syncDisconnect(force).then((r) => {
+    void commands.syncDisconnect(force).then(async (r) => {
+      const settled = await settleDisconnect(r, force, commands.syncStatus);
       setBusy(false);
       setConfirming(false);
       setBlocked(null);
-      if (r.status !== "ok") {
-        setError(commandErrorText(r.error));
+      if (settled.kind === "blocked") {
+        setBlocked(settled.text);
+        if (settled.view) onView(settled.view);
         return;
       }
-      const outcome = disconnectOutcome(r.data, force);
-      if (outcome.kind === "blocked") {
-        setBlocked(outcome.text);
-        return;
-      }
-      if (outcome.kind === "failed") {
-        setError(outcome.text);
-        return;
-      }
-      const done = outcome.text;
       // 상태를 다시 읽지 못하면 화면이 바뀌지 않아 이 카드가 남는다. 그때는 카드에 결과를 둔다.
-      void commands.syncStatus().then((s) => {
-        if (s.status === "ok") onDone(s.data, done);
-        else setDone(done);
-      });
+      if (!settled.view) {
+        if (settled.kind === "done") setDone(settled.text);
+        else setError(settled.text);
+        return;
+      }
+      if (settled.kind === "done") onDone(settled.view, settled.text);
+      else onFailed(settled.view, settled.text);
     });
   };
   return (

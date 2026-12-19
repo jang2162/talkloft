@@ -573,7 +573,7 @@ class ScreensTest {
         click("relay_connect")
         compose.waitForIdle()
         compose.onNodeWithTag("relay_row_home").assertExists()
-        compose.onNodeWithText("Fix the settings error", substring = true).assertExists()
+        compose.onNodeWithText("Fix the settings error", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Couldn't set up the LLM provider gate", substring = true).assertExists()
         compose.onNodeWithText("llm.providers.gw", substring = true).assertExists()
     }

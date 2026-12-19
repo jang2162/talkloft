@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -293,7 +294,8 @@ class SyncScreensTest {
         click("sync_next")
         compose.waitForIdle()
         assertTrue(fake.sync.connected)
-        text("only the relay failed").assertExists()
+        // 알림은 맨 위이고 「다음」은 아래다 — 스크롤하지 않아도 보여야 한다.
+        compose.onNodeWithText("only the relay failed", substring = true).assertIsDisplayed()
         text("Connect again").assertExists()
         text("llm.providers.gw").assertExists()
         text("old relay server").assertExists()
@@ -372,5 +374,52 @@ class SyncScreensTest {
         compose.waitForIdle()
         assertFalse(fake.sync.connected)
         text("may remain on this device").assertExists()
+    }
+
+    @Test
+    fun aSyncDisconnectThatFailsAfterDroppingTheConnectionShowsTheNewScreen() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.syncDisconnectFailure = "secret"
+        fake.syncDisconnectDropsFirst = true
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_connect").assertExists()
+        compose.onNodeWithTag("sync_server").assertDoesNotExist()
+        compose.onNodeWithText("(home) are already disconnected", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aSyncDisconnectThatThrowsAfterDroppingTheConnectionShowsTheNewScreen() {
+        connectedFake()
+        fake.syncDisconnectFailure = "secret"
+        fake.syncDisconnectDropsFirst = true
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_connect").assertExists()
+        compose.onNodeWithTag("message_error").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBlockedDisconnectReadsTheStateAgain() {
+        connectedFake()
+        fake.relayReleaseFailure = "settings"
+        var changed = 0
+        val env = env()
+        compose.setContent { ScreenFrame("sync", {}) { SyncEditor(fake, env) { changed++ } } }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        assertEquals(1, changed)
+        compose.onNodeWithTag("sync_disconnect_force").assertExists()
     }
 }

@@ -8,6 +8,7 @@ import type {
   RelayScreenView,
   SyncDisconnectView,
   SyncRelayOfferView,
+  SyncView,
   NotAppliedReason,
 } from "../bindings.ts";
 import { commandErrorText } from "../format.ts";
@@ -199,4 +200,21 @@ export function disconnectOutcome(
   const lines = [result.revoked ? text.done : text.doneNotRevoked];
   if (force) lines.push(text.tokenMayRemain);
   return { kind: "done", text: lines.join(" ") };
+}
+
+/**
+ * 끊기 명령의 답을 정리한다. 어느 답이든 상태를 다시 읽는다 — 실패해도 host 가 연결을 먼저 지웠거나 릴레이 일부를 끊었을 수
+ * 있다. `view` 가 `null` 이면 읽지 못한 것이다.
+ */
+export async function settleDisconnect(
+  result: { status: "ok"; data: SyncDisconnectView } | { status: "error"; error: CommandError },
+  force: boolean,
+  readStatus: () => Promise<{ status: "ok"; data: SyncView } | { status: "error" }>,
+): Promise<{ view: SyncView | null; kind: "blocked" | "failed" | "done"; text: string }> {
+  const outcome =
+    result.status === "ok"
+      ? disconnectOutcome(result.data, force)
+      : { kind: "failed" as const, text: commandErrorText(result.error) };
+  const status = await readStatus();
+  return { ...outcome, view: status.status === "ok" ? status.data : null };
 }

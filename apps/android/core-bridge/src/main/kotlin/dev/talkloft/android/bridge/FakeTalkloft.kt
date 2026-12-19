@@ -123,6 +123,9 @@ class FakeTalkloft(
     /** 릴레이를 끊은 뒤 동기화 끊기가 실패하는 동기화 오류 코드(대본). */
     var syncDisconnectFailure: String? = null
 
+    /** 그 실패 전에 연결은 이미 지워졌다(host 는 설정의 연결을 먼저 지우고 비밀을 지운다). */
+    var syncDisconnectDropsFirst = false
+
     /** 다음 쓰기 한 번이 던질 예외. 던진 뒤 비운다. */
     var failNext: TalkloftException? = null
 
@@ -456,6 +459,7 @@ class FakeTalkloft(
             for (id in released) disconnectRelay(id)
         }
         syncDisconnectFailure?.let {
+            if (syncDisconnectDropsFirst) sync.disconnect()
             if (released.isEmpty()) throw TalkloftException.Sync(it)
             return SyncDisconnectView.SyncFailed(it, released)
         }

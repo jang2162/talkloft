@@ -9,7 +9,7 @@
 
 ## 세팅
 
-`orca.yaml` 과 `.gitignore` 는 팀이 함께 쓰는 커밋 파일이다. **이 스택을 개인 범위로 받았으면(`guideline pick --local`) 1·5·6 단계를 하지 않는다** — `orca.yaml` 이 없으면 만들지 말고 사용자에게 「프로젝트로 들일지」 를 묻는다. `.orca/issue-command` 는 `"$(git rev-parse --git-common-dir)/info/exclude"` 에 가린다.
+`orca.yaml` 과 `.gitignore` 는 팀이 함께 쓰는 커밋 파일이다. **이 스택을 개인 범위로 받았으면(`guideline pick --local`) 1~6 단계를 하지 않는다** — `orca.yaml` 을 만들거나 고쳐야 하면 무엇이 필요한지 사용자에게 알리고 「프로젝트로 들일지」 를 묻는다. `.orca/issue-command` 는 `"$(git rev-parse --git-common-dir)/info/exclude"` 에 가린다.
 
 1. 저장소 루트에 `orca.yaml` 이 없으면 만든다. 이미 있으면 키를 하나씩 `rules/base/orca/06-orca-yaml.md`(반영 후에는 `docs/guideline/base/orca/06-orca-yaml.md`)와 견준다.
 2. `scripts.setup` 에 런타임을 맞추는 명령, 의존성 설치 명령, 로컬 설정 복사를 이 순서로 쓴다. guideline 으로 지침을 받는 저장소인데 의존성 설치가 `guideline apply` 를 부르지 않으면(`prepare` 가 없거나 `package.json` 이 없으면) 그 뒤에 `guideline apply` 를 더한다 — 새 워크트리에는 지침 생성물이 없다. 맨 위에 `set -e` 를 둔다.

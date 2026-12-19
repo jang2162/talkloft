@@ -54,7 +54,7 @@ description: 이 프로젝트의 지침 중 다른 프로젝트에서도 쓸 만
 | 출처 파일 · 절 | 분류 | 대상 | 칸 | 근거 |
 | --- | --- | --- | --- | --- |
 | CLAUDE.md · 「검증 없이 완료 보고 금지」 | 스택 후보 | rules/base/05-verification.md | always | 프로젝트 이름 없음, 일반 원칙 |
-| CLAUDE.md · 「Orca 가 살아 있으면 워크트리도 Orca 로 만든다」 | 다른 스택을 바꿈 | rules/orca/05-switch.md 「…」 → base/01-git.md 「워크트리는 저장소 안에 만들고, 하나의 작업이 하나를 갖는다」 | always | Orca 가 떠 있을 때만 워크트리 생성 명령·위치가 다르다 |
+| CLAUDE.md · 「Orca 가 살아 있으면 워크트리도 Orca 로 만든다」 | 다른 스택을 바꿈 | rules/base/orca/05-switch.md 「…」 → base/06-worktree-setup.md 「워크트리는 저장소 안에 만들고, 하나의 작업이 하나를 갖는다」 | always | Orca 가 떠 있을 때만 워크트리 생성 명령·위치가 다르다 |
 | .mcp.json · jira | MCP 후보 | mcp/jira/ | — | 팀 공용 Jira. headers.Authorization 에 값이 박혀 있어 참조로 바꾼다 |
 | .mcp.json · gitlab | MCP 후보 (README 로 만듦) | mcp/gitlab/README.md | — | url 의 호스트가 git remote 의 호스트와 같다. 다른 GitLab 을 쓰는 프로젝트가 있어 반영할 때 만든다 |
 
@@ -78,7 +78,7 @@ description: 이 프로젝트의 지침 중 다른 프로젝트에서도 쓸 만
    - 파일이 200줄을 넘으면 나눈다.
    - 새 지침 파일 맨 위에 frontmatter 로 `load` 를 달고, `reference` 면 `when` 도 단다(`docs/authoring.md` 「칸 — 상시와 참조」). 기존 파일에 절을 더할 때 그 절의 칸이 파일의 칸과 다르면 다른 파일에 둔다.
    - `다른 스택을 바꿈` 은 바꾸는 절을 좁은 스택의 `load: always` 파일에 쓰고, 그 스택 `README.md` 의 `## 다른 스택을 바꾸는 것` 표에 행을 추가한다(`docs/authoring.md` 「다른 스택을 바꿀 때」). 바뀌는 넓은 스택의 파일에는 좁은 스택을 가리키는 글을 쓰지 않는다.
-   - 서브에이전트는 `agents/<이름>.md` 로 쓴다. frontmatter 는 `name`·`description`·`tools`·`model` 만 남기고, 값에 `: ` 가 있으면 큰따옴표로 감싼다. Codex `.toml` 에서 올리면 `developer_instructions` 를 본문으로 옮긴다.
+   - 서브에이전트는 `agents/<이름>.md` 로 쓴다. frontmatter 는 `name`·`description`·`tools`·`model` 만 남기고 필요하면 원본용 필드(`categories`·`label`·`requires`)를 더한다. 값에 `: ` 가 있으면 큰따옴표로 감싼다. Codex `.toml` 에서 올리면 `developer_instructions` 를 본문으로 옮긴다.
    - MCP 는 `mcp/<이름>/server.json` 과 `README.md` 로 쓴다. `docs/authoring.md` 의 MCP 절대로 변수 참조를 쓴다. Codex 설정에서 올리면 `env_vars = ["X"]` 는 `env` 의 `"X": "${X}"` 로, `bearer_token_env_var = "X"` 는 `headers` 의 `"Authorization": "Bearer ${X}"` 로, `env_http_headers` 의 `"H" = "X"` 는 `headers` 의 `"H": "${X}"` 로, `http_headers` 는 `headers` 의 고정값으로 옮긴다.
    - 값이 프로젝트마다 달라 README 로 만드는 MCP 는 `server.json` 을 쓰지 않고 `README.md` 에 `## 반영할 때 항목 만들기` 절을 쓴다(`docs/authoring.md` 의 「반영할 때 항목을 만드는 서버」). 값을 어디서 읽어 어떻게 뽑는지 지어내지 않는다. 출처 프로젝트에서 그 값이 어디서 왔는지 확인되지 않으면 사용자에게 묻는다.
    - 다 쓴 뒤 `guideline list <원본 폴더>` 를 돌려 이번에 쓴 파일이 `무시됨`·`경고`(칸·바꿈 경고 포함) 에 없는지 확인한다. 있으면 고치고, 고정값 경고처럼 그대로 둘 것이면 사용자에게 알린다. README 로 만드는 MCP 는 `MCP` 절에 `반영할 때 README 로 만듦` 로 나오는지 본다.

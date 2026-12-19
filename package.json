@@ -6,6 +6,6 @@
   },
   "devDependencies": {
     "@intellectronica/ruler": "0.3.44",
-    "guideline-manage": "^0.26.1"
+    "guideline-manage": "^0.30.0"
   }
 }

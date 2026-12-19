@@ -12,6 +12,7 @@ load: always
 
 - **Why:** 셋 다 `git worktree add` 에는 없다 — ① 반환 JSON 에 워크트리 **id** 가 들어 있어 워커를 붙일 때 그대로 쓴다(따로 찾을 필요가 없다) ② 프로젝트에 설정된 셋업 훅이 돈다(`orca.yaml` 의 `scripts.setup`. 구성은 `06-orca-yaml.md`) ③ 워크트리 생성과 워커 기동을 한 번에 할 수 있다.
 - **How to apply:**
+  - **명령 이름은 환경마다 다르다.** `ORCA_CLI_COMMAND` 가 있으면 그 값을 쓴다. 없으면 `orca` 이고 **Linux 는 `orca-ide`** 다 — 리눅스에서 맨 `orca` 는 GNOME 화면 낭독기가 뜬다.
   - **Orca 가 만든 워크트리는 저장소 밖에 있어도 된다.** 찾을 때는 경로를 짐작하지 말고 `orca worktree list --json`(또는 `git worktree list`)으로 본다. 저장소 밖이라 `.gitignore` 의 `/.worktrees/` 와 무관하다.
   - **환경 확인은 워크트리를 만들기 전에 한다.** 만든 뒤에 확인하면 「이미 만들었으니 그냥 여기서 하자」로 새어 나간다.
   - `git worktree add` 로 만든 것도 Orca 는 인식한다(`orca worktree list --json` 에 id 로 나온다). 그러니 **이미 손으로 만들었더라도 워커는 Orca 로 붙인다.**

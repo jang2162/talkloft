@@ -28,7 +28,7 @@
    ```
 2. `codegraph status` 에 위 경고가 없고 파일·심볼 수가 0 이 아닌지 본다.
 3. 에이전트 세션은 그 워크트리에서 연다(「세팅」 4 와 같다).
-4. Orca 로 워크트리를 만드는 저장소는 이 `init` 을 `orca.yaml` 의 `scripts.setup` 에 넣는다(`01-orca-setup.md`).
+4. Orca 로 워크트리를 만드는 저장소는 이 `init` 을 `orca.yaml` 의 `scripts.setup` 에 넣는다(`base/orca/06-orca-yaml.md`).
 5. `.codegraph/` 는 루트의 `.gitignore` 나 `info/exclude` 에 올려 두었다면 워크트리에서도 추적되지 않는다(`info/exclude` 는 클론의 모든 워크트리가 함께 읽는다). 확인은 워크트리에서 `git status`.
 
 ## 유지

@@ -15,7 +15,7 @@ requires: [rules/base/orca]
 
 **트리거는 「병렬」이 아니라 「워크트리 작업」이다.** 워크트리를 하나만 쓰는 단일 작업도 똑같이 워커로 띄운다.
 
-**판단 지점은 「워크트리를 만들 때」가 아니라 「일을 시작할 때」다.** 워크트리 생성은 `git worktree add` 로 해도 된다. 갈리는 것은 **그 안에서 실제 작업을 시작하는 순간**이다 — 메인 세션이 워크트리에 들어가 직접 파일을 고치거나 서브에이전트로 처리해버리는 것이 가장 흔한 이탈이다.
+**판단 지점은 「워크트리를 만들 때」가 아니라 「일을 시작할 때」다.** 이미 `git worktree add` 로 만든 워크트리여도 워커는 Orca 로 붙인다(새로 만들 때는 `orca worktree create`. git 으로 만들면 셋업 훅이 돌지 않는다). 갈리는 것은 **그 안에서 실제 작업을 시작하는 순간**이다 — 메인 세션이 워크트리에 들어가 직접 파일을 고치거나 서브에이전트로 처리해버리는 것이 가장 흔한 이탈이다.
 
 - **Why:** Orca 터미널 워커는 앱에 **독립 터미널**로 떠서 진행을 직접 보고 개입할 수 있고, 태스크·디스패치 이력이 남는다. 서브에이전트는 컨텍스트가 코디네이터 안에 숨어 안 보인다.
 - **워크트리를 만들었으면 이미 직접 처리 대상이 아니다.** 만들어 놓고 「이 정도는 간단하니 내가 하겠다」로 되돌아가는 것이 이 이탈이다.
@@ -34,12 +34,8 @@ requires: [rules/base/orca]
    orca orchestration worker-start --task <task_id> --worktree id:<fullId> \
        --agent claude --model <모델> --timeout-ms 180000 --json
    ```
-4. **브리프가 제출됐는지 눈으로 확인한다 — 생략하지 않는다.** `orca terminal read --terminal <handle> --json` 으로 읽고 **마지막 프롬프트(`❯`) 줄 뒤가 비었는지** 본다. 비어 있으면 제출된 것이고, 텍스트가 남아 있으면 미제출이다. 판정 규칙은 `base` 스택 「『보냈다』는 『상대가 받았다』가 아니다」 절이 갖는다.
-   미제출이면 엔터만 보내고 다시 읽어 확인한다.
-   ```bash
-   orca terminal send --terminal <handle> --text "" --enter --json
-   ```
-5. **곧바로 수신 대기에 들어간다.** 감독이면 `check --wait --types worker_done,escalation,decision_gate`. 완전 위임이면 소유권을 넘기고 lifecycle 프리앰블을 붙이지 않는다 — [dispatch.md](dispatch.md).
+4. **워커가 시작했는지 확인한다 — 생략하지 않는다.** `worker-start` 의 응답을 읽고, `next` 가 있으면 그것을 따른다. 시작이 확인되지 않았으면 `orca orchestration worker-read --dispatch <dispatch_id>` 로 브리프를 받아 움직이는지 본다. 워커의 터미널을 직접 읽거나 쓰지 않는다 — 터미널이 없는 워커도 있다.
+5. **턴을 끝낸다.** 보고나 질문이 오면 Orca 가 깨운다. `check --wait` 나 감시 루프를 걸지 않는다 — [delivery.md](delivery.md).
 6. **끝나면 회수하고 정리한다** — [cleanup.md](cleanup.md).
 
 ## 막혔을 때 어디를 보나
@@ -47,8 +43,6 @@ requires: [rules/base/orca]
 | 증상 | 어느 절 |
 | --- | --- |
 | 붙이기가 실패했다 / 재시도해도 되나 | [worker-start.md](worker-start.md) |
-| `ok: true` 를 받았는데 워커가 안 움직인다 | [delivery.md](delivery.md) |
-| 대기자가 아무것도 못 받는다 / 안 깨어난다 | 같은 파일의 「폴링 루프를 만들지 말고」·「대기자를 버렸으면 기상 장치를」 |
-| 배달이 안 오는데 dispatch 가 `completed` 다 | 같은 파일의 「배달이 안 오는데 dispatch 가 이미 `completed` 면」 |
-| 수정 회차를 보냈는데 완료가 안 온다 / 워커의 질문이 거절된다 | 같은 파일의 「닫힌 Dispatch 의 워커에게 이어서 일을」 |
+| 워커에게서 소식이 없다 / 메시지를 놓친 것 같다 | [delivery.md](delivery.md) |
+| 추가 지시나 수정 회차를 보내야 한다 | 같은 파일의 「추가 지시와 후속 작업은」 |
 | 워커가 브리프 파일을 못 찾는다 | [worker-start.md](worker-start.md) 「Task 의 `--spec` 에는」 |

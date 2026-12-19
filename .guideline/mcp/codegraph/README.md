@@ -23,7 +23,7 @@ npx -y @colbymchenry/codegraph init
 
 필요 없다.
 
-- **텔레메트리:** 기본값으로 익명 사용 통계(쓴 도구·명령, 인덱싱한 언어)를 보낸다. 코드·경로·심볼 이름은 보내지 않는다고 패키지 문서가 밝힌다. 끄려면 셸 환경에 `CODEGRAPH_TELEMETRY=0` 을 export 하거나 `npx -y @colbymchenry/codegraph telemetry off` 를 한 번 돌린다.
+- **텔레메트리:** 기본값으로 익명 사용 통계(쓴 도구·명령, 인덱싱한 언어)를 보낸다. 코드·경로·심볼 이름은 보내지 않는다고 패키지 문서가 밝힌다. 끄는 법은 `rules/codegraph/SETUP.md` 「텔레메트리」 에 있다.
 
 ## 전역에 이미 설치한 사람
 

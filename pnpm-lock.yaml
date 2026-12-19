@@ -12,8 +12,8 @@ importers:
         specifier: 0.3.44
         version: 0.3.44
       guideline-manage:
-        specifier: ^0.26.1
-        version: 0.26.1
+        specifier: ^0.30.0
+        version: 0.30.0
 
   apps/desktop/ui:
     dependencies:
@@ -557,8 +557,8 @@ packages:
     resolution: {integrity: sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q==}
     engines: {node: '>=18'}
 
-  guideline-manage@0.26.1:
-    resolution: {integrity: sha512-mpdz1iuoLnyFoSGLyWnnvzT7D1daw1/GY4KFW6ndGW6JjvFhAhV2SmSyDfTzUU+bw1WJLjBILDWDCZmLAVjOrA==}
+  guideline-manage@0.30.0:
+    resolution: {integrity: sha512-tP/OeP3GGdHuK1iVZsB//lDaVaYf/pyLa5AOAbtIvg7XmK8dCAN7wfM8tASLWYVqvvngSHGalGcwmIO3npyX7g==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1043,7 +1043,7 @@ snapshots:
 
   get-east-asian-width@1.7.0: {}
 
-  guideline-manage@0.26.1: {}
+  guideline-manage@0.30.0: {}
 
   js-yaml@4.3.2:
     dependencies:

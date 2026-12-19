@@ -10,6 +10,7 @@ load: always
 
 - **Why:** 도구가 강제하는 것을 손으로 바꾸면 다음 포맷에서 되돌려진다. 특히 정렬 옵션이 켜져 있으면 **순서를 임의로 바꿔도 포매터가 되돌린다** — 손으로 맞춘 순서는 커밋에 남지 않는다.
 - **How to apply:**
+  - 패키지 스크립트나 `pnpm exec oxfmt`·`pnpm exec oxlint --fix` 로 부른다. `pnpx` 는 레지스트리 최신본을 받아 포맷 결과가 달라진다.
   - 무엇이 자동인지는 `.oxfmtrc.json` 을 본다.
     - `sortImports` 가 있으면 import 는 그 `groups` 순서로 정렬된다. 손으로 정렬하지 않는다.
     - `sortTailwindcss` 가 있으면 `className` 뿐 아니라 `functions` 에 적힌 호출(`cx`·`cva` 등) 안의 클래스 문자열도 정렬 대상이다.

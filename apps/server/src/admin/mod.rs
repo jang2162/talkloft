@@ -99,6 +99,21 @@ async fn blocking<T: Send + 'static>(
         .map_err(AdminError::internal)?
 }
 
+/// 바꾸는 일과 그 감사 줄을 한 블로킹 클로저에서 한다. 요청이 끊겨 핸들러가 버려져도 시작한 일은 끝까지 가므로
+/// 줄도 함께 남아야 한다. 만든 뒤에야 ID 를 아는 일은 `work` 가 대상을 고쳐 쓴다.
+async fn audited<T: Send + 'static>(
+    action: &'static str,
+    mut target: String,
+    work: impl FnOnce(&mut String) -> Result<T, AdminError> + Send + 'static,
+) -> Result<T, AdminError> {
+    blocking(move || {
+        let result = work(&mut target);
+        audit(action, &target, result.is_ok());
+        result
+    })
+    .await
+}
+
 /// 콘솔의 라우터.
 pub fn router(server: Arc<Server>) -> Router {
     router_with_clock(server, Arc::new(now_ms))

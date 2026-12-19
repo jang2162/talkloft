@@ -4,6 +4,7 @@ mod support;
 
 use std::process::Command;
 use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -61,9 +62,13 @@ struct Console {
 }
 
 async fn console_with(public_url: Option<&str>) -> Console {
+    console_of(public_url, "sync,relay").await
+}
+
+async fn console_of(public_url: Option<&str>, roles: &str) -> Console {
     capture_log();
     let dir = tempfile::tempdir().unwrap();
-    let mut options = support::options(dir.path(), "sync,relay");
+    let mut options = support::options(dir.path(), roles);
     options.public_url = public_url.map(str::to_owned);
     options.admin = Some(AdminOptions {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -834,6 +839,9 @@ async fn changes_are_audited_with_ids_and_results() {
             json!({}),
         )
         .await;
+    let created = format!("{account}/{device}");
+    let moved = format!("{account}/{device}>{made}");
+    let revoked = format!("{made}/{device}");
     console
         .refused(&format!("{base}/delete"), json!({ "confirm_name": "no" }))
         .await;
@@ -851,9 +859,9 @@ async fn changes_are_audited_with_ids_and_results() {
         ("account_create", &made, true),
         ("account_update", &account, true),
         ("recovery_invite_create", &account, true),
-        ("relay_device_create", &device, true),
-        ("device_move", &device, true),
-        ("device_revoke", &device, true),
+        ("relay_device_create", &created, true),
+        ("device_move", &moved, true),
+        ("device_revoke", &revoked, true),
         ("account_delete", &account, false),
         ("account_delete", &account, true),
     ] {
@@ -863,6 +871,208 @@ async fn changes_are_audited_with_ids_and_results() {
                 && l.contains(&format!("ok={ok}"))
         });
         assert!(found, "{action} {id} {ok}: {log}");
+    }
+}
+
+/// 요청이 끊겨 핸들러가 버려져도, 시작한 일은 끝까지 가고 감사 줄도 남는다. 다른 연결이 쓰기 잠금을 쥐어 일을
+/// 붙잡아 두고 그사이에 요청을 버린다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_request_is_still_audited() {
+    let console = console().await;
+    let account = console.account("drop");
+    let other = console.account("other");
+    let doomed = console.account("doomed");
+    let (moving, _) = console.relay_device(&account);
+    let (revoking, _) = console.relay_device(&account);
+    let (synced, _) = console.synced("devdrop");
+    console.set_recovery_key(&synced, "devdrop");
+    let new = NewInvite {
+        account_name: "i",
+        note: "",
+        relay_enabled: true,
+        ttl_ms: DAY_MS,
+    };
+    let (invite, _) = console.db().create_invite(now_ms(), &new).unwrap();
+    let database = console._dir.path().join("server.db");
+
+    let base = format!("/api/accounts/{account}");
+    let cases = [
+        (
+            "/api/invites".to_owned(),
+            json!({ "account_name": "n", "relay_enabled": true, "expires_in_days": 1 }),
+            "invite_create",
+            None,
+        ),
+        (
+            format!("/api/invites/{}/delete", invite.id),
+            json!({}),
+            "invite_delete",
+            Some(invite.id.clone()),
+        ),
+        (
+            "/api/accounts".to_owned(),
+            json!({ "name": "n", "relay_enabled": true }),
+            "account_create",
+            None,
+        ),
+        (
+            format!("{base}/update"),
+            json!({ "name": "renamed" }),
+            "account_update",
+            Some(account.clone()),
+        ),
+        (
+            format!("/api/accounts/{synced}/recovery-invite"),
+            json!({ "expires_in_days": 1 }),
+            "recovery_invite_create",
+            Some(synced.clone()),
+        ),
+        (
+            format!("{base}/relay-devices"),
+            json!({ "name": "p" }),
+            "relay_device_create",
+            Some(format!("{account}/")),
+        ),
+        (
+            format!("{base}/devices/{moving}/move"),
+            json!({ "to_account": other }),
+            "device_move",
+            Some(format!("{account}/{moving}>{other}")),
+        ),
+        (
+            format!("{base}/devices/{revoking}/revoke"),
+            json!({}),
+            "device_revoke",
+            Some(format!("{account}/{revoking}")),
+        ),
+        (
+            format!("/api/accounts/{doomed}/delete"),
+            json!({ "confirm_name": "doomed" }),
+            "account_delete",
+            Some(doomed.clone()),
+        ),
+    ];
+    for (path, body, action, target) in cases {
+        // 만드는 일의 대상은 만든 뒤에야 알아, 이 시험만 쓰는 이름으로 DB 에서 찾는다. 다른 시험의 줄을 세면
+        // 일이 끝나기 전에 다음 경우로 넘어간다.
+        let audited = || {
+            let target = target.clone().or_else(|| match action {
+                "invite_create" => {
+                    let invites = console.db().invites().unwrap();
+                    invites
+                        .into_iter()
+                        .find(|i| i.account_name == "n")
+                        .map(|i| i.id)
+                }
+                _ => {
+                    let accounts = console.db().accounts().unwrap();
+                    accounts.into_iter().find(|a| a.name == "n").map(|a| a.id)
+                }
+            });
+            let Some(target) = target else {
+                return 0;
+            };
+            let action = format!("action=\"{action}\"");
+            let target = format!("id=\"{target}");
+            log_text()
+                .lines()
+                .filter(|l| l.contains(&action) && l.contains(&target) && l.contains("ok=true"))
+                .count()
+        };
+        let before = audited();
+        let lock = rusqlite::Connection::open(&database).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let sent = console
+            .router
+            .clone()
+            .oneshot(request("POST", &path, &console.cookie, &body));
+        let dropped = tokio::time::timeout(Duration::from_millis(300), sent).await;
+        assert!(dropped.is_err(), "{path}: answered while locked");
+        lock.execute_batch("COMMIT").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while audited() == before && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(audited() > before, "{action} {target:?}: {}", log_text());
+    }
+}
+
+/// 모르는 칸은 거절한다. 화면의 오타가 「저장됨」으로 보이면 안 된다.
+#[tokio::test]
+async fn unknown_fields_are_refused() {
+    let console = console().await;
+    let account = console.account("a");
+    let (device, _) = console.relay_device(&account);
+    let (synced, _) = console.synced("devfull");
+    console.set_recovery_key(&synced, "devfull");
+    let before = console.snapshot();
+    let base = format!("/api/accounts/{account}");
+    for (path, mut body) in [
+        (
+            "/api/invites".to_owned(),
+            json!({ "account_name": "b", "relay_enabled": true, "expires_in_days": 1 }),
+        ),
+        ("/api/invites/x/delete".to_owned(), json!({})),
+        (
+            "/api/accounts".to_owned(),
+            json!({ "name": "b", "relay_enabled": true }),
+        ),
+        (format!("{base}/update"), json!({})),
+        (
+            format!("/api/accounts/{synced}/recovery-invite"),
+            json!({ "expires_in_days": 1 }),
+        ),
+        (format!("{base}/delete"), json!({ "confirm_name": "a" })),
+        (format!("{base}/relay-devices"), json!({ "name": "p" })),
+        (
+            format!("{base}/devices/{device}/move"),
+            json!({ "to_account": synced }),
+        ),
+        (format!("{base}/devices/{device}/revoke"), json!({})),
+        ("/api/logout".to_owned(), json!({})),
+        ("/api/login".to_owned(), json!({ "key": "k" })),
+    ] {
+        body["relay_enable"] = json!(false);
+        assert_eq!(
+            console.refused(&path, body).await,
+            (400, "bad_request".to_owned()),
+            "{path}"
+        );
+    }
+    assert_eq!(console.snapshot(), before);
+    // 로그아웃이 거절됐으니 로그인은 그대로다.
+    console.list().await;
+}
+
+/// 꺼진 역할의 링크는 기기에서 404 라 만들지 않는다.
+#[tokio::test]
+async fn links_need_their_role() {
+    let invite = json!({ "account_name": "b", "relay_enabled": true, "expires_in_days": 1 });
+    let off = (409, "role_off".to_owned());
+    for (roles, sync, relay) in [("sync", true, false), ("relay", false, true)] {
+        let console = console_of(Some(PUBLIC), roles).await;
+        let (account, _) = console.synced("devfull");
+        console.set_recovery_key(&account, "devfull");
+        let before = console.snapshot();
+        let recovery = format!("/api/accounts/{account}/recovery-invite");
+        let device = format!("/api/accounts/{account}/relay-devices");
+        for (path, body, on) in [
+            ("/api/invites", invite.clone(), sync),
+            (&recovery, json!({ "expires_in_days": 1 }), sync),
+            (&device, json!({ "name": "p" }), relay),
+        ] {
+            if !on {
+                assert_eq!(console.refused(path, body).await, off, "{roles} {path}");
+            }
+        }
+        assert_eq!(console.snapshot(), before, "{roles}");
+        if sync {
+            console.ok("/api/invites", invite.clone()).await;
+            console.ok(&recovery, json!({ "expires_in_days": 1 })).await;
+        }
+        if relay {
+            console.ok(&device, json!({ "name": "p" })).await;
+        }
     }
 }
 

@@ -100,6 +100,7 @@ pub(super) async fn session() -> StatusCode {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Login {
     key: String,
 }
@@ -137,6 +138,7 @@ fn open(console: &Console, value: &str, key_hash: Vec<u8>) {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Logout {}
 
 pub(super) async fn logout(

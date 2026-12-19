@@ -12,7 +12,7 @@ use talkloft_sync_proto::path;
 use talkloft_sync_server::db::{Access, AccountInfo, Error, InviteInfo, NewInvite};
 use talkloft_sync_server::{Db, now_ms};
 
-use super::{AdminError, AdminJson, Shared, audit, blocking};
+use super::{AdminError, AdminJson, Shared, audited, blocking};
 use crate::qr::qr_path;
 use crate::{invite_link, invite_ttl_ms, is_link_base, link_base, relay_link};
 
@@ -60,6 +60,12 @@ fn public_base(console: &Shared) -> Result<String, AdminError> {
         .filter(|base| is_link_base(base))
         .map(str::to_owned)
         .ok_or_else(|| AdminError::new(StatusCode::CONFLICT, "no_public_url"))
+}
+
+/// 꺼진 역할의 링크는 기기에서 404 라 만들지 않는다. 명령 줄은 이 검사를 하지 않는다.
+fn require_role(on: bool) -> Result<(), AdminError> {
+    on.then_some(())
+        .ok_or_else(|| AdminError::new(StatusCode::CONFLICT, "role_off"))
 }
 
 /// 링크와 그 QR.
@@ -144,6 +150,7 @@ async fn list(State(console): State<Shared>) -> Result<Json<Value>, AdminError> 
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateInvite {
     account_name: String,
     relay_enabled: bool,
@@ -154,7 +161,8 @@ async fn create_invite(
     State(console): State<Shared>,
     AdminJson(body): AdminJson<CreateInvite>,
 ) -> Result<Json<Value>, AdminError> {
-    let result = blocking(move || {
+    audited("invite_create", "-".to_owned(), move |target| {
+        require_role(console.server.options.roles.sync)?;
         let ttl_ms = ttl(body.expires_in_days)?;
         let base = public_base(&console)?;
         // 저장소는 빈 이름을 메모로 채우지만 콘솔의 초대는 이름을 받는다.
@@ -175,15 +183,15 @@ async fn create_invite(
         let mut reply = link_reply(invite_link(&base, path::INVITE_LINK_PREFIX, &code))?;
         reply["id"] = json!(info.id);
         reply["expires_at"] = json!(info.expires_at);
+        *target = info.id;
         Ok(reply)
     })
-    .await;
-    let id = result.as_ref().ok().and_then(|r| r["id"].as_str());
-    audit("invite_create", id.unwrap_or("-"), result.is_ok());
-    result.map(Json)
+    .await
+    .map(Json)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Empty {}
 
 async fn delete_invite(
@@ -191,13 +199,15 @@ async fn delete_invite(
     Path(id): Path<String>,
     AdminJson(Empty {}): AdminJson<Empty>,
 ) -> Result<StatusCode, AdminError> {
-    let target = id.clone();
-    let result = blocking(move || console.server.db.delete_invite(&id).map_err(refused)).await;
-    audit("invite_delete", &target, result.is_ok());
-    result.map(|()| StatusCode::NO_CONTENT)
+    audited("invite_delete", id.clone(), move |_| {
+        console.server.db.delete_invite(&id).map_err(refused)
+    })
+    .await
+    .map(|()| StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateAccount {
     name: String,
     relay_enabled: bool,
@@ -207,20 +217,21 @@ async fn create_account(
     State(console): State<Shared>,
     AdminJson(body): AdminJson<CreateAccount>,
 ) -> Result<Json<Value>, AdminError> {
-    let result = blocking(move || {
-        console
+    audited("account_create", "-".to_owned(), move |target| {
+        let id = console
             .server
             .db
             .create_account(&body.name, body.relay_enabled, now_ms())
-            .map_err(refused)
+            .map_err(refused)?;
+        target.clone_from(&id);
+        Ok(id)
     })
-    .await;
-    let id = result.as_deref().unwrap_or("-");
-    audit("account_create", id, result.is_ok());
-    result.map(|id| Json(json!({ "id": id })))
+    .await
+    .map(|id| Json(json!({ "id": id })))
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct UpdateAccount {
     name: Option<String>,
     relay_enabled: Option<bool>,
@@ -231,8 +242,7 @@ async fn update_account(
     Path(id): Path<String>,
     AdminJson(body): AdminJson<UpdateAccount>,
 ) -> Result<StatusCode, AdminError> {
-    let target = id.clone();
-    let result = blocking(move || {
+    audited("account_update", id.clone(), move |_| {
         let db = &console.server.db;
         account(db, &id)?;
         // 이름을 먼저 바꾼다. 이름이 틀리면 아무것도 바뀌지 않는다.
@@ -244,12 +254,12 @@ async fn update_account(
         }
         Ok(())
     })
-    .await;
-    audit("account_update", &target, result.is_ok());
-    result.map(|()| StatusCode::NO_CONTENT)
+    .await
+    .map(|()| StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RecoveryInvite {
     expires_in_days: u32,
 }
@@ -259,8 +269,8 @@ async fn recovery_invite(
     Path(id): Path<String>,
     AdminJson(body): AdminJson<RecoveryInvite>,
 ) -> Result<Json<Value>, AdminError> {
-    let target = id.clone();
-    let result = blocking(move || {
+    audited("recovery_invite_create", id.clone(), move |_| {
+        require_role(console.server.options.roles.sync)?;
         let ttl_ms = ttl(body.expires_in_days)?;
         let base = public_base(&console)?;
         let db = &console.server.db;
@@ -272,12 +282,12 @@ async fn recovery_invite(
             .map_err(refused)?;
         link_reply(invite_link(&base, path::RECOVER_LINK_PREFIX, &code))
     })
-    .await;
-    audit("recovery_invite_create", &target, result.is_ok());
-    result.map(Json)
+    .await
+    .map(Json)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeleteAccount {
     confirm_name: String,
 }
@@ -287,8 +297,7 @@ async fn delete_account(
     Path(id): Path<String>,
     AdminJson(body): AdminJson<DeleteAccount>,
 ) -> Result<StatusCode, AdminError> {
-    let target = id.clone();
-    let result = blocking(move || {
+    audited("account_delete", id.clone(), move |_| {
         let db = &console.server.db;
         if account(db, &id)?.name != body.confirm_name.trim() {
             return Err(AdminError::new(
@@ -298,14 +307,19 @@ async fn delete_account(
         }
         db.delete_account(&id).map_err(refused)
     })
-    .await;
-    audit("account_delete", &target, result.is_ok());
-    result.map(|()| StatusCode::NO_CONTENT)
+    .await
+    .map(|()| StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CreateRelayDevice {
     name: String,
+}
+
+/// 기기 ID 는 계정 안에서만 유일해, 감사 줄의 대상은 `<계정>/<기기>` 다.
+fn device_target(account: &str, device: &str) -> String {
+    format!("{account}/{device}")
 }
 
 async fn create_relay_device(
@@ -313,26 +327,28 @@ async fn create_relay_device(
     Path(id): Path<String>,
     AdminJson(body): AdminJson<CreateRelayDevice>,
 ) -> Result<Json<Value>, AdminError> {
-    let result = blocking(move || {
+    let target = device_target(&id, "-");
+    audited("relay_device_create", target, move |target| {
+        require_role(console.server.options.roles.relay)?;
         let base = public_base(&console)?;
         let (device, token) = console
             .server
             .db
             .create_relay_device(&id, &body.name, now_ms())
             .map_err(refused)?;
+        *target = device_target(&id, &device);
         let link =
             relay_link(&base, &token).ok_or_else(|| AdminError::internal("unusable public URL"))?;
         let mut reply = link_reply(link)?;
         reply["device_id"] = json!(device);
         Ok(reply)
     })
-    .await;
-    let device = result.as_ref().ok().and_then(|r| r["device_id"].as_str());
-    audit("relay_device_create", device.unwrap_or("-"), result.is_ok());
-    result.map(Json)
+    .await
+    .map(Json)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MoveDevice {
     to_account: String,
 }
@@ -342,17 +358,16 @@ async fn move_device(
     Path((id, device)): Path<(String, String)>,
     AdminJson(body): AdminJson<MoveDevice>,
 ) -> Result<StatusCode, AdminError> {
-    let target = device.clone();
-    let result = blocking(move || {
+    let target = format!("{}>{}", device_target(&id, &device), body.to_account);
+    audited("device_move", target, move |_| {
         console
             .server
             .db
             .move_relay_device(&id, &device, &body.to_account)
             .map_err(refused)
     })
-    .await;
-    audit("device_move", &target, result.is_ok());
-    result.map(|()| StatusCode::NO_CONTENT)
+    .await
+    .map(|()| StatusCode::NO_CONTENT)
 }
 
 async fn revoke_device(
@@ -360,8 +375,8 @@ async fn revoke_device(
     Path((id, device)): Path<(String, String)>,
     AdminJson(Empty {}): AdminJson<Empty>,
 ) -> Result<Json<Value>, AdminError> {
-    let target = device.clone();
-    let result = blocking(move || {
+    let target = device_target(&id, &device);
+    audited("device_revoke", target, move |_| {
         let db = &console.server.db;
         let access = db
             .all_devices(Some(&id))
@@ -374,7 +389,6 @@ async fn revoke_device(
         // 동기화 기기만 동기화 키를 가진 적이 있다.
         Ok(access == Access::Full)
     })
-    .await;
-    audit("device_revoke", &target, result.is_ok());
-    result.map(|advised| Json(json!({ "key_rotation_advised": advised })))
+    .await
+    .map(|advised| Json(json!({ "key_rotation_advised": advised })))
 }

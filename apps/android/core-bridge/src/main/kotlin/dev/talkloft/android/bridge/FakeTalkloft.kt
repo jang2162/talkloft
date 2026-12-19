@@ -126,6 +126,9 @@ class FakeTalkloft(
     /** 그 실패 전에 연결은 이미 지워졌다(host 는 설정의 연결을 먼저 지우고 비밀을 지운다). */
     var syncDisconnectDropsFirst = false
 
+    /** 끊기·릴레이 쓰기가 이것이 끝나기를 기다린다(대본) — 도는 중에 화면이 사라지는 때를 만든다. */
+    var syncWorkGate: CompletableDeferred<Unit>? = null
+
     /** 다음 쓰기 한 번이 던질 예외. 던진 뒤 비운다. */
     var failNext: TalkloftException? = null
 
@@ -435,6 +438,7 @@ class FakeTalkloft(
     }
 
     override suspend fun syncUseRelay(relayId: String): RelayUseView {
+        syncWorkGate?.await()
         val server = sync.serverUrl ?: throw TalkloftException.Sync("not_connected")
         val replaced = relayId in relays && keys["relay-$relayId"] != SYNC_TOKEN
         val written = write("connectRelay") { linkRelay(relayId, server, SYNC_TOKEN) }
@@ -450,6 +454,7 @@ class FakeTalkloft(
         if (sync.connected) relays.keys.filter { keys["relay-$it"] == SYNC_TOKEN } else emptyList()
 
     override suspend fun syncDisconnect(force: Boolean): SyncDisconnectView {
+        syncWorkGate?.await()
         val cause = relayReleaseFailure
         var released = emptyList<String>()
         if (cause != null) {

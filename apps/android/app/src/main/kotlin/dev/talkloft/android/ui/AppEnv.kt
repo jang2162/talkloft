@@ -1,5 +1,9 @@
 package dev.talkloft.android.ui
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
@@ -75,10 +79,41 @@ class AppEnv(
  * - [copyLinkCode]: 연결 코드를 민감 표시와 함께 클립보드에 올리고 1분 뒤 아직 그 코드면 지운다.
  * - [requestSync]: 연결 흐름을 떠난 뒤 곧 한 번 동기화한다(기본: 합치기).
  */
+/**
+ * 화면보다 오래 사는 동기화 일과 그 결과. 화면이 다시 만들어져도(회전) 끊기·릴레이 쓰기가 끝까지 돌고 결과 알림이 남는다.
+ * 앱 프로세스에 하나다([dev.talkloft.android.TalkloftApp]).
+ */
+class SyncTasks(private val scope: CoroutineScope) {
+    val notice = MutableStateFlow<Notice?>(null)
+
+    /** 끊기가 릴레이에 막힌 까닭. 「그래도 끊기」를 받는 동안 남는다. */
+    val blocked = MutableStateFlow<String?>(null)
+    val busy = MutableStateFlow(false)
+
+    /** 끝난 일의 수. 화면은 이 값이 바뀌면 상태를 다시 읽는다. */
+    val finished = MutableStateFlow(0)
+
+    fun run(work: suspend () -> Unit): Job {
+        busy.value = true
+        return scope.launch {
+            work()
+            busy.value = false
+            finished.value++
+        }
+    }
+
+    /** 화면을 떠날 때. */
+    fun forget() {
+        notice.value = null
+        blocked.value = null
+    }
+}
+
 class SyncHooks(
     val ensureSchedule: () -> Unit = {},
     val copyLinkCode: (CharSequence) -> Unit = {},
     val requestSync: () -> Unit = {},
+    val tasks: SyncTasks = SyncTasks(MainScope()),
 )
 
 class AndroidDeviceProbe(private val context: Context) : DeviceProbe {

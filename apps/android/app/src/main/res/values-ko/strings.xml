@@ -481,6 +481,6 @@
     <string name="sync_disconnect_force">그래도 끊기</string>
     <string name="sync_disconnect_token_may_remain">릴레이 토큰이 이 기기에 남아 있을 수 있어요. 「릴레이」 화면에서 확인하세요.</string>
     <string name="sync_relay_offer_failed">이 서버의 릴레이를 확인하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.</string>
-    <string name="sync_disconnect_sync_failed">%1$s. 릴레이(%2$s)는 이미 끊었어요.</string>
+    <string name="sync_disconnect_sync_failed">릴레이(%1$s)는 이미 끊었어요.</string>
     <string name="sync_devices_relay_note">이 서버의 릴레이를 같은 기기 토큰으로 쓰는 기기는, 해제하면 동기화와 릴레이가 함께 끊겨요. 링크로 연결한 릴레이는 따로 해제해야 해요(「릴레이」 화면 안내).</string>
 </resources>

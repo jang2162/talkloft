@@ -23,6 +23,7 @@ import dev.talkloft.android.sync.AndroidClipPort
 import dev.talkloft.android.sync.LinkCodeClipboard
 import dev.talkloft.android.sync.SyncNotifyingTalkloft
 import dev.talkloft.android.sync.SyncScheduler
+import dev.talkloft.android.ui.SyncTasks
 import dev.talkloft.android.sync.WorkManagerBackgroundSync
 
 /**
@@ -51,6 +52,9 @@ class TalkloftApp : Application() {
             log = { log.info("talkloft_android::sync", it) },
         )
     }
+
+    /** 화면보다 오래 사는 동기화 일(끊기, 릴레이 쓰기)과 그 결과. */
+    val syncTasks by lazy { SyncTasks(scope) }
 
     /** 앞에 있는 이 앱의 화면 수(`MainActivity` 가 센다). 뒤에서는 클립보드를 읽지 못한다(Android 10+). */
     @Volatile var foregroundScreens = 0

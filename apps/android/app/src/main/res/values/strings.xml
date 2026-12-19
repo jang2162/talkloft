@@ -488,6 +488,6 @@
     <string name="sync_disconnect_force">Disconnect anyway</string>
     <string name="sync_disconnect_token_may_remain">A relay token may remain on this device. Check the “Relay” screen.</string>
     <string name="sync_relay_offer_failed">Could not check this server\'s relay. You can try again on the “Relay” screen.</string>
-    <string name="sync_disconnect_sync_failed">%1$s. The relays (%2$s) are already disconnected.</string>
+    <string name="sync_disconnect_sync_failed">The relays (%1$s) are already disconnected.</string>
     <string name="sync_devices_relay_note">A device that uses this server\'s relay with the same device token loses both sync and relay when removed. A relay connected with a link has to be revoked separately (see the “Relay” screen).</string>
 </resources>

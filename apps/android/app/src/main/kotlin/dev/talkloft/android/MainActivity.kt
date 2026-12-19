@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
                 copyLinkCode = { app.copyLinkCode(it) },
                 // 연결 흐름을 떠난 뒤의 한 번은 간격 없이(PERIODIC) — 방금 화면을 열 때 물었어도 기본(합치기)으로 한 번 돈다.
                 requestSync = { app.sync.trigger(SyncTrigger.PERIODIC) },
+                tasks = app.syncTasks,
             ),
         )
     }

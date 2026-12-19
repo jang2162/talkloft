@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -421,5 +422,53 @@ class SyncScreensTest {
         compose.waitForIdle()
         assertEquals(1, changed)
         compose.onNodeWithTag("sync_disconnect_force").assertExists()
+    }
+
+    /** 화면을 없앴다 다시 만든다(회전). `env` 는 앱에 남는 것이라 그대로다. */
+    private fun recreating(env: AppEnv, meanwhile: () -> Unit) {
+        shown.value = false
+        compose.waitForIdle()
+        meanwhile()
+        compose.waitForIdle()
+        shown.value = true
+        compose.waitForIdle()
+    }
+
+    private val shown = mutableStateOf(true)
+
+    @Test
+    fun aDisconnectGoesOnAndReportsAfterTheScreenIsRecreated() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        val gate = CompletableDeferred<Unit>()
+        fake.syncWorkGate = gate
+        val env = env()
+        compose.setContent { if (shown.value) SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        recreating(env) { gate.complete(Unit) }
+        assertFalse(fake.sync.connected)
+        assertTrue(fake.pipelineSettings().relays.isEmpty())
+        assertEquals(1, scheduled)
+        compose.onNodeWithText("Disconnected.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aRelayUseGoesOnAndReportsAfterTheScreenIsRecreated() {
+        fake.sync.hasRelay = true
+        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_token_not_stored", null, null, listOf("llm.providers.gw"), true)
+        val gate = CompletableDeferred<Unit>()
+        fake.syncWorkGate = gate
+        val env = env()
+        compose.setContent { if (shown.value) ScreenFrame("sync", {}) { SyncEditor(fake, env) } }
+        type("sync_input", "https://sync.example.com/invite/abc")
+        click("sync_connect")
+        compose.waitForIdle()
+        click("sync_next")
+        compose.waitForIdle()
+        recreating(env) { gate.complete(Unit) }
+        text("llm.providers.gw").assertExists()
     }
 }

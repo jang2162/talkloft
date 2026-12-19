@@ -754,38 +754,45 @@ impl TalkloftCore {
     /// 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을 지운다. 로컬 값은 남는다. 릴레이를 끊지 못하면
     /// `RelayBlocked` 로 동기화를 두고, `force` 면 이어 간다(릴레이 토큰이 남을 수 있다). Kotlin 은 끊은 뒤 주기 작업을 지운다.
     pub async fn sync_disconnect(&self, force: bool) -> Result<SyncDisconnectView, TalkloftError> {
-        let (released, failed) = self
-            .blocking(|host| {
-                Ok(match host_relay::release_synced(host) {
-                    Ok(released) => (released, None),
-                    Err(failed) => (failed.released, Some(relay::link_error(failed.error))),
+        // 두 단계를 이 코어의 런타임에 띄운 한 작업으로 돌린다. 부른 쪽이 사라져도(화면 회전) 릴레이만 끊기고 동기화가
+        // 남지 않는다.
+        let done = self
+            .on_sync(move |host| async move {
+                let blocking_host = Arc::clone(&host);
+                let (released, failed) = tokio::task::spawn_blocking(move || {
+                    match host_relay::release_synced(&*blocking_host) {
+                        Ok(released) => (released, None),
+                        Err(failed) => (failed.released, Some(relay::link_error(failed.error))),
+                    }
                 })
+                .await?;
+                if let Some(error) = failed {
+                    if !force {
+                        let cause = match error {
+                            TalkloftError::Auth { .. } => "secret",
+                            _ => "settings",
+                        };
+                        return Ok(Err(SyncDisconnectView::RelayBlocked {
+                            cause: cause.to_owned(),
+                        }));
+                    }
+                    tracing::warn!("sync disconnect goes on with a relay token left");
+                }
+                match driver(&host)?.disconnect().await.map_err(problem) {
+                    Ok(revoked) => Ok(Ok(revoked)),
+                    Err(TalkloftError::Sync { code }) if !released.is_empty() => {
+                        Ok(Err(SyncDisconnectView::SyncFailed {
+                            code,
+                            relays: released,
+                        }))
+                    }
+                    Err(error) => Err(error),
+                }
             })
             .await?;
-        if let Some(error) = failed {
-            if !force {
-                let cause = match error {
-                    TalkloftError::Auth { .. } => "secret",
-                    _ => "settings",
-                };
-                return Ok(SyncDisconnectView::RelayBlocked {
-                    cause: cause.to_owned(),
-                });
-            }
-            tracing::warn!("sync disconnect goes on with a relay token left");
-        }
-        let revoked = self
-            .on_sync(|host| async move { driver(&host)?.disconnect().await.map_err(problem) })
-            .await;
-        let revoked = match revoked {
+        let revoked = match done {
             Ok(revoked) => revoked,
-            Err(TalkloftError::Sync { code }) if !released.is_empty() => {
-                return Ok(SyncDisconnectView::SyncFailed {
-                    code,
-                    relays: released,
-                });
-            }
-            Err(error) => return Err(error),
+            Err(view) => return Ok(view),
         };
         self.sync_state()
             .first_pending

@@ -735,3 +735,22 @@ fn sync_secrets_stay_out_of_the_log_child() {
         }
     }
 }
+
+/// 끊기를 부른 쪽이 사라져도(화면 회전으로 코루틴 취소) 릴레이만 끊기고 동기화가 남지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_disconnect_still_finishes_both_steps() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    // 한 번만 폴링하고 버린다.
+    let dropped = tokio::time::timeout(Duration::ZERO, device.core.sync_disconnect(false)).await;
+    assert!(dropped.is_err());
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while device.core.sync_status().unwrap().connection.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("sync disconnect goes on after the caller is gone");
+    assert!(device.core.pipeline_settings().unwrap().relays.is_empty());
+}

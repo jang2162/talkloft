@@ -3,7 +3,7 @@
 #
 # macOS는 접근성·마이크 권한을 서명 정보에 묶어 기억한다. 임시 서명(-)은 빌드마다
 # 서명 정보가 바뀌어 다시 빌드할 때마다 권한을 새로 줘야 할 수 있다(distribution.md
-# 「지금: 권한이 풀리지 않게 하기」). 그래서 TALKLOFT_SIGNING_IDENTITY 로 고정 인증서를 고른다.
+# 「개발 빌드: 권한이 풀리지 않게 하기」). 그래서 TALKLOFT_SIGNING_IDENTITY 로 고정 인증서를 고른다.
 #
 #   TALKLOFT_SIGNING_IDENTITY  키체인의 코드 서명 인증서 이름 또는 SHA-1 해시.
 #                              없으면 임시 서명으로 빌드하고 경고만 낸다.

@@ -2752,8 +2752,10 @@ export type UpdateFailure =
 { kind: "no_release" } | 
 /**  새 판에 이 기기(Apple Silicon macOS)용 파일이 없다. */
 { kind: "no_build_for_this_device" } | 
-/**  설치한 앱 번들에서 돈 것이 아니라(개발 실행) 받아 둘 자리가 없다. */
+/**  개발 빌드이거나 앱 번들 밖에서 돌고 있다([`installable`]). 확인하지 않는다. */
 { kind: "not_installable" } | 
+/**  앱이 읽기 전용 자리에 있다(열어 둔 DMG, 격리된 채 연 「다운로드」). 「응용 프로그램」으로 옮겨야 설치할 수 있다. */
+{ kind: "read_only_location" } | 
 /**  그 밖의 오류(로그에 남는다). */
 { kind: "other" };
 
@@ -2768,7 +2770,9 @@ export type UpdatePhase =
 /**  새 판을 받아 서명까지 확인했다. 앱을 다시 시작하면(또는 다음에 열 때) 적용된다. */
 { kind: "ready"; version: string } | 
 /**  확인·받기에 실패했다. 받은 것은 설치하지 않는다. */
-{ kind: "failed"; reason: UpdateFailure };
+{ kind: "failed"; reason: UpdateFailure } | 
+/**  지난 실행이 끝날 때 받아 둔 새 판을 설치하지 못했다. 지금 판은 그대로다. 다음 확인을 시작하면 사라진다. */
+{ kind: "install_failed"; version: string; reason: UpdateFailure };
 
 /**  「정보」 화면의 업데이트 칸. */
 export type UpdateView = {

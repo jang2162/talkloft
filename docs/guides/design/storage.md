@@ -1,6 +1,6 @@
 # 로컬 저장소 스키마 (D-10)
 
-- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15). 설정 DB 2판(`updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙)은 D-71 (2026-11-26). 설정 DB 3판(`language_pack`·`settings_upgrade` 표, 문서 행 `language`)은 D-76 작업 B (2026-11-26)
+- 상태: 확정. 기록 DB 는 D-10, 설정 DB 는 D-27 이 정하고, 설정 DB 의 동기화 열과 표는 D-71, 언어 팩 표는 D-76 이 더한다.
 - 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md)(기록 화면), [D-78](../../adr/d-78-insert-failed-status.md)(`status` 의 `insert_failed`), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 같은 폴더의 다른 파일인 설정 DB에 둔다(아래 「설정 DB」). 기록 DB는 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.

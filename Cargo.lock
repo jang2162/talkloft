@@ -5410,6 +5410,7 @@ dependencies = [
  "qrcodegen",
  "rusqlite",
  "secrecy",
+ "semver",
  "serde",
  "serde_json",
  "specta",

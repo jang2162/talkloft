@@ -9,9 +9,11 @@
 //!   때문이다 — 바꾼 뒤 띄운 워커가 새 판이 되어 옛 판 앱과 말을 맞추지 못한다.
 //! - 서명이 맞지 않는 파일은 설치하지 않고 그 이유를 화면에 보인다(플러그인 `Update::download` 가 받은 바이트를 공개키로
 //!   확인하고, 설치 직전 `Update::install` 이 다시 확인한다).
+//! - 개발 빌드와 앱 번들 밖의 실행은 확인도 설치도 하지 않는다([`installable`]).
+//! - 끝날 때 설치에 실패하면 까닭을 상태 파일에 남겨 다음 실행이 보인다 — 그때는 창이 이미 닫혀 있다.
 //! - 녹음·처리·미리보기 중에는 재시작을 묻지 않는다([`UpdaterCore::view`] 의 `restart_offer`, [`UpdaterCore::restart_check`]).
 //!
-//! 확인 시각은 데이터 폴더의 상태 파일 `updater.json` 에 둔다. 설정이 아니라 앱 상태라 설정 DB 에 쓰지 않는다(D-27).
+//! 확인 시각과 설치 실패는 데이터 폴더의 상태 파일 `updater.json` 에 둔다. 설정이 아니라 앱 상태라 설정 DB 에 쓰지 않는다(D-27).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -65,10 +67,15 @@ pub enum UpdatePhase {
     Failed {
         reason: UpdateFailure,
     },
+    /// 지난 실행이 끝날 때 받아 둔 새 판을 설치하지 못했다. 지금 판은 그대로다. 다음 확인을 시작하면 사라진다.
+    InstallFailed {
+        version: String,
+        reason: UpdateFailure,
+    },
 }
 
 /// 실패 까닭. 화면이 `kind` 로 문구를 고른다. 오류 원문은 로그에만 남긴다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UpdateFailure {
     /// 이 빌드에는 업데이터 공개키가 없다(직접 빌드한 앱). 확인하지 않는다.
@@ -84,8 +91,10 @@ pub enum UpdateFailure {
     NoRelease,
     /// 새 판에 이 기기(Apple Silicon macOS)용 파일이 없다.
     NoBuildForThisDevice,
-    /// 설치한 앱 번들에서 돈 것이 아니라(개발 실행) 받아 둘 자리가 없다.
+    /// 개발 빌드이거나 앱 번들 밖에서 돌고 있다([`installable`]). 확인하지 않는다.
     NotInstallable,
+    /// 앱이 읽기 전용 자리에 있다(열어 둔 DMG, 격리된 채 연 「다운로드」). 「응용 프로그램」으로 옮겨야 설치할 수 있다.
+    ReadOnlyLocation,
     /// 그 밖의 오류(로그에 남는다).
     Other,
 }
@@ -100,6 +109,7 @@ impl UpdateFailure {
             Self::NoRelease => "no_release",
             Self::NoBuildForThisDevice => "no_build_for_this_device",
             Self::NotInstallable => "not_installable",
+            Self::ReadOnlyLocation => "read_only_location",
             Self::Other => "other",
         }
     }
@@ -124,6 +134,9 @@ impl UpdateFailure {
             | PluginError::FormatDate => Self::BadManifest,
             PluginError::Reqwest(_) | PluginError::Network(_) | PluginError::Http(_) => {
                 Self::Network
+            }
+            PluginError::Io(e) if e.kind() == io::ErrorKind::ReadOnlyFilesystem => {
+                Self::ReadOnlyLocation
             }
             _ => Self::Other,
         }
@@ -177,6 +190,15 @@ pub struct UpdaterFile {
     pub last_attempt_ms: Option<i64>,
     /// 마지막으로 확인에 성공한 UTC 밀리초(화면의 「마지막 확인」).
     pub last_success_ms: Option<i64>,
+    /// 끝날 때 설치하지 못한 새 판. 다음 확인을 시작하거나 그 판 이상으로 뜨면 지운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_failure: Option<InstallFailure>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InstallFailure {
+    pub version: String,
+    pub reason: UpdateFailure,
 }
 
 #[derive(Debug)]
@@ -242,6 +264,41 @@ pub fn runs_from_app_bundle(exe: &Path) -> bool {
         && bundle.extension().is_some_and(|e| e == "app")
 }
 
+/// 개발 빌드에서 업데이트를 시험할 때만 켜는 환경 변수(distribution.md 「업데이트를 로컬에서 끝까지 돌리기」).
+const ALLOW_DEV_UPDATE: &str = "TALKLOFT_ALLOW_DEV_UPDATE";
+
+/// 이 실행이 업데이트를 받아 설치해도 되는가. 개발 번들(`scripts/macos-dev-build.sh`)도 `.app` 안에서 돌므로 자리만 보면
+/// 공개 판으로 바뀌고, 서명이 달라져 접근성·마이크 권한이 풀린다.
+pub fn installable() -> bool {
+    let allow_dev = std::env::var_os(ALLOW_DEV_UPDATE).is_some();
+    std::env::current_exe().is_ok_and(|exe| may_install(&exe, cfg!(debug_assertions), allow_dev))
+}
+
+fn may_install(exe: &Path, debug_build: bool, allow_dev: bool) -> bool {
+    (!debug_build || allow_dev) && runs_from_app_bundle(exe)
+}
+
+/// 이 실행 파일이 읽기 전용 볼륨에 있다. Gatekeeper 가 격리된 앱을 옮겨 여는 자리도 읽기 전용으로 붙는다.
+#[cfg(target_os = "macos")]
+pub fn on_read_only_volume(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `path` 는 NUL 로 끝나고, `stat` 은 `statfs` 가 0 을 돌려줄 때만 읽는다.
+    unsafe {
+        libc::statfs(path.as_ptr(), stat.as_mut_ptr()) == 0
+            && stat.assume_init().f_flags & libc::MNT_RDONLY as u32 != 0
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn on_read_only_volume(_path: &Path) -> bool {
+    false
+}
+
 // ---- 상태 기계 ----
 
 type MakeUpdater = Box<dyn Fn() -> Result<Updater, PluginError> + Send + Sync>;
@@ -262,6 +319,7 @@ pub struct UpdaterCore {
     current_version: String,
     configured: bool,
     installable: bool,
+    read_only: Box<dyn Fn() -> bool + Send + Sync>,
     store: UpdaterStore,
     make: MakeUpdater,
     busy: Box<dyn Fn() -> bool + Send + Sync>,
@@ -275,8 +333,10 @@ pub struct CoreParts {
     pub current_version: String,
     /// 업데이터 공개키가 있다. 없으면 어떤 확인도 요청하지 않는다.
     pub configured: bool,
-    /// 받은 것을 설치할 수 있는 실행이다([`runs_from_app_bundle`]).
+    /// 받은 것을 설치해도 되는 실행이다([`installable`]). 아니면 어떤 확인도 요청하지 않는다.
     pub installable: bool,
+    /// 앱이 읽기 전용 자리에 있다([`on_read_only_volume`]). 새 판이 있을 때 받기 전에 본다.
+    pub read_only: Box<dyn Fn() -> bool + Send + Sync>,
     pub data_dir: PathBuf,
     pub make: MakeUpdater,
     pub busy: Box<dyn Fn() -> bool + Send + Sync>,
@@ -285,16 +345,24 @@ pub struct CoreParts {
 
 impl UpdaterCore {
     pub fn new(parts: CoreParts) -> Arc<Self> {
+        let store = UpdaterStore::new(&parts.data_dir);
+        let phase = last_install_failure(&store, &parts.current_version)
+            .map(|f| UpdatePhase::InstallFailed {
+                version: f.version,
+                reason: f.reason,
+            })
+            .unwrap_or(UpdatePhase::Idle);
         Arc::new(Self {
             current_version: parts.current_version,
             configured: parts.configured,
             installable: parts.installable,
-            store: UpdaterStore::new(&parts.data_dir),
+            read_only: parts.read_only,
+            store,
             make: parts.make,
             busy: parts.busy,
             changed: parts.changed,
             inner: Mutex::new(Inner {
-                phase: UpdatePhase::Idle,
+                phase,
                 pending: None,
             }),
             running: tokio::sync::Mutex::new(()),
@@ -349,7 +417,7 @@ impl UpdaterCore {
 
     /// 자동 확인 판정 한 번. 할 때가 아니면 아무 요청도 하지 않는다. 확인했으면 `true`.
     pub async fn tick(&self, auto_check: bool, now_ms: i64) -> bool {
-        if !self.configured || self.lock().pending.is_some() {
+        if !self.configured || !self.installable || self.lock().pending.is_some() {
             return false;
         }
         if !auto_check_due(auto_check, self.store.load().last_attempt_ms, now_ms) {
@@ -361,11 +429,16 @@ impl UpdaterCore {
 
     /// 확인하고, 새 판이 있으면 받아 서명을 확인해 들고 있는다. 끝난 단계를 돌려준다.
     pub async fn check(&self, trigger: Trigger, now_ms: i64) -> UpdatePhase {
-        if !self.configured {
+        let refused = if !self.configured {
+            Some(UpdateFailure::NotConfigured)
+        } else if !self.installable {
+            Some(UpdateFailure::NotInstallable)
+        } else {
+            None
+        };
+        if let Some(reason) = refused {
             if trigger == Trigger::Manual {
-                self.set_phase(UpdatePhase::Failed {
-                    reason: UpdateFailure::NotConfigured,
-                });
+                self.set_phase(UpdatePhase::Failed { reason });
             }
             return self.phase();
         }
@@ -377,7 +450,10 @@ impl UpdaterCore {
             return self.phase();
         }
         self.set_phase(UpdatePhase::Checking);
-        self.store.update(|f| f.last_attempt_ms = Some(now_ms));
+        self.store.update(|f| {
+            f.last_attempt_ms = Some(now_ms);
+            f.install_failure = None;
+        });
         let found = match (self.make)() {
             Ok(updater) => updater.check().await,
             Err(error) => Err(error),
@@ -397,10 +473,10 @@ impl UpdaterCore {
         };
         let version = update.version.clone();
         tracing::info!(?trigger, %version, "update found");
-        if !self.installable {
-            tracing::info!("update not downloaded: not running from an app bundle");
+        if (self.read_only)() {
+            tracing::info!("update not downloaded: the app is on a read-only volume");
             self.set_phase(UpdatePhase::Failed {
-                reason: UpdateFailure::NotInstallable,
+                reason: UpdateFailure::ReadOnlyLocation,
             });
             return self.phase();
         }
@@ -456,18 +532,49 @@ impl UpdaterCore {
     pub fn install_pending(&self) -> Option<Result<String, UpdateFailure>> {
         let pending = self.lock().pending.take()?;
         let version = pending.update.version.clone();
-        Some(match pending.update.install(&pending.bytes) {
+        let result = pending
+            .update
+            .install(&pending.bytes)
+            .map_err(|error| UpdateFailure::of(&error));
+        Some(self.installed(version, result))
+    }
+
+    /// 설치 결과를 남긴다. 실패는 상태 파일에 두어 다음 실행의 「정보」와 홈이 보인다.
+    fn installed(
+        &self,
+        version: String,
+        result: Result<(), UpdateFailure>,
+    ) -> Result<String, UpdateFailure> {
+        match result {
             Ok(()) => {
                 tracing::info!(%version, "update installed; applies on the next start");
                 Ok(version)
             }
-            Err(error) => {
-                let reason = UpdateFailure::of(&error);
+            Err(reason) => {
                 tracing::warn!(reason = reason.kind(), %version, "update not installed");
+                self.store
+                    .update(|f| f.install_failure = Some(InstallFailure { version, reason }));
                 Err(reason)
             }
-        })
+        }
     }
+}
+
+/// 지난 실행이 설치하지 못한 새 판. 그사이 그 판 이상을 직접 설치했으면 지운다.
+fn last_install_failure(store: &UpdaterStore, current_version: &str) -> Option<InstallFailure> {
+    let failure = store.load().install_failure?;
+    let newer = match (
+        semver::Version::parse(&failure.version),
+        semver::Version::parse(current_version),
+    ) {
+        (Ok(failed), Ok(current)) => failed > current,
+        _ => false,
+    };
+    if !newer {
+        store.update(|f| f.install_failure = None);
+        return None;
+    }
+    Some(failure)
 }
 
 /// 설정 창 밖에서 하루 한 번 자동 확인을 판정하는 루프. `auto_check` 는 지금 설정 값을 읽는다.

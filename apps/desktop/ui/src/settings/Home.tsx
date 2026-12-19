@@ -302,14 +302,14 @@ function useMinuteClock(): number {
   return now;
 }
 
-/** 받아 둔 새 판 알림(distribution.md 「자동 업데이트」). 재시작은 「정보」에서 — 거기서 바쁜 동안은 묻지 않는다. */
+/** 받아 둔 새 판과 설치하지 못한 새 판 알림(distribution.md 「자동 업데이트」). 재시작은 「정보」에서 — 거기서 바쁜 동안은 묻지 않는다. */
 function UpdateNotice() {
   const [view] = useUpdateView();
   const notice = homeUpdateNotice(view);
   if (!notice) return null;
   return (
-    <p className="callout tone-ok" role="status">
-      {notice}{" "}
+    <p className={`callout tone-${notice.tone}`} role="status">
+      {notice.text}{" "}
       <a href={hrefOf(ROUTES.about)}>{t().home.updateOpen}</a>
     </p>
   );

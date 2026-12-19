@@ -2,7 +2,13 @@
 
 Tell Talkloft which language you speak, so speech recognition and cleanup follow that language. This guide is for people who dictate in English, or who want to load a language pack from a file.
 
-The dictation language is separate from the app language. The app language changes the text of the desktop app: the settings window, the recording pill, the preview panel, the menu bar menu and its warnings, file dialog titles, and the macOS permission prompts. It does not change the cleanup prompt or the command-line tool.
+The dictation language is separate from the app language. The app language changes the text of the desktop app:
+
+- The settings window, the recording pill, and the preview panel.
+- The menu bar menu and its warnings.
+- File dialog titles and the macOS permission prompts.
+
+It does not change the cleanup prompt or the command-line tool.
 
 ## Pick the dictation language
 

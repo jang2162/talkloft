@@ -1,7 +1,7 @@
 # 데스크톱 앱 수동 확인 절차
 
 - 대상: 데스크톱 앱(`talkloft-app`)을 직접 빌드해 띄우고 받아쓰기를 확인하는 사람
-- 관련: [구현 안내](implementation-guide.md) 「수동 확인 목록 (작업 8)」, [배포](design/distribution.md) 「지금: 권한이 풀리지 않게 하기」, [첫 실행 안내](design/onboarding.md)
+- 관련: [구현 안내](implementation-guide.md) 「수동 확인 목록 (작업 8)」, [배포](design/distribution.md) 「개발 빌드: 권한이 풀리지 않게 하기」, [첫 실행 안내](design/onboarding.md)
 
 무엇을 확인하는지는 구현 안내 「수동 확인 목록 (작업 8)」 표가 원본이다. 이 문서는 앱을 빌드해 띄우는 방법과, 그 목록의 항목을 실제로 해 보는 방법을 적는다. 사람의 화면·클립보드·키보드를 건드리므로 사람이 돌린다. 앱 없이 붙여넣기·단축키만 먼저 보려면 구현 안내 같은 절 끝의 `talkloft-platform` 명령을 쓴다.
 

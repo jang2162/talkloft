@@ -1,8 +1,10 @@
 //! 릴레이 설정(`<데이터 폴더>/relay/relay.yaml`)을 읽어 도는 릴레이에 적용한다. 설정이 틀리거나 키를 읽지 못해도
 //! 서버는 뜬다(D-91 「서버 하나」): 처음이면 추론 서버가 없는 상태가 되고, 다시 읽기였으면 앞 업스트림을 계속 쓴다.
 
+mod save;
+
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, TokenAuth, Upstreams};
 
@@ -10,6 +12,8 @@ use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, Token
 pub const RELAY_DIR: &str = "relay";
 
 pub(crate) const CONFIG_FILE: &str = "relay.yaml";
+
+pub use save::{Draft, DraftEntry, KeyChange, SaveError};
 
 /// `relay.yaml` 의 지금 상태. 까닭의 줄에는 자리·종류와 키 참조만 있고 주소·비밀은 없어 로그에 남긴다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +30,10 @@ pub struct RelayStore {
     app: AppState,
     timing: HealthTiming,
     sweeper: tokio::task::JoinHandle<()>,
+    /// 저장·되돌리기·다시 읽기가 한 번에 하나만 돈다.
+    changing: Mutex<()>,
+    #[cfg(test)]
+    fail_at: Mutex<Option<save::Step>>,
 }
 
 impl Drop for RelayStore {
@@ -54,6 +62,9 @@ impl RelayStore {
             app,
             timing,
             sweeper,
+            changing: Mutex::new(()),
+            #[cfg(test)]
+            fail_at: Mutex::new(None),
         };
         store.apply("starting with no upstreams");
         Ok(store)
@@ -70,25 +81,31 @@ impl RelayStore {
 
     /// 파일을 다시 읽는다. `Ready`·`Empty` 일 때만 업스트림을 바꾼다.
     pub fn reload(&self) -> RelayState {
+        let _changing = self.lock();
         self.apply("keeping the previous upstreams")
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 도는 업스트림을 바꾼다. 앞 묶음은 열린 세션이 끝까지 쓴다.
+    fn install(&self, upstreams: Upstreams) {
+        let (stt, llm) = (upstreams.stt.len(), upstreams.llm.len());
+        if stt + llm == 0 {
+            tracing::info!("relay.yaml is missing or lists no upstream; the relay has none");
+        } else {
+            tracing::info!(stt, llm, "relay.yaml loaded");
+        }
+        upstreams.start_checks(self.timing);
+        self.app.replace_upstreams(upstreams);
     }
 
     /// `otherwise` 는 읽지 못했을 때 릴레이가 어떤 상태인지다.
     fn apply(&self, otherwise: &str) -> RelayState {
         let (state, upstreams) = self.read();
         match upstreams {
-            Some(upstreams) => {
-                if state == RelayState::Empty {
-                    tracing::info!(
-                        "relay.yaml is missing or lists no upstream; the relay has none"
-                    );
-                } else {
-                    let (stt, llm) = (upstreams.stt.len(), upstreams.llm.len());
-                    tracing::info!(stt, llm, "relay.yaml loaded");
-                }
-                upstreams.start_checks(self.timing);
-                self.app.replace_upstreams(upstreams);
-            }
+            Some(upstreams) => self.install(upstreams),
             None => {
                 if let RelayState::MissingKeys(why) | RelayState::Invalid(why) = &state {
                     for reason in why {

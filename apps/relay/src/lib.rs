@@ -22,7 +22,7 @@ mod wav;
 use std::net::SocketAddr;
 
 pub use auth::{AuthError, Caller, TokenAuth};
-pub use config::RelayConfig;
+pub use config::{RelayConfig, RelayDocument};
 pub use http::AppState;
 pub use session::SessionSettings;
 pub use upstream::{HealthTiming, Upstreams};

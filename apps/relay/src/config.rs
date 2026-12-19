@@ -28,13 +28,13 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use talkloft_config::config_file::{
     AnthropicEffort, LlmProviderConfig, LlmProviderType, RAW_PROVIDER, ReasoningEffort, SttDevice,
     SttProviderConfig, SttProviderType,
 };
 use talkloft_config::{Diagnostic, KeyPath, Segment};
-use talkloft_relay_proto::{Destination, Retention};
+use talkloft_relay_proto::{Destination, Retention, UpstreamRole};
 
 use crate::keys::KeyRef;
 
@@ -66,6 +66,58 @@ pub struct LlmUpstreamConfig {
     pub provider: LlmProviderConfig,
     pub api_key: Option<KeyRef>,
     pub place: Place,
+}
+
+/// 파일의 항목을 적힌 그대로 든다. 콘솔이 고쳐 쓸 때 모르는 칸이 남고, 키 참조도 글자 그대로다. 검증은
+/// [`RelayConfig::parse`] 다.
+#[derive(Clone, Default, PartialEq, serde::Serialize)]
+pub struct RelayDocument {
+    pub stt: Vec<Map<String, Value>>,
+    pub llm: Vec<Map<String, Value>>,
+}
+
+impl RelayDocument {
+    pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
+        let raw = read_raw(path, text)?;
+        let maps = |entries: Option<Vec<Value>>| {
+            entries
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| match entry {
+                    Value::Object(map) => Ok(map),
+                    _ => Err(ConfigError(vec!["each upstream is a map".to_owned()])),
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        Ok(Self {
+            stt: maps(raw.stt)?,
+            llm: maps(raw.llm)?,
+        })
+    }
+}
+
+fn read_raw(path: &Path, text: &str) -> Result<RawFile, ConfigError> {
+    talkloft_config::read_yaml_typed(path, text)
+        .map_err(|d| ConfigError(d.into_iter().map(shown).collect()))
+}
+
+/// 항목의 키가 실제로 가는 곳: (`type`, 주소). `base_url` 이 없으면 종류의 기본 주소이고, 앞뒤 공백과 끝 `/` 만 뗀다.
+/// 종류를 읽지 못하거나 주소가 없으면 `None` — 무엇과도 같다고 보지 않는다.
+pub fn endpoint_of(role: UpstreamRole, entry: &Map<String, Value>) -> Option<(&str, String)> {
+    let kind = entry.get("type")?;
+    let default = match role {
+        UpstreamRole::Stt => SttProviderType::deserialize(kind).ok()?.default_base_url(),
+        UpstreamRole::Llm => match LlmProviderType::deserialize(kind).ok()? {
+            LlmProviderType::Anthropic => Some(talkloft_llm::AnthropicLlm::DEFAULT_BASE_URL),
+            LlmProviderType::OpenaiCompatible => None,
+        },
+    };
+    let url = match entry.get("base_url") {
+        None | Some(Value::Null) => default?,
+        Some(Value::String(url)) => url,
+        Some(_) => return None,
+    };
+    Some((kind.as_str()?, url.trim().trim_end_matches('/').to_owned()))
 }
 
 /// 업스트림이 어디에 있는가. `/v1/info` 와 상태 확인이 쓴다.
@@ -140,8 +192,7 @@ impl RelayConfig {
     }
 
     pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
-        let raw: RawFile = talkloft_config::read_yaml_typed(path, text)
-            .map_err(|d| ConfigError(d.into_iter().map(shown).collect()))?;
+        let raw = read_raw(path, text)?;
         let mut errors = Vec::new();
         let mut ids = BTreeSet::new();
         let stt = raw

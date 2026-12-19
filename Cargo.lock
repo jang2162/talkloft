@@ -5733,6 +5733,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2",
  "talkloft-config",
  "talkloft-core",
  "talkloft-host",

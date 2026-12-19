@@ -29,6 +29,11 @@ anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# 릴레이 설정 쓰기(relay_store/save.rs): YAML, 판 번호, 키 파일.
+talkloft-config.workspace = true
+secrecy.workspace = true
+sha2.workspace = true
+ulid.workspace = true
 # 옮기기(migrate.rs): 옛 relay.db 를 읽고, 대상 안의 임시 폴더에서 일한다.
 rusqlite.workspace = true
 tempfile.workspace = true
@@ -50,14 +55,11 @@ libc.workspace = true
 talkloft-sync.workspace = true
 talkloft-store.workspace = true
 talkloft-host.workspace = true
-talkloft-config.workspace = true
 # 옮겨 온 릴레이 시험: 기기처럼 묶음·조각을 만든다.
 talkloft-core.workspace = true
 talkloft-llm.workspace = true
 flate2.workspace = true
 talkloft-opus.workspace = true
 axum = { workspace = true, features = ["multipart"] }
-secrecy.workspace = true
 base64.workspace = true
-ulid.workspace = true
 tokio = { workspace = true, features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }

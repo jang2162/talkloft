@@ -233,7 +233,7 @@ impl PillState { pub fn accepts_clicks(&self) -> bool }   // Recording 만 true
 ### 작업 6: 문서와 결정
 
 **파일:**
-- 만든다: `docs/adr/d-91-preview-editor-voice-edits.md`(쓰기 직전에 main 과 열린 브랜치에서 빈 번호를 다시 본다. 2026-12-20 에는 D-90 이 마지막이었다)
+- 만든다: `docs/adr/d-92-preview-editor-voice-edits.md`(쓰기 직전에 main 과 열린 브랜치에서 빈 번호를 다시 본다)
 - 수정: `docs/adr/readme.md`
 - 수정: `docs/guides/design/{floating-ui,hotkeys-profiles,config,onboarding,storage,ffi,android}.md`, `docs/guides/manual-check.md`
 - 수정: `docs/manual/{ko,en}/how-to/{review-before-typing,set-up-profiles}.md`

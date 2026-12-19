@@ -24,7 +24,7 @@ Talkloft comes with three profiles: **AI Coding Tools**, **Messenger**, and **Do
    | **Target** | The apps that use this profile, an optional window title pattern, and the profile's own shortcut |
    | **Dictation** | The processing mode (step by step or through a relay), and the speech recognition mode, model, and language for this profile |
    | **Cleanup** | Whether to clean up, the style, and extra instructions for the language model |
-   | **Typing** | How the text is inserted: **Type right away**, **Always preview**, or **Only when changed**, and whether to press Enter after pasting |
+   | **Typing** | How the text is inserted: **Type right away** or **Preview**, and whether to press Enter after pasting |
 
 Changes save right away.
 
@@ -35,6 +35,8 @@ On the **Target** tab, add the apps installed on your Mac. To match only some wi
 ## Give a profile its own shortcut
 
 On the **Target** tab, under **Profile Shortcut**, press **Set shortcut** and press the keys. Talkloft refuses keys that would block typing in other apps, such as a letter without a modifier key.
+
+To remove the shortcut, press the **✕** button next to its key. The profile still works in its target apps.
 
 ## Next steps
 

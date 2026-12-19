@@ -140,11 +140,11 @@ sequenceDiagram
     | `status` | `INSERT`(넣을 글이 있음)·`EMPTY`(무음)·`FAILED`(STT 실패)·`CANCELLED` |
     | `text` | `SensitiveText?`. `INSERT` 일 때만 |
     | `profileId`·`sttProvider`·`llmProvider` | 고른 프로필, 마지막으로 성공한 조각의 STT 제공자, 정리한 LLM 제공자(`raw` 로 끝났으면 없음) |
-    | `insertMode`·`pressEnter` | 그 프로필의 `output.mode`(`AUTO`·`PREVIEW`·`PREVIEW_ON_CHANGE`)와 `output.press_enter`. 프로필이 없으면 `AUTO`·거짓. Android 는 출력 설정 가운데 이 둘만 읽는다(D-75 「입력」) |
+    | `insertMode`·`pressEnter` | 그 프로필의 `output.mode`(`AUTO`·`PREVIEW`)와 `output.press_enter`. 프로필이 없으면 `AUTO`·거짓. Android 는 출력 설정 가운데 이 둘만 읽는다(D-75 「입력」) |
     | `llmSkippedReason`·`sttFailure` | storage.md 의 `llm_skipped_reason` 값, STT 실패의 같은 꼴 코드(`fallback_unavailable` 등, 녹음 전에 오디오가 끊겼으면 `audio_failed`) |
     | `recorded` | 기록 DB 에 남겼는가 |
     | `relayOutcome` | 통합 처리로 시작한 발화의 결과(`stt_params_json.pipeline.outcome` 과 같은 값): `ok`·`fallback_<분류>`·`cancelled`. 단계별 발화는 없다 |
-    | `preview` | `PreviewDraft?`. 있으면 바로 넣지 않고 미리보기 띠를 연다. `INSERT` 이고 `insertMode` 가 `PREVIEW` 거나, `PREVIEW_ON_CHANGE` 에서 말투가 바뀌었거나 정리가 폴백했을 때(데스크톱 `talkloft_core::preview::output_mode` 그대로, 체인이 비어 `raw` 로 끝난 것은 폴백이 아니다) |
+    | `preview` | `PreviewDraft?`. 있으면 바로 넣지 않고 미리보기 띠를 연다. `INSERT` 이고 `insertMode` 가 `PREVIEW` 일 때다(데스크톱 `talkloft_core::preview::output_mode` 그대로). 정리가 폴백한 것은 띠를 열지 않는다 |
 
   STT·LLM 의 실패는 오류가 아니라 결과(`FAILED`·`llmSkippedReason`)로 온다 — 그 발화도 기록되고 ID 가 있기 때문이다. 그래서 `Network { kind }` 갈래는 세션이 쓰지 않는다(동기화·연결 확인이 쓴다). 두 번째 `finish` 는 `Internal { code: "session_finished" }`, 녹음 중에 취소한 세션의 `finish` 는 `Cancelled` 다.
 - **`cancel()`:** 녹음 중이면 남은 PCM 을 조각으로 내지 않고 버리고, 데스크톱처럼 `cancelled` 로 기록한다(`recordHistory` 가 참일 때). `finish` 가 처리 중이면 core 의 `CancelToken` 을 켜 진행 중인 STT·LLM 요청을 끊고, 그 `finish` 가 `CANCELLED` 결과를 낸다. Kotlin 코루틴을 취소해도 Rust 처리는 코어의 런타임에서 끝까지 돌고 기록한다 — 멈추려면 `cancel()` 을 부른다(D-72 「비동기」).
@@ -361,7 +361,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 ## 시험
 
 - `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, 처음 값이 Android 기본 설정(원격뿐·단축키 없음·이 기기 모델 칸 없음)임, Android 기본 YAML 이 Android 규칙으로는 통과하고 데스크톱 규칙으로는 세 자리에서만 걸림(`android_defaults_pass_only_under_android_rules`)을 본다.
-- 받아쓰기 세션(`session_tests.rs`): 원격 STT·LLM 은 가짜 서버(wiremock), 오디오는 합성 신호(톤·무음), VAD 는 모델이 없어도 되는 Earshot 이다. 시작할 때 막는 넷(`no_stt`·`no_local_stt`·`vad_failed`·`busy`), 한 발화의 상태 알림·조각 수·음량·기록(`insert_unconfirmed`)과 `report_insert`, `recordHistory: false` 가 행을 남기지 않음, 48 kHz 리샘플, PCM 거절, 무음은 `EMPTY`, STT 실패는 `FAILED` 와 까닭 코드, 녹음 중 취소(기록은 `cancelled`, 전사 요청 없음), 정리 중 취소가 걸린 LLM 요청을 끊음, 던지는 콜백에도 끝까지 감, 선택 텍스트 맥락과 결과 `Debug` 에 내용이 없음, `context.max_chars` 를 넘는 선택이 줄어 쓰임, 미리보기 띠(`preview` 프로필의 띠·조각 오가기·`report_preview` 의 상태와 미리보기 열·수정 로그, 버리기의 `cancelled`, `FAILED` 뒤 `report_insert`, `preview_on_change` 의 폴백 판정, 시크릿 칸의 띠, 세션 밖 `PreviewDraft`)를 본다.
+- 받아쓰기 세션(`session_tests.rs`): 원격 STT·LLM 은 가짜 서버(wiremock), 오디오는 합성 신호(톤·무음), VAD 는 모델이 없어도 되는 Earshot 이다. 시작할 때 막는 넷(`no_stt`·`no_local_stt`·`vad_failed`·`busy`), 한 발화의 상태 알림·조각 수·음량·기록(`insert_unconfirmed`)과 `report_insert`, `recordHistory: false` 가 행을 남기지 않음, 48 kHz 리샘플, PCM 거절, 무음은 `EMPTY`, STT 실패는 `FAILED` 와 까닭 코드, 녹음 중 취소(기록은 `cancelled`, 전사 요청 없음), 정리 중 취소가 걸린 LLM 요청을 끊음, 던지는 콜백에도 끝까지 감, 선택 텍스트 맥락과 결과 `Debug` 에 내용이 없음, `context.max_chars` 를 넘는 선택이 줄어 쓰임, 미리보기 띠(`preview` 프로필의 띠·조각 오가기·`report_preview` 의 상태와 미리보기 열·수정 로그, 버리기의 `cancelled`, `FAILED` 뒤 `report_insert`, 폴백해도 `auto` 면 띠가 없음, 시크릿 칸의 띠, 세션 밖 `PreviewDraft`)를 본다.
 - 릴레이(`relay_tests.rs`, 세션 쪽은 `session_tests.rs`): 루프백 임의 포트(`127.0.0.1:0`)에 띄운 실제 `talkloft-relay`(임시 데이터 폴더, 업스트림은 wiremock)와 아무도 듣지 않는 루프백 주소를 쓴다. 연결이 토큰을 보안 저장소에만·설정에는 참조만 둠, 다시 연결이 다른 칸을 지킴, 틀린 URI·ID·공개 `http` 주소가 아무것도 쓰지 않음(보안 저장소의 `set` 도 부르지 않음), 끊기의 순서, 연결 확인 결과와 실패 코드(`unknown_relay`·`Auth`·`connect`·`unauthorized`), 전송 표시(통합 처리일 때만, 업스트림·클라우드 회사, 프로필의 `steps`), 통합 처리 받아쓰기가 릴레이를 거쳐 끝까지 감(연결 URI → 통합 처리 켜기 → 녹음 → 릴레이 결과 입력·기록, 기록의 `prompt_version_id` = 릴레이 판, `WARMING` 이 켜졌다 꺼짐, `CLEANING` 없음), 릴레이만 있는 기기의 시작과 닿지 않을 때의 `FAILED`·`relayOutcome`, 닿지 않을 때 원격 단계별 폴백을 본다.
 - **결정적 단계 동등**(D-72 「결과가 같은지 보는 방법」 첫 줄, `manifest_items_give_the_same_deterministic_result_through_ffi_and_core`): 합성 시험 픽스처 `eval/fixtures/synthetic-manifest.yaml`(매니페스트 형식, 새로 지은 문장 — 개인 평가 매니페스트는 저장소에 없다, [D-83](../../adr/d-83-private-eval-manifest.md))의 모든 발화를 그 프로필로, ffi 겉면(가짜 서버가 `verbatim` 을 전사로, `expected` 를 정리 결과로 줌)과 core 직접 호출(같은 구성, 프로세스 안 가짜 제공자)로 돌려 사전 치환 글·프롬프트 버전(내용 주소)·정리 제공자·건너뛴 까닭·출력 검사 기록·최종 글이 모두 같은지 본다.
 - **조각 경계 동등:** 같은 16 kHz PCM 을 `feed` 로 넣은 경계(기록의 `chunks_json`)가 `ChunkSegmenter` 에 바로 넣은 경계와 같다. CI 는 Earshot·합성 신호로 돈다. Silero·실제 말소리(공개 음성 파일, 평가 오디오 아님)는 `TALKLOFT_SILERO_MODEL`·`TALKLOFT_SPEECH_WAV` 가 있을 때만 돈다(`ignored`, 만드는 법은 시험 주석). Android(arm64)와 macOS 의 경계 비교는 작업 F 다.
@@ -375,5 +375,5 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 | --- | --- |
 | D | 동기화 겉면과 `Sync` 갈래는 D-75 작업 E 가 더했다(「동기화」). 남은 것: 메모리 서버(D-71 작업 A 의 전송 trait)로 도는 시험은 두지 않고 실제 서버 시험으로 대신했다 |
 | C 후속 | `RealFfiTest` 에 세션 겉면 — 이제 `SettingValue.Map` 으로 원격 STT 제공자를 만들 수 있다(D-75 작업 D). APK 의 ONNX Runtime 고지는 D-75 작업 D 가 넣었다 |
-| D-75 C | 미리보기 띠(`insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 일 때, `preview_on_change` 판정과 기록의 `output_mode`), 선택 텍스트를 선택 끝 뒤에 넣기 |
+| D-75 C | 미리보기 띠(`insertMode` 가 `PREVIEW` 일 때, 기록의 `output_mode`), 선택 텍스트를 선택 끝 뒤에 넣기 |
 | D-75 | 릴레이 화면·`relayOutcome` 문구는 작업 D 가 넣었다(android.md 「화면」). 동기화 화면·겉면은 작업 E 가 넣었다(android.md 「동기화」) |

@@ -80,7 +80,7 @@ erDiagram
 | `input_device` | TEXT | 녹음에 실제로 쓴 입력 장치 이름. 설정의 장치가 없어 기본 장치로 녹음했으면 그 장치 이름. 마이크별 품질 비교용 |
 | `mode` | TEXT | `dictate`, `dictate_with_context`, `command` (D-20) |
 | `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source`, `selection_editable` | TEXT, INTEGER | 선택 텍스트 맥락과, 선택이 있던 곳이 편집 가능했는지 (D-20) |
-| `output_mode` | TEXT | `auto`, `preview` (D-19). 프로필이 `preview_on_change`여도 이번 발화가 실제로 간 쪽을 남긴다 |
+| `output_mode` | TEXT | `auto`, `preview` (D-19). 프로필 값이 아니라 이번 발화가 실제로 간 쪽을 남긴다(녹음 중에 이번만 미리보기로 바꾼 것도 `preview`) |
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |

@@ -9,10 +9,33 @@ Set it per profile. Open **Profiles**, select a profile, and choose an option on
 | Option | When the preview panel opens |
 | --- | --- |
 | **Type right away** | Never. The text is typed as soon as it is ready. |
-| **Always preview** | After every dictation. |
-| **Only when changed** | Only when cleanup changed your tone or a safety check fell back to the uncleaned text. |
+| **Preview** | After every dictation. |
 
-To preview a single dictation, press <kbd>Tab</kbd> while recording. This works in every profile.
+On a new install, the **AI Coding Tools** profile uses **Preview** and the other profiles use **Type right away**.
+
+## Preview a single dictation
+
+While you record, the recording pill shows two buttons:
+
+| Button | Shortcut | What it does |
+| --- | --- | --- |
+| **Preview** | <kbd>Tab</kbd> | Opens the preview panel for this dictation only. Press it again to go back to typing right away. |
+| **Done** | <kbd>Enter</kbd> | Stops recording. The text is typed right away or opens in the panel, as set for this dictation. |
+
+If the profile already uses **Preview**, the pill shows **Opens in preview** instead of the **Preview** button.
+
+> [!NOTE]
+> Talkloft takes <kbd>Tab</kbd> and <kbd>Enter</kbd> only while it records. During that time, you cannot use them in other apps. After recording ends, they work as usual.
+
+If you hold a modifier key such as <kbd>Option</kbd> to record, the two shortcuts do not respond. Use the buttons, or tap the record shortcut to start instead of holding it.
+
+## Change or remove the two shortcuts
+
+1. Open **General > Input** and find **Preview this one** and **Finish and submit** under **Shortcuts**.
+2. To change a shortcut, press its key and then press the new key.
+3. To remove a shortcut, press the **✕** button next to its key. The button on the recording pill still works.
+
+If another shortcut already uses the same key, Talkloft keeps that shortcut. The line below the key says which one it is.
 
 ## Read the panel
 

@@ -8,12 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The recording pill has two buttons while you record. **Preview** opens the preview panel for this dictation only, and pressing it again turns that off. **Done** stops recording. Clicking them keeps the app you are typing in active.
+- Pressing Enter while you record stops recording and submits the dictation. Talkloft takes Enter only during recording, so you cannot use it in other apps until recording ends.
+- Two new shortcuts in **General > Input**: **Preview this one** (Tab) and **Finish and submit** (Enter). You can change or remove both. If one of your own shortcuts already uses the same key, yours keeps working and the new one stays off.
+- Shortcuts in **General > Input** and in profiles have a **✕** button that removes them. The record shortcut does not, because Talkloft needs it.
 - **Media while recording** in **General > Input** pauses what is playing, or lowers the Mac's volume to 20%, while you record, and puts it back when recording ends. Talkloft resumes only what it paused. The default, **Leave as is**, changes nothing.
 - `TALKLOFT_SYNC_BIND` and `TALKLOFT_RELAY_BIND` in the server's `.env` choose the address each port opens on, and `TALKLOFT_RELAY_CONFIG_FILE` sets where `relay.yaml` is.
 - A `SHA256SUMS` file on the release page lists the checksum of every file in the release.
 
 ### Changed
 
+- Profiles have two typing modes, **Type right away** and **Preview**. **Only when changed** is gone, and profiles that used it now open the preview after every dictation. To type without a preview, choose **Type right away** on the profile's **Typing** tab. On a new install, **AI Coding Tools** uses **Preview**.
+- Pressing Tab a second time while you record turns the preview off again. Tab now goes to other apps as soon as recording ends. Before, Talkloft also took it during processing.
+- Pressing Delete while you set a shortcut no longer removes the shortcut. Talkloft treats Delete like any other key. Use the **✕** button instead.
 - Talkloft has a new logo, in the app icon, the menu bar, Settings, and the Android launcher. The accent color is now the teal of the logo, on the desktop and on Android.
 - Self-hosted servers read their addresses from a `.env` file next to `compose.yaml`. If you run a server from an earlier version, do this before you update it:
   - Copy `.env.example` to `.env`, and set `TALKLOFT_SYNC_PUBLIC_URL`. It no longer defaults to `http://localhost:8787`. Without it, `invite create` prints only the invite code.

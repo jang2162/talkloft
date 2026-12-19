@@ -1,6 +1,6 @@
 # D-64 미리보기 패널은 닫을 때 애니메이션 없이 바로 내린다
 
-- 상태: 확정 (2026-11-16). 사용자 결정. [D-63](d-63-keys-after-the-preview-panel-leaves-the-screen.md)을 보완한다(패널이 화면 목록에서 빠지기까지 걸리는 시간).
+- 상태: 확정 (2026-11-16). 사용자 결정. [D-63](d-63-keys-after-the-preview-panel-leaves-the-screen.md)을 보완한다(패널이 화면 목록에서 빠지기까지 걸리는 시간). [D-92](d-92-preview-editor-voice-edits.md)로 일부 대체(녹음 알약도 닫힘 애니메이션을 끔).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「미리보기 패널」
 
 ## 결정

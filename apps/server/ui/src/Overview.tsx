@@ -26,14 +26,21 @@ export function Overview() {
 
   useEffect(load, [load]);
 
+  return <OverviewView data={data} busy={busy} failed={failed} onRefresh={() => !busy && load()} />;
+}
+
+type Props = { data: Data | null; busy: boolean; failed: string | null; onRefresh: () => void };
+
+export function OverviewView({ data, busy, failed, onRefresh }: Props) {
   const number = new Intl.NumberFormat(lang());
   const relay = data && relaySummary(data.relay);
 
   return (
     <>
       <div className="page-head">
-        <h1>{t("nav.overview")}</h1>
-        <button type="button" className="secondary" onClick={load} disabled={busy}>
+        <h1 tabIndex={-1}>{t("nav.overview")}</h1>
+        {/* `disabled` 는 초점을 `body` 로 보낸다. */}
+        <button type="button" className="secondary" onClick={onRefresh} aria-disabled={busy}>
           {t("overview.refresh")}
         </button>
       </div>

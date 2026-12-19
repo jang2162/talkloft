@@ -28,7 +28,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
       <h1>{t("login.title")}</h1>
       <label className="field">
         {t("login.key")}
-        <input ref={input} type="password" autoComplete="off" spellCheck={false} required autoFocus />
+        <input ref={input} type="password" autoComplete="new-password" spellCheck={false} required autoFocus />
       </label>
       <p className="hint">{t("login.help")}</p>
       {failed && (
@@ -36,7 +36,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
           {errorText(failed)}
         </p>
       )}
-      <button type="submit" disabled={busy}>
+      <button type="submit" aria-disabled={busy}>
         {t("login.submit")}
       </button>
     </form>

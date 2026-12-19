@@ -515,6 +515,13 @@ async fn screen_files_carry_the_security_headers() {
         );
         assert_eq!(reply.header("x-content-type-options"), "nosniff", "{path}");
         assert_eq!(reply.header("referrer-policy"), "no-referrer", "{path}");
+        // 해시가 든 자산만 오래 두고, 그것을 가리키는 화면은 늘 새로 받는다.
+        let cache = if path.starts_with("/assets/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-store"
+        };
+        assert_eq!(reply.header("cache-control"), cache, "{path}");
     }
 }
 

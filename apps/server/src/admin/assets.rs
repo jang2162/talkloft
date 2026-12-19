@@ -15,6 +15,7 @@ type Files = &'static [(&'static str, &'static [u8])];
 static FILES: Files = include!(concat!(env!("OUT_DIR"), "/ui_files.rs"));
 
 const INDEX: &str = "/index.html";
+const NO_STORE: &str = "no-store";
 
 const NOT_BUILT: &str = "<!doctype html>\n<meta charset=\"utf-8\">\n<title>talkloft server</title>\n\
 <p>The console UI was not built into this server.</p>\n<p>콘솔 화면이 빌드되지 않았다.</p>\n";
@@ -40,7 +41,7 @@ fn routes_for<S: Clone + Send + Sync + 'static>(files: Files) -> Router<S> {
     let page = get(move || async move {
         match index {
             Some(body) => file(INDEX, body),
-            None => Html(NOT_BUILT).into_response(),
+            None => ([(header::CACHE_CONTROL, NO_STORE)], Html(NOT_BUILT)).into_response(),
         }
     });
     let router = Router::new().route("/", page.clone()).route(INDEX, page);
@@ -62,7 +63,14 @@ fn file(path: &str, body: &'static [u8]) -> Response {
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     };
-    ([(header::CONTENT_TYPE, kind)], body).into_response()
+    // `/assets/` 의 파일은 이름에 내용의 해시가 있다. 그 밖은 옛 것이 남으면 없어진 자산을 불러 빈 화면이 된다.
+    let cache = if path.starts_with("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        NO_STORE
+    };
+    let headers = [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, cache)];
+    (headers, body).into_response()
 }
 
 #[cfg(test)]
@@ -122,6 +130,27 @@ mod tests {
         }
         for path in ["/assets/none.js", "/assets/../index.html", "/assets/"] {
             assert_eq!(get(BUILT, path).await.0, 404, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_hashed_assets_are_kept() {
+        async fn cache(files: Files, path: &str) -> String {
+            let request = Request::get(path).body(Body::empty()).unwrap();
+            let reply = routes_for::<()>(files).oneshot(request).await.unwrap();
+            let value = reply.headers().get("cache-control");
+            value.map_or("", |v| v.to_str().unwrap()).to_owned()
+        }
+        for path in ["/", "/index.html", "/favicon.svg"] {
+            assert_eq!(cache(BUILT, path).await, "no-store", "{path}");
+        }
+        assert_eq!(cache(&[], "/").await, "no-store");
+        for path in ["/assets/a.js", "/assets/a.css"] {
+            assert_eq!(
+                cache(BUILT, path).await,
+                "public, max-age=31536000, immutable",
+                "{path}"
+            );
         }
     }
 

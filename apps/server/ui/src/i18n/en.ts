@@ -27,7 +27,7 @@ export const en: Record<Key, string> = {
   "overview.usage": "Accounts and devices",
   "overview.accounts": "Accounts",
   "overview.devices": "Devices",
-  "overview.upstreams": "Configured {configured}, running {running}",
+  "overview.upstreams": "Inference servers: configured {configured}, running {running}",
   "relay.state.off": "Off",
   "relay.state.empty": "No inference server",
   "relay.state.ready": "Ready",

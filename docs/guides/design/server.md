@@ -74,7 +74,7 @@
 - **바꾸는 요청:** `GET`·`HEAD` 가 아니면 `Origin` 이 공개 주소의 origin 이거나, 루프백 `Host` 에 `http://<Host>` 여야 한다(403 `bad_origin`). 본문은 `Content-Type: application/json` 만 받고(415 `not_json`) 256 KiB 까지다(413 `too_large`).
 - **로그인:** `POST /api/login {"key"}`. 쿠키 `talkloft_admin_session` 은 `HttpOnly`·`SameSite=Strict`·`Path=/` 이고 `Origin` 이 `https` 면 `Secure` 다. 30분 쓰지 않거나, 12시간이 지나거나, 서버가 다시 뜨거나, 관리자 키를 다시 만들면(다른 프로세스에서도) 끝난다. 쿠키는 포트를 구분하지 않아 같은 호스트의 다른 서비스도 받는다. 믿지 않는 서비스가 있는 호스트면 콘솔에 따로 호스트 이름을 준다.
 - **로그인 없이 되는 것:** `/api/login` 과 화면 파일의 `GET`·`HEAD` 뿐이다. 화면 파일은 `/`, `/index.html` 과 실행 파일에 넣은 파일의 정확한 경로다. 나머지는 없는 경로(목록에 없는 `/assets/…` 포함)까지 401 `not_logged_in` 이다.
-- **응답:** 모두 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
+- **응답:** 모두 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 화면 파일은 `/assets/…`(이름에 해시가 있다)만 `public, max-age=31536000, immutable` 이고 나머지는 `no-store` 다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
 
 | API | 답 |
 | --- | --- |

@@ -130,6 +130,11 @@ h1 {
   margin: 0 0 6px;
 }
 
+/* 화면을 바꾼 뒤 초점을 받는 제목. 누르는 것이 아니라 테두리를 그리지 않는다. */
+h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 h2 {
   font-size: 15px;
   margin: 0 0 8px;
@@ -168,12 +173,12 @@ button {
   cursor: pointer;
 }
 
-button:where(:hover:not(:disabled)) {
+button:where(:hover:not([aria-disabled="true"])) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
 
-button:where(:active:not(:disabled)) {
+button:where(:active:not([aria-disabled="true"])) {
   background: var(--accent-active);
   border-color: var(--accent-active);
 }
@@ -184,7 +189,7 @@ button.secondary {
   border-color: var(--line-strong);
 }
 
-button:disabled {
+button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
 }

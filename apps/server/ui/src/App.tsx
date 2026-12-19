@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useReducer, useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";
 import { errorText, type Route, routeOf } from "./format";
 import { type Key, type Lang, t } from "./i18n/index.ts";
 import { chooseLang, useLang } from "./i18n/react";
 import { Login } from "./Login";
 import { Overview } from "./Overview";
-
-type Session = "checking" | "out" | "in" | { error: string };
+import { reduce, type Session, titleOf } from "./session";
 
 const NAV: [Route, Key][] = [
   ["overview", "nav.overview"],
@@ -23,8 +22,8 @@ function subscribeHash(listener: () => void) {
 export function App() {
   const lang = useLang();
   const route = routeOf(useSyncExternalStore(subscribeHash, () => window.location.hash));
-  const [session, setSession] = useState<Session>("checking");
-  const [failed, setFailed] = useState<string | null>(null);
+  const [{ session, failed }, dispatch] = useReducer(reduce, { session: "checking", failed: null });
+  const setSession = useCallback((next: Session) => dispatch({ type: "session", session: next }), []);
 
   const check = useCallback(() => {
     setSession("checking");
@@ -34,22 +33,26 @@ export function App() {
         if (error.status !== 401) setSession({ error: error.code });
       },
     );
-  }, []);
+  }, [setSession]);
 
   useEffect(() => {
     api.onUnauthorized(() => setSession("out"));
     check();
-  }, [check]);
+  }, [check, setSession]);
 
   useEffect(() => {
-    document.title = t("app.title");
-  }, [lang]);
+    document.title = titleOf(session, route);
+  }, [session, route, lang]);
+
+  // 화면이 바뀌면 제목으로 초점을 옮긴다. 누른 것이 사라져 초점이 `body` 로 떨어지지 않게 한다.
+  useEffect(() => {
+    if (session === "in") document.querySelector<HTMLElement>("main h1")?.focus();
+  }, [session, route]);
 
   const logout = () => {
-    setFailed(null);
     api.post("/api/logout", {}).then(
       () => setSession("out"),
-      (error: ApiError) => setFailed(error.code),
+      (error: ApiError) => dispatch({ type: "logoutFailed", error }),
     );
   };
 
@@ -108,7 +111,7 @@ export function App() {
             <Overview />
           ) : (
             <>
-              <h1>{t(route === "accounts" ? "nav.accounts" : "nav.relay")}</h1>
+              <h1 tabIndex={-1}>{t(route === "accounts" ? "nav.accounts" : "nav.relay")}</h1>
               <p className="hint">{t("soon.body")}</p>
             </>
           ))}

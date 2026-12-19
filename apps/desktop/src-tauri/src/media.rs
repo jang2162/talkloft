@@ -28,16 +28,32 @@ const LOWERED: f32 = 0.2;
 /// 작은 걸음(⌥⇧ 와 함께)이 1/64(약 0.0156)이다.
 const SAME_VOLUME: f32 = 0.01;
 
-/// 명령을 보낸 뒤 상태가 바뀌었는지 볼 시간과 간격.
+/// 장치가 우리가 쓴 값을 반올림했다고 볼 가장 큰 차이. 16단계 장치의 반 걸음(약 0.033)보다 크고 볼륨 키의 보통
+/// 걸음(1/16 = 0.0625)보다 작다 — 낮춘 직후 사용자가 누른 볼륨 키를 반올림으로 읽지 않게.
+const ROUNDING: f32 = 0.05;
+
+/// 볼륨을 쓴 뒤 다시 읽는 횟수([`Pace::step`] 간격). 같은 값이 `STEADY_READS` 번 이어지면 자리를 잡은 것이고(150 ms),
+/// 아니어도 `MAX_READS` 번(300 ms)에서 그만둔다. CoreAudio 의 쓰기는 비동기라 바로 읽은 값은 마지막 값이 아닐 수 있다.
+const STEADY_READS: usize = 5;
+const MAX_READS: usize = 10;
+
+/// 되돌리지 못한 볼륨을 저절로 다시 시도하는 횟수([`Pace::retry`] 간격, 4초). 녹음이 시작되거나 끝나면 다시 센다.
+const RETRIES: usize = 8;
+
+/// 기다리는 시간들. 시험은 짧게 준다.
 #[derive(Clone, Copy, Debug)]
-struct Confirm {
-    limit: Duration,
+struct Pace {
+    /// 명령을 보낸 뒤 재생 상태가 바뀌었는지 볼 시간.
+    confirm: Duration,
+    /// 다시 읽는 간격.
     step: Duration,
+    retry: Duration,
 }
 
-const CONFIRM: Confirm = Confirm {
-    limit: Duration::from_millis(1500),
+const PACE: Pace = Pace {
+    confirm: Duration::from_millis(1500),
     step: Duration::from_millis(30),
+    retry: Duration::from_millis(500),
 };
 
 /// 낮춘 볼륨의 표시가 있는 파일(데이터 폴더).
@@ -48,7 +64,35 @@ pub const MARK_FILE: &str = "lowered-volume.json";
 struct Lowered {
     uid: String,
     original: f32,
+    /// 우리가 쓴 값.
     lowered: f32,
+    /// 장치가 자리를 잡은 값. 장치가 반올림하면 쓴 값과 다르다.
+    read: f32,
+    /// 쓴 값이 아직 자리를 잡는 중이다. 이때 되돌리면 지금 값이 원래 값과 낮춘 값 사이 어디든 우리가 바꾼 것이다.
+    #[serde(skip)]
+    moving: bool,
+}
+
+impl Lowered {
+    /// 지금 값이 우리가 낮춘 것인가. 아니면 사용자가 바꾼 것이다.
+    fn is_ours(&self, now: f32) -> bool {
+        if self.moving {
+            return now >= self.lowered - ROUNDING && now <= self.original + SAME_VOLUME;
+        }
+        // 작은 볼륨에서는 0 도 낮춘 값과 가깝다. 장치가 0 으로 반올림한 것이 아니면 사용자가 소리를 끈 것이다.
+        if now == 0.0 {
+            return self.read == 0.0;
+        }
+        same_volume(now, self.lowered) || same_volume(now, self.read)
+    }
+
+    /// 앱이 쓸 수 있는 값인가. 아니면 깨진 표시다.
+    fn is_valid(&self) -> bool {
+        let level = 0.0..=1.0;
+        level.contains(&self.original)
+            && level.contains(&self.read)
+            && (0.0..=self.original).contains(&self.lowered)
+    }
 }
 
 enum Message {
@@ -71,20 +115,24 @@ enum Message {
 pub struct RecordingMedia {
     worker: mpsc::Sender<Message>,
     next: AtomicU64,
+    /// 앱이 끝나는 중이다. 작업 스레드가 이것을 보고 새로 멈추거나 낮추지 않는다.
+    closing: Arc<AtomicBool>,
 }
 
 impl RecordingMedia {
     /// 작업 스레드를 띄운다. 먼저 `mark` 에 남은 표시(앞 실행이 되돌리지 못한 볼륨)를 처리한다. 표시가 없고 설정이
     /// `keep` 이면 OS 를 부르지 않는다.
     pub fn start(os: Box<dyn MediaOs>, mark: PathBuf) -> Arc<Self> {
-        Self::start_with(os, mark, CONFIRM)
+        Self::start_with(os, mark, PACE)
     }
 
-    fn start_with(os: Box<dyn MediaOs>, mark: PathBuf, confirm: Confirm) -> Arc<Self> {
+    fn start_with(os: Box<dyn MediaOs>, mark: PathBuf, pace: Pace) -> Arc<Self> {
         let (worker, messages) = mpsc::channel();
+        let closing = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&closing);
         let spawned = std::thread::Builder::new()
             .name("talkloft-media".into())
-            .spawn(move || Worker::new(os, mark, confirm).run(&messages));
+            .spawn(move || Worker::new(os, mark, pace, seen).run(&messages));
         if let Err(error) = spawned {
             // 받는 쪽이 없으면 보낸 것은 버려진다 — 미디어를 건드리지 않을 뿐이다.
             tracing::warn!(%error, "media worker not started");
@@ -92,14 +140,13 @@ impl RecordingMedia {
         Arc::new(Self {
             worker,
             next: AtomicU64::new(0),
+            closing,
         })
     }
 
-    /// 녹음이 시작됐다. 돌려준 것을 버리면 끝난 것이다. `keep` 이면 할 일이 없다.
-    fn begin(&self, mode: MediaDuringRecording) -> Option<MediaHold> {
-        if mode == MediaDuringRecording::Keep {
-            return None;
-        }
+    /// 녹음이 시작됐다. 돌려준 것을 버리면 끝난 것이다. `keep` 도 알린다 — 앞에서 되돌리지 못한 볼륨이 있으면 방식과
+    /// 상관없이 다시 시도하고, 없으면 OS 를 부르지 않는다.
+    fn begin(&self, mode: MediaDuringRecording) -> MediaHold {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let ended = Arc::new(AtomicBool::new(false));
         let _ = self.worker.send(Message::Begin {
@@ -107,15 +154,16 @@ impl RecordingMedia {
             mode,
             ended: Arc::clone(&ended),
         });
-        Some(MediaHold {
+        MediaHold {
             id,
             ended,
             worker: self.worker.clone(),
-        })
+        }
     }
 
     /// 앱이 끝난다: 아직 되돌리지 않은 것을 되돌린다. `limit` 까지 기다린다.
     pub fn finish(&self, limit: Duration) {
+        self.closing.store(true, Ordering::SeqCst);
         let (done, finished) = mpsc::channel();
         if self.worker.send(Message::Finish(done)).is_ok()
             && finished.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout)
@@ -148,10 +196,8 @@ pub fn record(
     open: impl FnOnce() -> Result<Arc<dyn Recording>, NotStarted>,
 ) -> Result<Arc<dyn Recording>, NotStarted> {
     let recording = open()?;
-    Ok(match media.begin(mode) {
-        Some(hold) => crate::dictation::hold_while_recording(recording, hold),
-        None => recording,
-    })
+    let hold = media.begin(mode);
+    Ok(crate::dictation::hold_while_recording(recording, hold))
 }
 
 // --- 작업 스레드 ------------------------------------------------------------------------------
@@ -160,25 +206,27 @@ pub fn record(
 enum Applied {
     /// 우리가 멈춘 것을 확인한 앱.
     Paused(PlayingApp),
-    /// 볼륨을 낮췄다. 되돌릴 값은 [`Worker::lowered`] 에 있다.
-    Lowered,
+    /// 이 장치의 볼륨을 낮췄다. 되돌릴 값은 [`Worker::lowered`] 에 있다.
+    Lowered(String),
 }
 
 struct Worker {
     os: Box<dyn MediaOs>,
     mark: PathBuf,
-    confirm: Confirm,
+    pace: Pace,
+    closing: Arc<AtomicBool>,
     /// 낮췄고 아직 되돌리지 않은 장치. 표시 파일과 같다. 보통 많아야 하나이고, 녹음 중에 뽑은 장치가 남으면 늘어난다.
     lowered: Vec<Lowered>,
     active: Option<(u64, Applied)>,
 }
 
 impl Worker {
-    fn new(os: Box<dyn MediaOs>, mark: PathBuf, confirm: Confirm) -> Self {
+    fn new(os: Box<dyn MediaOs>, mark: PathBuf, pace: Pace, closing: Arc<AtomicBool>) -> Self {
         Self {
             os,
             mark,
-            confirm,
+            pace,
+            closing,
             lowered: Vec::new(),
             active: None,
         }
@@ -186,19 +234,41 @@ impl Worker {
 
     fn run(mut self, messages: &mpsc::Receiver<Message>) {
         self.lowered = self.read_mark();
-        self.restore_volumes();
-        for message in messages {
+        self.restore_leftovers();
+        let mut retries = 0;
+        loop {
+            let message = if retries < RETRIES && self.has_leftovers() {
+                match messages.recv_timeout(self.pace.retry) {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        retries += 1;
+                        self.restore_leftovers();
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            } else {
+                match messages.recv() {
+                    Ok(message) => message,
+                    Err(mpsc::RecvError) => return,
+                }
+            };
             match message {
                 Message::Begin { id, mode, ended } => {
+                    retries = 0;
                     self.restore();
                     self.active = self.apply(mode, &ended).map(|applied| (id, applied));
                 }
                 Message::End { id } => {
+                    retries = 0;
+                    // 다른 녹음이 이미 이어받았으면 그 녹음이 한 일은 두고 남은 것만 본다.
                     if self
                         .active
                         .as_ref()
-                        .is_some_and(|(active, _)| *active == id)
+                        .is_some_and(|(active, _)| *active != id)
                     {
+                        self.restore_leftovers();
+                    } else {
                         self.restore();
                     }
                 }
@@ -213,8 +283,13 @@ impl Worker {
         }
     }
 
+    /// 녹음이 끝났거나 앱이 끝나는 중이다. 새로 멈추거나 낮추지 않는다.
+    fn is_over(&self, ended: &AtomicBool) -> bool {
+        ended.load(Ordering::SeqCst) || self.closing.load(Ordering::SeqCst)
+    }
+
     fn apply(&mut self, mode: MediaDuringRecording, ended: &AtomicBool) -> Option<Applied> {
-        if ended.load(Ordering::SeqCst) {
+        if self.is_over(ended) {
             return None;
         }
         match mode {
@@ -227,25 +302,23 @@ impl Worker {
                 })
                 .map(Applied::Paused),
             MediaDuringRecording::LowerVolume => self
-                .lower()
+                .lower(ended)
                 .unwrap_or_else(|error| {
                     tracing::warn!(%error, "volume not lowered");
-                    false
+                    None
                 })
-                .then_some(Applied::Lowered),
+                .map(Applied::Lowered),
         }
     }
 
+    /// 진행 중인 녹음에 한 일을 되돌리고, 앞에서 되돌리지 못한 볼륨도 다시 본다.
     fn restore(&mut self) {
-        match self.active.take() {
-            None => {}
-            Some((_, Applied::Paused(app))) => {
-                if let Err(error) = self.resume(&app) {
-                    tracing::warn!(%error, "media not resumed");
-                }
-            }
-            Some((_, Applied::Lowered)) => self.restore_volumes(),
+        if let Some((_, Applied::Paused(app))) = self.active.take()
+            && let Err(error) = self.resume(&app)
+        {
+            tracing::warn!(%error, "media not resumed");
         }
+        self.restore_leftovers();
     }
 
     // --- 일시 정지 ---
@@ -257,8 +330,8 @@ impl Worker {
         let Some(app) = now.app.filter(|_| now.playing) else {
             return Ok(None);
         };
-        // 읽는 사이 녹음이 끝났으면 멈출 까닭이 없다.
-        if ended.load(Ordering::SeqCst) {
+        // 읽는 사이 녹음이나 앱이 끝났으면 멈출 까닭이 없다.
+        if self.is_over(ended) {
             return Ok(None);
         }
         self.os.pause()?;
@@ -288,7 +361,7 @@ impl Worker {
 
     /// `app` 의 재생 여부가 `playing` 이 될 때까지 본다. 읽기 실패는 아직 모르는 것으로 본다.
     fn confirmed(&self, app: &PlayingApp, playing: bool) -> bool {
-        let deadline = Instant::now() + self.confirm.limit;
+        let deadline = Instant::now() + self.pace.confirm;
         loop {
             if let Ok(now) = self.os.now_playing()
                 && now.playing == playing
@@ -299,94 +372,141 @@ impl Worker {
             if Instant::now() >= deadline {
                 return false;
             }
-            std::thread::sleep(self.confirm.step);
+            std::thread::sleep(self.pace.step);
         }
     }
 
     // --- 볼륨 낮추기 ---
 
-    /// 기본 출력 장치의 볼륨을 낮춘다. 낮췄으면 `true`. 볼륨을 쓸 수 없는 장치, 음소거, 이미 0 이면 아무것도 하지 않는다.
+    /// 기본 출력 장치의 볼륨을 낮추고 그 장치를 준다. 볼륨을 쓸 수 없는 장치, 음소거, 이미 0 이면 아무것도 하지 않는다.
     ///
     /// 표시를 먼저 쓴다: 낮춘 뒤에 쓰면 그 사이 앱이 죽었을 때 볼륨이 작은 채로 남는다. 표시를 쓰지 못하면 낮추지 않는다.
-    fn lower(&mut self) -> Result<bool, MediaError> {
-        // 앞에서 되돌리지 못한 장치가 다시 연결됐으면 먼저 되돌린다. 낮춘 값을 원래 값으로 기억하지 않게.
-        self.restore_volumes();
+    fn lower(&mut self, ended: &AtomicBool) -> Result<Option<String>, MediaError> {
         let Some(level) = self
             .os
             .default_output()?
             .filter(|level| !level.muted && level.volume > 0.0)
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        if self.lowered.iter().any(|l| l.uid == level.uid) {
-            return Ok(false);
+        let uid = level.uid;
+        // 앞에서 낮추고 되돌리지 못한 장치다. 다시 낮추지 않고(낮춘 값이 원래 값이 된다) 이 녹음이 이어받아 되돌린다.
+        if self.lowered.iter().any(|entry| entry.uid == uid) {
+            return Ok(Some(uid));
         }
+        let target = level.volume * LOWERED;
         self.lowered.push(Lowered {
-            uid: level.uid.clone(),
+            uid: uid.clone(),
             original: level.volume,
-            lowered: level.volume * LOWERED,
+            lowered: target,
+            read: target,
+            moving: true,
         });
         if let Err(error) = self.write_mark() {
             tracing::warn!(%error, "lowered volume mark not written; volume left as it is");
             self.lowered.pop();
-            return Ok(false);
+            return Ok(None);
         }
-        if let Err(error) = self
-            .os
-            .set_output_volume(&level.uid, level.volume * LOWERED)
-        {
+        if let Err(error) = self.os.set_output_volume(&uid, target) {
             self.lowered.pop();
             self.save_mark();
             return Err(error);
         }
-        // 장치가 반올림했으면 실제로 들어간 값을 기억한다. 아직 옛 값이 읽히면 넣은 값을 그대로 둔다.
-        if let Ok(Some(now)) = self.os.output_volume(&level.uid)
-            && !same_volume(now, level.volume)
-            && let Some(last) = self.lowered.last_mut()
-            && last.lowered != now
-        {
-            last.lowered = now;
-            self.save_mark();
-        }
         tracing::info!("output volume lowered while recording");
-        Ok(true)
+        let read = self.watch_volume(&uid, |_| self.is_over(ended));
+        // 자리를 잡기 전에 끝났으면 `moving` 인 채로 바로 되돌린다.
+        if !self.is_over(ended)
+            && let Some(entry) = self.lowered.last_mut()
+        {
+            entry.moving = false;
+            // 반올림이라기에는 먼 값은 그 사이 사용자가 바꾼 것이거나 아직 움직이는 중인 값이라 기억하지 않는다.
+            if let Some(read) = read.filter(|read| (read - target).abs() <= ROUNDING)
+                && read != target
+            {
+                entry.read = read;
+                self.save_mark();
+            }
+        }
+        Ok(Some(uid))
     }
 
-    /// 낮춘 장치마다 지금 값이 우리가 낮춘 값이면 되돌린다. 다르면 사용자가 바꾼 것이라 둔다. 장치가 지금 없거나 쓰지
-    /// 못했으면 표시를 남겨 다음 번(다음 낮추기, 다음 시작)에 다시 본다.
-    fn restore_volumes(&mut self) {
-        if self.lowered.is_empty() {
+    /// 볼륨을 쓴 뒤 값이 자리를 잡을 때까지 다시 읽어 마지막 값을 준다. `enough` 가 참이면 그만 본다. 읽지 못하면 `None`.
+    fn watch_volume(&self, uid: &str, enough: impl Fn(f32) -> bool) -> Option<f32> {
+        let mut last = None;
+        let mut same = 0;
+        for read in 1..=MAX_READS {
+            let now = self.os.output_volume(uid).ok().flatten()?;
+            same = if last == Some(now) { same + 1 } else { 1 };
+            last = Some(now);
+            if same >= STEADY_READS || read == MAX_READS || enough(now) {
+                break;
+            }
+            std::thread::sleep(self.pace.step);
+        }
+        last
+    }
+
+    /// 지금 녹음이 낮춰 둔 장치. 그 녹음이 끝날 때까지 되돌리지 않는다.
+    fn lowered_now(&self) -> Option<&str> {
+        match &self.active {
+            Some((_, Applied::Lowered(uid))) => Some(uid),
+            _ => None,
+        }
+    }
+
+    fn has_leftovers(&self) -> bool {
+        let active = self.lowered_now();
+        self.lowered.iter().any(|l| Some(l.uid.as_str()) != active)
+    }
+
+    /// 지금 녹음의 것이 아닌 낮춘 볼륨을 되돌린다. 장치가 지금 없거나 쓰지 못했으면 표시를 남겨 다음 번(몇 초 동안의 다시
+    /// 시도, 다음 녹음의 시작과 끝, 앱의 끝, 다음 시작)에 다시 본다. 남은 것이 없으면 OS 를 부르지 않는다.
+    fn restore_leftovers(&mut self) {
+        if !self.has_leftovers() {
             return;
         }
-        let os = &self.os;
-        self.lowered.retain(|entry| {
-            let restored = os.output_volume(&entry.uid).and_then(|now| match now {
-                None => Ok(false),
-                Some(now) if same_volume(now, entry.lowered) => {
-                    os.set_output_volume(&entry.uid, entry.original).map(|()| {
-                        tracing::info!("output volume restored");
-                        true
-                    })
+        let active = self.lowered_now().map(str::to_owned);
+        let mut kept = Vec::new();
+        for mut entry in std::mem::take(&mut self.lowered) {
+            if Some(&entry.uid) != active.as_ref() {
+                match self.restore_volume(&entry) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%error, "output volume not restored"),
                 }
-                Some(_) => {
-                    tracing::info!("output volume left as it is; it changed while recording");
-                    Ok(true)
-                }
-            });
-            match restored {
-                Ok(done) => !done,
-                Err(error) => {
-                    tracing::warn!(%error, "output volume not restored");
-                    true
-                }
+                // 다음에 볼 때는 자리를 잡은 뒤다.
+                entry.moving = false;
             }
-        });
+            kept.push(entry);
+        }
+        self.lowered = kept;
         self.save_mark();
+    }
+
+    /// 지금 값이 우리가 낮춘 것이면 되돌린다. 다르면 사용자가 바꾼 것이라 둔다. 더 볼 것이 없으면 `true`.
+    fn restore_volume(&self, entry: &Lowered) -> Result<bool, MediaError> {
+        let Some(now) = self.os.output_volume(&entry.uid)? else {
+            return Ok(false);
+        };
+        if !entry.is_ours(now) {
+            tracing::info!("output volume left as it is; it changed while recording");
+            return Ok(true);
+        }
+        self.os.set_output_volume(&entry.uid, entry.original)?;
+        // 들어갈 때까지 본다. 곧바로 이어진 녹음이 아직 낮은 값을 원래 값으로 기억하지 않게.
+        let back = |now| same_volume(now, entry.original);
+        let restored = self
+            .watch_volume(&entry.uid, back)
+            .is_some_and(|now| back(now) || !entry.is_ours(now));
+        if restored {
+            tracing::info!("output volume restored");
+        }
+        Ok(restored)
     }
 
     // --- 표시 파일 ---
 
-    /// 읽지 못하는 표시(깨짐)는 지운다 — 되돌릴 값을 알 수 없다.
+    /// 읽지 못하거나 값이 범위 밖인 표시(깨짐)는 지운다 — 되돌릴 값을 알 수 없다.
     fn read_mark(&self) -> Vec<Lowered> {
         let bytes = match std::fs::read(&self.mark) {
             Ok(bytes) => bytes,
@@ -396,11 +516,14 @@ impl Worker {
                 return Vec::new();
             }
         };
-        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-            tracing::warn!(%error, "lowered volume mark not understood; removed");
-            let _ = std::fs::remove_file(&self.mark);
-            Vec::new()
-        })
+        match serde_json::from_slice::<Vec<Lowered>>(&bytes) {
+            Ok(entries) if entries.iter().all(Lowered::is_valid) => entries,
+            _ => {
+                tracing::warn!("lowered volume mark not understood; removed");
+                let _ = std::fs::remove_file(&self.mark);
+                Vec::new()
+            }
+        }
     }
 
     fn write_mark(&self) -> io::Result<()> {

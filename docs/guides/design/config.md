@@ -21,7 +21,7 @@
 | macOS | `~/Library/Application Support/talkloft/data/` |
 | Windows | `%LOCALAPPDATA%\talkloft\` |
 
-- 데이터 폴더에는 설정 DB `settings.db`, 기록 DB `talkloft.db`, 모델 `models/`, 로그 `logs/`, 이 기기 ID 파일 `device_id`([storage](storage.md#device))를 둔다.
+- 데이터 폴더에는 설정 DB `settings.db`, 기록 DB `talkloft.db`, 모델 `models/`, 로그 `logs/`, 이 기기 ID 파일 `device_id`([storage](storage.md#device))를 둔다. 녹음 중 낮춘 볼륨의 표시 `lowered-volume.json`([단축키와 프로필](hotkeys-profiles.md) 「녹음 중 미디어」)도 여기 두며, 낮춘 동안에만 있다.
 - 데이터 폴더의 위치는 `talkloft-runtime`(`paths`)이 정하고 앱과 CLI가 같은 함수를 쓴다. 위 표에 없는 OS는 위치를 지어내지 않고 오류로 알린다. 그런 환경에서 CLI는 경로를 인자(`--data-dir`, `--db` 등)로 받는다.
 - 설정 폴더는 두지 않는다. 앱은 macOS `~/Library/Application Support/talkloft/`, Windows `%APPDATA%\talkloft\`의 YAML을 읽지 않는다. YAML은 사용자가 고른 곳으로 내보내고, 고른 곳에서 가져온다.
 

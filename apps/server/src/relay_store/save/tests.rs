@@ -147,6 +147,8 @@ fn a_folder_that_cannot_be_made_private_is_refused() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_folder_that_cannot_be_made_private_is_refused() {
+    use crate::relay_store::CONFIG_FILE;
+
     assert!(require_private(Path::new("/proc/self")).is_err());
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());

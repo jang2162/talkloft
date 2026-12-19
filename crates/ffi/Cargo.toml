@@ -50,7 +50,7 @@ jni.workspace = true
 # 결정적 단계 동등 시험이 합성 픽스처(eval/fixtures/synthetic-manifest.yaml)를 매니페스트 형식으로 읽는다. 시험에만 쓴다(금지 의존 검사는 normal·build 만 본다).
 talkloft-eval.workspace = true
 # 루프백 임의 포트에 띄운 실제 릴레이로 받아쓰기 세션을 끝까지 돌린다(D-74 작업 F). 시험에만 쓴다.
-talkloft-relay.workspace = true
+talkloft-relay = { workspace = true, features = ["test-support"] }
 # 루프백 임의 포트에 띄운 실제 동기화 서버로 동기화 겉면을 끝까지 돌린다(D-75 작업 E). 시험에만 쓴다.
 talkloft-sync-server.workspace = true
 # 로그 카나리아 시험을 자식 프로세스로 다시 띄운다(`test_support::run_log_child`, workspace.md 「시험」).

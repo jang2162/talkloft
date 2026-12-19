@@ -4,32 +4,30 @@
 //! 원본이다.
 //!
 //! 릴레이는 평문을 본다(D-74 「신뢰 경계」). 그래서 받아쓴 글·오디오·사전·지시문은 메모리에만 두고, 로그·디스크·오류
-//! 응답에 남기지 않는다. 로그는 시각·토큰 이름·세션 ID·조각 수·크기·업스트림 ID·오류 분류·걸린 시간뿐이다.
+//! 응답에 남기지 않는다. 로그는 시각·계정·기기·세션 ID·조각 수·크기·업스트림 ID·오류 분류·걸린 시간뿐이다.
 
+pub mod auth;
 pub mod bundle;
 pub mod config;
-pub mod db;
 mod gateway;
 pub mod http;
 pub mod keys;
 pub mod qr;
 pub mod session;
-mod token;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod upstream;
 mod wav;
 
 use std::net::SocketAddr;
 
+pub use auth::{AuthError, Caller, TokenAuth};
 pub use config::RelayConfig;
-pub use db::Db;
 pub use http::AppState;
 pub use session::SessionSettings;
 pub use upstream::{HealthTiming, Upstreams};
 
-/// 기본 듣기 주소. 컨테이너는 `0.0.0.0:8790` 으로 바꾼다(Dockerfile). 동기화 서버는 8787 이다.
-pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
-
-/// 릴레이 실행 파일의 판(`/v1/info` 의 `relay_version`).
+/// 릴레이의 판(`/v1/info` 의 `relay_version`).
 pub const RELAY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 지금 시각(유닉스 밀리초).

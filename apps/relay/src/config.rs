@@ -94,10 +94,47 @@ struct RawFile {
 }
 
 impl RelayConfig {
+    /// 업스트림이 하나도 없는 설정. 릴레이는 이 상태로도 뜨고, 세션은 `no_upstream` 으로 거절한다.
+    pub fn empty() -> Self {
+        Self {
+            stt: Vec::new(),
+            llm: Vec::new(),
+        }
+    }
+
+    /// 없는 파일은 [`Self::empty`] 다. 다른 읽기 오류(권한 등)는 오류다 — 빈 설정으로 읽으면 업스트림이 조용히 사라진다.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| ConfigError(vec![format!("{}: cannot read: {e}", path.display())]))?;
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
+            Err(e) => {
+                return Err(ConfigError(vec![format!(
+                    "{}: cannot read: {e}",
+                    path.display()
+                )]));
+            }
+        };
         Self::parse(path, &text)
+    }
+
+    /// 읽지 못하는 키 참조. 한 줄에 `llm[1].api_key: <까닭>` 하나.
+    pub fn missing_keys(&self) -> Vec<String> {
+        let stt = self
+            .stt
+            .iter()
+            .enumerate()
+            .map(|(i, u)| ("stt", i, u.api_key.as_ref()));
+        let llm = self
+            .llm
+            .iter()
+            .enumerate()
+            .map(|(i, u)| ("llm", i, u.api_key.as_ref()));
+        stt.chain(llm)
+            .filter_map(|(role, i, key)| {
+                let error = key?.resolve().err()?;
+                Some(format!("{role}[{i}].api_key: {error}"))
+            })
+            .collect()
     }
 
     pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
@@ -120,10 +157,6 @@ impl RelayConfig {
             .filter_map(|(i, v)| llm_entry(&format!("llm[{i}]"), v, &mut ids, &mut errors))
             .collect();
         let config = Self { stt, llm };
-        if errors.is_empty() && config.stt.is_empty() && config.llm.is_empty() {
-            errors
-                .push("relay.yaml: no upstream; add at least one `stt` or `llm` entry".to_owned());
-        }
         if errors.is_empty() {
             Ok(config)
         } else {

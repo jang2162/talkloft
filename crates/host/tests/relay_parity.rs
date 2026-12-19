@@ -1,5 +1,5 @@
 //! 통합 처리 동등 시험(D-74 작업 D, D-72 「결과가 같은지 보는 방법」의 결정적 단계 꼴): 같은 가짜 STT·LLM 업스트림을
-//! (1) 기기의 단계별 체인으로, (2) 루프백 임의 포트에 띄운 실제 릴레이(`talkloft-relay` 라이브러리, 임시 데이터 폴더)를 거쳐
+//! (1) 기기의 단계별 체인으로, (2) 루프백 임의 포트에 띄운 실제 릴레이(`talkloft-relay` 라이브러리, 메모리의 토큰 표)를 거쳐
 //! 돌려 **최종 글·`prompt_version_id`·출력 검사 판정**이 같은지 본다. 업스트림이 받은 STT·LLM 요청도 같은지 본다(오디오
 //! 본문만 빼고 — 릴레이 길은 Opus 왕복을 거친다).
 //!
@@ -218,14 +218,12 @@ struct RunningRelay {
     token: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
-    _dir: tempfile::TempDir,
 }
 
 impl RunningRelay {
     async fn start(fake: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(talkloft_relay::Db::open_in(dir.path()).unwrap());
-        let token = db.create("parity", talkloft_relay::now_ms()).unwrap().token;
+        let auth = Arc::new(talkloft_relay::test_support::StaticTokens::default());
+        let token = auth.issue("acct", "parity");
         let config =
             talkloft_relay::RelayConfig::parse(Path::new("relay.yaml"), &relay_yaml(fake)).unwrap();
         let upstreams = talkloft_relay::Upstreams::build(&config).unwrap();
@@ -235,7 +233,7 @@ impl RunningRelay {
             timeout: Duration::from_secs(2),
         });
         let state = talkloft_relay::AppState::new(
-            db,
+            auth,
             upstreams,
             talkloft_relay::SessionSettings::default(),
         );
@@ -254,7 +252,6 @@ impl RunningRelay {
             token,
             stop: Some(stop),
             task,
-            _dir: dir,
         }
     }
 

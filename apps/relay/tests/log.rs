@@ -179,13 +179,11 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         assert_eq!(reply.status, 200, "{reply:?}");
     });
 
-    // 서버를 멈춘 뒤(DB 를 닫은 뒤) 데이터 폴더를 본다. 폴더는 남긴다.
-    let TestRelay { dir: data, .. } = relay;
-    let data_dir = data.path().to_path_buf();
+    drop(relay);
     drop(rt);
 
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    // 요청 줄은 남는다(시각·토큰 이름·세션 ID·조각 수·크기·업스트림·오류 분류·걸린 시간).
+    // 요청 줄은 남는다(시각·계정·기기·세션 ID·조각 수·크기·업스트림·오류 분류·걸린 시간).
     let request_lines: Vec<&str> = log
         .lines()
         .filter(|l| l.contains(REQUEST_LOG_TARGET))
@@ -196,7 +194,8 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         .find(|l| l.contains("/finish") && l.contains("status=200"))
         .unwrap();
     for field in [
-        "token=\"canary-phone\"",
+        "account=\"acct\"",
+        "device=\"canary-phone\"",
         "session=",
         "chunk=2",
         "upstream=\"ollama\"",
@@ -214,16 +213,6 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         assert!(!log.contains(canary), "log contains {canary}:\n{log}");
     }
     assert!(!log.contains(&token), "log contains the token");
-    // 데이터 폴더에는 토큰 DB 뿐이고, 그 안에도 내용·토큰이 없다.
-    for file in files_under(&data_dir) {
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.starts_with("relay.db"), "unexpected file {name}");
-        let bytes = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
-        for canary in CANARIES {
-            assert!(!bytes.contains(canary), "{name} contains {canary}");
-        }
-        assert!(!bytes.contains(&token), "{name} contains the token");
-    }
     let leftovers = files_under(tmp.path());
     assert!(leftovers.is_empty(), "temporary files: {leftovers:?}");
 }

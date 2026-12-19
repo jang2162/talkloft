@@ -2,10 +2,14 @@
 
 mod support;
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
 use support::*;
+use talkloft_relay::{
+    AppState, AuthError, Caller, RelayConfig, SessionSettings, TokenAuth, Upstreams,
+};
 use talkloft_relay_proto::{
     CHUNK_CONTENT_TYPE, MAX_CHUNK_BODY_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION, RelayInfo,
     UpstreamStatus, path,
@@ -79,7 +83,7 @@ async fn a_revoked_token_stops_working_at_once_and_sessions_belong_to_their_toke
     assert_eq!((other.status, other.error()), (404, "not_found"));
     assert_eq!(phone.chunk(&session, 0, opus_chunk(0.2)).await.status, 200);
 
-    relay.db.revoke("phone").unwrap();
+    relay.auth.remove(&phone.token);
     let after = phone.chunk(&session, 1, opus_chunk(0.2)).await;
     assert_eq!((after.status, after.error()), (401, "unauthorized"));
     assert_eq!(phone.get(path::INFO).await.status, 401);
@@ -319,4 +323,62 @@ async fn the_app_provider_works_against_the_gateway() {
         .unwrap();
     assert_eq!(result.text.expose(), "앱 글");
     assert_eq!(result.model, "fake-llm");
+}
+
+#[tokio::test]
+async fn the_same_device_id_in_two_accounts_does_not_share_sessions() {
+    let stt = FakeUpstream::start();
+    let relay = TestRelay::start(&yaml(&[("whisper", &stt)], &[]));
+    let a = relay.client(&relay.auth.issue("a", "phone"));
+    let b = relay.client(&relay.auth.issue("b", "phone"));
+    let session = a.open_ok(&bundle()).await;
+    let other = b.chunk(&session, 0, opus_chunk(0.2)).await;
+    assert_eq!((other.status, other.error()), (404, "not_found"));
+    // 상한은 (계정, 기기)마다 센다.
+    for _ in 1..4 {
+        a.open_ok(&bundle()).await;
+    }
+    b.open_ok(&bundle()).await;
+    let fifth = a.open(&open_request(&bundle())).await;
+    assert_eq!((fifth.status, fifth.error()), (429, "too_large"));
+}
+
+#[tokio::test]
+async fn an_empty_relay_answers_info_and_refuses_sessions() {
+    let relay = TestRelay::start("");
+    let client = relay.client(&relay.token("laptop"));
+    let info = client.get(path::INFO).await;
+    assert_eq!(info.status, 200, "{info:?}");
+    assert_eq!(info.body["upstreams"], json!([]));
+    let open = client.open(&open_request(&bundle())).await;
+    assert_eq!((open.status, open.error()), (503, "no_upstream"));
+}
+
+struct BrokenAuth;
+
+impl TokenAuth for BrokenAuth {
+    fn authenticate(&self, _: &str, _: i64) -> Result<Option<Caller>, AuthError> {
+        Err(AuthError)
+    }
+}
+
+#[tokio::test]
+async fn a_failed_token_lookup_is_500_not_401() {
+    let served = Served::start(|| {
+        let upstreams = Upstreams::build(&RelayConfig::empty()).unwrap();
+        talkloft_relay::http::router(AppState::new(
+            Arc::new(BrokenAuth),
+            upstreams,
+            SessionSettings::default(),
+        ))
+    });
+    let reply = reqwest::Client::new()
+        .get(format!("{}{}", served.url, path::INFO))
+        .bearer_auth("some-token-some-token-000")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status().as_u16(), 500);
+    let body: serde_json::Value = reply.json().await.unwrap();
+    assert_eq!(body["error"], "internal");
 }

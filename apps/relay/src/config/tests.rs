@@ -160,7 +160,6 @@ fn entries_are_checked() {
             "llm:\n  - id: x\n    type: openai_compatible\n    base_url: http://127.0.0.1/v1\n    model: m\n    timeout_ms: 0\n",
             "timeout_ms",
         ),
-        ("stt: []\nllm: []\n", "no upstream"),
         ("upstreams: []\n", "upstreams"),
     ];
     for (text, expected) in cases {
@@ -182,5 +181,49 @@ fn missing_keys_stop_the_relay_from_starting() {
     assert!(
         e.to_string().contains("TALKLOFT_RELAY_SURELY_UNSET_KEY"),
         "{e}"
+    );
+}
+
+#[test]
+fn a_missing_empty_or_comment_only_file_is_an_empty_config() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        RelayConfig::load(&dir.path().join("none.yaml")).unwrap(),
+        RelayConfig::empty()
+    );
+    for text in ["", "# 주석만\n", "stt:\nllm:\n", "stt: []\n"] {
+        assert_eq!(parse(text).unwrap(), RelayConfig::empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_an_error() {
+    // 폴더를 파일로 읽으면 「없는 파일」이 아닌 읽기 오류다.
+    let dir = tempfile::tempdir().unwrap();
+    let error = RelayConfig::load(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("cannot read"), "{error}");
+}
+
+#[test]
+fn missing_keys_are_listed_by_their_place() {
+    let entry = |id: &str, key: &str| {
+        format!(
+            "  - id: {id}\n    type: anthropic\n    model: m\n    allow_cloud: true\n    api_key: {key}\n"
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("key");
+    std::fs::write(&file, "value\n").unwrap();
+    let text = format!(
+        "llm:\n{}{}",
+        entry("a", &format!("file:{}", file.display())),
+        entry("b", "env:TALKLOFT_RELAY_SURELY_UNSET_KEY")
+    );
+    let missing = parse(&text).unwrap().missing_keys();
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].starts_with("llm[1].api_key: "), "{missing:?}");
+    assert!(
+        missing[0].contains("TALKLOFT_RELAY_SURELY_UNSET_KEY"),
+        "{missing:?}"
     );
 }

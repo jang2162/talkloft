@@ -94,7 +94,7 @@ pub struct LlmUpstream {
     pub warmable: bool,
 }
 
-/// 설정 한 판으로 만든 업스트림 묶음. `SIGHUP` 으로 다시 읽으면 새 묶음으로 바뀌고, 이미 열린 세션은 연 때의 묶음을
+/// 설정 한 판으로 만든 업스트림 묶음. 설정을 다시 읽으면 새 묶음으로 바뀌고, 이미 열린 세션은 연 때의 묶음을
 /// 끝까지 쓴다. 버리면 상태 확인 작업도 멈춘다.
 pub struct Upstreams {
     pub stt: Vec<SttUpstream>,

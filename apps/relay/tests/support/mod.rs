@@ -1,4 +1,4 @@
-//! 맞물림 시험의 공용 도구: 루프백 임의 포트로 띄운 실제 릴레이(임시 데이터 폴더), 가짜 업스트림 HTTP 서버(OpenAI 호환
+//! 맞물림 시험의 공용 도구: 루프백 임의 포트로 띄운 실제 릴레이(메모리의 토큰 표), 가짜 업스트림 HTTP 서버(OpenAI 호환
 //! STT·LLM·`/models`), 기기처럼 요청을 보내는 클라이언트. 실제 STT·LLM·클라우드 API 는 부르지 않는다.
 
 #![allow(dead_code)]
@@ -16,7 +16,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use talkloft_relay::bundle::{Bundle, BundleLlm, BundlePrompts, BundleStt, WireBundle};
-use talkloft_relay::{AppState, Db, HealthTiming, RelayConfig, SessionSettings, Upstreams};
+use talkloft_relay::test_support::StaticTokens;
+use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, Upstreams};
 use talkloft_relay_proto::{
     CHUNK_CONTENT_TYPE, ConfigBundle, FinishRequest, OpenSession, PROTOCOL_HEADER,
     PROTOCOL_VERSION, UtteranceMeta, path,
@@ -219,9 +220,8 @@ async fn fake_models(State(state): State<Arc<FakeState>>) -> Response {
 
 pub struct TestRelay {
     pub url: String,
-    pub db: Arc<Db>,
+    pub auth: Arc<StaticTokens>,
     pub state: AppState,
-    pub dir: tempfile::TempDir,
     served: Served,
 }
 
@@ -249,11 +249,10 @@ impl TestRelay {
     }
 
     pub fn start_with(yaml: &str, options: RelayOptions) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Db::open_in(dir.path()).unwrap());
+        let auth = Arc::new(StaticTokens::default());
         let config = RelayConfig::parse(std::path::Path::new("relay.yaml"), yaml).unwrap();
         let (state_tx, state_rx) = std::sync::mpsc::channel();
-        let shared = Arc::clone(&db);
+        let shared = Arc::clone(&auth);
         let served = Served::start(move || {
             let upstreams = Upstreams::build(&config).unwrap();
             upstreams.start_checks(options.timing);
@@ -265,19 +264,15 @@ impl TestRelay {
         let state = state_rx.recv().unwrap();
         Self {
             url: served.url.clone(),
-            db,
+            auth,
             state,
-            dir,
             served,
         }
     }
 
-    /// 관리 명령 `token create` 와 같은 일. 토큰을 돌려준다.
+    /// 계정 `acct` 의 기기 `name` 에 토큰을 내준다.
     pub fn token(&self, name: &str) -> String {
-        self.db
-            .create(name, talkloft_relay::now_ms())
-            .unwrap()
-            .token
+        self.auth.issue("acct", name)
     }
 
     pub fn client(&self, token: &str) -> Client {

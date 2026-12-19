@@ -455,14 +455,14 @@ async fn the_open_body_may_be_gzipped_but_not_a_bomb() {
 }
 
 #[tokio::test]
-async fn open_sessions_are_capped_per_token_and_overall() {
+async fn open_sessions_are_capped_per_device_and_overall() {
     let stt = FakeUpstream::start();
     let relay = TestRelay::start_with(
         &yaml(&[("whisper", &stt)], &[]),
         RelayOptions {
             settings: SessionSettings {
                 max_sessions: 3,
-                max_sessions_per_token: 2,
+                max_sessions_per_device: 2,
                 ..SessionSettings::default()
             },
             ..RelayOptions::default()
@@ -472,10 +472,10 @@ async fn open_sessions_are_capped_per_token_and_overall() {
     let laptop = relay.client(&relay.token("laptop"));
     let first = phone.open_ok(&bundle()).await;
     phone.open_ok(&bundle()).await;
-    // 같은 토큰의 셋째는 429(분류는 too_large — 기기는 단계별로 폴백한다).
+    // 같은 기기의 셋째는 429(분류는 too_large — 기기는 단계별로 폴백한다).
     let third = phone.open(&open_request(&bundle())).await;
     assert_eq!((third.status, third.error()), (429, "too_large"));
-    // 다른 토큰은 열 수 있지만, 전체 상한(3)에 닿으면 그 토큰도 429 다.
+    // 다른 기기는 열 수 있지만, 전체 상한(3)에 닿으면 그 기기도 429 다.
     laptop.open_ok(&bundle()).await;
     let over = laptop.open(&open_request(&bundle())).await;
     assert_eq!((over.status, over.error()), (429, "too_large"));

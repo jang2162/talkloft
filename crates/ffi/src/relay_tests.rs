@@ -1,5 +1,5 @@
 //! 릴레이 연결 겉면(D-74 작업 F)을 Rust 라이브러리로 부르는 시험. 릴레이는 시험 안에서 루프백 임의 포트에 띄운 실제
-//! `talkloft-relay`(임시 데이터 폴더)이고, 그 뒤의 업스트림은 가짜 서버(wiremock)다. 실제 STT·LLM·키체인은 쓰지 않는다.
+//! `talkloft-relay`(메모리의 토큰 표)이고, 그 뒤의 업스트림은 가짜 서버(wiremock)다. 실제 STT·LLM·키체인은 쓰지 않는다.
 //! 받아쓰기 세션이 릴레이를 거쳐 끝까지 도는 시험은 `session_tests.rs` 에 있고 여기의 [`RunningRelay`] 를 쓴다.
 
 use std::path::Path;
@@ -20,14 +20,12 @@ pub(crate) struct RunningRelay {
     pub(crate) token: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
-    _dir: tempfile::TempDir,
 }
 
 impl RunningRelay {
     pub(crate) async fn start(upstream: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = std::sync::Arc::new(talkloft_relay::Db::open_in(dir.path()).unwrap());
-        let token = db.create("ffi", talkloft_relay::now_ms()).unwrap().token;
+        let auth = std::sync::Arc::new(talkloft_relay::test_support::StaticTokens::default());
+        let token = auth.issue("acct", "ffi");
         let yaml = format!(
             "stt:\n  - id: gpu\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-whisper\n    timeout_ms: 3000\n\
              llm:\n  - id: gpu-llm\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-llm\n    timeout_ms: 3000\n"
@@ -40,7 +38,7 @@ impl RunningRelay {
             timeout: Duration::from_secs(2),
         });
         let state = talkloft_relay::AppState::new(
-            db,
+            auth,
             upstreams,
             talkloft_relay::SessionSettings::default(),
         );
@@ -59,7 +57,6 @@ impl RunningRelay {
             token,
             stop: Some(stop),
             task,
-            _dir: dir,
         }
     }
 

@@ -1,5 +1,5 @@
 //! 「릴레이」 화면 시험. 설정은 임시 데이터 폴더의 설정 DB, 토큰은 메모리 보안 저장소다. 연결 확인은 시험 안에서 루프백
-//! 임의 포트(`127.0.0.1:0`)에 띄운 실제 `talkloft-relay`(임시 데이터 폴더)로 하고, 그 뒤의 업스트림은 가짜 서버(wiremock)다.
+//! 임의 포트(`127.0.0.1:0`)에 띄운 실제 `talkloft-relay`(메모리의 토큰 표)로 하고, 그 뒤의 업스트림은 가짜 서버(wiremock)다.
 //! 연결·끊기는 명령과 같은 흐름([`connect_flow`]·[`disconnect_flow`])을 host 로 부른다 — 명령은 그 흐름을 앱의 쓰기 경로로
 //! 부를 뿐이다.
 
@@ -51,11 +51,8 @@ struct RunningRelay {
 impl RunningRelay {
     async fn start(upstream: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(talkloft_relay::Db::open_in(dir.path()).unwrap());
-        let token = db
-            .create("desktop", talkloft_relay::now_ms())
-            .unwrap()
-            .token;
+        let auth = Arc::new(talkloft_relay::test_support::StaticTokens::default());
+        let token = auth.issue("acct", "desktop");
         let yaml = format!(
             "stt:\n  - id: gpu\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-whisper\n\
              llm:\n  - id: gpu-llm\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-llm\n"
@@ -63,7 +60,7 @@ impl RunningRelay {
         let config = talkloft_relay::RelayConfig::parse(Path::new("relay.yaml"), &yaml).unwrap();
         let upstreams = talkloft_relay::Upstreams::build(&config).unwrap();
         let state = talkloft_relay::AppState::new(
-            db,
+            auth,
             upstreams,
             talkloft_relay::SessionSettings::default(),
         );

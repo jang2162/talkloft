@@ -28,6 +28,8 @@ macOS 27.2.1, Apple Silicon Mac 한 대에서 무음 시험 플레이어(AVAudio
 
 `osascript` 읽기 한 번은 중앙값 51~62 ms, 최댓값 81 ms 다(30번씩 세 차례, `cargo test -p talkloft-platform --lib reading_latency -- --ignored --nocapture`). 시간 제한은 2초다.
 
+앱 안에서 보낸 `MRMediaRemoteSendCommand` 의 pause·play 는 무음 시험 플레이어를 멈추고 다시 틀었다(한 번, 시험 `the_real_media_pauses_and_resumes`).
+
 ## 근거
 
 - 원래 멈춰 있던 것을 트는 것이 다시 틀지 못하는 것보다 나쁘다. 회의 중에 음악이 나올 수 있고, 사용자는 까닭을 알 수 없다. 그래서 모르면 하지 않는다.

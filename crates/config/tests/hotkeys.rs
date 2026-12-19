@@ -6,8 +6,8 @@ use talkloft_config::config_file::HotkeysConfig;
 use talkloft_config::hotkey::{HotkeyAction, RegisteredHotkey, YieldedHotkey, YieldedTo};
 use talkloft_config::settings::initial_settings;
 use talkloft_config::{
-    ConfigSet, Diagnostic, FileKind, HotkeyBinding, HotkeyMode, HotkeyOrigin, KeyPath, Platform,
-    Severity, Sources,
+    ConfigSet, Diagnostic, DiagnosticKind, FileKind, HotkeyBinding, HotkeyMode, HotkeyOrigin,
+    KeyPath, Platform, Severity, Sources,
 };
 
 /// 오류 없이 읽히고, 경고는 돌려준다.
@@ -169,6 +169,7 @@ fn a_stored_cancel_on_tab_wins_over_the_default_preview_key() {
         .collect();
     assert_eq!(warnings.len(), 1, "{:#?}", loaded.warnings);
     assert_eq!(warnings[0].severity, Severity::Warning);
+    assert_eq!(warnings[0].kind, DiagnosticKind::YieldedHotkey);
     assert!(
         warnings[0].message.contains("hotkeys.cancel"),
         "{}",

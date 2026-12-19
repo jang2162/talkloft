@@ -9,7 +9,7 @@ use crate::config_file::{
     Config, LlmProviderType, RAW_PROVIDER, SttConfig, SttMode, SttProviderType,
 };
 use crate::de::FileContext;
-use crate::diagnostic::{Diagnostic, KeyPath, Severity};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::hotkey::{
     Chord, DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, YieldedTo,
@@ -561,14 +561,17 @@ fn yielded_hotkeys(set: &ConfigSet, context: &FileContext, out: &mut Vec<Diagnos
                 format!("녹음 중 선택 텍스트를 빼는 고정 키 `{DROP_SELECTION_KEYS}`")
             }
         };
-        out.push(context.at_value(
-            Severity::Warning,
-            root().key("hotkeys").key(name),
-            format!(
-                "`{}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않는다",
-                hotkey.keys
-            ),
-        ));
+        out.push(Diagnostic {
+            kind: DiagnosticKind::YieldedHotkey,
+            ..context.at_value(
+                Severity::Warning,
+                root().key("hotkeys").key(name),
+                format!(
+                    "`{}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않는다",
+                    hotkey.keys
+                ),
+            )
+        });
     }
 }
 

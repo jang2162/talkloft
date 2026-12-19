@@ -34,7 +34,9 @@ mod yaml;
 pub use apps::AppSet;
 pub use config_file::Config;
 pub use de::read_yaml_typed;
-pub use diagnostic::{Diagnostic, Diagnostics, KeyPath, Location, Segment, Severity};
+pub use diagnostic::{
+    Diagnostic, DiagnosticKind, Diagnostics, KeyPath, Location, Segment, Severity,
+};
 pub use dictionary::{Dictionary, DictionaryLanguage, PackHide, Replacement};
 pub use hotkey::{
     DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey,

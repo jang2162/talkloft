@@ -237,7 +237,7 @@ mod tests {
 
     use serde_json::{Value, json};
     use talkloft_config::Platform;
-    use talkloft_config::settings::Settings;
+    use talkloft_config::settings::{PartValue, Settings};
     use talkloft_engine::supervisor::SupervisorOptions;
     use talkloft_runtime::secrets::MemorySecretStore;
     use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
@@ -928,6 +928,34 @@ mod tests {
         assert!(
             warnings.iter().any(|w| w.contains("replacements")),
             "{warnings:?}"
+        );
+    }
+
+    /// 이미 있던 단축키 겹침은 무관한 단계에서 고른 자리 옆에 나오지 않는다. 까닭은 설정의 그 단축키 줄이 보인다.
+    #[test]
+    fn a_pick_does_not_repeat_a_stored_hotkey_overlap() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let mut config = runtime.stored_settings().unwrap().settings.config;
+        config.insert("hotkeys".into(), json!({ "cancel": "tab" }));
+        runtime
+            .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+                config,
+            )])))
+            .unwrap();
+        assert_eq!(
+            runtime.stored_settings().unwrap().warnings.len(),
+            1,
+            "저장된 설정에는 겹침 경고가 있다"
+        );
+        assert_eq!(
+            pick(
+                &runtime,
+                OnboardingPick::InputDevice {
+                    name: "USB Mic".into(),
+                },
+            ),
+            SAVED
         );
     }
 }

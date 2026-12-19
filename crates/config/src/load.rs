@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use crate::config_file::Config;
 use crate::de::{FileContext, ParsedFile, read_typed};
 use crate::defaults::default_text;
-use crate::diagnostic::{Diagnostic, Diagnostics, KeyPath, Severity};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, Diagnostics, KeyPath, Severity};
 use crate::dictionary::Dictionary;
 use crate::hotkey::{HotkeyAction, HotkeyOrigin, RegisteredHotkey, YieldedHotkey, split_yielded};
 use crate::packs::{self, LanguageLayer};
@@ -350,6 +350,7 @@ fn read_kind<T: DeserializeOwned + Default>(
             if missing {
                 file.warnings.push(Diagnostic {
                     severity: Severity::Warning,
+                    kind: DiagnosticKind::General,
                     file: path,
                     location: None,
                     path: KeyPath::root(),

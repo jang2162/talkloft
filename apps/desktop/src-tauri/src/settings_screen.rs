@@ -22,7 +22,8 @@ use talkloft_config::settings::{
     PartPreview, Preview, Settings, SttModel, export, import, read_import_files,
 };
 use talkloft_config::{
-    ConfigSet, Diagnostic, HotkeyAction, HotkeyBinding, KeyPath, Platform, SecretRef, YieldedTo,
+    ConfigSet, Diagnostic, DiagnosticKind, HotkeyAction, HotkeyBinding, KeyPath, Platform,
+    SecretRef, YieldedTo,
 };
 use talkloft_engine::catalog::{Catalog, Recommended};
 use talkloft_runtime::secrets::SecretError;
@@ -1278,8 +1279,18 @@ pub enum Saved {
 
 /// 저장한 뒤 칸 옆에 보일 경고: 반영 진단(사전 중복, 정규식 컴파일 실패 등)과, 저장은 했지만 실행 중 설정에 반영하지
 /// 못한 이유. 설정 화면과 첫 실행 안내(`onboarding::picks`)가 같이 쓴다(onboarding.md 「단계」의 화면 목록(반영 경고)).
+///
+/// 다른 단축키에 져서 쓰지 않는 단축키의 경고는 싣지 않는다. 진단은 바꾼 칸이 아니라 설정 전체의 것이라, 실으면 무관한
+/// 칸을 저장할 때마다 나온다. 까닭은 그 단축키 줄이 보인다([`HotkeyField::yields_to`]).
 pub fn written_warnings(written: &SettingsWritten) -> Vec<String> {
-    let mut warnings = lines(&written.outcome.diagnostics.0);
+    let mut warnings: Vec<String> = written
+        .outcome
+        .diagnostics
+        .0
+        .iter()
+        .filter(|d| d.kind != DiagnosticKind::YieldedHotkey)
+        .map(ToString::to_string)
+        .collect();
     if let Some(error) = &written.outcome.assembly_error {
         warnings.push(format!(
             "저장했지만 실행 중 설정에 반영하지 못해 이전 설정을 계속 쓴다: {error}"

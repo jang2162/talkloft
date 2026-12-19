@@ -4749,9 +4749,10 @@ async fn the_pill_shows_when_the_output_mode_is_already_decided() {
     until("the cancelled command settles", || !rig.dictation.is_busy()).await;
 }
 
-/// 선택 텍스트가 늦게 채워지거나(복사 키) 뺐을 때 다시 온 알약에도 켠 것이 남는다.
+/// 복사 키로 읽은 선택은 편집할 수 있는지 몰라 미리보기가 강제된다. 늦게 붙으면 알약도 그때 바뀌고, `Backspace` 로 빼면
+/// 원래 표시로 돌아온다. 켜 둔 「이번만」은 그대로 남는다.
 #[tokio::test]
-async fn a_late_selection_keeps_the_pill_output() {
+async fn a_late_selection_changes_the_pill_output_until_it_is_dropped() {
     let rig = selection_rig(
         "auto",
         FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(100)),
@@ -4763,16 +4764,117 @@ async fn a_late_selection_keeps_the_pill_output() {
         recording_selections(&rig).last().unwrap().is_some()
     })
     .await;
-    assert_eq!(rig.pill_outputs().last(), Some(&Some(PillOutput::ThisTime)));
+    assert_eq!(
+        rig.pill_outputs(),
+        [
+            Some(PillOutput::Auto),
+            Some(PillOutput::ThisTime),
+            Some(PillOutput::Always)
+        ]
+    );
+    // 정해진 동안에는 눌러도 켜 둔 것이 꺼지지 않는다.
+    rig.press(HotkeyAction::Preview);
     rig.press(HotkeyAction::DropSelection);
     assert_eq!(recording_selections(&rig).last(), Some(&None));
     assert_eq!(rig.pill_outputs().last(), Some(&Some(PillOutput::ThisTime)));
     assert_eq!(rig.pill_keys().preview.as_deref(), Some("tab"));
-    rig.press(HotkeyAction::Cancel);
-    until("the cancelled recording settles", || {
-        !rig.dictation.is_busy()
+    let processing = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+
+    // 켜지 않았으면 꺼진 단추로 돌아오고 바로 입력한다.
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::ZERO),
+    );
+    rig.start_recording();
+    until("the copied selection reaches the pill", || {
+        recording_selections(&rig).last().unwrap().is_some()
     })
     .await;
+    rig.press(HotkeyAction::DropSelection);
+    assert_eq!(
+        rig.pill_outputs(),
+        [
+            Some(PillOutput::Auto),
+            Some(PillOutput::Always),
+            Some(PillOutput::Auto)
+        ]
+    );
+    within(rig.press(HotkeyAction::Finish).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+}
+
+/// 「바로 입력」 프로필에서 선택 텍스트를 넣은 녹음: 알약이 보인 대로 된다. 고칠 수 없거나 모르는 선택은 「미리보기로
+/// 열려요」이고 패널이 열리며, 단추를 눌러도 같다. 고칠 수 있는 선택은 단추가 듣는다.
+#[tokio::test]
+async fn the_pill_agrees_with_what_a_selection_does_to_the_output() {
+    let output = || FakeOutput::new(vec![slack()]);
+    for (name, output, presses, shown) in [
+        (
+            "고칠 수 없음",
+            output().selecting(SELECTED, false),
+            0,
+            PillOutput::Always,
+        ),
+        (
+            "고칠 수 없음, 누름",
+            output().selecting(SELECTED, false),
+            1,
+            PillOutput::Always,
+        ),
+        (
+            "모름(복사 키)",
+            output().copying(SELECTED, Duration::ZERO),
+            0,
+            PillOutput::Always,
+        ),
+        (
+            "모름(복사 키), 누름",
+            output().copying(SELECTED, Duration::ZERO),
+            1,
+            PillOutput::Always,
+        ),
+        (
+            "고칠 수 있음",
+            output().selecting(SELECTED, true),
+            0,
+            PillOutput::Auto,
+        ),
+        (
+            "고칠 수 있음, 누름",
+            output().selecting(SELECTED, true),
+            1,
+            PillOutput::ThisTime,
+        ),
+    ] {
+        let rig = selection_rig("auto", output);
+        rig.start_recording();
+        until("the selection reaches the pill", || {
+            recording_selections(&rig).last().unwrap().is_some()
+        })
+        .await;
+        for _ in 0..presses {
+            rig.dictation
+                .toggle_preview_this_time(Some(&rig.pill_utterance()));
+        }
+        assert_eq!(rig.pill_outputs().last(), Some(&Some(shown)), "{name}");
+        let processing = rig.press(HotkeyAction::Finish).expect("processing");
+        if shown == PillOutput::Auto {
+            within(processing).await.unwrap();
+            assert!(rig.ui.previews.lock().unwrap().is_empty(), "{name}");
+            assert_eq!(rig.output.pasted_texts(), vec![CLEANED], "{name}");
+        } else {
+            rig.wait_preview().await;
+            assert!(rig.output.pasted_texts().is_empty(), "{name}");
+            rig.dictation.preview_cancel().unwrap();
+            within(processing).await.unwrap();
+        }
+    }
 }
 
 #[tokio::test]
@@ -4781,8 +4883,8 @@ async fn relay_warming_keeps_the_pill_output() {
     relay.warming.store(true, Ordering::SeqCst);
     let (rig, relay) = relay_rig(
         relay,
-        // 릴레이는 선택 텍스트가 정해진 뒤에 열린다. 그 전에 켠다.
-        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(100)),
+        // 고칠 수 있는 선택이라 「이번만」을 켤 수 있다.
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
     );
     let opened = relay.opened.notified();
     rig.start_recording();

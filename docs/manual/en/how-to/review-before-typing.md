@@ -22,7 +22,7 @@ While you record, the recording pill shows two buttons:
 | **Preview** | <kbd>Tab</kbd> | Opens the preview panel for this dictation only. Press it again to go back to typing right away. |
 | **Done** | <kbd>Enter</kbd> | Stops recording. The text is typed right away or opens in the panel, as set for this dictation. |
 
-If the profile already uses **Preview**, the pill shows **Opens in preview** instead of the **Preview** button.
+If the profile already uses **Preview**, the pill shows **Opens in preview** instead of the **Preview** button. The same happens when you record with text selected that you cannot edit, or when Talkloft cannot tell whether you can edit it. In that case, press <kbd>Backspace</kbd> to leave the selection out, and the button comes back.
 
 > [!NOTE]
 > Talkloft takes <kbd>Tab</kbd> and <kbd>Enter</kbd> only while it records. During that time, you cannot use them in other apps. After recording ends, they work as usual.

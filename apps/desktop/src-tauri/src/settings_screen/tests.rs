@@ -658,7 +658,7 @@ fn a_new_overlap_with_a_recording_key_is_refused_from_either_side() {
 }
 
 /// 업데이트 전에 `cancel: tab` 을 저장해 둔 사용자: 새 기본 키가 지고 그 줄에 까닭이 보인다. 이미 있는 겹침은 어느 칸의
-/// 저장도 막지 않는다.
+/// 저장도 막지 않고, 저장한 칸 옆에 경고로 나오지도 않는다.
 #[test]
 fn a_stored_overlap_is_explained_on_its_row_and_blocks_no_save() {
     let dir = tempfile::tempdir().unwrap();
@@ -676,24 +676,91 @@ fn a_stored_overlap_is_explained_on_its_row_and_blocks_no_save() {
     );
     assert_eq!(field(&shown, HotkeyName::Cancel).yields_to, None);
 
-    saved(edit(
+    let (after, warnings) = saved(edit(
         &runtime,
         ScreenEdit::SetInputDevice {
             name: "USB 마이크".into(),
         },
     ));
+    assert_eq!(warnings, [] as [String; 0], "무관한 저장");
+    assert_eq!(
+        field(&after, HotkeyName::PreviewOnce).yields_to,
+        preview.yields_to,
+        "까닭은 그 줄에 남는다"
+    );
     for (action, keys) in [
         (HotkeyName::PasteLast, "ctrl+alt+v"),
         (HotkeyName::FinishRecording, "f5"),
         // 같은 키를 다시 저장하는 것은 새 겹침이 아니다.
         (HotkeyName::Cancel, "tab"),
     ] {
-        saved(set_hotkey(&runtime, action, keys));
+        let (_, warnings) = saved(set_hotkey(&runtime, action, keys));
+        assert_eq!(warnings, [] as [String; 0], "{action:?} {keys}");
     }
     // 겹친 줄을 다른 키로 바꾸면 다시 쓴다.
     let (view, warnings) = saved(set_hotkey(&runtime, HotkeyName::PreviewOnce, "f6"));
     assert_eq!(field(&view, HotkeyName::PreviewOnce).yields_to, None);
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// 저장한 결과에서 빠지는 것은 진 단축키의 경고뿐이다. 같은 단축키 줄의 다른 경고(수정 키 겹침)와 다른 몫의 경고는
+/// 그대로 나온다.
+#[test]
+fn a_save_keeps_every_warning_except_the_unused_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    // `right_cmd` 는 프로필 「AI 코딩 도구」에 지고, 그와 따로 `cancel` 의 앞부분이다.
+    import_hotkeys(
+        &runtime,
+        json!({ "cancel": "right_cmd+f6", "preview_once": "right_cmd" }),
+    );
+    let (_, warnings) = saved(edit(
+        &runtime,
+        ScreenEdit::PutReplacement {
+            replacement: ReplacementView {
+                pattern: "(열린".into(),
+                to: "x".into(),
+                regex: true,
+                particles: true,
+            },
+        },
+    ));
+    let at_preview: Vec<&String> = warnings
+        .iter()
+        .filter(|w| w.contains("warning: hotkeys.preview_once:"))
+        .collect();
+    assert_eq!(at_preview.len(), 1, "{warnings:?}");
+    assert!(at_preview[0].contains("수정 키가 겹친다"), "{warnings:?}");
+    assert!(
+        warnings.iter().any(|w| w.contains("replacements")),
+        "{warnings:?}"
+    );
+    // 저장된 설정에는 진 단축키의 경고까지 있다.
+    let all = runtime.stored_settings().unwrap().warnings.len();
+    assert_eq!(warnings.len() + 1, all, "{warnings:?}");
+}
+
+/// 가져오기 미리보기는 진 단축키를 경고로 알린다. 아직 저장하지 않아 그 단축키 줄에는 까닭이 없다.
+#[test]
+fn an_import_preview_still_warns_about_the_unused_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let file = dir.path().join("config.yaml");
+    let text =
+        talkloft_config::defaults::default_text(talkloft_config::FileKind::Config, Platform::MacOs)
+            .unwrap()
+            .replace("  cancel: escape", "  cancel: tab");
+    fs::write(&file, text).unwrap();
+    let imported = prepare_import(
+        std::slice::from_ref(&file),
+        false,
+        &stored(&runtime),
+        Platform::MacOs,
+    )
+    .unwrap();
+    let warnings = lines(&imported.warnings);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("hotkeys.preview_once"), "{warnings:?}");
 }
 
 /// 이미 진 줄은 같은 키를 다시 저장해도, 그 키를 다른 칸에 새로 저장해도 막지 않는다. 새로 생긴 겹침이 아니다.

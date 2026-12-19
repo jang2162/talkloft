@@ -19,7 +19,6 @@ use talkloft_audio::LevelCallback;
 use talkloft_config::bundle::Bundle;
 use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
-use talkloft_config::profiles::OutputMode as ProfileOutputMode;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::preview::PreviewDraft;
 use talkloft_core::selection::SelectionContext;
@@ -770,15 +769,28 @@ impl Job {
             .map(|c| &self.assembly.config().profiles.profiles[c.index])
     }
 
-    /// 이번 발화의 입력 방식(알약의 「미리보기」). 패널의 다시 말하기는 입력할 글이 아니라 `None`.
+    /// 선택 텍스트가 `context` 이고 「이번만 미리보기」가 `this_time` 일 때의 입력 방식. 처리([`Dictation::process`])와 알약
+    /// ([`Self::output`])이 같이 써서, 알약이 보인 것과 실제 동작이 어긋나지 않게 한다.
+    ///
+    /// 맥락으로 쓴 선택이 편집할 수 없는 곳에 있거나 판단할 수 없으면 프로필과 상관없이 미리보기다(selection-context.md
+    /// 「맥락 방식의 입력 위치」).
+    fn output_mode(&self, context: Option<&SelectionContext>, this_time: bool) -> OutputMode {
+        if self.command || context.is_some_and(|c| c.editable != Some(true)) {
+            return OutputMode::Preview;
+        }
+        talkloft_core::preview::output_mode(
+            self.profile().map(|p| p.output.mode).unwrap_or_default(),
+            this_time,
+        )
+    }
+
+    /// 지금 이 녹음을 끝내면 될 입력 방식(알약의 「미리보기」). 패널의 다시 말하기는 입력할 글이 아니라 `None`.
     fn output(&self) -> Option<PillOutput> {
         if self.respeak.is_some() {
             return None;
         }
-        let always = self.command
-            || self
-                .profile()
-                .is_some_and(|p| p.output.mode == ProfileOutputMode::Preview);
+        let context = self.selection.context();
+        let always = self.output_mode(context.as_ref(), false) == OutputMode::Preview;
         Some(if always {
             PillOutput::Always
         } else if self.this_time.load(Ordering::SeqCst) {
@@ -1861,19 +1873,15 @@ impl Dictation {
                 let text = text.expose().clone();
                 let output = profile.map(|p| &p.output);
                 let mut options = insert_options(output, self.ctx.platform);
-                let mut mode = talkloft_core::preview::output_mode(
-                    output.map(|o| o.mode).unwrap_or_default(),
-                    job.this_time.load(Ordering::SeqCst),
-                );
+                let this_time = job.this_time.load(Ordering::SeqCst);
+                let mode = job.output_mode(context.as_ref(), this_time);
+                if mode != job.output_mode(None, this_time) {
+                    tracing::info!(utterance = %job.id, "preview forced: the selection is not in an editable field");
+                }
                 // 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다(규칙 8, 「맥락 방식의 입력 위치」): 편집 가능한 칸이면 붙여넣기
-                // 직전에 선택을 끝으로 접고, 편집할 수 없거나 판단할 수 없으면 `output.mode` 와 상관없이 미리보기.
-                if let Some(context) = &context {
-                    if context.editable == Some(true) {
-                        options.paste.keep_selection = KeepSelection::Collapse;
-                    } else if mode != OutputMode::Preview {
-                        tracing::info!(utterance = %job.id, "preview forced: the selection is not in an editable field");
-                        mode = OutputMode::Preview;
-                    }
+                // 직전에 선택을 끝으로 접는다. 아니면 미리보기다([`Job::output_mode`]).
+                if context.as_ref().is_some_and(|c| c.editable == Some(true)) {
+                    options.paste.keep_selection = KeepSelection::Collapse;
                 }
                 trace.output_mode = Some(mode);
                 let target = if mode == OutputMode::Preview {
@@ -2329,8 +2337,8 @@ impl Dictation {
     }
 
     /// 녹음 중인 발화의 「이번만 미리보기」를 켜고 끄고 알약에 보인다(단축키 `preview_once`, 알약의 「미리보기」). 이미 입력
-    /// 방식이 정해진 녹음(프로필이 `preview`, 명령 방식, 패널의 다시 말하기)은 바꾸지 않는다. 녹음 중이 아니면(녹음이
-    /// 끝나는 순간에 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
+    /// 방식이 정해진 녹음(프로필이 `preview`, 명령 방식, 고칠 수 없거나 모르는 선택, 패널의 다시 말하기)은 바꾸지 않는다.
+    /// 녹음 중이 아니면(녹음이 끝나는 순간에 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
     ///
     /// `only` 가 있으면 그 발화의 녹음일 때만 바꾼다. 늦게 온 알약의 클릭이 다음 녹음을 바꾸지 않게 한다.
     pub fn toggle_preview_this_time(&self, only: Option<&str>) {

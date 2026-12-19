@@ -93,6 +93,8 @@ export type DraftEntry = {
 
 export type RelaySave = { revision: string; stt: DraftEntry[]; llm: DraftEntry[] };
 
+export type RelayTestRequest = { role: "stt" | "llm"; entry: DraftEntry };
+
 export type RelayTestReply = {
   ok: boolean;
   code: "connected" | "auth_failed" | "not_found" | "unreachable" | "bad_response" | "missing_key" | "failed";

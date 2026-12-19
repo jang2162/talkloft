@@ -46,6 +46,14 @@ const ERRORS: Record<string, Key> = {
   internal: "error.internal",
   bad_request: "error.bad_request",
   unexpected: "error.unexpected",
+  relay_off: "error.relay_off",
+  stale: "error.stale",
+  not_editable: "error.not_editable",
+  no_previous: "error.no_previous",
+  key_required: "error.key_required",
+  cloud_not_confirmed: "error.cloud_not_confirmed",
+  invalid: "error.invalid",
+  missing_key: "error.missing_key",
 };
 
 export function errorText(code: string): string {

@@ -439,3 +439,43 @@ dialog .field textarea {
   margin: 12px auto;
   shape-rendering: crispEdges;
 }
+
+ol.rows {
+  list-style: none;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+/* 줄 아래의 알림과 폼은 줄 전체를 쓴다. */
+.rows li .notes,
+.upstream-form {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.notes p {
+  margin: 4px 0;
+}
+
+.upstream-form .field input,
+.upstream-form .field select {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.upstream-form .field .hint {
+  font-weight: 400;
+}
+
+h1 .badge {
+  vertical-align: middle;
+}
+
+code {
+  word-break: break-all;
+}

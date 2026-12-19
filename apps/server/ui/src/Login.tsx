@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { t } from "./i18n/index.ts";
 
 /** 관리자 키는 입력 칸에만 있고 상태로 옮기지 않는다. */
-export function Login({ onLogin }: { onLogin: () => void }) {
+export function Login({ onLogin, lost = false }: { onLogin: () => void; lost?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -26,6 +26,11 @@ export function Login({ onLogin }: { onLogin: () => void }) {
   return (
     <form className="card login" onSubmit={submit}>
       <h1>{t("login.title")}</h1>
+      {lost && (
+        <p className="callout tone-warn" role="alert">
+          {t("login.lost")}
+        </p>
+      )}
       <label className="field">
         {t("login.key")}
         <input ref={input} type="password" autoComplete="new-password" spellCheck={false} required autoFocus />

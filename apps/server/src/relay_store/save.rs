@@ -1,7 +1,8 @@
 //! `relay.yaml` 저장과 되돌리기(D-91 「릴레이 설정과 API 키」). 웹에서 넣은 키는 `keys/<ULID>` 파일 하나에 두고
 //! YAML 에는 `file:` 참조만 쓴다. 저장은 끝까지 되거나, 두 YAML·키 폴더·도는 업스트림이 저장 전 그대로다.
 //!
-//! [`SaveError`] 의 까닭은 콘솔 응답에 그대로 나가므로 자리와 종류만 싣고 키 값은 싣지 않는다.
+//! [`SaveError`] 의 까닭은 콘솔 응답에 그대로 나가므로 자리와 종류만 싣는다. 키 값, 키 참조의 이름·경로,
+//! `relay.yaml` 의 경로는 싣지 않는다([`SaveError::Io`] 는 빼고 — 응답에 싣지 않고 로그에만 남긴다).
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -17,10 +18,10 @@ use talkloft_relay::keys::KeyRef;
 use talkloft_relay_proto::UpstreamRole;
 use tempfile::{NamedTempFile, TempPath};
 
-use super::{RelayStore, prepare_private_dir};
+use super::{RelayStore, places, prepare_private_dir, without_path};
 
-const PREVIOUS_FILE: &str = "relay.previous.yaml";
-const KEY_DIR: &str = "keys";
+pub(super) const PREVIOUS_FILE: &str = "relay.previous.yaml";
+pub(super) const KEY_DIR: &str = "keys";
 /// 콘솔이 `settings` 로 적을 수 없는 칸. `api_key` 를 받으면 서버의 아무 파일이나 밖으로 보내는 참조를 적을 수 있다.
 const RESERVED: [&str; 3] = ["id", "api_key", "allow_cloud"];
 
@@ -60,6 +61,9 @@ pub enum SaveError {
     CloudNotConfirmed(Vec<String>),
     #[error("{}", .0.join("\n"))]
     Invalid(Vec<String>),
+    /// 읽지 못한 키의 자리(`llm[0].api_key`)만 든다.
+    #[error("cannot read the API key: {}", .0.join(", "))]
+    MissingKeys(Vec<String>),
     #[error("there is no previous relay.yaml")]
     NoPrevious,
     #[error("cannot write the relay folder: {0}")]
@@ -128,6 +132,11 @@ impl RelayStore {
                 "relay.yaml cannot be written with these values".to_owned(),
             ]));
         }
+        // 같은 내용을 다시 쓰면 직전 판이 지금 판의 사본이 되고, 앞 직전 판의 키까지 지워진다.
+        if current.as_deref() == Some(yaml.as_bytes()) {
+            self.install(upstreams);
+            return Ok(());
+        }
         self.replace(yaml.as_bytes(), current.as_deref())?;
         new_keys.0.clear();
         self.install(upstreams);
@@ -177,14 +186,20 @@ impl RelayStore {
                 KeyRef::parse(reference)
                     .map_err(|e| e.to_string())
                     .and_then(|r| r.resolve().map_err(|e| e.to_string()))
-                    .map_err(|e| SaveError::Invalid(vec![format!("api_key: {e}")]))?,
+                    .map_err(|_| {
+                        let name = match role {
+                            UpstreamRole::Stt => "stt",
+                            UpstreamRole::Llm => "llm",
+                        };
+                        SaveError::MissingKeys(vec![format!("{name}[0].api_key")])
+                    })?,
             ),
             (None, None) => None,
         };
         Ok((map, key))
     }
 
-    fn sibling(&self, name: &str) -> PathBuf {
+    pub(super) fn sibling(&self, name: &str) -> PathBuf {
         self.config.with_file_name(name)
     }
 
@@ -374,8 +389,9 @@ fn plan(
                 KeyChange::None => {}
                 KeyChange::Set(key) => {
                     let value = key.expose_secret().trim();
-                    if value.is_empty() || value.chars().any(char::is_control) {
-                        invalid.push(format!("{at}.api_key: empty or not one line"));
+                    // 헤더로 보낼 수 없는 글자(한글 입력 상태의 실수)가 섞이면 모든 요청이 실패한다.
+                    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
+                        invalid.push(format!("{at}.api_key: empty or not visible ASCII"));
                     }
                     new_key = Some(SecretString::from(value));
                 }
@@ -459,15 +475,20 @@ fn check_cloud(path: &Path, stt: &[Planned], llm: &[Planned]) -> Result<(), Save
 }
 
 fn parse(path: &Path, text: &str) -> Result<RelayConfig, SaveError> {
-    RelayConfig::parse(path, text).map_err(|e| SaveError::Invalid(e.0))
+    RelayConfig::parse(path, text).map_err(|e| SaveError::Invalid(without_path(path, e.0)))
 }
 
 /// 검증하고 업스트림을 만들어 본다(키를 모두 읽는다).
 fn build(path: &Path, text: &str) -> Result<Upstreams, SaveError> {
-    Upstreams::build(&parse(path, text)?).map_err(|e| SaveError::Invalid(e.0))
+    let config = parse(path, text)?;
+    let missing = config.missing_keys();
+    if !missing.is_empty() {
+        return Err(SaveError::MissingKeys(places(missing)));
+    }
+    Upstreams::build(&config).map_err(|e| SaveError::Invalid(e.0))
 }
 
-fn revision_of(bytes: Option<&[u8]>) -> String {
+pub(super) fn revision_of(bytes: Option<&[u8]>) -> String {
     match bytes {
         Some(bytes) => Sha256::digest(bytes)
             .iter()
@@ -477,7 +498,7 @@ fn revision_of(bytes: Option<&[u8]>) -> String {
     }
 }
 
-fn read_if_any(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(super) fn read_if_any(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),

@@ -142,3 +142,16 @@ async fn saving_restoring_and_reloading_wait_for_each_other() {
 fn a_folder_that_cannot_be_made_private_is_refused() {
     assert!(require_private(Path::new("/System")).is_err());
 }
+
+/// 배포 대상인 리눅스에서 0700 으로 만들 수 없는 폴더. 커널이 `/proc/<pid>` 의 `chmod` 를 root 에게도 거절한다.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_folder_that_cannot_be_made_private_is_refused() {
+    assert!(require_private(Path::new("/proc/self")).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    std::os::unix::fs::symlink("/proc/self", dir.path().join(KEY_DIR)).unwrap();
+    let result = save(&store, "0");
+    assert!(matches!(result, Err(SaveError::Io(_))), "{result:?}");
+    assert!(!dir.path().join(CONFIG_FILE).exists());
+}

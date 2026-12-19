@@ -2,10 +2,12 @@
 //! 서버는 뜬다(D-91 「서버 하나」): 처음이면 추론 서버가 없는 상태가 되고, 다시 읽기였으면 앞 업스트림을 계속 쓴다.
 
 mod save;
+mod view;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use talkloft_relay::config::ConfigError;
 use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, TokenAuth, Upstreams};
 
 /// 데이터 폴더 안의 릴레이 폴더. API 키 파일이 함께 드는 자리라 0700 이다.
@@ -14,8 +16,10 @@ pub const RELAY_DIR: &str = "relay";
 pub(crate) const CONFIG_FILE: &str = "relay.yaml";
 
 pub use save::{Draft, DraftEntry, KeyChange, SaveError};
+pub use view::{RelayView, SavedKey, ViewEntry};
 
-/// `relay.yaml` 의 지금 상태. 까닭의 줄에는 자리·종류와 키 참조만 있고 주소·비밀은 없어 로그에 남긴다.
+/// `relay.yaml` 의 지금 상태. 까닭의 줄에는 자리·종류, 파일 경로, 키 참조가 있고 주소·비밀은 없어 로그에 남긴다.
+/// 콘솔에는 [`RelayStore::view`] 가 참조와 경로를 뗀 것만 낸다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayState {
     /// 파일이 없거나 업스트림이 하나도 없다.
@@ -118,24 +122,59 @@ impl RelayStore {
     }
 
     fn read(&self) -> (RelayState, Option<Upstreams>) {
-        let config = match RelayConfig::load(&self.config) {
-            Ok(config) => config,
-            Err(e) => return (RelayState::Invalid(e.0), None),
-        };
-        let missing = config.missing_keys();
-        if !missing.is_empty() {
-            return (RelayState::MissingKeys(missing), None);
-        }
-        let state = if config == RelayConfig::empty() {
-            RelayState::Empty
-        } else {
-            RelayState::Ready
-        };
-        match Upstreams::build(&config) {
-            Ok(upstreams) => (state, Some(upstreams)),
-            Err(e) => (RelayState::Invalid(e.0), None),
-        }
+        evaluate(RelayConfig::load(&self.config))
     }
+}
+
+fn evaluate(config: Result<RelayConfig, ConfigError>) -> (RelayState, Option<Upstreams>) {
+    let config = match config {
+        Ok(config) => config,
+        Err(e) => return (RelayState::Invalid(e.0), None),
+    };
+    let missing = config.missing_keys();
+    if !missing.is_empty() {
+        return (RelayState::MissingKeys(missing), None);
+    }
+    let state = if config == RelayConfig::empty() {
+        RelayState::Empty
+    } else {
+        RelayState::Ready
+    };
+    match Upstreams::build(&config) {
+        Ok(upstreams) => (state, Some(upstreams)),
+        Err(e) => (RelayState::Invalid(e.0), None),
+    }
+}
+
+/// `llm[0].api_key: <까닭>` 에서 자리만. 까닭에는 키 참조의 이름·경로가 있다.
+fn places(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| match line.split_once(": ") {
+            Some((place, _)) => place.to_owned(),
+            None => line,
+        })
+        .collect()
+}
+
+/// 읽지 못한 키의 콘솔용 까닭: 자리와 종류.
+pub(crate) fn unreadable(places: Vec<String>) -> Vec<String> {
+    places
+        .into_iter()
+        .map(|place| format!("{place}: the key cannot be read"))
+        .collect()
+}
+
+/// 검증 오류 앞의 `relay.yaml` 경로를 뗀다.
+fn without_path(path: &Path, lines: Vec<String>) -> Vec<String> {
+    let prefix = format!("{}: ", path.display());
+    lines
+        .into_iter()
+        .map(|line| match line.strip_prefix(&prefix) {
+            Some(rest) => rest.to_owned(),
+            None => line,
+        })
+        .collect()
 }
 
 /// 폴더를 만들고 0700 으로 둔다. 이미 0700 이면 `chmod` 를 부르지 않는다(남의 폴더나 읽기 전용 마운트에서 거절된다).

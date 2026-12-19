@@ -15,12 +15,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use talkloft_relay::RelayConfig;
 use talkloft_sync_server::now_ms;
 
 pub use guard::{AdminUrlError, check_public_url};
 
-use crate::relay_store::{CONFIG_FILE, RELAY_DIR};
 use crate::{RelayState, Server};
 
 /// 요청 본문 상한.
@@ -177,14 +175,18 @@ fn relay_overview(server: &Server) -> Value {
     let Some(relay) = &server.relay else {
         return json!({ "state": "off", "problems": [], "configured": 0, "running": 0 });
     };
-    let (state, problems) = match relay.state() {
+    let view = relay.view();
+    let (state, problems) = state_of(view.state);
+    let configured = view.stt.len() + view.llm.len();
+    let running = relay.app().upstreams().info().len();
+    json!({ "state": state, "problems": problems, "configured": configured, "running": running })
+}
+
+fn state_of(state: RelayState) -> (&'static str, Vec<String>) {
+    match state {
         RelayState::Empty => ("empty", Vec::new()),
         RelayState::Ready => ("ready", Vec::new()),
         RelayState::MissingKeys(why) => ("missing_keys", why),
         RelayState::Invalid(why) => ("invalid", why),
-    };
-    let path = server.options.data_dir.join(RELAY_DIR).join(CONFIG_FILE);
-    let configured = RelayConfig::load(&path).map_or(0, |c| c.stt.len() + c.llm.len());
-    let running = relay.app().upstreams().info().len();
-    json!({ "state": state, "problems": problems, "configured": configured, "running": running })
+    }
 }

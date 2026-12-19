@@ -1,5 +1,5 @@
 //! `relay.yaml` 쓰기, 키 파일, 되돌리기(D-91 「릴레이 설정과 API 키」). 저장 순서의 단계마다 끼워 넣는 실패는
-//! `src/relay_store/tests.rs` 가 본다.
+//! `src/relay_store/save/tests.rs` 가 본다.
 
 mod support;
 
@@ -222,7 +222,7 @@ async fn a_key_lives_only_in_its_key_file() {
 #[tokio::test]
 async fn an_empty_or_multiline_key_is_invalid() {
     let env = Env::new();
-    for key in ["", "  ", "a\nb"] {
+    for key in ["", "  ", "a\nb", "a b", "sk-키", "sk-\u{a0}x"] {
         let result = env.save(vec![home(set(key))]);
         assert!(
             matches!(&result, Err(SaveError::Invalid(why)) if why[0].starts_with("llm[0].api_key: ")),
@@ -230,6 +230,49 @@ async fn an_empty_or_multiline_key_is_invalid() {
         );
     }
     assert!(env.keys().is_empty());
+}
+
+/// 고친 것 없이 저장해도 되돌릴 판과 그 키가 남는다.
+#[tokio::test]
+async fn saving_nothing_new_keeps_the_previous_file_and_its_keys() {
+    let env = Env::new();
+    env.save(vec![home(set(KEY))]).unwrap();
+    env.save(vec![home(set(KEY2))]).unwrap();
+    let before = env.snapshot();
+    env.save(vec![home(KeyChange::Keep)]).unwrap();
+    assert_eq!(env.snapshot(), before);
+    assert_eq!(env.key_values(), [KEY, KEY2]);
+}
+
+/// 콘솔로 나가는 까닭에는 자리와 종류만 있다. 키 참조의 이름·경로와 `relay.yaml` 의 경로가 없다.
+#[tokio::test]
+async fn a_refusal_names_the_place_without_the_reference_or_a_path() {
+    let env = Env::with(Some(&format!(
+        "llm:\n  - id: home\n    type: openai_compatible\n    base_url: {HOME}\n    model: m\n    api_key: env:TALKLOFT_TEST_NOPE\n"
+    )));
+    let kept = env.save(vec![home(KeyChange::Keep)]);
+    assert!(
+        matches!(&kept, Err(SaveError::MissingKeys(at)) if at == &["llm[0].api_key"]),
+        "{kept:?}"
+    );
+    let tried = env
+        .relay()
+        .resolve_draft(UpstreamRole::Llm, home(KeyChange::Keep));
+    assert!(
+        matches!(&tried, Err(SaveError::MissingKeys(at)) if at == &["llm[0].api_key"]),
+        "{:?}",
+        tried.err()
+    );
+    let bad = entry(
+        "x",
+        None,
+        json!({ "type": "openai_compatible" }),
+        KeyChange::None,
+    );
+    let Err(SaveError::Invalid(why)) = env.save(vec![bad]) else {
+        panic!("not invalid");
+    };
+    assert!(why.iter().all(|w| w.starts_with("llm[0]")), "{why:?}");
 }
 
 #[tokio::test]
@@ -557,8 +600,9 @@ async fn unused_key_files_are_deleted() {
         env.save(vec![home(set(key))]).unwrap();
     }
     assert_eq!(env.key_values(), ["K2", "K3"]);
+    // 직전 판까지 키를 쓰지 않게 두 번 다른 내용을 저장한다.
     env.save(vec![]).unwrap();
-    env.save(vec![]).unwrap();
+    env.save(vec![home(KeyChange::None)]).unwrap();
     assert!(env.keys().is_empty());
 }
 
@@ -569,7 +613,7 @@ async fn only_files_the_console_named_are_deleted() {
     let mine = env.path("keys/operator-key");
     std::fs::write(&mine, "mine").unwrap();
     env.save(vec![]).unwrap();
-    env.save(vec![]).unwrap();
+    env.save(vec![home(KeyChange::None)]).unwrap();
     assert_eq!(env.keys().keys().collect::<Vec<_>>(), ["operator-key"]);
 }
 

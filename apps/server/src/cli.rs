@@ -10,19 +10,17 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use talkloft_relay::{RelayConfig, Upstreams};
-use talkloft_relay_proto::ConnectUri;
 use talkloft_server::admin::check_public_url;
 use talkloft_server::migrate::{MigrateSources, migrate, unfinished};
 use talkloft_server::relay_store::RELAY_DIR;
 use talkloft_server::{
-    AdminOptions, DEFAULT_LISTEN, RelayStore, Roles, Server, ServerOptions, bind_admin, open_db,
+    AdminOptions, DEFAULT_LISTEN, INVITE_DAYS, RelayStore, Roles, Server, ServerOptions,
+    bind_admin, invite_link, invite_ttl_ms, is_link_base, link_base, open_db, relay_link,
     run_admin,
 };
 use talkloft_sync_proto::path;
 use talkloft_sync_server::db::{Access, NewInvite};
 use talkloft_sync_server::{Db, now_ms};
-
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Parser)]
 #[command(
@@ -117,10 +115,8 @@ struct PublicUrl {
 }
 
 impl PublicUrl {
-    /// compose 가 빈 값으로 넘길 수 있다. 빈 주소는 「주소 없음」이다.
     fn get(&self) -> Option<&str> {
-        let url = self.public_url.as_deref()?.trim().trim_end_matches('/');
-        (!url.is_empty()).then_some(url)
+        link_base(self.public_url.as_deref())
     }
 }
 
@@ -139,7 +135,7 @@ enum InviteCommand {
         /// 생길 계정의 기기가 릴레이를 쓰지 못하게 한다.
         #[arg(long)]
         no_relay: bool,
-        /// 며칠 뒤에 지나는지.
+        /// 며칠 뒤에 지나는지(1~90).
         #[arg(long, default_value_t = 7)]
         expires_in_days: u32,
         /// 새 계정 대신 이 기존 계정의 복구 초대를 만든다(모든 기기를 잃었을 때). 새 기기는 이 링크와 복구
@@ -426,7 +422,13 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
             expires_in_days,
             recover,
         } => {
-            let ttl_ms = i64::from(expires_in_days) * DAY_MS;
+            let ttl_ms = invite_ttl_ms(expires_in_days).with_context(|| {
+                format!(
+                    "--expires-in-days must be {} to {}",
+                    INVITE_DAYS.start(),
+                    INVITE_DAYS.end()
+                )
+            })?;
             let (info, code, prefix) = match &recover {
                 None => {
                     let new = NewInvite {
@@ -459,7 +461,7 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
             println!("invite: {}", info.id);
             println!("expires: {}", time(info.expires_at));
             match url.get() {
-                Some(url) => println!("link: {url}{prefix}{code}"),
+                Some(url) => println!("link: {}", invite_link(url, prefix, &code)),
                 None => {
                     println!("code: {code}");
                     eprintln!(
@@ -569,13 +571,8 @@ fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
         }
         DeviceCommand::Create { account, name, url } => {
             // 기기가 읽지 못할 주소면 기기를 만들기 전에 거절한다 — 만든 뒤에 실패하면 토큰을 볼 길이 없다.
-            if let Some(url) = url.get() {
-                let probe = ConnectUri {
-                    base_url: url.to_owned(),
-                    token: "x".repeat(43),
-                };
-                ConnectUri::parse(&probe.to_uri())
-                    .context("--public-url is not an http(s) address")?;
+            if url.get().is_some_and(|url| !is_link_base(url)) {
+                bail!("--public-url is not an http(s) address");
             }
             let (id, token) = db
                 .create_relay_device(&account, &name, now_ms())
@@ -584,11 +581,8 @@ fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
             println!("token: {token}");
             match url.get() {
                 Some(url) => {
-                    let uri = ConnectUri {
-                        base_url: url.to_owned(),
-                        token,
-                    }
-                    .to_uri();
+                    let uri = relay_link(url, &token)
+                        .context("--public-url is not an http(s) address")?;
                     println!();
                     println!("connection link (paste on the desktop, or scan on Android):");
                     println!("{uri}");

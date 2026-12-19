@@ -38,6 +38,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 # 관리 명령의 때 표시.
 jiff.workspace = true
+# 콘솔이 보이는 링크의 QR.
+qrcodegen.workspace = true
 
 # 옮기기 전에 옛 서버가 원본을 쥐고 있는지 묻는다(migrate.rs).
 [target.'cfg(unix)'.dependencies]

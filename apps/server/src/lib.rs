@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod device;
 pub mod migrate;
+pub mod qr;
 pub mod relay_store;
 
 use std::net::SocketAddr;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use talkloft_relay::{HealthTiming, SessionSettings};
+use talkloft_relay_proto::ConnectUri;
 use talkloft_sync_server::Db;
 use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE};
 
@@ -59,6 +61,44 @@ pub struct ServerOptions {
 pub struct AdminOptions {
     pub listen: SocketAddr,
     pub public_url: Option<reqwest::Url>,
+}
+
+// ---- 관리 명령과 콘솔이 함께 쓰는 링크와 기간 ----
+
+/// 초대가 살아 있는 날 수의 범위.
+pub const INVITE_DAYS: std::ops::RangeInclusive<u32> = 1..=90;
+
+/// 초대의 수명(밀리초). [`INVITE_DAYS`] 밖이면 `None`.
+pub fn invite_ttl_ms(days: u32) -> Option<i64> {
+    INVITE_DAYS
+        .contains(&days)
+        .then(|| i64::from(days) * 24 * 60 * 60 * 1000)
+}
+
+/// 링크의 앞부분이 될 공개 주소. compose 가 빈 값으로 넘길 수 있어 빈 주소는 「주소 없음」이다.
+pub fn link_base(public_url: Option<&str>) -> Option<&str> {
+    let url = public_url?.trim().trim_end_matches('/');
+    (!url.is_empty()).then_some(url)
+}
+
+/// 초대 링크. `prefix` 는 `talkloft_sync_proto::path` 의 초대·복구 앞부분이다.
+pub fn invite_link(base: &str, prefix: &str, code: &str) -> String {
+    format!("{base}{prefix}{code}")
+}
+
+/// 릴레이 연결 링크. 기기가 읽지 못할 주소면 `None`.
+pub fn relay_link(base: &str, token: &str) -> Option<String> {
+    let uri = ConnectUri {
+        base_url: base.to_owned(),
+        token: token.to_owned(),
+    }
+    .to_uri();
+    ConnectUri::parse(&uri).is_ok().then_some(uri)
+}
+
+/// 만들기 전에 [`relay_link`] 가 되는 주소인지 본다 — 만든 뒤에 실패하면 토큰을 볼 길이 없다.
+pub fn is_link_base(base: &str) -> bool {
+    relay_link(base, &"x".repeat(43)).is_some()
 }
 
 /// 연 서버. 듣기는 [`run`] 이 한다.

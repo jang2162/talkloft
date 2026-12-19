@@ -1,0 +1,380 @@
+//! 계정·초대·기기 API(D-91 「관리자 콘솔」). 링크·코드·토큰은 만든 응답에 한 번만 싣고, 감사 로그에는 한 일·대상
+//! ID·결과만 남긴다. 기기는 늘 계정 ID 와 함께 찾는다 — 다른 계정의 기기 ID 는 없는 것이다.
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use talkloft_sync_proto::path;
+use talkloft_sync_server::db::{Access, AccountInfo, Error, InviteInfo, NewInvite};
+use talkloft_sync_server::{Db, now_ms};
+
+use super::{AdminError, AdminJson, Shared, audit, blocking};
+use crate::qr::qr_path;
+use crate::{invite_link, invite_ttl_ms, is_link_base, link_base, relay_link};
+
+pub(super) fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/accounts", get(list).post(create_account))
+        .route("/api/invites", post(create_invite))
+        .route("/api/invites/{id}/delete", post(delete_invite))
+        .route("/api/accounts/{id}/update", post(update_account))
+        .route("/api/accounts/{id}/recovery-invite", post(recovery_invite))
+        .route("/api/accounts/{id}/delete", post(delete_account))
+        .route(
+            "/api/accounts/{id}/relay-devices",
+            post(create_relay_device),
+        )
+        .route(
+            "/api/accounts/{id}/devices/{device}/move",
+            post(move_device),
+        )
+        .route(
+            "/api/accounts/{id}/devices/{device}/revoke",
+            post(revoke_device),
+        )
+}
+
+/// 저장소의 거절을 API 의 오류로.
+fn refused(error: Error) -> AdminError {
+    let (status, code) = match &error {
+        Error::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        Error::BadName => (StatusCode::UNPROCESSABLE_ENTITY, "bad_name"),
+        Error::NotRelayDevice => (StatusCode::UNPROCESSABLE_ENTITY, "not_relay_device"),
+        _ => return AdminError::internal(error),
+    };
+    AdminError::new(status, code)
+}
+
+fn ttl(days: u32) -> Result<i64, AdminError> {
+    invite_ttl_ms(days)
+        .ok_or_else(|| AdminError::new(StatusCode::UNPROCESSABLE_ENTITY, "bad_expiry"))
+}
+
+/// 링크의 앞부분. 없으면 아무것도 만들기 전에 거절한다.
+fn public_base(console: &Shared) -> Result<String, AdminError> {
+    link_base(console.server.options.public_url.as_deref())
+        .filter(|base| is_link_base(base))
+        .map(str::to_owned)
+        .ok_or_else(|| AdminError::new(StatusCode::CONFLICT, "no_public_url"))
+}
+
+/// 링크와 그 QR.
+fn link_reply(link: String) -> Result<Value, AdminError> {
+    let (size, d) = qr_path(&link).ok_or_else(|| AdminError::internal("link too long for a QR"))?;
+    Ok(json!({ "link": link, "qr": { "size": size, "path": d } }))
+}
+
+fn account(db: &Db, id: &str) -> Result<AccountInfo, AdminError> {
+    db.accounts()
+        .map_err(refused)?
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| AdminError::new(StatusCode::NOT_FOUND, "not_found"))
+}
+
+fn account_json(db: &Db, a: AccountInfo) -> Result<Value, AdminError> {
+    let devices: Vec<Value> = db
+        .all_devices(Some(&a.id))
+        .map_err(refused)?
+        .into_iter()
+        .filter(|d| d.revoked_at.is_none())
+        .map(|d| {
+            let access = match d.access {
+                Access::Full => "full",
+                Access::Relay => "relay",
+            };
+            json!({ "id": d.id, "name": d.name, "access": access,
+                "connected_at": d.connected_at, "last_seen_at": d.last_seen_at })
+        })
+        .collect();
+    Ok(json!({
+        "id": a.id,
+        "name": a.name,
+        "created_at": a.created_at,
+        "relay_enabled": a.relay_enabled,
+        "has_recovery_key": a.has_recovery_key,
+        "rows": a.rows,
+        "last_seen_at": a.last_seen_at,
+        "devices": devices,
+    }))
+}
+
+fn invite_json(i: InviteInfo, now: i64) -> Value {
+    let kind = if i.recover_account_id.is_some() {
+        "recover"
+    } else {
+        "new"
+    };
+    json!({
+        "id": i.id,
+        "kind": kind,
+        "account_name": i.account_name,
+        "note": i.note,
+        "relay_enabled": i.relay_enabled,
+        "recover_account_id": i.recover_account_id,
+        "expires_at": i.expires_at,
+        "expired": i.expires_at <= now,
+    })
+}
+
+async fn list(State(console): State<Shared>) -> Result<Json<Value>, AdminError> {
+    blocking(move || {
+        let db = &console.server.db;
+        let accounts = db
+            .accounts()
+            .map_err(refused)?
+            .into_iter()
+            .map(|a| account_json(db, a))
+            .collect::<Result<Vec<_>, _>>()?;
+        let now = now_ms();
+        let invites: Vec<Value> = db
+            .invites()
+            .map_err(refused)?
+            .into_iter()
+            .filter(|i| i.used_at.is_none())
+            .map(|i| invite_json(i, now))
+            .collect();
+        Ok(Json(json!({ "accounts": accounts, "invites": invites })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct CreateInvite {
+    account_name: String,
+    relay_enabled: bool,
+    expires_in_days: u32,
+}
+
+async fn create_invite(
+    State(console): State<Shared>,
+    AdminJson(body): AdminJson<CreateInvite>,
+) -> Result<Json<Value>, AdminError> {
+    let result = blocking(move || {
+        let ttl_ms = ttl(body.expires_in_days)?;
+        let base = public_base(&console)?;
+        // 저장소는 빈 이름을 메모로 채우지만 콘솔의 초대는 이름을 받는다.
+        if body.account_name.trim().is_empty() {
+            return Err(refused(Error::BadName));
+        }
+        let new = NewInvite {
+            account_name: &body.account_name,
+            note: "",
+            relay_enabled: body.relay_enabled,
+            ttl_ms,
+        };
+        let (info, code) = console
+            .server
+            .db
+            .create_invite(now_ms(), &new)
+            .map_err(refused)?;
+        let mut reply = link_reply(invite_link(&base, path::INVITE_LINK_PREFIX, &code))?;
+        reply["id"] = json!(info.id);
+        reply["expires_at"] = json!(info.expires_at);
+        Ok(reply)
+    })
+    .await;
+    let id = result.as_ref().ok().and_then(|r| r["id"].as_str());
+    audit("invite_create", id.unwrap_or("-"), result.is_ok());
+    result.map(Json)
+}
+
+#[derive(Deserialize)]
+struct Empty {}
+
+async fn delete_invite(
+    State(console): State<Shared>,
+    Path(id): Path<String>,
+    AdminJson(Empty {}): AdminJson<Empty>,
+) -> Result<StatusCode, AdminError> {
+    let target = id.clone();
+    let result = blocking(move || console.server.db.delete_invite(&id).map_err(refused)).await;
+    audit("invite_delete", &target, result.is_ok());
+    result.map(|()| StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct CreateAccount {
+    name: String,
+    relay_enabled: bool,
+}
+
+async fn create_account(
+    State(console): State<Shared>,
+    AdminJson(body): AdminJson<CreateAccount>,
+) -> Result<Json<Value>, AdminError> {
+    let result = blocking(move || {
+        console
+            .server
+            .db
+            .create_account(&body.name, body.relay_enabled, now_ms())
+            .map_err(refused)
+    })
+    .await;
+    let id = result.as_deref().unwrap_or("-");
+    audit("account_create", id, result.is_ok());
+    result.map(|id| Json(json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct UpdateAccount {
+    name: Option<String>,
+    relay_enabled: Option<bool>,
+}
+
+async fn update_account(
+    State(console): State<Shared>,
+    Path(id): Path<String>,
+    AdminJson(body): AdminJson<UpdateAccount>,
+) -> Result<StatusCode, AdminError> {
+    let target = id.clone();
+    let result = blocking(move || {
+        let db = &console.server.db;
+        account(db, &id)?;
+        // 이름을 먼저 바꾼다. 이름이 틀리면 아무것도 바뀌지 않는다.
+        if let Some(name) = &body.name {
+            db.rename_account(&id, name).map_err(refused)?;
+        }
+        if let Some(enabled) = body.relay_enabled {
+            db.set_relay_enabled(&id, enabled).map_err(refused)?;
+        }
+        Ok(())
+    })
+    .await;
+    audit("account_update", &target, result.is_ok());
+    result.map(|()| StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct RecoveryInvite {
+    expires_in_days: u32,
+}
+
+async fn recovery_invite(
+    State(console): State<Shared>,
+    Path(id): Path<String>,
+    AdminJson(body): AdminJson<RecoveryInvite>,
+) -> Result<Json<Value>, AdminError> {
+    let target = id.clone();
+    let result = blocking(move || {
+        let ttl_ms = ttl(body.expires_in_days)?;
+        let base = public_base(&console)?;
+        let db = &console.server.db;
+        if !account(db, &id)?.has_recovery_key {
+            return Err(AdminError::new(StatusCode::CONFLICT, "no_recovery_key"));
+        }
+        let (_, code) = db
+            .create_recovery_invite(&id, now_ms(), ttl_ms, "")
+            .map_err(refused)?;
+        link_reply(invite_link(&base, path::RECOVER_LINK_PREFIX, &code))
+    })
+    .await;
+    audit("recovery_invite_create", &target, result.is_ok());
+    result.map(Json)
+}
+
+#[derive(Deserialize)]
+struct DeleteAccount {
+    confirm_name: String,
+}
+
+async fn delete_account(
+    State(console): State<Shared>,
+    Path(id): Path<String>,
+    AdminJson(body): AdminJson<DeleteAccount>,
+) -> Result<StatusCode, AdminError> {
+    let target = id.clone();
+    let result = blocking(move || {
+        let db = &console.server.db;
+        if account(db, &id)?.name != body.confirm_name.trim() {
+            return Err(AdminError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "name_mismatch",
+            ));
+        }
+        db.delete_account(&id).map_err(refused)
+    })
+    .await;
+    audit("account_delete", &target, result.is_ok());
+    result.map(|()| StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct CreateRelayDevice {
+    name: String,
+}
+
+async fn create_relay_device(
+    State(console): State<Shared>,
+    Path(id): Path<String>,
+    AdminJson(body): AdminJson<CreateRelayDevice>,
+) -> Result<Json<Value>, AdminError> {
+    let result = blocking(move || {
+        let base = public_base(&console)?;
+        let (device, token) = console
+            .server
+            .db
+            .create_relay_device(&id, &body.name, now_ms())
+            .map_err(refused)?;
+        let link =
+            relay_link(&base, &token).ok_or_else(|| AdminError::internal("unusable public URL"))?;
+        let mut reply = link_reply(link)?;
+        reply["device_id"] = json!(device);
+        Ok(reply)
+    })
+    .await;
+    let device = result.as_ref().ok().and_then(|r| r["device_id"].as_str());
+    audit("relay_device_create", device.unwrap_or("-"), result.is_ok());
+    result.map(Json)
+}
+
+#[derive(Deserialize)]
+struct MoveDevice {
+    to_account: String,
+}
+
+async fn move_device(
+    State(console): State<Shared>,
+    Path((id, device)): Path<(String, String)>,
+    AdminJson(body): AdminJson<MoveDevice>,
+) -> Result<StatusCode, AdminError> {
+    let target = device.clone();
+    let result = blocking(move || {
+        console
+            .server
+            .db
+            .move_relay_device(&id, &device, &body.to_account)
+            .map_err(refused)
+    })
+    .await;
+    audit("device_move", &target, result.is_ok());
+    result.map(|()| StatusCode::NO_CONTENT)
+}
+
+async fn revoke_device(
+    State(console): State<Shared>,
+    Path((id, device)): Path<(String, String)>,
+    AdminJson(Empty {}): AdminJson<Empty>,
+) -> Result<Json<Value>, AdminError> {
+    let target = device.clone();
+    let result = blocking(move || {
+        let db = &console.server.db;
+        let access = db
+            .all_devices(Some(&id))
+            .map_err(refused)?
+            .into_iter()
+            .find(|d| d.id == device && d.revoked_at.is_none())
+            .map(|d| d.access)
+            .ok_or_else(|| AdminError::new(StatusCode::NOT_FOUND, "not_found"))?;
+        db.revoke(&id, &device, now_ms()).map_err(refused)?;
+        // 동기화 기기만 동기화 키를 가진 적이 있다.
+        Ok(access == Access::Full)
+    })
+    .await;
+    audit("device_revoke", &target, result.is_ok());
+    result.map(|advised| Json(json!({ "key_rotation_advised": advised })))
+}

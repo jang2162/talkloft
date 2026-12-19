@@ -63,13 +63,32 @@
 
 `relay.state` 는 `off`(역할이 꺼짐)·`empty`·`ready`·`missing_keys`·`invalid` 이고 지금 파일을 읽은 결과다. `configured` 는 그 파일에 적힌 업스트림 수(읽지 못하면 0), `running` 은 도는 업스트림 수다 — 파일을 고치고 다시 읽지 않았으면 둘이 다를 수 있다.
 
+계정·초대·기기 API 는 명령과 같은 일을 한다. `<id>` 는 계정 ID 이고 기기는 늘 계정 ID 와 함께 찾는다(다른 계정의 기기 ID 는 404 `not_found`).
+
+| API | 답 |
+| --- | --- |
+| `GET /api/accounts` | `accounts`(해제하지 않은 기기 포함), `invites`(쓰지 않은 것, 지난 것은 `expired`) |
+| `POST /api/invites` `{"account_name","relay_enabled","expires_in_days"}` | 초대 링크 `link`, `qr{size,path}`, `id`, `expires_at` |
+| `POST /api/invites/<초대 id>/delete` `{}` | 204 |
+| `POST /api/accounts` `{"name","relay_enabled"}` | `id` |
+| `POST /api/accounts/<id>/update` `{"name"?,"relay_enabled"?}` | 204 |
+| `POST /api/accounts/<id>/recovery-invite` `{"expires_in_days"}` | 복구 링크 `link`, `qr`. 복구본이 없으면 409 `no_recovery_key` |
+| `POST /api/accounts/<id>/delete` `{"confirm_name"}` | 204. 계정 이름과 다르면 422 `name_mismatch` |
+| `POST /api/accounts/<id>/relay-devices` `{"name"}` | 연결 링크 `link`, `qr`, `device_id`. 계정의 릴레이가 꺼져 있어도 만든다(`GET /api/accounts` 의 `relay_enabled` 로 안다) |
+| `POST /api/accounts/<id>/devices/<기기>/move` `{"to_account"}` | 204. 동기화 기기면 422 `not_relay_device` |
+| `POST /api/accounts/<id>/devices/<기기>/revoke` `{}` | `key_rotation_advised`(동기화 기기였으면 참) |
+
+- **링크:** 만든 응답에 한 번만 싣는다. `TALKLOFT_PUBLIC_URL` 이 없거나 `http(s)` 주소가 아니면 링크를 만드는 셋은 409 `no_public_url` 이고 아무것도 만들지 않는다.
+- **입력:** 이름이 규칙에 어긋나면 422 `bad_name`, `expires_in_days` 가 1~90 밖이면 422 `bad_expiry` 다. 초대의 `account_name` 은 비울 수 없다.
+- **감사 로그:** 바꾸는 요청마다 한 일, 대상 ID, 결과를 남긴다. 본문을 읽지 못한 요청은 남기지 않는다.
+
 ## 명령
 
 서버가 도는 동안 같은 데이터 폴더로 부른다(컨테이너면 `docker compose exec server talkloft-server …`). 링크·토큰·관리자 키는 만든 때 한 번만 표준 출력에 찍고, DB 에는 SHA-256 만 둔다. 컨테이너에서는 공개 주소의 기본값이 비어 있으므로 `.env` 에 넣는다(아래 「배포」).
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `invite create [--name 이름] [--note 글] [--no-relay] [--expires-in-days N] [--public-url URL]` | 새 계정 초대(기본 7일, 한 번). `--name` 이 없으면 메모가 계정 이름이 된다. 릴레이 허용이 기본이고 `--no-relay` 로 끈다. 공개 주소(`--public-url` 또는 `TALKLOFT_PUBLIC_URL`)가 있으면 초대 링크를, 없으면 코드만 보인다 |
+| `invite create [--name 이름] [--note 글] [--no-relay] [--expires-in-days N] [--public-url URL]` | 새 계정 초대(기본 7일, 1~90, 한 번 쓴다). `--name` 이 없으면 메모가 계정 이름이 된다. 릴레이 허용이 기본이고 `--no-relay` 로 끈다. 공개 주소(`--public-url` 또는 `TALKLOFT_PUBLIC_URL`)가 있으면 초대 링크를, 없으면 코드만 보인다 |
 | `invite create --recover <계정 ID>` | 복구 초대 `…/recover/<코드>`([동기화](sync.md) 「복구」). 그 계정에 복구본이 없으면 경고한다 |
 | `invite list` · `invite delete <id>` | 초대 목록·지우기 |
 | `account list` | 이름, 기기 수, 릴레이 허용, 마지막 접속, 행 수, 순번, 키 판, 복구본 유무 |

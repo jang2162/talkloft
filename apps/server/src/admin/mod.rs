@@ -1,6 +1,7 @@
 //! 관리자 콘솔(D-91 「관리자 콘솔」·「콘솔 접근」): 기기 주소와 다른 포트의 JSON API 와 화면 파일. 콘솔에 들어온 사람은
 //! 앞으로의 받아쓰기를 빼낼 수 있어, 요청 검사([`guard`])를 라우터 전체에 한 번 걸고 로그인 없이 되는 것만 이름으로 연다.
 
+mod accounts;
 mod assets;
 mod guard;
 mod login;
@@ -119,6 +120,7 @@ fn routes() -> Router<Shared> {
         .route("/api/login", post(login::login))
         .route("/api/logout", post(login::logout))
         .route("/api/overview", get(overview))
+        .merge(accounts::routes())
         .merge(assets::routes())
         .fallback(async || AdminError::new(StatusCode::NOT_FOUND, "not_found"))
         .method_not_allowed_fallback(async || {

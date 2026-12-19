@@ -17,6 +17,12 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 1. Open **System Settings > Privacy & Security > Microphone** and turn on **Talkloft**.
 2. Open **General > Input** in Talkloft and check the **Input device**. Speak and check that the bars move.
 
+## Media does not pause or resume while recording
+
+**Cause:** **Pause** uses macOS features that Apple does not document, so a macOS update can stop it from working. Talkloft pauses only the app that macOS treats as the current player. When it cannot tell what is playing, it leaves media alone. If you play and pause the same app yourself while recording, Talkloft cannot tell, and resumes it when recording ends.
+
+**Fix:** Choose **Lower volume** in **General > Input > Media while recording**. It has no effect on outputs whose volume your Mac cannot change, such as some HDMI displays.
+
 ## The text was put on the clipboard instead of being typed
 
 **Cause:** Talkloft types only into the app where you started recording. If you switched apps while it was processing, or the app did not accept the paste keys, the text stays on the clipboard. The recording pill says which case it was.

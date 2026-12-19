@@ -78,6 +78,14 @@ The record shortcut uses the **hybrid** mode by default:
 
 You can change the shortcut and the mode in **General > Input**.
 
+## Quiet music while you record
+
+If music or a video is playing, its sound can reach the microphone. Choose what happens in **General > Input > Media while recording**:
+
+- **Leave as is**: nothing changes. This is the default.
+- **Pause**: Talkloft pauses what is playing and resumes it when recording ends. It does not start anything that was already paused.
+- **Lower volume**: Talkloft lowers the volume of your Mac to 20% of its current level and restores it when recording ends. Calls get quieter too.
+
 ## If the text does not appear
 
 - Talkloft types the text only if the app where you started recording is still in front. If you switched apps, the text stays on the clipboard and the recording pill tells you so.

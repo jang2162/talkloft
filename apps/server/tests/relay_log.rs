@@ -1,5 +1,5 @@
 //! 카나리아 누출 시험(D-74 「신뢰 경계」, 규칙 3·4): 받아쓴 글·사전·지시문·선택 텍스트·게이트웨이 본문에 카나리아
-//! 문자열을 실어 통합 처리와 게이트웨이를 끝까지 돌리고, 그것이 로그(모든 수준)·토큰 DB·데이터 폴더·임시 폴더·오류 응답
+//! 문자열을 실어 통합 처리와 게이트웨이를 끝까지 돌리고, 그것이 로그(모든 수준)·계정 DB·데이터 폴더·임시 폴더·오류 응답
 //! 어디에도 없는지 본다. 전역 로그 받개를 걸므로 시험 파일을 따로 둔다.
 
 mod support;
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
-use support::*;
+use support::relay::*;
 use talkloft_relay::http::REQUEST_LOG_TARGET;
 use talkloft_relay_proto::path;
 
@@ -179,6 +179,17 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         assert_eq!(reply.status, 200, "{reply:?}");
     });
 
+    // 데이터 폴더(계정 DB 와 `relay.yaml`)에도 내용과 토큰이 없다.
+    let (account, device) = relay.owner(&token);
+    for file in files_under(relay.data_dir()) {
+        let bytes = std::fs::read(&file).unwrap();
+        for secret in CANARIES.iter().copied().chain([token.as_str()]) {
+            assert!(
+                !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+                "{file:?} has {secret}"
+            );
+        }
+    }
     drop(relay);
     drop(rt);
 
@@ -194,8 +205,8 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         .find(|l| l.contains("/finish") && l.contains("status=200"))
         .unwrap();
     for field in [
-        "account=\"acct\"",
-        "device=\"canary-phone\"",
+        &format!("account=\"{account}\""),
+        &format!("device=\"{device}\""),
         "session=",
         "chunk=2",
         "upstream=\"ollama\"",

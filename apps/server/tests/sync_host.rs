@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::sync::Arc;
 
 use secrecy::SecretString;
-use support::TestServer;
+use support::sync::TestServer;
 use talkloft_config::Platform;
 use talkloft_config::settings::Change;
 use talkloft_host::secrets::{MemorySecretStore, SecretStore};

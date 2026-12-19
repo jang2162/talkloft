@@ -1,7 +1,5 @@
-//! 맞물림 시험의 공용 도구: 루프백 임의 포트로 띄운 실제 릴레이(메모리의 토큰 표), 가짜 업스트림 HTTP 서버(OpenAI 호환
+//! 맞물림 시험의 공용 도구: 루프백 임의 포트로 띄운 실제 통합 서버(계정 DB 의 토큰), 가짜 업스트림 HTTP 서버(OpenAI 호환
 //! STT·LLM·`/models`), 기기처럼 요청을 보내는 클라이언트. 실제 STT·LLM·클라우드 API 는 부르지 않는다.
-
-#![allow(dead_code)]
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -16,12 +14,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use talkloft_relay::bundle::{Bundle, BundleLlm, BundlePrompts, BundleStt, WireBundle};
-use talkloft_relay::test_support::StaticTokens;
-use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, Upstreams};
+use talkloft_relay::{AppState, HealthTiming, SessionSettings};
 use talkloft_relay_proto::{
     CHUNK_CONTENT_TYPE, ConfigBundle, FinishRequest, OpenSession, PROTOCOL_HEADER,
     PROTOCOL_VERSION, UtteranceMeta, path,
 };
+use talkloft_server::{DbAuth, RelayState, RelayStore, Server};
+use talkloft_sync_server::Db;
+use talkloft_sync_server::db::NewInvite;
 
 /// 따로 스레드에서 도는 HTTP 서버 하나. 버리면 멈춘다.
 pub struct Served {
@@ -220,8 +220,11 @@ async fn fake_models(State(state): State<Arc<FakeState>>) -> Response {
 
 pub struct TestRelay {
     pub url: String,
-    pub auth: Arc<StaticTokens>,
+    pub db: Arc<Db>,
     pub state: AppState,
+    /// `token` 이 기기를 만드는 계정.
+    account: String,
+    dir: tempfile::TempDir,
     served: Served,
 }
 
@@ -249,30 +252,91 @@ impl TestRelay {
     }
 
     pub fn start_with(yaml: &str, options: RelayOptions) -> Self {
-        let auth = Arc::new(StaticTokens::default());
-        let config = RelayConfig::parse(std::path::Path::new("relay.yaml"), yaml).unwrap();
-        let (state_tx, state_rx) = std::sync::mpsc::channel();
-        let shared = Arc::clone(&auth);
+        let dir = tempfile::tempdir().unwrap();
+        super::write_relay_yaml(dir.path(), yaml);
+        let data = dir.path().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
         let served = Served::start(move || {
-            let upstreams = Upstreams::build(&config).unwrap();
-            upstreams.start_checks(options.timing);
-            let state = AppState::new(shared, upstreams, options.settings);
-            state.spawn_sweeper();
-            state_tx.send(state.clone()).unwrap();
-            talkloft_relay::http::router(state)
+            // `Server::open` 은 세션 설정과 상태 확인 간격이 기본값이라, 시험의 값을 주려고 릴레이만 따로 연다.
+            let db = Arc::new(Db::open_in(&data).unwrap());
+            let relay = RelayStore::open(
+                &data.join("relay"),
+                Arc::new(DbAuth(db.clone())),
+                options.settings,
+                options.timing,
+            )
+            .unwrap();
+            let loaded = relay.state();
+            assert!(
+                matches!(loaded, RelayState::Ready | RelayState::Empty),
+                "{loaded:?}"
+            );
+            let state = relay.app().clone();
+            let server = Server {
+                db: db.clone(),
+                relay: Some(Arc::new(relay)),
+                options: super::options(&data, "sync,relay"),
+            };
+            tx.send((db, state)).unwrap();
+            server.device_router()
         });
-        let state = state_rx.recv().unwrap();
+        let (db, state) = rx.recv().unwrap();
+        let account = db
+            .create_account("acct", true, talkloft_sync_server::now_ms())
+            .unwrap();
         Self {
             url: served.url.clone(),
-            auth,
+            db,
             state,
+            account,
+            dir,
             served,
         }
     }
 
-    /// 계정 `acct` 의 기기 `name` 에 토큰을 내준다.
+    /// 새 릴레이 기기 `name` 의 토큰.
     pub fn token(&self, name: &str) -> String {
-        self.auth.issue("acct", name)
+        self.db
+            .create_relay_device(&self.account, name, talkloft_sync_server::now_ms())
+            .unwrap()
+            .1
+    }
+
+    /// 새 계정의 동기화 기기 `device_id` 의 토큰. 기기 ID 는 기기가 고르는 값이라 계정끼리 같을 수 있다.
+    pub fn token_of_new_account(&self, device_id: &str) -> String {
+        let now = talkloft_sync_server::now_ms();
+        let invite = NewInvite {
+            account_name: "",
+            note: "",
+            relay_enabled: true,
+            ttl_ms: 60_000,
+        };
+        let (_, code) = self.db.create_invite(now, &invite).unwrap();
+        self.db
+            .redeem_invite(&code, device_id, device_id, now)
+            .unwrap()
+            .device_token
+    }
+
+    /// 토큰의 주인: (계정 ID, 기기 ID).
+    pub fn owner(&self, token: &str) -> (String, String) {
+        let who = self
+            .db
+            .authenticate_relay(token, talkloft_sync_server::now_ms())
+            .unwrap()
+            .unwrap();
+        (who.account_id, who.device_id)
+    }
+
+    pub fn revoke(&self, token: &str) {
+        let (account, device) = self.owner(token);
+        self.db
+            .revoke(&account, &device, talkloft_sync_server::now_ms())
+            .unwrap();
+    }
+
+    pub fn data_dir(&self) -> &std::path::Path {
+        self.dir.path()
     }
 
     pub fn client(&self, token: &str) -> Client {

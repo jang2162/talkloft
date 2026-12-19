@@ -5579,7 +5579,7 @@ dependencies = [
  "talkloft-core",
  "talkloft-eval",
  "talkloft-llm",
- "talkloft-relay",
+ "talkloft-server",
  "talkloft-store",
  "talkloft-sync",
  "tempfile",
@@ -5664,14 +5664,12 @@ dependencies = [
  "talkloft-core",
  "talkloft-llm",
  "talkloft-opus",
- "talkloft-relay",
  "talkloft-relay-proto",
  "talkloft-store",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "ulid",
 ]
 
@@ -5715,6 +5713,39 @@ dependencies = [
  "wiremock",
  "yaml-rust2",
  "zip",
+]
+
+[[package]]
+name = "talkloft-server"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "flate2",
+ "reqwest",
+ "rusqlite",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "talkloft-config",
+ "talkloft-core",
+ "talkloft-host",
+ "talkloft-llm",
+ "talkloft-opus",
+ "talkloft-relay",
+ "talkloft-relay-proto",
+ "talkloft-store",
+ "talkloft-sync",
+ "talkloft-sync-proto",
+ "talkloft-sync-server",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "ulid",
 ]
 
 [[package]]
@@ -5766,29 +5797,20 @@ dependencies = [
 name = "talkloft-sync-server"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "axum",
  "base64 0.22.1",
- "clap",
  "getrandom 0.3.4",
  "jiff",
- "reqwest",
  "rusqlite",
  "rusqlite_migration",
- "secrecy",
  "serde",
  "serde_json",
  "sha2",
- "talkloft-config",
- "talkloft-host",
- "talkloft-store",
- "talkloft-sync",
  "talkloft-sync-proto",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "ulid",
 ]
 

@@ -1,8 +1,6 @@
 //! HTTP 맞물림 시험의 공용 도구: 임시 데이터 폴더에서 루프백 임의 포트로 띄운 실제 서버, 실제 설정 DB 와
 //! 클라이언트(`talkloft-sync`)와 HTTP 전송을 가진 기기.
 
-#![allow(dead_code)]
-
 use std::cell::Cell;
 use std::net::SocketAddr;
 use std::rc::Rc;
@@ -30,19 +28,32 @@ pub struct TestServer {
 impl TestServer {
     pub fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Arc::new(Db::open_in(dir.path()).unwrap());
-        let router = talkloft_sync_server::http::router(db.clone());
-        Self::with_router(router, db, dir)
+        // 릴레이가 상태 확인·청소 작업을 띄워 서버는 그 런타임 안에서 연다.
+        let data = dir.path().to_owned();
+        let (db_tx, db_rx) = std::sync::mpsc::channel();
+        Self::with_router(
+            move || {
+                let server = super::open(&data, "sync,relay");
+                db_tx.send(server.db.clone()).unwrap();
+                server.device_router()
+            },
+            move || db_rx.recv().unwrap(),
+            dir,
+        )
     }
 
     /// 이 서버의 규칙이 아닌 처리기(일부러 틀리게 답하는 서버)를 띄운다.
     pub fn fake(router: axum::Router) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(Db::open_in(dir.path()).unwrap());
-        Self::with_router(router, db, dir)
+        Self::with_router(move || router, move || db, dir)
     }
 
-    fn with_router(router: axum::Router, db: Arc<Db>, dir: tempfile::TempDir) -> Self {
+    fn with_router(
+        make: impl FnOnce() -> axum::Router + Send + 'static,
+        db: impl FnOnce() -> Arc<Db>,
+        dir: tempfile::TempDir,
+    ) -> Self {
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (addr_tx, addr_rx) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
@@ -52,6 +63,7 @@ impl TestServer {
                 .build()
                 .unwrap();
             rt.block_on(async move {
+                let router = make();
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                 addr_tx.send(listener.local_addr().unwrap()).unwrap();
                 axum::serve(listener, router)
@@ -66,7 +78,7 @@ impl TestServer {
         Self {
             url: format!("http://{addr}"),
             addr,
-            db,
+            db: db(),
             stop: Some(stop),
             thread: Some(thread),
             _dir: dir,

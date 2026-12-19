@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use support::*;
+use support::sync::*;
 use talkloft_sync::{HttpTransport, Transport};
 use talkloft_sync_proto::{Envelope, PROTOCOL_VERSION, PullRequest, PushRequest, PushRow, path};
 use talkloft_sync_server::http::REQUEST_LOG_TARGET;

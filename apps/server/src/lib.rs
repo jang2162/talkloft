@@ -1,0 +1,129 @@
+//! `talkloft-server`: 동기화 서버와 모델 릴레이를 한 프로세스, 한 포트로 연다(D-91). 두 라이브러리를 함께 아는 것은
+//! 이 크레이트뿐이다. 동기화는 암호문만, 릴레이는 평문을 메모리에서만 다루는 규칙은 각 라이브러리가 지킨다.
+
+pub mod device;
+pub mod relay_store;
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use talkloft_relay::{HealthTiming, SessionSettings};
+use talkloft_sync_server::Db;
+use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE};
+
+pub use device::DbAuth;
+pub use relay_store::{RelayState, RelayStore};
+
+/// 기기 주소의 기본 듣기 주소. 컨테이너는 `0.0.0.0:8787` 로 바꾼다.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
+
+/// 옛 릴레이의 토큰 DB 파일 이름.
+const LEGACY_RELAY_DB_FILE: &str = "relay.db";
+
+/// 켜는 쪽(`TALKLOFT_ROLES`). 꺼진 쪽의 주소는 404 다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Roles {
+    pub sync: bool,
+    pub relay: bool,
+}
+
+impl FromStr for Roles {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (sync, relay) = match text {
+            "sync,relay" => (true, true),
+            "sync" => (true, false),
+            "relay" => (false, true),
+            _ => return Err("use `sync,relay`, `sync` or `relay`".to_owned()),
+        };
+        Ok(Self { sync, relay })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ServerOptions {
+    pub data_dir: PathBuf,
+    pub roles: Roles,
+    /// 기기가 이 서버에 닿는 주소. 초대·연결 링크의 앞부분이다.
+    pub public_url: Option<String>,
+    pub admin: Option<AdminOptions>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AdminOptions {
+    pub listen: SocketAddr,
+    pub public_url: Option<reqwest::Url>,
+}
+
+/// 연 서버. 듣기는 [`run`] 이 한다.
+pub struct Server {
+    pub db: Arc<Db>,
+    /// 릴레이를 켜지 않았으면 `None`.
+    pub relay: Option<Arc<RelayStore>>,
+    pub options: ServerOptions,
+}
+
+impl Server {
+    /// 데이터 폴더를 열고 릴레이 설정을 읽는다. 릴레이의 작업을 띄우므로 tokio 런타임 안에서 부른다.
+    pub fn open(options: ServerOptions) -> anyhow::Result<Self> {
+        let dir = &options.data_dir;
+        refuse_legacy_folder(dir)?;
+        let db = Arc::new(
+            Db::open_in(dir).with_context(|| format!("open the database in {}", dir.display()))?,
+        );
+        let relay = if options.roles.relay {
+            Some(Arc::new(RelayStore::open(
+                &dir.join(relay_store::RELAY_DIR),
+                Arc::new(DbAuth(db.clone())),
+                SessionSettings::default(),
+                HealthTiming::default(),
+            )?))
+        } else {
+            None
+        };
+        Ok(Self { db, relay, options })
+    }
+
+    /// 기기 주소의 라우터.
+    pub fn device_router(&self) -> axum::Router {
+        let sync = self
+            .options
+            .roles
+            .sync
+            .then(|| talkloft_sync_server::http::router(self.db.clone()));
+        device::router(sync, self.relay.clone())
+    }
+}
+
+/// 옛 서버의 데이터만 있는 폴더를 그냥 열면 빈 서버로 떠서 기기가 모두 401 이 된다. `server.db` 를 만들기 전에
+/// 거절한다.
+fn refuse_legacy_folder(dir: &Path) -> anyhow::Result<()> {
+    if dir.join(DB_FILE).try_exists()? {
+        return Ok(());
+    }
+    for old in [LEGACY_DB_FILE, LEGACY_RELAY_DB_FILE] {
+        if dir.join(old).try_exists()? {
+            bail!(
+                "{} has `{old}` from an old server. Move its data into an empty folder with \
+                 `talkloft-server migrate` first",
+                dir.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 기기 주소로 듣는다. `shutdown` 이 끝나면 받던 요청을 마치고 멈춘다.
+pub async fn run(
+    server: &Server,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    axum::serve(listener, server.device_router())
+        .with_graceful_shutdown(shutdown)
+        .await
+}

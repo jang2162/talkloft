@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·
-# talkloft-relay-proto·talkloft-relay
+# talkloft-relay-proto·talkloft-relay·talkloft-server
 # 와 기본 기능을 끈 talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72, D-74).
 #
 #   scripts/check-forbidden-deps.sh
@@ -72,6 +72,13 @@ readonly RELAY_FORBIDDEN=(
 )
 readonly RELAY_DIRECT_FORBIDDEN=(
   talkloft-store
+)
+
+# 통합 서버(apps/server)는 두 라이브러리를 함께 아는 유일한 크레이트다. 그래도 서버라서 동기화 키를 다루는 암호
+# 크레이트·보안 저장소·UI·녹음·STT 엔진과 기기 쪽 talkloft 크레이트는 들이지 않는다(D-91).
+readonly SERVER_FORBIDDEN=(
+  argon2 chacha20poly1305 hkdf hmac keyring tauri cpal transcribe-cpp
+  talkloft-sync talkloft-host talkloft-runtime talkloft-engine talkloft-platform
 )
 
 # host 는 호스트 중립 조립이다: 녹음(cpal)·로컬 STT(transcribe-cpp)·OS 보안 저장소(keyring)·Tauri·파일 로그
@@ -169,9 +176,10 @@ check talkloft-relay-proto "${RELAY_PROTO_FORBIDDEN[@]}"
 check_only_talkloft talkloft-relay-proto
 check talkloft-relay "${RELAY_FORBIDDEN[@]}"
 check_direct talkloft-relay "${RELAY_DIRECT_FORBIDDEN[@]}"
+check talkloft-server "${SERVER_FORBIDDEN[@]}"
 check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-relay-proto·talkloft-relay·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-relay-proto·talkloft-relay·talkloft-server·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"

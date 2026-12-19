@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::json;
-use support::*;
+use support::relay::*;
 use talkloft_relay::SessionSettings;
 use talkloft_relay_proto::{Empty, PROTOCOL_VERSION, UpstreamStatus, path};
 

@@ -1,0 +1,52 @@
+[package]
+name = "talkloft-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# 통합 서버(D-91): 동기화와 모델 릴레이를 한 프로세스, 한 포트로 연다. 두 라이브러리를 함께 아는 크레이트는 이것뿐이다
+# (scripts/check-forbidden-deps.sh 가 본다). 옛 두 서버의 통합 시험도 여기서 돈다.
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "talkloft-server"
+path = "src/main.rs"
+
+[dependencies]
+talkloft-sync-server.workspace = true
+talkloft-sync-proto.workspace = true
+talkloft-relay.workspace = true
+talkloft-relay-proto.workspace = true
+axum.workspace = true
+tower.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
+reqwest.workspace = true
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# 옮겨 온 동기화 시험: 실제 클라이언트(talkloft-sync)와 앱의 진입점(talkloft-host)이 서버와 맞물리는지 본다.
+talkloft-sync.workspace = true
+talkloft-store.workspace = true
+talkloft-host.workspace = true
+talkloft-config.workspace = true
+# 옮겨 온 릴레이 시험: 기기처럼 묶음·조각을 만든다.
+talkloft-core.workspace = true
+talkloft-llm.workspace = true
+flate2.workspace = true
+talkloft-opus.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+rusqlite.workspace = true
+secrecy.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+ulid.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt", "rt-multi-thread", "macros"] }

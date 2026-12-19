@@ -6,7 +6,7 @@ mod support;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use support::*;
+use support::sync::*;
 use talkloft_store::SettingsTable;
 use talkloft_sync::{
     Clock, HoldReason, HttpTransport, OsRandom, Scope, SyncClient, SyncError, SyncKey, Transport,

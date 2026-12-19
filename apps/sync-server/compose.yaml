@@ -7,6 +7,8 @@
 # 앞에 둔다. 앱은 https 가 아닌 주소를 루프백·사설망 주소일 때만 받는다. 운영 규칙(백업·되감기)은
 # docs/guides/design/sync.md 「서버 운영」.
 #
+# 서버마다 다른 값(주소, 여는 자리)은 이 파일을 고치지 않고 `.env` 에 넣는다: cp .env.example .env
+#
 # 서비스마다 실행 파일·이미지가 따로다(D-74). 모델 릴레이는 같은 파일의 서비스 `relay` 이고 compose profile 로
 # 고른다. 데이터 볼륨도 서비스마다 따로 둔다:
 #
@@ -24,15 +26,18 @@ services:
       context: ../..
       dockerfile: apps/sync-server/Dockerfile
     image: talkloft-sync-server
+    # 레지스트리 이미지가 아니다. `--build` 없이 올려도 옛 이미지를 띄우지 않고 저장소 코드로 빌드한다.
+    pull_policy: build
     restart: unless-stopped
     environment:
-      # 기기가 이 서버에 닿는 주소. `invite create` 가 초대 링크의 앞부분으로 쓴다.
-      TALKLOFT_SYNC_PUBLIC_URL: ${TALKLOFT_SYNC_PUBLIC_URL:-http://localhost:8787}
+      # 기기가 이 서버에 닿는 주소(예: https://sync.home.ts.net). `invite create` 가 초대 링크의 앞부분으로 쓴다. 비워 두면
+      # 코드만 보이고 주소를 붙이는 법을 안내한다 — localhost 는 다른 기기에서 닿지 않으므로 기본값을 두지 않는다.
+      TALKLOFT_SYNC_PUBLIC_URL: ${TALKLOFT_SYNC_PUBLIC_URL:-}
     volumes:
       - sync-data:/data
     ports:
-      # 이 기계 안에서만 연다. 사설망·리버스 프록시에 열 때 앞의 주소를 바꾼다.
-      - "127.0.0.1:8787:8787"
+      # 기본은 이 기계 안에서만 연다. 다른 기기에 직접 열려면 `.env` 에 이 기계의 사설망 주소를 넣는다.
+      - "${TALKLOFT_SYNC_BIND:-127.0.0.1}:8787:8787"
 
   relay:
     profiles: ["relay"]
@@ -40,6 +45,7 @@ services:
       context: ../..
       dockerfile: apps/relay/Dockerfile
     image: talkloft-relay
+    pull_policy: build
     restart: unless-stopped
     environment:
       # 기기가 이 릴레이에 닿는 주소(예: https://relay.home.ts.net). `token create` 가 연결 URI(`talkloft-relay:`)·QR 의
@@ -52,8 +58,8 @@ services:
       - relay-data:/data
       - ./relay.yaml:/config/relay.yaml:ro
     ports:
-      # 이 기계 안에서만 연다. 사설망·리버스 프록시에 열 때 앞의 주소를 바꾼다.
-      - "127.0.0.1:8790:8790"
+      # 기본은 이 기계 안에서만 연다. 다른 기기에 직접 열려면 `.env` 에 이 기계의 사설망 주소를 넣는다.
+      - "${TALKLOFT_RELAY_BIND:-127.0.0.1}:8790:8790"
 
 volumes:
   sync-data:

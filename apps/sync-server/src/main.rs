@@ -201,6 +201,8 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
             note,
             recover,
         } => {
+            // compose 가 빈 값으로 넘길 수 있다. 빈 주소는 「주소 없음」이다.
+            let public_url = public_url.filter(|u| !u.trim().is_empty());
             let ttl = i64::from(expires_in_days) * DAY_MS;
             let (info, code, prefix) = match &recover {
                 None => {
@@ -228,7 +230,7 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
             println!("invite: {}", info.id);
             println!("expires: {}", time(info.expires_at));
             match public_url {
-                Some(url) => println!("link: {}{prefix}{code}", url.trim_end_matches('/')),
+                Some(url) => println!("link: {}{prefix}{code}", url.trim().trim_end_matches('/')),
                 None => {
                     println!("code: {code}");
                     eprintln!(

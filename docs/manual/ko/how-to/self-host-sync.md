@@ -17,11 +17,11 @@ Talkloft 동기화 서버를 Docker 로 띄워, 모든 Mac 에서 프로필·사
 
 ```bash
 cd apps/sync-server
-export TALKLOFT_SYNC_PUBLIC_URL=https://sync.example.com
+cp .env.example .env   # TALKLOFT_SYNC_PUBLIC_URL 에 그 주소를 넣습니다
 docker compose up -d --build
 ```
 
-서버는 `8787` 포트로 듣습니다. 예시 `compose.yaml` 은 이 포트를 `127.0.0.1` 에만 엽니다. 다른 기계에서 닿게 하려면 `ports` 줄을 바꾸거나 HTTPS 리버스 프록시를 앞에 둡니다.
+서버는 `8787` 포트로 듣습니다. 예시 `compose.yaml` 은 이 포트를 `127.0.0.1` 에만 엽니다. 다른 기계에서 닿게 하려면 `.env` 의 `TALKLOFT_SYNC_BIND` 에 이 기계의 사설망 주소를 넣거나 HTTPS 리버스 프록시를 앞에 둡니다.
 
 ## 2. 초대 링크 만들기
 

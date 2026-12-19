@@ -28,9 +28,18 @@ fn row(row_id: &str, base: Option<Seq>, tag: &str) -> PushRow {
     }
 }
 
+fn invite(note: &str, ttl_ms: i64) -> NewInvite<'_> {
+    NewInvite {
+        account_name: "",
+        note,
+        relay_enabled: true,
+        ttl_ms,
+    }
+}
+
 /// 초대로 계정 하나와 첫 기기를 만든다.
 fn account(db: &Db, device: &str) -> (Authed, String) {
-    let (_, code) = db.create_invite(T0, WEEK, "").unwrap();
+    let (_, code) = db.create_invite(T0, &invite("", WEEK)).unwrap();
     let c = db.redeem_invite(&code, device, "Mac", T0).unwrap();
     (
         Authed {
@@ -44,7 +53,7 @@ fn account(db: &Db, device: &str) -> (Authed, String) {
 #[test]
 fn invite_works_once_and_not_after_it_expires() {
     let (db, _dir) = db();
-    let (info, code) = db.create_invite(T0, WEEK, "for kim").unwrap();
+    let (info, code) = db.create_invite(T0, &invite("for kim", WEEK)).unwrap();
     let first = db.redeem_invite(&code, "D1", "Mac", T0 + 1).unwrap();
     assert!(matches!(
         db.redeem_invite(&code, "D2", "Mac", T0 + 2),
@@ -59,7 +68,7 @@ fn invite_works_once_and_not_after_it_expires() {
         Some(first.account_id.as_str())
     );
 
-    let (_, late) = db.create_invite(T0, WEEK, "").unwrap();
+    let (_, late) = db.create_invite(T0, &invite("", WEEK)).unwrap();
     assert!(matches!(
         db.redeem_invite(&late, "D1", "Mac", T0 + WEEK),
         Err(Error::InvalidCode)
@@ -73,7 +82,7 @@ fn invite_works_once_and_not_after_it_expires() {
 #[test]
 fn deleted_invite_cannot_be_used() {
     let (db, _dir) = db();
-    let (info, code) = db.create_invite(T0, WEEK, "").unwrap();
+    let (info, code) = db.create_invite(T0, &invite("", WEEK)).unwrap();
     db.delete_invite(&info.id).unwrap();
     assert!(matches!(
         db.redeem_invite(&code, "D1", "Mac", T0),
@@ -85,7 +94,7 @@ fn deleted_invite_cannot_be_used() {
 #[test]
 fn tokens_and_codes_are_stored_only_as_hashes() {
     let (db, dir) = db();
-    let (_, code) = db.create_invite(T0, WEEK, "").unwrap();
+    let (_, code) = db.create_invite(T0, &invite("", WEEK)).unwrap();
     let c = db.redeem_invite(&code, "D1", "Mac", T0).unwrap();
     let who = db.authenticate(&c.device_token, T0).unwrap().unwrap();
     let (link, _) = db.create_link_token(&who, T0).unwrap();
@@ -319,12 +328,8 @@ fn deleting_an_account_removes_its_devices_rows_and_links() {
     ));
 }
 
-#[test]
-fn recovery_key_is_kept_as_given() {
-    let (db, _dir) = db();
-    let (a, _) = account(&db, "D1");
-    assert_eq!(db.recovery_key(&a.account_id).unwrap(), None);
-    let wrapped = WrappedKey {
+fn wrapped() -> WrappedKey {
+    WrappedKey {
         format: 1,
         key_version: 1,
         kdf: "argon2id".into(),
@@ -334,7 +339,15 @@ fn recovery_key_is_kept_as_given() {
         salt: "c2FsdA==".into(),
         nonce: "bm9uY2U=".into(),
         ciphertext: "Y3Q=".into(),
-    };
+    }
+}
+
+#[test]
+fn recovery_key_is_kept_as_given() {
+    let (db, _dir) = db();
+    let (a, _) = account(&db, "D1");
+    assert_eq!(db.recovery_key(&a.account_id).unwrap(), None);
+    let wrapped = wrapped();
     db.put_recovery_key(&a, &wrapped).unwrap();
     assert_eq!(db.recovery_key(&a.account_id).unwrap(), Some(wrapped));
     assert!(db.accounts().unwrap()[0].has_recovery_key);
@@ -374,4 +387,248 @@ fn revoking_a_device_drops_the_link_tokens_it_made() {
     assert_eq!(db.devices(&a).unwrap().len(), 1);
     // 다른 기기가 만든 토큰은 그대로다.
     db.redeem_link(&by_a, "D3", "Tablet", T0 + 2).unwrap();
+}
+
+/// 2판 DB 를 SQL 로 만든다. 돌려주는 값: 기기 토큰.
+fn version_2(path: &std::path::Path) -> String {
+    let mut conn = Connection::open(path).unwrap();
+    MIGRATIONS.to_version(&mut conn, 2).unwrap();
+    let token = "old-device-token".to_owned();
+    conn.execute_batch(
+        "INSERT INTO account (id, created_at, last_seq, recovery_key, key_version)
+           VALUES ('01ZZZZZZZZMEMO', 1, 7, '{}', 3), ('01ABCDEFGHNOMEMO', 2, 0, NULL, 1);
+         INSERT INTO invite (id, code_hash, note, created_at, expires_at, used_at, account_id)
+           VALUES ('I1', x'01', ' 우리 집 ', 1, 2, 1, '01ZZZZZZZZMEMO');
+         INSERT INTO envelope (account_id, row_id, seq, collection, key_version, nonce, ciphertext)
+           VALUES ('01ZZZZZZZZMEMO', 'x', 7, 'profile', 3, 'n', 'c');",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO device (account_id, id, name, token_hash, connected_at, last_seen_at)
+           VALUES ('01ZZZZZZZZMEMO', 'D1', 'Mac', ?1, 1, 5)",
+        params![token::hash(&token)],
+    )
+    .unwrap();
+    token
+}
+
+#[test]
+fn version_2_data_keeps_accounts_and_gets_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = version_2(&dir.path().join(DB_FILE));
+    let db = Db::open_in(dir.path()).unwrap();
+    let accounts = db.accounts().unwrap();
+    assert_eq!(accounts[0].name, "우리 집");
+    assert_eq!(accounts[1].name, "01ABCDEF");
+    assert!(accounts.iter().all(|a| !a.relay_enabled));
+    assert_eq!((accounts[0].last_seq, accounts[0].key_version), (7, 3));
+    assert!(accounts[0].has_recovery_key);
+    assert_eq!((accounts[0].rows, accounts[0].devices), (1, 1));
+    assert_eq!(accounts[0].last_seen_at, Some(5));
+    assert_eq!(accounts[1].last_seen_at, None);
+    let who = db.authenticate(&token, 6).unwrap().unwrap();
+    assert_eq!(who.device_id, "D1");
+    assert_eq!(db.all_devices(None).unwrap()[0].access, Access::Full);
+}
+
+#[test]
+fn a_relay_device_is_refused_by_sync_and_accepted_by_relay() {
+    let (db, _dir) = db();
+    let account = db.create_account("우리 집", true, T0).unwrap();
+    let (device, relay) = db.create_relay_device(&account, "my phone", T0).unwrap();
+    assert!(db.authenticate(&relay, T0).unwrap().is_none());
+    let who = db.authenticate_relay(&relay, T0 + 60_000).unwrap().unwrap();
+    assert_eq!((who.account_id, who.device_id), (account.clone(), device));
+    assert_eq!(db.accounts().unwrap()[0].last_seen_at, Some(T0 + 60_000));
+    assert!(matches!(
+        db.create_relay_device("nope", "x", T0),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn the_relay_follows_the_account_switch_and_revocation() {
+    let (db, _dir) = db();
+    let (a, token) = account(&db, "D1");
+    db.set_relay_enabled(&a.account_id, false).unwrap();
+    assert!(db.authenticate_relay(&token, T0).unwrap().is_none());
+    db.set_relay_enabled(&a.account_id, true).unwrap();
+    assert_eq!(db.authenticate_relay(&token, T0).unwrap(), Some(a.clone()));
+    db.revoke(&a.account_id, "D1", T0 + 1).unwrap();
+    assert!(db.authenticate(&token, T0 + 2).unwrap().is_none());
+    assert!(db.authenticate_relay(&token, T0 + 2).unwrap().is_none());
+    assert!(matches!(
+        db.set_relay_enabled("nope", true),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn relay_devices_show_in_the_app_list_but_not_in_the_key_change_count() {
+    let (db, _dir) = db();
+    let (a, _) = account(&db, "D1");
+    let (device, _) = db
+        .create_relay_device(&a.account_id, "my phone", T0 + 1)
+        .unwrap();
+    let names: Vec<_> = db
+        .devices(&a)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(names, ["Mac", "my phone · relay"]);
+    assert_eq!(db.all_devices(None).unwrap()[1].name, "my phone");
+    assert_eq!(db.all_devices(None).unwrap()[1].access, Access::Relay);
+    db.revoke_device(&a, &device, T0 + 2).unwrap();
+    assert_eq!(db.revoked_since_key_change(&a).unwrap(), 0);
+}
+
+#[test]
+fn only_relay_devices_move() {
+    let (db, _dir) = db();
+    let (a, _) = account(&db, "D1");
+    let from = db.create_account("가져온 릴레이", true, T0).unwrap();
+    let (device, token) = db.create_relay_device(&from, "phone", T0).unwrap();
+    assert!(matches!(
+        db.move_relay_device(&a.account_id, "D1", &from),
+        Err(Error::NotRelayDevice)
+    ));
+    assert!(matches!(
+        db.move_relay_device(&from, &device, "nope"),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        db.move_relay_device(&a.account_id, &device, &from),
+        Err(Error::NotFound)
+    ));
+    db.move_relay_device(&from, &device, &a.account_id).unwrap();
+    let who = db.authenticate_relay(&token, T0).unwrap().unwrap();
+    assert_eq!(who.account_id, a.account_id);
+}
+
+#[test]
+fn an_invite_carries_its_name_and_relay_switch_to_the_account() {
+    let (db, _dir) = db();
+    let join = |name: &str, note: &str, relay_enabled: bool| {
+        let new = NewInvite {
+            account_name: name,
+            note,
+            relay_enabled,
+            ttl_ms: WEEK,
+        };
+        let (info, code) = db.create_invite(T0, &new).unwrap();
+        assert_eq!(info.account_name, name.trim());
+        assert_eq!(info.relay_enabled, relay_enabled);
+        let id = db.redeem_invite(&code, "D1", "Mac", T0).unwrap().account_id;
+        let account = db.accounts().unwrap().into_iter().find(|a| a.id == id);
+        account.unwrap()
+    };
+    let named = join(" 동생 ", "노트북", true);
+    assert_eq!((named.name.as_str(), named.relay_enabled), ("동생", true));
+    let noted = join("", " 노트북 ", false);
+    assert_eq!(
+        (noted.name.as_str(), noted.relay_enabled),
+        ("노트북", false)
+    );
+    let bare = join("", "", false);
+    assert_eq!(bare.name, bare.id[..8]);
+    assert_eq!(join("", &"가".repeat(70), false).name, "가".repeat(64));
+    assert!(
+        db.invites()
+            .unwrap()
+            .iter()
+            .any(|i| i.account_name == "동생")
+    );
+
+    // 복구 초대는 계정 값을 바꾸지 않는다.
+    let (who, _) = account(&db, "R1");
+    db.rename_account(&who.account_id, "그대로").unwrap();
+    db.put_recovery_key(&who, &wrapped()).unwrap();
+    let (_, code) = db
+        .create_recovery_invite(&who.account_id, T0, WEEK, "새 메모")
+        .unwrap();
+    db.redeem_recovery(&code, "R2", "Mac", T0).unwrap();
+    let after = db.accounts().unwrap();
+    let after = after.iter().find(|a| a.id == who.account_id).unwrap();
+    assert_eq!((after.name.as_str(), after.relay_enabled), ("그대로", true));
+}
+
+#[test]
+fn names_are_trimmed_and_1_to_64_chars() {
+    let (db, _dir) = db();
+    let id = db
+        .create_account(&format!(" {} ", "가".repeat(64)), false, T0)
+        .unwrap();
+    assert_eq!(db.accounts().unwrap()[0].name, "가".repeat(64));
+    for bad in ["", "  ", &"a".repeat(65), "a\nb"] {
+        assert!(matches!(
+            db.create_account(bad, false, T0),
+            Err(Error::BadName)
+        ));
+        assert!(matches!(db.rename_account(&id, bad), Err(Error::BadName)));
+        assert!(matches!(
+            db.create_relay_device(&id, bad, T0),
+            Err(Error::BadName)
+        ));
+        assert!(matches!(
+            db.import_relay_token(&id, bad, b"h", T0, None),
+            Err(Error::BadName)
+        ));
+    }
+    let long = "a".repeat(65);
+    let new = NewInvite {
+        account_name: &long,
+        ..invite("", WEEK)
+    };
+    assert!(matches!(db.create_invite(T0, &new), Err(Error::BadName)));
+    assert!(matches!(
+        db.rename_account("nope", "x"),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn an_imported_relay_token_keeps_working() {
+    let (db, _dir) = db();
+    let id = db.create_account("가져온 릴레이 기기", true, T0).unwrap();
+    db.import_relay_token(&id, "phone", &token::hash("old-1"), 10, Some(20))
+        .unwrap();
+    db.import_relay_token(&id, "tablet", &token::hash("old-2"), 30, None)
+        .unwrap();
+    let rows = db.all_devices(Some(&id)).unwrap();
+    assert_eq!((rows[0].connected_at, rows[0].last_seen_at), (10, 20));
+    assert_eq!((rows[1].connected_at, rows[1].last_seen_at), (30, 30));
+    assert!(rows.iter().all(|r| r.access == Access::Relay));
+    assert!(db.authenticate_relay("old-1", T0).unwrap().is_some());
+    assert!(matches!(
+        db.import_relay_token("nope", "x", b"h", 1, None),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn a_new_admin_key_replaces_the_old_hash() {
+    let (db, _dir) = db();
+    assert_eq!(db.admin_key_hash().unwrap(), None);
+    let first = db.set_admin_key(T0).unwrap();
+    assert_eq!(first.len(), 43);
+    assert_eq!(db.admin_key_hash().unwrap(), Some(token::hash(&first)));
+    let second = db.set_admin_key(T0 + 1).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(db.admin_key_hash().unwrap(), Some(token::hash(&second)));
+}
+
+/// 초대나 연결 토큰으로 붙은 기기는 동기화 기기다. 같은 ID 의 릴레이 기기가 있었어도 그렇다.
+#[test]
+fn attaching_over_a_relay_device_makes_it_a_full_one() {
+    let (db, _dir) = db();
+    let (a, _) = account(&db, "D1");
+    let (device, _) = db.create_relay_device(&a.account_id, "phone", T0).unwrap();
+    let (link, _) = db.create_link_token(&a, T0).unwrap();
+    let joined = db.redeem_link(&link, &device, "Phone", T0 + 1).unwrap();
+    assert!(
+        db.authenticate(&joined.device_token, T0 + 1)
+            .unwrap()
+            .is_some()
+    );
 }

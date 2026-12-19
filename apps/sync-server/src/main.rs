@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use talkloft_sync_proto::path;
+use talkloft_sync_server::db::NewInvite;
 use talkloft_sync_server::{DEFAULT_LISTEN, Db, now_ms};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -21,7 +22,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
     about = "talkloft self-hosted sync server"
 )]
 struct Cli {
-    /// SQLite 파일(`sync.db`)을 둘 폴더.
+    /// SQLite 파일(`server.db`)을 둘 폴더.
     #[arg(
         long,
         env = "TALKLOFT_SYNC_DATA_DIR",
@@ -206,7 +207,13 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
             let ttl = i64::from(expires_in_days) * DAY_MS;
             let (info, code, prefix) = match &recover {
                 None => {
-                    let (info, code) = db.create_invite(now_ms(), ttl, &note)?;
+                    let new = NewInvite {
+                        account_name: "",
+                        note: &note,
+                        relay_enabled: true,
+                        ttl_ms: ttl,
+                    };
+                    let (info, code) = db.create_invite(now_ms(), &new)?;
                     (info, code, path::INVITE_LINK_PREFIX)
                 }
                 Some(account) => {

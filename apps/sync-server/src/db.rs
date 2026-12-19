@@ -16,6 +16,7 @@ use crate::token;
 const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_init.sql")),
     M::up(include_str!("migrations/0002_key_rotation.sql")),
+    M::up(include_str!("migrations/0003_unified_server.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
@@ -23,7 +24,16 @@ const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 const LAST_SEEN_GRANULARITY_MS: i64 = 60_000;
 
 /// DB 파일 이름. 데이터 폴더 안에 둔다.
-pub const DB_FILE: &str = "sync.db";
+pub const DB_FILE: &str = "server.db";
+
+/// 동기화 서버만 따로 띄우던 때의 DB 파일 이름. 옮길 때 원본으로 읽는다(D-91 「배포와 옮기기」).
+pub const LEGACY_DB_FILE: &str = "sync.db";
+
+/// 계정·릴레이 기기 이름의 글자 수 상한.
+pub const MAX_NAME_CHARS: usize = 64;
+
+/// 릴레이 기기를 앱의 기기 목록에 보낼 때 이름 뒤에 붙인다 — 와이어에 종류 칸이 없다(D-91).
+const RELAY_NAME_SUFFIX: &str = " · relay";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -44,6 +54,11 @@ pub enum Error {
     /// 복구 초대의 계정에 복구본이 없다.
     #[error("the account has no recovery key")]
     NoRecoveryKey,
+    #[error("name must be 1 to {MAX_NAME_CHARS} characters without control characters")]
+    BadName,
+    /// 동기화 기기는 다른 계정으로 옮기지 못한다 — 동기화 키가 계정의 것이다.
+    #[error("only relay-only devices can be moved to another account")]
+    NotRelayDevice,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -63,6 +78,25 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub struct Authed {
     pub account_id: String,
     pub device_id: String,
+}
+
+/// 기기가 쓸 수 있는 범위. DB 에는 `full`·`relay`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// 동기화와 릴레이(계정이 허용하면).
+    Full,
+    /// 릴레이만.
+    Relay,
+}
+
+/// 새 계정 초대에 적는 값.
+#[derive(Clone, Copy, Debug)]
+pub struct NewInvite<'a> {
+    /// 생길 계정의 이름. 비면 메모, 메모도 비면 계정 ID 앞 8자.
+    pub account_name: &'a str,
+    pub note: &'a str,
+    pub relay_enabled: bool,
+    pub ttl_ms: i64,
 }
 
 /// 기기를 붙인 결과. 토큰은 이때 한 번만 평문으로 있다.
@@ -90,6 +124,8 @@ pub struct InviteInfo {
     pub account_id: Option<String>,
     /// 복구 초대면 되찾을 계정. 새 계정 초대는 `None`.
     pub recover_account_id: Option<String>,
+    pub account_name: String,
+    pub relay_enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +137,10 @@ pub struct AccountInfo {
     pub last_seq: Seq,
     pub has_recovery_key: bool,
     pub key_version: u32,
+    pub name: String,
+    pub relay_enabled: bool,
+    /// 해제하지 않은 기기 가운데 가장 늦게 접속한 때. 기기가 없으면 `None`.
+    pub last_seen_at: Option<i64>,
 }
 
 /// 관리 명령의 기기 목록 한 줄(해제한 기기 포함).
@@ -112,6 +152,7 @@ pub struct DeviceRow {
     pub connected_at: i64,
     pub last_seen_at: i64,
     pub revoked_at: Option<i64>,
+    pub access: Access,
 }
 
 /// 연결 하나를 잠가 쓴다. 서버는 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가
@@ -145,8 +186,16 @@ impl Db {
     // ---- 초대 ----
 
     /// 새 계정 초대를 만든다. 돌려주는 코드는 이때만 평문으로 있다(DB 에는 해시).
-    pub fn create_invite(&self, now: i64, ttl_ms: i64, note: &str) -> Result<(InviteInfo, String)> {
-        self.insert_invite(now, ttl_ms, note, None)
+    pub fn create_invite(&self, now: i64, new: &NewInvite<'_>) -> Result<(InviteInfo, String)> {
+        let account_name = match new.account_name.trim() {
+            "" => "",
+            name => check_name(name)?,
+        };
+        let new = NewInvite {
+            account_name,
+            ..*new
+        };
+        self.insert_invite(now, &new, None)
     }
 
     /// 기존 계정의 복구 초대를 만든다(모든 기기를 잃었을 때, D-71 「복구본」). 새 기기가 이 초대로 그 계정에 붙고
@@ -169,36 +218,47 @@ impl Db {
         if exists.is_none() {
             return Err(Error::NotFound);
         }
-        self.insert_invite(now, ttl_ms, note, Some(account_id))
+        // 복구 초대는 계정을 만들지 않으므로 이름과 릴레이 허용을 싣지 않는다.
+        let new = NewInvite {
+            account_name: "",
+            note,
+            relay_enabled: false,
+            ttl_ms,
+        };
+        self.insert_invite(now, &new, Some(account_id))
     }
 
     fn insert_invite(
         &self,
         now: i64,
-        ttl_ms: i64,
-        note: &str,
+        new: &NewInvite<'_>,
         recover: Option<&str>,
     ) -> Result<(InviteInfo, String)> {
         let code = token::generate()?;
         let info = InviteInfo {
             id: ulid::Ulid::generate().to_string(),
-            note: note.to_owned(),
+            note: new.note.to_owned(),
             created_at: now,
-            expires_at: now.saturating_add(ttl_ms),
+            expires_at: now.saturating_add(new.ttl_ms),
             used_at: None,
             account_id: None,
             recover_account_id: recover.map(str::to_owned),
+            account_name: new.account_name.to_owned(),
+            relay_enabled: new.relay_enabled,
         };
         self.conn().execute(
-            "INSERT INTO invite (id, code_hash, note, created_at, expires_at, recover_account_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO invite
+               (id, code_hash, note, created_at, expires_at, recover_account_id, account_name, relay_enabled)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 info.id,
                 token::hash(&code),
                 info.note,
                 info.created_at,
                 info.expires_at,
-                info.recover_account_id
+                info.recover_account_id,
+                info.account_name,
+                info.relay_enabled
             ],
         )?;
         Ok((info, code))
@@ -207,8 +267,9 @@ impl Db {
     pub fn invites(&self) -> Result<Vec<InviteInfo>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, note, created_at, expires_at, used_at, account_id, recover_account_id FROM invite
-             ORDER BY created_at, id",
+            "SELECT id, note, created_at, expires_at, used_at, account_id, recover_account_id,
+               account_name, relay_enabled
+             FROM invite ORDER BY created_at, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(InviteInfo {
@@ -219,6 +280,8 @@ impl Db {
                 used_at: r.get(4)?,
                 account_id: r.get(5)?,
                 recover_account_id: r.get(6)?,
+                account_name: r.get(7)?,
+                relay_enabled: r.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -245,22 +308,20 @@ impl Db {
     ) -> Result<Connected> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let invite: Option<String> = tx
+        let invite: Option<(String, String, String, bool)> = tx
             .query_row(
-                "SELECT id FROM invite WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2
-                   AND recover_account_id IS NULL",
+                "SELECT id, account_name, note, relay_enabled FROM invite
+                 WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2 AND recover_account_id IS NULL",
                 params![token::hash(code), now],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some(invite) = invite else {
+        let Some((invite, account_name, note, relay_enabled)) = invite else {
             return Err(Error::InvalidCode);
         };
         let account_id = ulid::Ulid::generate().to_string();
-        tx.execute(
-            "INSERT INTO account (id, created_at) VALUES (?1, ?2)",
-            params![account_id, now],
-        )?;
+        let name = invited_name(&account_name, &note, &account_id);
+        insert_account(&tx, &account_id, &name, relay_enabled, now)?;
         tx.execute(
             "UPDATE invite SET used_at = ?1, account_id = ?2 WHERE id = ?3",
             params![now, account_id, invite],
@@ -364,16 +425,32 @@ impl Db {
 
     // ---- 기기 ----
 
-    /// 기기 토큰으로 기기를 찾는다. 해제한 기기와 모르는 토큰은 `None`.
+    /// 동기화 인증: 기기 토큰으로 `full` 기기를 찾는다. 해제한 기기·릴레이 기기·모르는 토큰은 `None`.
     pub fn authenticate(&self, device_token: &str, now: i64) -> Result<Option<Authed>> {
+        self.find_device(
+            "SELECT account_id, id, last_seen_at FROM device
+             WHERE token_hash = ?1 AND revoked_at IS NULL AND access = 'full'",
+            device_token,
+            now,
+        )
+    }
+
+    /// 릴레이 인증: 계정이 릴레이를 허용하면 두 종류의 기기를 모두 받는다.
+    pub fn authenticate_relay(&self, device_token: &str, now: i64) -> Result<Option<Authed>> {
+        self.find_device(
+            "SELECT d.account_id, d.id, d.last_seen_at FROM device d JOIN account a ON a.id = d.account_id
+             WHERE d.token_hash = ?1 AND d.revoked_at IS NULL AND a.relay_enabled",
+            device_token,
+            now,
+        )
+    }
+
+    fn find_device(&self, sql: &str, device_token: &str, now: i64) -> Result<Option<Authed>> {
         let conn = self.conn();
-        let hash = token::hash(device_token);
         let found: Option<(String, String, i64)> = conn
-            .query_row(
-                "SELECT account_id, id, last_seen_at FROM device WHERE token_hash = ?1 AND revoked_at IS NULL",
-                params![hash],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row(sql, params![token::hash(device_token)], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()?;
         let Some((account_id, device_id, last_seen)) = found else {
             return Ok(None);
@@ -390,19 +467,23 @@ impl Db {
         }))
     }
 
-    /// 계정의 해제하지 않은 기기.
+    /// 계정의 해제하지 않은 기기(앱의 기기 목록). 릴레이 기기는 이름 뒤에 ` · relay` 를 붙인다.
     pub fn devices(&self, who: &Authed) -> Result<Vec<DeviceInfo>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, name, connected_at, last_seen_at FROM device
+            "SELECT id, name, connected_at, last_seen_at, access FROM device
              WHERE account_id = ?1 AND revoked_at IS NULL ORDER BY connected_at, id",
         )?;
         let rows = stmt.query_map(params![who.account_id], |r| {
             let id: String = r.get(0)?;
+            let mut name: String = r.get(1)?;
+            if access(r, 4)? == Access::Relay {
+                name.push_str(RELAY_NAME_SUFFIX);
+            }
             Ok(DeviceInfo {
                 this_device: id == who.device_id,
                 device_id: id,
-                name: r.get(1)?,
+                name,
                 connected_at: r.get(2)?,
                 last_seen_at: r.get(3)?,
             })
@@ -410,32 +491,38 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// 같은 계정의 기기를 해제한다(자기 자신도 된다). 그 기기 토큰은 곧바로 무효이고, 그 기기가 만들어 둔 연결
-    /// 토큰도 지운다 — 남겨 두면 해제된 쪽이 미리 만든 토큰으로 10분 안에 다시 붙는다(같은 ID 든 새 ID 든).
+    /// 앱에서 같은 계정의 기기를 해제한다(자기 자신도 된다).
     pub fn revoke_device(&self, who: &Authed, device_id: &str, now: i64) -> Result<()> {
+        self.revoke(&who.account_id, device_id, now)
+    }
+
+    /// 기기를 해제한다. 그 기기 토큰은 곧바로 무효이고, 그 기기가 만들어 둔 연결 토큰도 지운다 — 남겨 두면 해제된
+    /// 쪽이 미리 만든 토큰으로 10분 안에 다시 붙는다(같은 ID 든 새 ID 든).
+    pub fn revoke(&self, account_id: &str, device_id: &str, now: i64) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx.execute(
             "UPDATE device SET token_hash = NULL, revoked_at = ?1
              WHERE account_id = ?2 AND id = ?3 AND revoked_at IS NULL",
-            params![now, who.account_id, device_id],
+            params![now, account_id, device_id],
         )?;
         if n == 0 {
             return Err(Error::NotFound);
         }
         tx.execute(
             "DELETE FROM link_token WHERE account_id = ?1 AND created_by = ?2",
-            params![who.account_id, device_id],
+            params![account_id, device_id],
         )?;
         tx.commit()?;
         Ok(())
     }
 
-    /// 마지막 키 교체 뒤(바꾼 적이 없으면 계정을 만든 뒤) 해제한 기기 수(D-79 「해제 뒤 키 교체」).
+    /// 마지막 키 교체 뒤(바꾼 적이 없으면 계정을 만든 뒤) 해제한 기기 수(D-79 「해제 뒤 키 교체」). 릴레이 기기는
+    /// 동기화 키를 가진 적이 없어 세지 않는다.
     pub fn revoked_since_key_change(&self, who: &Authed) -> Result<u32> {
         let n: i64 = self.conn().query_row(
             "SELECT count(*) FROM device d JOIN account a ON a.id = d.account_id
-             WHERE d.account_id = ?1 AND d.revoked_at IS NOT NULL
+             WHERE d.account_id = ?1 AND d.access = 'full' AND d.revoked_at IS NOT NULL
                AND d.revoked_at > COALESCE(a.key_changed_at, -1)",
             params![who.account_id],
             |r| r.get(0),
@@ -658,12 +745,137 @@ impl Db {
 
     // ---- 관리 ----
 
+    /// 초대 없이 계정을 만든다(동기화 없이 릴레이만 쓰는 계정). 돌려주는 값: 계정 ID.
+    pub fn create_account(&self, name: &str, relay_enabled: bool, now: i64) -> Result<String> {
+        let name = check_name(name)?;
+        let id = ulid::Ulid::generate().to_string();
+        insert_account(&self.conn(), &id, name, relay_enabled, now)?;
+        Ok(id)
+    }
+
+    pub fn rename_account(&self, id: &str, name: &str) -> Result<()> {
+        let name = check_name(name)?;
+        let n = self.conn().execute(
+            "UPDATE account SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
+        found(n)
+    }
+
+    pub fn set_relay_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        let n = self.conn().execute(
+            "UPDATE account SET relay_enabled = ?1 WHERE id = ?2",
+            params![enabled, id],
+        )?;
+        found(n)
+    }
+
+    /// 릴레이만 쓰는 기기를 만든다. 돌려주는 값: (기기 ID, 토큰). 토큰은 이때만 평문으로 있다.
+    pub fn create_relay_device(
+        &self,
+        account_id: &str,
+        name: &str,
+        now: i64,
+    ) -> Result<(String, String)> {
+        let device_token = token::generate()?;
+        let device_id =
+            self.insert_relay_device(account_id, name, &token::hash(&device_token), now, now)?;
+        Ok((device_id, device_token))
+    }
+
+    /// 옛 릴레이의 토큰 해시를 릴레이 기기로 옮긴다. 해시 방식이 같아 기기는 다시 연결하지 않는다.
+    pub fn import_relay_token(
+        &self,
+        account_id: &str,
+        name: &str,
+        hash: &[u8],
+        created_at: i64,
+        last_used_at: Option<i64>,
+    ) -> Result<()> {
+        let last_seen = last_used_at.unwrap_or(created_at);
+        self.insert_relay_device(account_id, name, hash, created_at, last_seen)?;
+        Ok(())
+    }
+
+    fn insert_relay_device(
+        &self,
+        account_id: &str,
+        name: &str,
+        hash: &[u8],
+        connected_at: i64,
+        last_seen_at: i64,
+    ) -> Result<String> {
+        let name = check_name(name)?;
+        let device_id = ulid::Ulid::generate().to_string();
+        let n = self.conn().execute(
+            "INSERT INTO device (account_id, id, name, token_hash, connected_at, last_seen_at, access)
+             SELECT id, ?2, ?3, ?4, ?5, ?6, 'relay' FROM account WHERE id = ?1",
+            params![account_id, device_id, name, hash, connected_at, last_seen_at],
+        )?;
+        found(n)?;
+        Ok(device_id)
+    }
+
+    /// 릴레이 기기를 다른 계정으로 옮긴다. 토큰은 그대로다.
+    pub fn move_relay_device(&self, from: &str, device_id: &str, to: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let kind: Option<Access> = tx
+            .query_row(
+                "SELECT access FROM device WHERE account_id = ?1 AND id = ?2 AND revoked_at IS NULL",
+                params![from, device_id],
+                |r| access(r, 0),
+            )
+            .optional()?;
+        match kind {
+            None => return Err(Error::NotFound),
+            Some(Access::Full) => return Err(Error::NotRelayDevice),
+            Some(Access::Relay) => {}
+        }
+        let target: Option<i64> = tx
+            .query_row("SELECT 1 FROM account WHERE id = ?1", params![to], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if target.is_none() {
+            return Err(Error::NotFound);
+        }
+        tx.execute(
+            "UPDATE device SET account_id = ?1 WHERE account_id = ?2 AND id = ?3",
+            params![to, from, device_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 새 관리자 키를 만들어 앞 해시를 덮는다. 돌려주는 키는 이때만 평문으로 있다.
+    pub fn set_admin_key(&self, now: i64) -> Result<String> {
+        let key = token::generate()?;
+        self.conn().execute(
+            "INSERT INTO admin_key (id, key_hash, created_at) VALUES (1, ?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET key_hash = excluded.key_hash, created_at = excluded.created_at",
+            params![token::hash(&key), now],
+        )?;
+        Ok(key)
+    }
+
+    pub fn admin_key_hash(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT key_hash FROM admin_key WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
     pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT a.id, a.created_at, a.last_seq, a.recovery_key IS NOT NULL, a.key_version,
                (SELECT count(*) FROM device d WHERE d.account_id = a.id AND d.revoked_at IS NULL),
-               (SELECT count(*) FROM envelope e WHERE e.account_id = a.id)
+               (SELECT count(*) FROM envelope e WHERE e.account_id = a.id),
+               a.name, a.relay_enabled,
+               (SELECT max(d.last_seen_at) FROM device d WHERE d.account_id = a.id AND d.revoked_at IS NULL)
              FROM account a ORDER BY a.created_at, a.id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -675,6 +887,9 @@ impl Db {
                 key_version: r.get(4)?,
                 devices: r.get::<_, i64>(5)? as u64,
                 rows: r.get::<_, i64>(6)? as u64,
+                name: r.get(7)?,
+                relay_enabled: r.get(8)?,
+                last_seen_at: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -684,7 +899,7 @@ impl Db {
     pub fn all_devices(&self, account: Option<&str>) -> Result<Vec<DeviceRow>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT account_id, id, name, connected_at, last_seen_at, revoked_at FROM device
+            "SELECT account_id, id, name, connected_at, last_seen_at, revoked_at, access FROM device
              WHERE ?1 IS NULL OR account_id = ?1 ORDER BY account_id, connected_at, id",
         )?;
         let rows = stmt.query_map(params![account], |r| {
@@ -695,6 +910,7 @@ impl Db {
                 connected_at: r.get(3)?,
                 last_seen_at: r.get(4)?,
                 revoked_at: r.get(5)?,
+                access: access(r, 6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -712,6 +928,62 @@ impl Db {
     }
 }
 
+/// 앞뒤 공백을 뺀 이름. 비었거나, [`MAX_NAME_CHARS`] 보다 길거나, 제어 문자가 있으면 거절한다.
+fn check_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.chars().count() > MAX_NAME_CHARS
+        || name.chars().any(char::is_control)
+    {
+        return Err(Error::BadName);
+    }
+    Ok(name)
+}
+
+/// 초대로 생기는 계정의 이름: 초대의 계정 이름, 없으면 메모, 그것도 없으면 ID 앞 8자(3판 마이그레이션과 같은 규칙).
+/// 메모에는 길이 제한이 없어 잘라 쓴다.
+fn invited_name(account_name: &str, note: &str, account_id: &str) -> String {
+    [account_name, note]
+        .into_iter()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map_or_else(
+            || account_id.chars().take(8).collect(),
+            |s| s.chars().take(MAX_NAME_CHARS).collect(),
+        )
+}
+
+fn insert_account(
+    conn: &Connection,
+    id: &str,
+    name: &str,
+    relay_enabled: bool,
+    now: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO account (id, created_at, name, relay_enabled) VALUES (?1, ?2, ?3, ?4)",
+        params![id, now, name, relay_enabled],
+    )?;
+    Ok(())
+}
+
+/// 한 행도 고치지 않았으면 그 대상이 없는 것이다.
+fn found(changed: usize) -> Result<()> {
+    if changed == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
+/// `device.access` 칸. 값은 CHECK 제약이 둘로 묶는다.
+fn access(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Access> {
+    Ok(if row.get::<_, String>(column)? == "relay" {
+        Access::Relay
+    } else {
+        Access::Full
+    })
+}
+
 /// 기기를 계정에 붙이고 새 토큰을 낸다. 같은 ID 가 이미 있으면(다시 연결) 이름과 토큰을 바꾸고 해제를 푼다 —
 /// 붙이려면 초대 코드나 연결 토큰이 있어야 하므로, 그것을 가진 쪽을 그 기기로 본다.
 fn attach_device(
@@ -727,7 +999,7 @@ fn attach_device(
          VALUES (?1, ?2, ?3, ?4, ?5, ?5)
          ON CONFLICT (account_id, id) DO UPDATE SET
            name = excluded.name, token_hash = excluded.token_hash, connected_at = excluded.connected_at,
-           last_seen_at = excluded.last_seen_at, revoked_at = NULL",
+           last_seen_at = excluded.last_seen_at, revoked_at = NULL, access = 'full'",
         params![account_id, device_id, device_name, token::hash(&device_token), now],
     )?;
     Ok(device_token)

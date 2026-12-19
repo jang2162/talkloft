@@ -3,7 +3,7 @@
 
 pub mod db;
 pub mod http;
-mod token;
+pub mod token;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

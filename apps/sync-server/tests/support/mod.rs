@@ -15,7 +15,7 @@ use talkloft_sync::{
 };
 use talkloft_sync_proto::Seq;
 use talkloft_sync_server::Db;
-use talkloft_sync_server::db::Authed;
+use talkloft_sync_server::db::{Authed, DB_FILE, NewInvite};
 
 /// 실제 서버 하나. 버리면 멈추고 그 스레드를 기다린다.
 pub struct TestServer {
@@ -76,14 +76,22 @@ impl TestServer {
     /// 관리 명령 `invite create` 와 같은 일. 초대 코드를 돌려준다.
     pub fn invite(&self) -> String {
         self.db
-            .create_invite(talkloft_sync_server::now_ms(), 3_600_000, "")
+            .create_invite(
+                talkloft_sync_server::now_ms(),
+                &NewInvite {
+                    account_name: "",
+                    note: "",
+                    relay_enabled: true,
+                    ttl_ms: 3_600_000,
+                },
+            )
             .unwrap()
             .1
     }
 
     /// 서버를 그 계정이 빈 옛 백업으로 되돌린 것과 같게 한다(sync.md 「되감긴 서버」): 봉투를 지우고 순번을 0으로.
     pub fn wipe_rows(&self, account_id: &str) {
-        let conn = rusqlite::Connection::open(self._dir.path().join("sync.db")).unwrap();
+        let conn = rusqlite::Connection::open(self._dir.path().join(DB_FILE)).unwrap();
         conn.execute("DELETE FROM envelope WHERE account_id = ?1", [account_id])
             .unwrap();
         conn.execute(

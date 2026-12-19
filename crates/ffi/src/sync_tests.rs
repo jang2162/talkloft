@@ -57,7 +57,15 @@ impl Server {
     fn invite(&self) -> String {
         let code = self
             .db
-            .create_invite(talkloft_sync_server::now_ms(), 3_600_000, "")
+            .create_invite(
+                talkloft_sync_server::now_ms(),
+                &talkloft_sync_server::db::NewInvite {
+                    account_name: "",
+                    note: "",
+                    relay_enabled: true,
+                    ttl_ms: 3_600_000,
+                },
+            )
             .unwrap()
             .1;
         format!("{}/invite/{code}", self.url)

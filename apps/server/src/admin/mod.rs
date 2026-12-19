@@ -5,8 +5,10 @@ mod accounts;
 mod assets;
 mod guard;
 mod login;
+mod relay;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
 use axum::http::StatusCode;
@@ -23,6 +25,8 @@ use crate::{RelayState, Server};
 
 /// 요청 본문 상한.
 const MAX_BODY_BYTES: usize = 256 * 1024;
+/// 추론 서버 시험 하나의 제한.
+const TEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// 로그인 만료를 재는 시계(유닉스 밀리초). 시험이 시각을 옮긴다.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -31,6 +35,7 @@ struct Console {
     server: Arc<Server>,
     sessions: login::Sessions,
     clock: Clock,
+    test_timeout: Duration,
 }
 
 type Shared = Arc<Console>;
@@ -118,10 +123,20 @@ pub fn router(server: Arc<Server>) -> Router {
 }
 
 pub fn router_with_clock(server: Arc<Server>, clock: Clock) -> Router {
+    build(server, clock, TEST_TIMEOUT)
+}
+
+/// 시험이 추론 서버 시험의 제한을 줄인다.
+pub fn router_with_test_timeout(server: Arc<Server>, test_timeout: Duration) -> Router {
+    build(server, Arc::new(now_ms), test_timeout)
+}
+
+fn build(server: Arc<Server>, clock: Clock, test_timeout: Duration) -> Router {
     let console = Arc::new(Console {
         server,
         sessions: login::Sessions::default(),
         clock,
+        test_timeout,
     });
     guarded(routes(), console)
 }
@@ -135,6 +150,7 @@ fn routes() -> Router<Shared> {
         .route("/api/overview", get(overview))
         .merge(accounts::routes())
         .merge(assets::routes())
+        .merge(relay::routes())
         .fallback(async || AdminError::new(StatusCode::NOT_FOUND, "not_found"))
         .method_not_allowed_fallback(async || {
             AdminError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")

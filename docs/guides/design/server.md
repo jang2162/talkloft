@@ -5,7 +5,7 @@
 
 `talkloft-server` 는 동기화 서버와 모델 릴레이를 한 프로세스, 한 주소로 연다. 이 문서는 실행·명령·계정 DB·역할·옮기기·배포의 원본이다. 동기화의 규칙과 와이어는 [동기화](sync.md), 통합 처리·게이트웨이·`relay.yaml` 은 [모델 릴레이와 통합 처리](relay.md)가 원본이다.
 
-브라우저 관리 콘솔(D-91 「관리자 콘솔」)은 아래 「콘솔 접근」의 로그인과 개요 API 까지 있고 화면은 아직 없다. 릴레이 설정을 고치는 콘솔 API 는 아직 없다(저장 규칙은 아래 「릴레이 설정의 저장」). 지금 관리는 아래 명령과 `relay.yaml` 편집이다.
+브라우저 관리 콘솔(D-91 「관리자 콘솔」)은 서버 쪽 API(아래 「콘솔 접근」의 로그인·개요·계정·초대·기기, 「릴레이 API」)만 있고 화면은 아직 없다. 지금 관리는 아래 명령과 `relay.yaml` 편집이다.
 
 ## 크레이트
 
@@ -83,7 +83,7 @@
 | `POST /api/logout` `{}` | 204. 그 로그인만 끝난다 |
 | `GET /api/overview` | `version`, `roles{sync,relay}`, `public_url`(기기 주소), `accounts`, `devices`(해제하지 않은 기기), `relay{state, problems, configured, running}` |
 
-`relay.state` 는 `off`(역할이 꺼짐)·`empty`·`ready`·`missing_keys`·`invalid` 이고 지금 파일을 읽은 결과다. `configured` 는 그 파일에 적힌 업스트림 수(읽지 못하면 0), `running` 은 도는 업스트림 수다 — 파일을 고치고 다시 읽지 않았으면 둘이 다를 수 있다.
+`relay.state` 는 `off`(역할이 꺼짐)·`empty`·`ready`·`missing_keys`·`invalid` 이고 지금 파일을 읽은 결과다. `relay.problems` 의 줄은 「릴레이 설정의 저장」의 거절의 까닭과 같은 꼴이다. `configured` 는 그 파일에 적힌 업스트림 수(읽지 못하면 0), `running` 은 도는 업스트림 수다 — 파일을 고치고 다시 읽지 않았으면 둘이 다를 수 있다.
 
 계정·초대·기기 API 는 명령과 같은 일을 한다. `<id>` 는 계정 ID 이고 기기는 늘 계정 ID 와 함께 찾는다(다른 계정의 기기 ID 는 404 `not_found`).
 
@@ -104,6 +104,24 @@
 - **입력:** 이름이 규칙에 어긋나면 422 `bad_name`, `expires_in_days` 가 1~90 밖이면 422 `bad_expiry` 다. 초대의 `account_name` 은 비울 수 없다. 모든 요청 본문은 모르는 칸이 있으면 400 `bad_request` 다.
 - **꺼진 역할:** `TALKLOFT_ROLES` 로 동기화를 끈 서버에서 초대·복구 초대, 릴레이를 끈 서버에서 릴레이 기기 만들기는 409 `role_off` 이고 아무것도 만들지 않는다. 그 링크가 가리키는 주소가 404 이기 때문이다. 명령 줄은 만든다.
 - **감사 로그:** 바꾸는 요청마다 한 일, 대상 ID, 결과를 남긴다. 기기의 대상은 `<계정 ID>/<기기 ID>` 이고 옮기기에 성공하면 뒤에 `><새 계정 ID>` 를 붙인다. 요청이 끊겨도 시작한 일의 줄은 남는다. 본문을 읽지 못한 요청은 남기지 않는다.
+
+### 릴레이 API
+
+`relay.yaml` 을 콘솔에서 읽고 고친다. 저장·되돌리기의 규칙은 위 「릴레이 설정의 저장」이다. 릴레이를 끈 서버는 넷 모두 404 `relay_off` 다.
+
+| API | 답 |
+| --- | --- |
+| `GET /api/relay` | `revision`, `state`, `problems`, `editable`, `previous`, `stt`, `llm` |
+| `POST /api/relay/save` `{"revision","stt","llm"}` | 저장하고 `GET` 과 같은 답 |
+| `POST /api/relay/restore` `{"revision"}` | 직전 판과 맞바꾸고 `GET` 과 같은 답 |
+| `POST /api/relay/test` `{"role","entry"}` | `ok`, `code`, `elapsed_ms`. 아무것도 저장하지 않는다 |
+
+- **한 판:** `GET` 의 판 번호·항목·상태·직전 판은 파일을 한 번 읽은 같은 바이트에서 나온다. `editable` 이 거짓이면(파일의 꼴이나 검증이 틀림) 항목은 비어 있다. `previous` 는 되돌릴 수 있는 직전 판의 `{"stt":[id],"llm":[id]}` 이고 없거나 틀리면 `null` 이다.
+- **읽은 항목:** `{id, settings, allow_cloud, key, place{host,cloud,vendor,by_name}, status}`. `settings` 는 `id`·`api_key`·`allow_cloud` 를 뺀 칸 전부라, 화면이 모르는 칸까지 그대로 돌려보내야 저장에서 잃지 않는다. `key` 는 `none`, 콘솔이 저장한 키(`saved`), 운영자가 쓴 참조(`server`)다. `by_name` 은 호스트가 IP·`localhost` 가 아니라는 뜻이다. `status` 는 `up`·`down`·`unchecked` 다.
+- **보내는 항목:** `{id, previous_id, settings, allow_cloud, key}`. `previous_id` 는 지금 파일에서 이어받는 항목이다. `key` 는 `{"action":"none"}`, `{"action":"keep"}`, `{"action":"set","value":…}` 다. `role` 은 `stt`·`llm` 이다.
+- **거절:** 409 `stale`·`not_editable`·`no_previous`, 422 `key_required`·`cloud_not_confirmed`·`invalid`(`problems` 에 자리). 읽지 못하는 키를 잇는 저장과 되돌리기는 `invalid` 다.
+- **시험:** 저장과 같은 키 규칙을 지난 뒤 요청 하나를 보낸다. 음성 인식은 1초 무음, 정리는 고정 문장이다. 클라우드 확인은 요구하지 않는다. `code` 는 `connected`·`auth_failed`·`not_found`·`unreachable`(20초 안에 답이 없음 포함)·`bad_response`·`missing_key`·`failed` 다. 시험이 네트워크를 기다리는 동안 저장과 받아쓰기는 멈추지 않고, 시험의 결과는 저장을 막지 않는다.
+- **비밀:** 어떤 답에도 키 값, 키 참조, 파일 경로가 없다. 감사 로그의 대상은 역할과 개수(`stt=1,llm=2`, 시험은 `stt`·`llm`)까지다. 항목 ID 는 운영자가 적는 글이라 남기지 않는다.
 
 ## 명령
 
@@ -236,6 +254,7 @@ docker compose up -d
 | 파일 | 보는 것 |
 | --- | --- |
 | `admin_login.rs` | 콘솔의 요청 검사, 로그인 만료, 개요, 콘솔 포트 열기 |
+| `admin_relay.rs` | 콘솔의 릴레이 API(읽기·저장·되돌리기·시험), 응답·로그에 비밀이 없는지 |
 | `relay_store.rs` | `relay.yaml` 저장·되돌리기, 키 파일. 저장 단계마다의 실패는 `src/relay_store/save/tests.rs` |
 | `device.rs` | 한 포트의 경로 가르기, 토큰 하나, 릴레이 기기의 동기화 401, 역할 |
 | `startup.rs` | 옛 데이터 폴더 거절, 틀린 `relay.yaml`, 다시 읽기 실패, 릴레이 폴더 권한 |

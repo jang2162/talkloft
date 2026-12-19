@@ -21,6 +21,8 @@ talkloft-sync-server.workspace = true
 talkloft-sync-proto.workspace = true
 talkloft-relay.workspace = true
 talkloft-relay-proto.workspace = true
+# 콘솔의 추론 서버 시험(admin/relay.rs).
+talkloft-llm.workspace = true
 axum.workspace = true
 tower.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
@@ -51,13 +53,14 @@ qrcodegen.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+# 콘솔의 추론 서버 시험이 보낸 요청을 세는 가짜 업스트림.
+wiremock.workspace = true
 # 옮겨 온 동기화 시험: 실제 클라이언트(talkloft-sync)와 앱의 진입점(talkloft-host)이 서버와 맞물리는지 본다.
 talkloft-sync.workspace = true
 talkloft-store.workspace = true
 talkloft-host.workspace = true
 # 옮겨 온 릴레이 시험: 기기처럼 묶음·조각을 만든다.
 talkloft-core.workspace = true
-talkloft-llm.workspace = true
 flate2.workspace = true
 talkloft-opus.workspace = true
 axum = { workspace = true, features = ["multipart"] }

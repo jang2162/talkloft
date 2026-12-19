@@ -1,6 +1,6 @@
 name: Release
 
-# 태그 v0.x.y 를 밀면 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 → (서명·공증했고 업데이터 비밀값이 있으면)
+# 태그 v0.x.y 를 밀면 태그 검사(꼴, 앱 버전과 같음, main 위의 커밋) → 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 → (서명·공증했고 업데이터 비밀값이 있으면)
 # 자동 업데이트 산출물·latest.json → GitHub Release 초안. 게시는 사람이 확인한 뒤 한다(distribution.md 「출시 빌드 과정」).
 # 앱은 게시된 최신 Release 의 latest.json 만 본다(releases/latest/download/latest.json) — 초안인 동안은 아무도 받지 않는다.
 on:
@@ -18,25 +18,53 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # 긴 빌드 전에 태그를 본다. main 위의 커밋이 아니면 리뷰를 거치지 않은 코드가 서명돼 나간다. 이 검사는 그 커밋의
+  # 워크플로가 스스로 하는 것이라 우회할 수 있다 — GitHub 의 태그 ruleset 과 함께 둔다.
+  tag:
+    name: check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::태그 꼴이 v0.x.y 가 아니다: $TAG"
+            exit 1
+          fi
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::태그 $TAG 가 Cargo.toml 의 버전 v$version 과 다르다."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::태그 커밋이 main 위에 없다."
+            exit 1
+          fi
+
   ci:
+    needs: tag
     uses: ./.github/workflows/ci.yml
 
   macos:
     name: macOS arm64
     needs: ci
     runs-on: macos-latest
-    permissions:
-      contents: write
+    # 공증은 앱과 dmg 두 번 기다린다.
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
       # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
           install_args: node pnpm cmake
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # 비밀값은 그것을 쓰는 스텝의 env 에만 둔다. 잡 env 에 두면 pnpm install·서드파티 액션·의존성의 build.rs·
       # tauri build 가 모두 환경 변수로 본다. 여기서는 있는지만 출력으로 내보낸다(스텝 if 에서는 secrets 를 직접 못 본다).
@@ -90,6 +118,18 @@ jobs:
         env:
           TALKLOFT_RELEASE_STEP: build
           TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+
+      # 서명 인증서의 발급자(Developer ID G2 중간 인증서). 키체인에 없으면 codesign 이 인증서를 무효로 본다. 러너 이미지나
+      # .p12 에 늘 들어 있다고 기대하지 않는다.
+      - name: Apple intermediate certificate (Developer ID G2)
+        if: steps.secrets.outputs.signing == 'true'
+        run: |
+          cer="$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          curl -fsSL --retry 3 -o "$cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          echo "f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  $cer" | shasum -a 256 -c -
+          # 이미 있으면 add-certificates 가 실패한다. 있는지는 다음 줄이 본다.
+          sudo security add-certificates -k /Library/Keychains/System.keychain "$cer" || true
+          security find-certificate -c "Developer ID Certification Authority" /Library/Keychains/System.keychain >/dev/null
 
       # 서명·공증·dmg. 인증서는 이 스텝 안에서만 쓰는 임시 키체인에, API 키는 임시 파일에 두고 스텝이 끝나면
       # (실패해도) 지운다. 마지막 정리 스텝은 취소처럼 trap 이 못 도는 경우를 덮는다.
@@ -163,27 +203,13 @@ jobs:
             exit 1
           fi
 
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          shopt -s nullglob
-          files=(target/release/dist/*.dmg target/release/dist/*.sha256 target/release/dist/*.app.tar.gz target/release/dist/*.app.tar.gz.sig target/release/dist/latest.json)
-          if [[ ${#files[@]} -eq 0 ]]; then
-            echo "::error::target/release/dist 에 올릴 파일이 없다."
-            exit 1
-          fi
-          # 다시 돌리면(재실행) 초안일 때만 파일을 덮어 올린다. 이미 게시한 Release 는 건드리지 않는다.
-          if is_draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
-            if [[ "$is_draft" != "true" ]]; then
-              echo "::error::$TAG Release 가 이미 게시돼 있어 파일을 올리지 않는다."
-              exit 1
-            fi
-            gh release upload "$TAG" "${files[@]}" --clobber
-          else
-            gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "Talkloft $TAG" --generate-notes
-          fi
+      # Release 는 쓰기 권한을 가진 다음 잡이 만든다. 빌드(의존성의 build.rs 등)가 도는 이 잡의 토큰은 읽기뿐이다.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-macos
+          path: target/release/dist/
+          if-no-files-found: error
+          retention-days: 3
 
       # 서명 스텝의 trap 이 못 돈 경우(취소 등)를 덮는다.
       - name: Remove signing material
@@ -191,6 +217,41 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
           security delete-keychain "$RUNNER_TEMP/talkloft-signing.keychain-db" 2>/dev/null || true
+
+  # 저장소를 받지 않고 앞 잡이 만든 파일만 올린다 — 쓰기 토큰이 있는 러너에서 저장소 코드가 돌지 않는다.
+  draft:
+    name: draft release
+    needs: macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-macos
+          path: dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 다시 돌리면(재실행) 초안일 때만 파일을 덮어 올린다. 이미 게시한 Release 는 건드리지 않는다.
+          if is_draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [[ "$is_draft" != "true" ]]; then
+              echo "::error::$TAG Release 가 이미 게시돼 있어 파일을 올리지 않는다."
+              exit 1
+            fi
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --verify-tag --title "Talkloft $TAG" --generate-notes
+          fi
+          # 빠지거나 남은 파일이 있으면 사람이 게시하기 전에 알린다(예: latest.json 이 빠지면 자동 업데이트가 조용히 멈춘다).
+          if ! diff <(find dist -type f -exec basename {} \; | sort) <(gh release view "$TAG" --json assets --jq '.assets[].name' | sort); then
+            echo "::error::초안에 올라간 파일이 만든 파일과 다르다(< 만든 것, > 올라간 것)."
+            exit 1
+          fi
 
   # Windows x64 갈래(NSIS·서명)는 자리만 둔다. Windows 지원은 MVP 로드맵 뒤다(D-40). 그때 latest.json 의
   # platforms 에 windows-x86_64 를 더한다(지금은 darwin-aarch64 하나).

@@ -52,14 +52,14 @@ Windows는 개발 중 서명이 필요 없다.
 
 - Tauri 업데이터 플러그인을 쓴다. 확인 주소는 GitHub Releases의 `latest/download/latest.json`.
 - 업데이트 파일은 업데이터 전용 키(minisign)로 서명하고, 앱에는 공개키를 넣는다. 비밀키는 GitHub 저장소 비밀값과 오프라인 백업 두 곳에 둔다. 비밀키를 잃으면 기존 사용자에게 업데이트를 보낼 수 없다.
-- 확인 정책: "앱은 사용자가 시킨 일에만 네트워크를 쓴다"(구현 안내 규칙 11)에 맞춰, 첫 실행 안내(D-23)에서 "업데이트 자동 확인"을 묻는다. 켜면 하루 한 번 `latest.json`만 받는다. 끄면 설정 창의 "업데이트 확인"으로만 확인한다. 안내 단계와 「정보」의 설명은 「켜면 하루 한 번, 끄면 누를 때만 확인한다」 한 문장이고, 무엇을 받는지와 GitHub에 IP가 보인다는 것은 사용자 매뉴얼 「데이터가 가는 곳」(`docs/manual/*/data-and-privacy.md`)이 말한다.
+- 확인 정책: "앱은 사용자가 시킨 일에만 네트워크를 쓴다"(구현 안내 규칙 11)에 맞춰, 첫 실행 안내(D-23)에서 "업데이트 자동 확인"을 묻는다. 켜면 하루 한 번 `latest.json`을 받고, 새 판이 있으면 업데이트 파일까지 받아 둔다. 끄면 설정 창의 "업데이트 확인"으로만 확인한다. 안내 단계와 「정보」의 설명은 「켜면 하루 한 번 확인해 새 판을 받아 두고, 끄면 누를 때만 확인한다」 한 문장이고, 어디에 무엇을 요청하는지와 GitHub에 IP가 보인다는 것은 사용자 매뉴얼 「데이터가 가는 곳」(`docs/manual/*/data-and-privacy.md`)이 말한다.
 - 설치: 백그라운드로 받아 두고, 다음 재시작 때 적용한다. 녹음·처리·미리보기 중에는 재시작을 묻지 않는다.
 - 모델 카탈로그는 앱 업데이트로만 바뀐다(D-22). 새 모델이 추가돼도 사용자가 고르기 전에는 받지 않는다.
 - 지금 있는 것(2026-12-03, [판단 기록](../../superpowers/reports/2026-12-03-updater.md)):
   - 플러그인 설정은 `apps/desktop/src-tauri/tauri.conf.json` 의 `plugins.updater` 다: 공개키(`pubkey`, 비밀키는 저장소 밖 `talkloft-updater.key`), 확인 주소 `https://github.com/jang2162/talkloft/releases/latest/download/latest.json`, `requireSignedVersion: true`(서명의 신뢰 주석에 든 판이 `latest.json` 이 알린 판과 다르면 받지 않는다 — 옛 판 파일에 새 판 번호를 붙여 되돌리는 것을 막는다). 공개키가 빈 빌드는 확인을 요청하지 않고 「업데이트 확인」이 까닭을 보인다. 플러그인은 Rust 쪽 API 만 쓰고(capability 권한 없음) 기본 기능을 끈다 — 기본 기능 `rustls-tls` 는 첫 확인 때 ring 을 프로세스 기본 TLS 제공자로 깔아 앱의 다른 요청(LLM·동기화·릴레이)까지 바꾸고, `system-proxy` 도 같은 reqwest 를 쓰는 모든 요청에 퍼진다.
   - 설정 키는 기존 기기 설정 `updates.auto_check`(기본 `false`, 동기화하지 않음)다. 첫 실행 안내 9단계 「업데이트」와 설정 창 「정보」의 「업데이트 자동 확인」이 쓰기 경로(`SetAutoUpdateCheck`)로 쓴다. 켜면 `true` 를 쓰고 끄면 키를 지운다. 답하기 전과 이미 쓰던 사용자는 꺼짐이다(빠진 항목만 묻는 안내에는 이 단계가 없다).
   - 하루 한 번은 데이터 폴더의 상태 파일 `updater.json`(`last_attempt_ms`·`last_success_ms`)으로 센다. 설정이 아니라 앱 상태라 설정 DB에 쓰지 않는다. 1분마다 설정과 이 파일만 보고(네트워크 없음), 켜져 있고 마지막 시도에서 24시간이 지났거나 시계가 뒤로 갔을 때만 요청한다. 실패해도 하루를 기다린다.
-  - 새 판이 있으면 바로 받고(자동 확인을 켰으면 자동으로), 받은 바이트의 서명을 공개키로 확인해 메모리에 들고 있다가 앱이 끝날 때(`RunEvent::Exit`: 트레이 「종료」, 「지금 재시작」) 설치한다(설치 직전 한 번 더 확인). 실행 중에 번들을 바꾸지 않는 까닭은 엔진 워커를 같은 실행 파일로 다시 띄우기 때문이다. 설치한 앱 번들(`*.app/Contents/MacOS/`)에서 돈 실행만 받는다 — 개발 실행에서 설치하면 빌드 폴더를 번들로 바꿔 버린다.
+  - 새 판이 있으면 바로 받고(자동 확인을 켰으면 자동으로), 받은 바이트의 서명을 공개키로 확인해 메모리에 들고 있다가 앱이 끝날 때(`RunEvent::Exit`: 트레이 「종료」, 「지금 재시작」) 설치한다(설치 직전 한 번 더 확인). 실행 중에 번들을 바꾸지 않는 까닭은 엔진 워커를 같은 실행 파일로 다시 띄우기 때문이다. 설치한 앱 번들(`*.app/Contents/MacOS/`)에서 돈 실행만 받는다 — 개발 실행에서 설치하면 빌드 폴더를 번들로 바꿔 버린다. 확인 요청에는 전체 시간 제한(120초)을, 확인과 받기에는 「진행 없음」 제한(60초 동안 한 바이트도 없으면 끊음)을 건다. 받기 전체에는 제한이 없다. 플러그인은 확인의 시간 제한을 받기에 넘기지 않아, 「진행 없음」 제한이 없으면 멈춘 받기가 확인 잠금을 쥔 채 끝나지 않는다.
   - 「정보」 화면이 지금 판·마지막 확인·상태·「업데이트 확인」·「업데이트 자동 확인」을 보이고, 받아 둔 판이 있으면 홈에 알림을, 「정보」에 「지금 재시작」을 보인다. 녹음·처리 중이거나 미리보기 패널·플레이그라운드 녹음이 열려 있으면 「지금 재시작」을 보이지 않고(명령도 거절한다) 끝나면 보인다. 서명이 맞지 않으면 설치하지 않고 「서명이 맞지 않아 설치하지 않았다」를 보인다. 게시된 최신 Release 에 `latest.json` 이 없으면(404) 「자동 업데이트 정보가 없다」를 보인다.
 
 ## 버전과 호환
@@ -93,7 +93,7 @@ flowchart LR
 - 태그를 밀면 빌드하고 Release 초안을 만든다. 게시는 사람이 확인한 뒤 한다.
 - 서명 비밀값이 없으면 서명 단계를 건너뛰고 파일 이름에 `unsigned`를 붙인다. Apple Developer 가입 전에도 같은 과정으로 비공개 테스트용 빌드를 만들 수 있다.
 - 비밀값 목록: macOS 인증서(p12)와 암호, App Store Connect API 키, 업데이터 서명 비밀키와 암호, Windows 서명 자격 증명.
-- 지금 있는 것(2026-11-26, 업데이터 2026-12-03): `.github/workflows/release.yml` 이 `v0.*.*` 태그에서 CI(`ci.yml` 을 그대로 부른다) → macOS arm64 빌드·서명·공증(`scripts/macos-release-build.sh`) → 자동 업데이트 산출물(아래 「자동 업데이트 산출물」) → Release 초안을 만든다. 태그와 `Cargo.toml` 의 `workspace.package.version` 이 다르면 실패한다. 그림의 Windows x64 갈래는 아직 없고 Windows 지원 단계([D-40](../../adr/d-40-defer-windows-support.md))에서 더한다(그때 `latest.json` 의 `platforms` 에 `windows-x86_64` 를 더한다).
+- 지금 있는 것(2026-11-26, 업데이터 2026-12-03): `.github/workflows/release.yml` 이 `v0.*.*` 태그에서 태그 검사(꼴, 앱 버전과 같음, `main` 위의 커밋) → CI(`ci.yml` 을 그대로 부른다) → macOS arm64 빌드·서명·공증(`scripts/macos-release-build.sh`) → 자동 업데이트 산출물(아래 「자동 업데이트 산출물」) → Release 초안을 만든다. 태그와 `Cargo.toml` 의 `workspace.package.version` 이 다르면 긴 빌드 전에 실패한다. 쓰기 권한은 Release 초안을 만드는 잡에만 있고, 그 잡은 저장소를 받지 않고 빌드 잡이 올린 파일만 쓴다. 초안에 올라간 파일 목록이 만든 파일과 다르면 실패한다. 액션은 커밋 SHA 로 고정한다. 그림의 Windows x64 갈래는 아직 없고 Windows 지원 단계([D-40](../../adr/d-40-defer-windows-support.md))에서 더한다(그때 `latest.json` 의 `platforms` 에 `windows-x86_64` 를 더한다).
 - 파일 이름: 서명·공증하면 `Talkloft_<버전>_aarch64.dmg`, 비밀값이 없으면 `Talkloft_<버전>_aarch64_unsigned.dmg`(임시 서명 `-`, hardened runtime·entitlement 는 같다), 로컬에서 공증만 뺐으면 `…_unnotarized.dmg`. 인증서는 있는데 공증 값이 없으면 실패한다(실수로 공증 안 된 빌드가 나가지 않게).
 
 ### 서명·공증 비밀값
@@ -129,7 +129,7 @@ macOS 서명 다섯이 모두 비어 있으면 `unsigned` 빌드가 나온다. �
 `scripts/macos-release-build.sh` 의 `updater` 단계(`TALKLOFT_RELEASE_STEP=updater`, `all` 은 dmg 뒤에 이어 돈다)가 `scripts/macos-updater-artifacts.sh` 를 부른다. 서명·공증을 마친 번들만 받는다: 임시 서명 번들이면 건너뛰고, Developer ID 로 서명했는데 공증 표가 없으면 실패한다(`TALKLOFT_SKIP_NOTARIZATION=1` 로 로컬에서 볼 때만 받는다). 업데이터 비밀키가 없으면 건너뛴다.
 
 - `Talkloft_<판>_aarch64.app.tar.gz`: 공증 표까지 붙은 `Talkloft.app` 을 묶는다(첫 경로 조각이 `Talkloft.app`, AppleDouble·확장 속성 없음). 업데이터는 그 아래를 번들 자리에 바꿔 넣는다.
-- `.sig`: `tauri signer sign --app-version <판>` 의 minisign 서명(base64). 신뢰 주석에 `version:<판>` 이 들고, 스크립트가 그것을 확인한다.
+- `.sig`: `tauri signer sign --app-version <판>` 의 minisign 서명(base64). 신뢰 주석에 `version:<판>` 이 든다. 스크립트는 `scripts/verify-updater-signature.mjs` 로 이 서명을 `tauri.conf.json` 의 `pubkey` 에 대고 확인한다 — `tauri signer sign` 은 비밀키가 앱의 공개키와 짝인지 보지 않고, 짝이 어긋난 채 게시하면 설치된 앱이 업데이트를 모두 거절한다.
 - `latest.json`: `{ version, notes, pub_date, platforms: { "darwin-aarch64": { signature, url } } }`. 주소는 그 태그의 Release 파일(`TALKLOFT_UPDATE_BASE_URL`, 워크플로는 `<서버>/<저장소>/releases/download/<태그>`)이다.
 
 앱은 `releases/latest/download/latest.json`, 곧 게시된 최신 Release 의 파일만 본다. 초안인 동안은 아무도 받지 않고, 사람이 게시하는 순간 자동 확인을 켠 사용자에게 나간다.

@@ -403,10 +403,71 @@ async fn invalid_settings_are_refused_with_their_place() {
     // 읽지 못하는 키를 잇는 저장은 자리를 알린다.
     let console = console_with(&missing_key_yaml(HOME)).await;
     let reply = console.save(json!([]), json!([home(keep())])).await;
-    assert_eq!(code(&reply), (422, "invalid"));
-    let why = reply.1["problems"][0].as_str().unwrap();
-    assert!(why.starts_with("llm[0].api_key: "), "{why}");
-    assert!(!why.contains("TALKLOFT"), "{why}");
+    assert_eq!(code(&reply), (422, "missing_key"));
+    assert_eq!(reply.1["problems"], json!(["llm[0].api_key"]));
+}
+
+#[tokio::test]
+async fn restoring_to_a_file_with_an_unreadable_key_names_its_place() {
+    let console = console().await;
+    console.saved(json!([]), json!([home(none())])).await;
+    std::fs::write(console.file("relay.previous.yaml"), missing_key_yaml(HOME)).unwrap();
+    let reply = console.restore().await;
+    assert_eq!(code(&reply), (422, "missing_key"));
+    assert_eq!(reply.1["problems"], json!(["llm[0].api_key"]));
+}
+
+/// 손으로 고치다 흔히 내는 틀림. 진단에 위치가 붙어도 데이터 폴더의 경로는 답에 없다.
+#[tokio::test]
+async fn a_broken_file_never_shows_where_it_lives() {
+    let broken = [
+        "stt: [",
+        "- a\n",
+        "other: 1\n",
+        "llm: []\nllm: []\n",
+        "hello\n",
+    ];
+    for yaml in broken {
+        let console = console_with(yaml).await;
+        let folders = [
+            console.dir.path().to_path_buf(),
+            std::fs::canonicalize(console.dir.path()).unwrap(),
+        ];
+        let relay = console.relay().await;
+        assert_eq!(relay["editable"], false, "{yaml:?}");
+        assert_ne!(relay["problems"], json!([]), "{yaml:?}");
+        console.send("GET", "/api/overview", Value::Null).await;
+
+        std::fs::write(console.file("relay.yaml"), "llm: []\n").unwrap();
+        std::fs::write(console.file("relay.previous.yaml"), yaml).unwrap();
+        assert_eq!(code(&console.restore().await), (422, "invalid"), "{yaml:?}");
+
+        let replies = console.replies.lock().unwrap().clone();
+        for folder in &folders {
+            let folder = folder.to_str().unwrap();
+            assert!(!replies.contains(folder), "{yaml:?}: {replies}");
+        }
+    }
+    // 줄과 칸은 고칠 자리라 남는다.
+    let console = console_with("stt: [").await;
+    let why = console.relay().await["problems"][0].clone();
+    let why = why.as_str().unwrap();
+    assert!(why.starts_with("relay.yaml:"), "{why}");
+}
+
+/// 키가 필요한 종류는 키 없이 보내지 않는다.
+#[tokio::test]
+async fn an_anthropic_test_without_a_key_sends_nothing() {
+    let console = console().await;
+    let server = upstream().await;
+    let settings = json!({ "type": "anthropic", "base_url": server.uri(), "model": "m" });
+    let (status, reply) = console.test("llm", entry("c", settings, none())).await;
+    assert_eq!(
+        (status, &reply["code"]),
+        (200, &json!("missing_key")),
+        "{reply}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -661,5 +722,38 @@ async fn a_file_reference_outside_the_key_folder_is_the_servers() {
     let replies = console.replies.lock().unwrap().clone();
     for secret in [KEY, "file:", "operator-key"] {
         assert!(!replies.contains(secret), "{secret}: {replies}");
+    }
+}
+
+/// 저장과 시험은 운영자가 쓴 참조를 읽지만 로그에 남기지 않는다. 시작 로그는 뺀다.
+#[tokio::test]
+async fn saving_and_testing_log_no_reference() {
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("operator-key");
+    std::fs::write(&file, KEY).unwrap();
+    let server = upstream().await;
+    let url = format!("{}/v1", server.uri());
+    let yaml = format!(
+        "llm:\n  - id: a\n    type: openai_compatible\n    base_url: {url}\n    model: m\n    api_key: env:PATH\n  - id: b\n    type: openai_compatible\n    base_url: {url}\n    model: m\n    api_key: file:{}\n",
+        file.display()
+    );
+    let console = console_with(&yaml).await;
+    let opened = log_text().len();
+    let kept = json!([
+        entry("a", settings(&url), keep()),
+        entry("b", settings(&url), keep())
+    ]);
+    console.saved(json!([]), kept).await;
+    console
+        .test("llm", entry("a", settings(&url), keep()))
+        .await;
+    console
+        .test("llm", entry("b", settings(&url), keep()))
+        .await;
+    console.restore().await;
+
+    let log = log_text().split_off(opened);
+    for secret in [KEY, "env:", "file:", "operator-key"] {
+        assert!(!log.contains(secret), "{secret}: {log}");
     }
 }

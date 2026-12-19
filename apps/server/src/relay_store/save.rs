@@ -127,13 +127,14 @@ impl RelayStore {
         let yaml = talkloft_config::settings::to_yaml(&document);
         let upstreams = build(&self.config, &yaml)?;
         // 쓴 글이 다르게 읽히면 검증한 것과 다른 설정이 남는다.
-        if RelayDocument::parse(&self.config, &yaml).ok() != Some(document) {
+        if RelayDocument::parse(&self.config, &yaml).ok().as_ref() != Some(&document) {
             return Err(SaveError::Invalid(vec![
                 "relay.yaml cannot be written with these values".to_owned(),
             ]));
         }
-        // 같은 내용을 다시 쓰면 직전 판이 지금 판의 사본이 되고, 앞 직전 판의 키까지 지워진다.
-        if current.as_deref() == Some(yaml.as_bytes()) {
+        // 같은 뜻을 다시 쓰면 직전 판이 지금 판의 사본이 되고, 앞 직전 판의 키까지 지워진다. 글자가 아니라 뜻으로
+        // 견주어 손으로 쓴 파일의 주석도 남긴다.
+        if current.is_some() && meaning(&before) == meaning(&document) {
             self.install(upstreams);
             return Ok(());
         }
@@ -427,6 +428,20 @@ fn plan(
     } else {
         Ok((stt, llm))
     }
+}
+
+/// 적지 않은 것과 같은 값(`allow_cloud: false`, `api_key: null`)을 뺀 문서.
+fn meaning(document: &RelayDocument) -> RelayDocument {
+    let mut document = document.clone();
+    for map in document.stt.iter_mut().chain(&mut document.llm) {
+        if map.get("allow_cloud") == Some(&Value::Bool(false)) {
+            map.remove("allow_cloud");
+        }
+        if map.get("api_key") == Some(&Value::Null) {
+            map.remove("api_key");
+        }
+    }
+    document
 }
 
 /// 키 없이 검증한다. 클라우드 확인을 빼고 보려고 `allow_cloud` 를 켠다.

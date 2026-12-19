@@ -13,13 +13,13 @@ use axum::routing::{get, post};
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use talkloft_config::config_file::{LlmProviderConfig, SttProviderConfig};
+use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType, SttProviderConfig};
 use talkloft_llm::{LlmCheck, SttCheck, check_connection, check_llm};
 use talkloft_relay_proto::{Destination, UpstreamRole, UpstreamStatus};
 
 use super::{AdminError, AdminJson, Shared, audited, blocking, state_of};
 use crate::relay_store::{
-    Draft, DraftEntry, KeyChange, RelayStore, RelayView, SaveError, SavedKey, ViewEntry, unreadable,
+    Draft, DraftEntry, KeyChange, RelayStore, RelayView, SaveError, SavedKey, ViewEntry,
 };
 
 pub(super) fn routes() -> Router<Shared> {
@@ -112,7 +112,7 @@ fn refused(error: SaveError) -> AdminError {
             (StatusCode::UNPROCESSABLE_ENTITY, "cloud_not_confirmed", at)
         }
         SaveError::Invalid(why) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid", why),
-        SaveError::MissingKeys(at) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid", unreadable(at)),
+        SaveError::MissingKeys(at) => (StatusCode::UNPROCESSABLE_ENTITY, "missing_key", at),
         SaveError::Io(e) => return AdminError::internal(e),
     };
     AdminError {
@@ -273,6 +273,10 @@ async fn check(
         UpstreamRole::Llm => {
             let config: LlmProviderConfig = serde_json::from_value(settings)
                 .map_err(|e| AdminError::internal(format!("{:?}", e.classify())))?;
+            // `check_llm` 은 키가 없는 것도 인증 실패로 낸다. 화면이 키를 넣으라고 알리게 먼저 가른다.
+            if config.kind == LlmProviderType::Anthropic && key.is_none() {
+                return Ok("missing_key");
+            }
             match check_llm(&config, key, timeout).await {
                 LlmCheck::Connected => "connected",
                 LlmCheck::Unrecognized => "bad_response",

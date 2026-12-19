@@ -244,6 +244,20 @@ async fn saving_nothing_new_keeps_the_previous_file_and_its_keys() {
     assert_eq!(env.key_values(), [KEY, KEY2]);
 }
 
+/// 손으로 쓴 파일은 콘솔이 쓰는 꼴과 글자가 달라도, 뜻이 같으면 그대로 둔다.
+#[tokio::test]
+async fn saving_the_same_meaning_keeps_the_hand_written_file() {
+    let env = Env::new();
+    env.save(vec![home(set(KEY))]).unwrap();
+    env.save(vec![home(set(KEY2))]).unwrap();
+    let yaml = std::fs::read_to_string(env.path("relay.yaml")).unwrap();
+    let written = format!("# 손으로 쓴 줄\n{yaml}    allow_cloud: false\n");
+    std::fs::write(env.path("relay.yaml"), &written).unwrap();
+    let before = env.snapshot();
+    env.save(vec![home(KeyChange::Keep)]).unwrap();
+    assert_eq!(env.snapshot(), before);
+}
+
 /// 콘솔로 나가는 까닭에는 자리와 종류만 있다. 키 참조의 이름·경로와 `relay.yaml` 의 경로가 없다.
 #[tokio::test]
 async fn a_refusal_names_the_place_without_the_reference_or_a_path() {

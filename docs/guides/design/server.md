@@ -53,10 +53,10 @@
 | `relay/keys/<ULID>` | 웹에서 넣은 API 키 하나(폴더 0700, 파일 0600). YAML 에는 `file:<데이터 폴더의 정규화한 절대 경로>/relay/keys/<ULID>` 만 적는다 |
 
 - **판 번호:** 지금 파일 바이트의 SHA-256, 파일이 없으면 `none` 이다. 저장과 되돌리기는 화면이 본 번호와 다르면 거절한다.
-- **저장 순서:** 새 키 파일 → 검증과 업스트림 만들어 보기 → 지금 파일을 직전 판으로 → 새 파일로 바꿔치기 → 적용 → 안 쓰는 키 지우기. 어디서 실패해도 두 YAML·키 폴더·도는 업스트림은 그대로다. 저장 중에 서버가 죽어도 `relay.yaml` 은 옛 판이나 새 판 하나다. 직전 판은 잃을 수 있다. 지금 파일이 없거나 새 내용이 지금 파일과 같으면 직전 판은 건드리지 않는다.
+- **저장 순서:** 새 키 파일 → 검증과 업스트림 만들어 보기 → 지금 파일을 직전 판으로 → 새 파일로 바꿔치기 → 적용 → 안 쓰는 키 지우기. 어디서 실패해도 두 YAML·키 폴더·도는 업스트림은 그대로다. 저장 중에 서버가 죽어도 `relay.yaml` 은 옛 판이나 새 판 하나다. 직전 판은 잃을 수 있다. 지금 파일이 없으면 직전 판은 건드리지 않는다. 새 내용이 지금 파일과 뜻이 같으면(주석·칸 순서·따옴표, `allow_cloud: false` 를 적었는지만 다른 것 포함) 두 파일을 그대로 둔다.
 - **키의 꼴:** 앞뒤 공백을 뗀 값이 보이는 ASCII 로만 되어 있어야 한다. 헤더로 보낼 수 없는 글자가 섞이면 모든 요청이 실패한다.
 - **데이터 폴더를 옮길 때:** 데이터 폴더의 경로가 바뀌면 `relay.yaml` 의 `file:` 참조를 새 경로로 고친다.
-- **거절의 까닭:** 콘솔에는 자리(`llm[0].api_key`)와 종류만 낸다. 키 참조의 이름·경로와 `relay.yaml` 의 경로는 시작과 `SIGHUP` 의 로그에만 있다.
+- **거절의 까닭:** 콘솔에는 자리(`llm[0].api_key`)와 종류만 낸다. YAML 문법 오류의 위치는 `relay.yaml:2:1` 로 낸다. 키 참조의 이름·경로와 `relay.yaml` 의 경로는 시작과 `SIGHUP` 의 로그에만 있다.
 - **거절:** 지금 파일이 틀리면 덮어쓰지 않는다(키만 읽지 못하는 파일은 고칠 수 있다). 콘솔이 보내는 설정에는 `id`·`api_key`·`allow_cloud` 칸을 넣지 못한다. 클라우드 주소는 확인(`allow_cloud`) 없이는 저장하지 않는다.
 - **키를 잇기:** 같은 목록의 앞 항목과 `type`, 주소(`base_url`, 없으면 종류의 기본 주소. 앞뒤 공백과 끝 `/` 만 무시)가 같을 때만이다. `env:`·`file:` 참조도 같다. 한 항목의 키를 두 항목에 잇지 않는다.
 - **키 폴더:** `relay/` 와 `relay/keys/` 를 0700 으로 만들 수 없으면 키를 넣는 저장이 거절된다. 읽기는 계속 된다.
@@ -118,8 +118,8 @@
 
 - **한 판:** `GET` 의 판 번호·항목·상태·직전 판은 파일을 한 번 읽은 같은 바이트에서 나온다. `editable` 이 거짓이면(파일의 꼴이나 검증이 틀림) 항목은 비어 있다. `previous` 는 되돌릴 수 있는 직전 판의 `{"stt":[id],"llm":[id]}` 이고 없거나 틀리면 `null` 이다.
 - **읽은 항목:** `{id, settings, allow_cloud, key, place{host,cloud,vendor,by_name}, status}`. `settings` 는 `id`·`api_key`·`allow_cloud` 를 뺀 칸 전부라, 화면이 모르는 칸까지 그대로 돌려보내야 저장에서 잃지 않는다. `key` 는 `none`, 콘솔이 저장한 키(`saved`), 운영자가 쓴 참조(`server`)다. `by_name` 은 호스트가 IP·`localhost` 가 아니라는 뜻이다. `status` 는 `up`·`down`·`unchecked` 다.
-- **보내는 항목:** `{id, previous_id, settings, allow_cloud, key}`. `previous_id` 는 지금 파일에서 이어받는 항목이다. `key` 는 `{"action":"none"}`, `{"action":"keep"}`, `{"action":"set","value":…}` 다. `role` 은 `stt`·`llm` 이다.
-- **거절:** 409 `stale`·`not_editable`·`no_previous`, 422 `key_required`·`cloud_not_confirmed`·`invalid`(`problems` 에 자리). 읽지 못하는 키를 잇는 저장과 되돌리기는 `invalid` 다.
+- **보내는 항목:** `{id, previous_id, settings, allow_cloud, key}`. `previous_id` 는 지금 파일에서 이어받는 항목이다. `key` 는 `{"action":"none"}`, `{"action":"keep"}`, `{"action":"set","value":…}` 다. `role` 은 `stt`·`llm` 이다. `allow_cloud` 는 주소에 묶이지 않으므로, 주소나 종류를 바꾼 화면은 확인을 다시 받아야 한다.
+- **거절:** 409 `stale`·`not_editable`·`no_previous`, 422 `key_required`·`cloud_not_confirmed`·`missing_key`·`invalid`(`problems` 에 자리). 읽지 못하는 키를 잇는 저장과 되돌리기는 `missing_key` 이고 `problems` 는 `key_required` 처럼 자리만이다(`llm[0].api_key`).
 - **시험:** 저장과 같은 키 규칙을 지난 뒤 요청 하나를 보낸다. 음성 인식은 1초 무음, 정리는 고정 문장이다. 클라우드 확인은 요구하지 않는다. `code` 는 `connected`·`auth_failed`·`not_found`·`unreachable`(20초 안에 답이 없음 포함)·`bad_response`·`missing_key`·`failed` 다. 시험이 네트워크를 기다리는 동안 저장과 받아쓰기는 멈추지 않고, 시험의 결과는 저장을 막지 않는다.
 - **비밀:** 어떤 답에도 키 값, 키 참조, 파일 경로가 없다. 감사 로그의 대상은 역할과 개수(`stt=1,llm=2`, 시험은 `stt`·`llm`)까지다. 항목 ID 는 운영자가 적는 글이라 남기지 않는다.
 

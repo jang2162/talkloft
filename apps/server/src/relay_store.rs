@@ -165,13 +165,16 @@ pub(crate) fn unreadable(places: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// 검증 오류 앞의 `relay.yaml` 경로를 뗀다.
+/// 검증 오류 앞의 `relay.yaml` 경로를 뗀다. YAML 진단은 경로 뒤에 줄과 칸(`:2:1: `)이 붙어, 파일 이름만 남긴다.
 fn without_path(path: &Path, lines: Vec<String>) -> Vec<String> {
-    let prefix = format!("{}: ", path.display());
+    let shown = path.display().to_string();
     lines
         .into_iter()
-        .map(|line| match line.strip_prefix(&prefix) {
-            Some(rest) => rest.to_owned(),
+        .map(|line| match line.strip_prefix(&shown) {
+            Some(rest) => match rest.strip_prefix(": ") {
+                Some(why) => why.to_owned(),
+                None => format!("{CONFIG_FILE}{rest}"),
+            },
             None => line,
         })
         .collect()

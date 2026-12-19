@@ -265,11 +265,13 @@ fn typed<T: serde::de::DeserializeOwned>(
         Err(e) => {
             let e: serde_json::Error = e;
             let shown = e.to_string();
-            // 값 없이 남길 수 있는 문구(빠진 칸, 모르는 종류)만 그대로 싣는다.
-            let safe = shown.starts_with("missing field") || shown.starts_with("unknown variant");
-            if safe {
-                let head = shown.split(", expected").next().unwrap_or(&shown);
-                errors.push(format!("{at}: {head}"));
+            // 값 없이 남길 수 있는 문구(빠진 칸)만 그대로 싣는다. `unknown variant` 는 적은 값을 되읊는다.
+            if shown.starts_with("missing field") {
+                errors.push(format!("{at}: {shown}"));
+            } else if shown.starts_with("unknown variant") {
+                errors.push(format!(
+                    "{at}: unknown value for a fixed choice; check `type`"
+                ));
             } else {
                 errors.push(format!("{at}: invalid entry ({:?})", e.classify()));
             }
@@ -418,7 +420,7 @@ fn place(
     let cloud = matches!(destination, Destination::Cloud { .. });
     if cloud && !allow_cloud {
         errors.push(format!(
-            "{at}: `{shown}` is a cloud or public address; the relay starts only with `allow_cloud: true` on this upstream"
+            "{at}: a cloud or public address; the relay starts only with `allow_cloud: true` on this upstream"
         ));
         return None;
     }

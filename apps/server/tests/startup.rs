@@ -136,3 +136,70 @@ async fn the_relay_folder_is_private() {
         .mode();
     assert_eq!(mode & 0o777, 0o700);
 }
+
+/// 릴레이 폴더를 쓸 수 없어도 서버는 뜨고 동기화는 돈다.
+#[tokio::test]
+async fn a_relay_folder_that_cannot_be_made_does_not_stop_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("relay"), b"a file").unwrap();
+    let server = support::open(dir.path(), "sync,relay");
+    let state = server.relay.as_ref().unwrap().state();
+    assert!(matches!(state, RelayState::Invalid(_)), "{state:?}");
+    let token = device_token(&server);
+    assert_eq!(send(&server, "POST", "/v1/devices", &token).await.0, 200);
+}
+
+/// 권한을 바꿀 수 없는 폴더(`uchg`)의 설정은 읽을 수 있으면 그대로 쓴다. `chmod` 거절을 root 없이 만들 수 있는 것은
+/// macOS 뿐이다.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_refused_chmod_does_not_stop_the_server() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Unlock(std::path::PathBuf);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("chflags")
+                .arg("nouchg")
+                .arg(&self.0)
+                .status();
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    support::write_relay_yaml(dir.path(), READY);
+    let relay = dir.path().join("relay");
+    std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let locked = std::process::Command::new("chflags")
+        .arg("uchg")
+        .arg(&relay)
+        .status()
+        .unwrap();
+    assert!(locked.success());
+    let _unlock = Unlock(relay.clone());
+    assert!(std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o700)).is_err());
+
+    let server = support::open(dir.path(), "sync,relay");
+    assert_eq!(server.relay.as_ref().unwrap().state(), RelayState::Ready);
+    assert_eq!(upstreams(&server), 1);
+    let token = device_token(&server);
+    assert_eq!(send(&server, "POST", "/v1/devices", &token).await.0, 200);
+}
+
+/// 이미 0700 이면 `chmod` 를 부르지 않는다(부르면 모드가 같아도 ctime 이 바뀐다).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_private_relay_folder_is_left_alone() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    drop(support::open(dir.path(), "sync,relay"));
+    let changed = || {
+        let m = std::fs::metadata(dir.path().join("relay")).unwrap();
+        (m.ctime(), m.ctime_nsec())
+    };
+    let before = changed();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    drop(support::open(dir.path(), "sync,relay"));
+    assert_eq!(changed(), before);
+}

@@ -179,9 +179,21 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         assert_eq!(reply.status, 200, "{reply:?}");
     });
 
-    // 데이터 폴더(계정 DB 와 `relay.yaml`)에도 내용과 토큰이 없다.
+    // 데이터 폴더에는 계정 DB 와 `relay.yaml` 만 있고(조각 오디오를 쓰지 않는다), 거기에 내용과 토큰이 없다.
     let (account, device) = relay.owner(&token);
     for file in files_under(relay.data_dir()) {
+        let name = file.strip_prefix(relay.data_dir()).unwrap();
+        let name = name.to_str().unwrap();
+        assert!(
+            [
+                "server.db",
+                "server.db-wal",
+                "server.db-shm",
+                "relay/relay.yaml"
+            ]
+            .contains(&name),
+            "unexpected file {name}"
+        );
         let bytes = std::fs::read(&file).unwrap();
         for secret in CANARIES.iter().copied().chain([token.as_str()]) {
             assert!(
@@ -224,6 +236,10 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         assert!(!log.contains(canary), "log contains {canary}:\n{log}");
     }
     assert!(!log.contains(&token), "log contains the token");
+    assert!(
+        !log.contains("canary-phone"),
+        "log contains the device name"
+    );
     let leftovers = files_under(tmp.path());
     assert!(leftovers.is_empty(), "temporary files: {leftovers:?}");
 }

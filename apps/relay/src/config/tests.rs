@@ -227,3 +227,42 @@ fn missing_keys_are_listed_by_their_place() {
         "{missing:?}"
     );
 }
+
+/// 까닭은 줄마다 로그에 남는다. 자리와 종류만 싣고 주소·비밀번호·적은 값은 싣지 않는다.
+#[test]
+fn reasons_name_the_place_but_never_the_value() {
+    let llm =
+        |rest: &str| format!("llm:\n  - id: c\n    type: openai_compatible\n    model: m\n{rest}");
+    let cases = [
+        (
+            llm("    base_url: http://HOSTCANARY.example/v1\n"),
+            "llm[0]",
+        ),
+        (
+            llm("    base_url: ftp://HOSTCANARY.example/v1\n"),
+            "llm[0].base_url",
+        ),
+        (llm("    base_url: HOSTCANARY nowhere\n"), "llm[0].base_url"),
+        (
+            llm("    base_url: http://u:PWCANARY@HOSTCANARY/v1\n"),
+            "llm[0].base_url",
+        ),
+        (
+            llm("    base_url: http://127.0.0.1/v1\n    modle: http://HOSTCANARY\n"),
+            "llm[0].modle",
+        ),
+        (
+            "llm:\n  - id: c\n    type: http://HOSTCANARY\n".to_owned(),
+            "llm[0]",
+        ),
+        ("stt: http://u:PWCANARY@HOSTCANARY/v1\n".to_owned(), "stt"),
+        ("http://HOSTCANARY/v1\n".to_owned(), "relay.yaml"),
+    ];
+    for (text, place) in cases {
+        let shown = errors(&text);
+        assert!(shown.contains(place), "{text}\n→ {shown}");
+        // URL 을 읽으면 호스트가 소문자가 된다.
+        let lower = shown.to_ascii_lowercase();
+        assert!(!lower.contains("canary"), "{text}\n→ {shown}");
+    }
+}

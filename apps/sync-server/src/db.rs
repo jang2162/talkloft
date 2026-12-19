@@ -941,16 +941,18 @@ fn check_name(name: &str) -> Result<&str> {
 }
 
 /// 초대로 생기는 계정의 이름: 초대의 계정 이름, 없으면 메모, 그것도 없으면 ID 앞 8자(3판 마이그레이션과 같은 규칙).
-/// 메모에는 길이 제한이 없어 잘라 쓴다.
+/// 메모는 검사 없이 받은 글이라 [`check_name`] 이 거절할 것을 여기서 다듬는다: 제어 문자는 공백으로, 앞뒤 공백을
+/// 빼고, [`MAX_NAME_CHARS`] 로 자른 뒤 끝 공백을 뺀다.
 fn invited_name(account_name: &str, note: &str, account_id: &str) -> String {
     [account_name, note]
         .into_iter()
-        .map(str::trim)
+        .map(|s| {
+            let spaced = s.replace(char::is_control, " ");
+            let cut: String = spaced.trim().chars().take(MAX_NAME_CHARS).collect();
+            cut.trim_end().to_owned()
+        })
         .find(|s| !s.is_empty())
-        .map_or_else(
-            || account_id.chars().take(8).collect(),
-            |s| s.chars().take(MAX_NAME_CHARS).collect(),
-        )
+        .unwrap_or_else(|| account_id.chars().take(8).collect())
 }
 
 fn insert_account(
@@ -975,13 +977,17 @@ fn found(changed: usize) -> Result<()> {
     Ok(())
 }
 
-/// `device.access` 칸. 값은 CHECK 제약이 둘로 묶는다.
+/// `device.access` 칸. 모르는 값은 오류다 — 어느 한쪽으로 읽으면 권한을 잘못 보인다.
 fn access(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Access> {
-    Ok(if row.get::<_, String>(column)? == "relay" {
-        Access::Relay
-    } else {
-        Access::Full
-    })
+    match row.get::<_, String>(column)?.as_str() {
+        "full" => Ok(Access::Full),
+        "relay" => Ok(Access::Relay),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            format!("unknown device access `{other}`").into(),
+        )),
+    }
 }
 
 /// 기기를 계정에 붙이고 새 토큰을 낸다. 같은 ID 가 이미 있으면(다시 연결) 이름과 토큰을 바꾸고 해제를 푼다 —

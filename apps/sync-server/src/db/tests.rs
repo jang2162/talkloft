@@ -409,6 +409,30 @@ fn version_2(path: &std::path::Path) -> String {
         params![token::hash(&token)],
     )
     .unwrap();
+    // 64자를 넘는 메모, 아직 쓰지 않은 초대, 쓴 복구 초대.
+    conn.execute(
+        "INSERT INTO account (id, created_at) VALUES ('01LONGMEMO', 3)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO invite (id, code_hash, note, created_at, expires_at, used_at, account_id)
+           VALUES ('I2', x'02', ?1, 3, 4, 3, '01LONGMEMO')",
+        params!["긴".repeat(70)],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO invite (id, code_hash, note, created_at, expires_at)
+           VALUES ('I3', ?1, '새 노트북', 4, ?2)",
+        params![token::hash("old-invite"), T0 + WEEK],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO invite (id, code_hash, note, created_at, expires_at, used_at, recover_account_id)
+           VALUES ('I4', x'04', '복구 메모', 5, 6, 5, '01ABCDEFGHNOMEMO')",
+        [],
+    )
+    .unwrap();
     token
 }
 
@@ -429,6 +453,73 @@ fn version_2_data_keeps_accounts_and_gets_names() {
     let who = db.authenticate(&token, 6).unwrap().unwrap();
     assert_eq!(who.device_id, "D1");
     assert_eq!(db.all_devices(None).unwrap()[0].access, Access::Full);
+    assert_eq!(accounts[2].name, "긴".repeat(64));
+
+    let joined = db.redeem_invite("old-invite", "D9", "Mac", T0).unwrap();
+    let accounts = db.accounts().unwrap();
+    let new = accounts.iter().find(|a| a.id == joined.account_id).unwrap();
+    assert_eq!((new.name.as_str(), new.relay_enabled), ("새 노트북", false));
+}
+
+/// 3판 마이그레이션(SQL)과 새 초대([`invited_name`])가 같은 메모에서 같은 이름을 만든다.
+#[test]
+fn the_migration_and_new_invites_name_accounts_alike() {
+    let spaces = "\u{a0}\u{1680}\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+    let cut_at_space = format!("{} b", "a".repeat(63));
+    let padded = format!("{spaces}{}{spaces}", "가".repeat(70));
+    // (메모, 이름. `None` 이면 남는 것이 없어 계정 ID 앞 8자)
+    let cases: Vec<(String, Option<String>)> = vec![
+        ("우리 집".into(), Some("우리 집".into())),
+        ("\n".into(), None),
+        ("\t \u{3000}\u{a0}\r\n".into(), None),
+        (spaces.into(), None),
+        ("a\nb\tc".into(), Some("a b c".into())),
+        ("\u{1}x\u{7f}y\u{85}z\u{9f}".into(), Some("x y z".into())),
+        (format!("{spaces}이름{spaces}"), Some("이름".into())),
+        (cut_at_space, Some("a".repeat(63))),
+        (padded, Some("가".repeat(64))),
+        ("~!\u{200b}".into(), Some("~!\u{200b}".into())),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let mut conn = Connection::open(&path).unwrap();
+    MIGRATIONS.to_version(&mut conn, 2).unwrap();
+    for (i, (note, _)) in cases.iter().enumerate() {
+        let id = format!("{i:02}ACCOUNTID");
+        conn.execute(
+            "INSERT INTO account (id, created_at) VALUES (?1, ?2)",
+            params![id, i as i64],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO invite (id, code_hash, note, created_at, expires_at, used_at, account_id)
+               VALUES (?1, ?2, ?3, 1, 2, 1, ?1)",
+            params![id, token::hash(&id), note],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let accounts = Db::open_in(dir.path()).unwrap().accounts().unwrap();
+    assert_eq!(accounts.len(), cases.len());
+    for (account, (note, name)) in accounts.iter().zip(&cases) {
+        let expected = name.clone().unwrap_or_else(|| account.id[..8].to_owned());
+        assert_eq!(account.name, expected, "SQL, note {note:?}");
+        assert_eq!(
+            invited_name("", note, &account.id),
+            expected,
+            "Rust, note {note:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_access_value_is_an_error() {
+    let (db, _dir) = db();
+    account(&db, "D1");
+    db.conn()
+        .execute_batch("PRAGMA ignore_check_constraints = ON; UPDATE device SET access = 'admin';")
+        .unwrap();
+    assert!(matches!(db.all_devices(None), Err(Error::Sqlite(_))));
 }
 
 #[test]

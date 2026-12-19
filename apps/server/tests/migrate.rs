@@ -530,3 +530,24 @@ fn a_source_held_by_another_process_is_refused() {
         migrate(&old.target(), &old.all(), NOW).unwrap();
     }
 }
+
+/// 서버가 DB 를 만들기 전에 죽으면 잠금 파일만 남는다. 그 폴더로도 옮기고, 임시 폴더의 잠금 파일은 새 폴더로
+/// 오지 않는다.
+#[test]
+fn a_folder_with_only_a_lock_file_takes_the_move() {
+    let old = Old::new();
+    let target = old.target();
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("server.db.lock"), b"").unwrap();
+    let sources = old.all();
+    migrate(&target, &sources, NOW).unwrap();
+    assert_eq!(
+        names(&target),
+        ["relay", "relay/relay.yaml", "server.db", "server.db.lock"]
+    );
+
+    let fresh = old.root.path().join("fresh");
+    migrate(&fresh, &sources, NOW).unwrap();
+    assert_eq!(names(&fresh), ["relay", "relay/relay.yaml", "server.db"]);
+    assert!(!old.sync().join("server.db.lock").exists());
+}

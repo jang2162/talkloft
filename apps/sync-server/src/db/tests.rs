@@ -723,3 +723,122 @@ fn attaching_over_a_relay_device_makes_it_a_full_one() {
             .is_some()
     );
 }
+
+/// `path` 를 여러 스레드가 한꺼번에 연다. 돌려주는 값은 실패한 쪽의 오류다.
+fn open_at_once(path: &std::path::Path) -> Vec<String> {
+    const OPENERS: usize = 8;
+    let start = std::sync::Barrier::new(OPENERS);
+    std::thread::scope(|scope| {
+        let openers: Vec<_> = (0..OPENERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    Db::open(path).err().map(|e| e.to_string())
+                })
+            })
+            .collect();
+        openers
+            .into_iter()
+            .filter_map(|o| o.join().unwrap())
+            .collect()
+    })
+}
+
+#[test]
+fn a_new_database_opened_at_once_opens_for_everyone() {
+    for round in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DB_FILE);
+        assert_eq!(open_at_once(&path), Vec::<String>::new(), "round {round}");
+        let db = Db::open(&path).unwrap();
+        db.create_account("a", true, T0).unwrap();
+    }
+}
+
+#[test]
+fn version_2_data_opened_at_once_is_upgraded_once() {
+    for round in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(DB_FILE);
+        let token = version_2(&path);
+        assert_eq!(open_at_once(&path), Vec::<String>::new(), "round {round}");
+        let db = Db::open(&path).unwrap();
+        let accounts = db.accounts().unwrap();
+        assert_eq!(accounts.len(), 3);
+        assert_eq!(accounts[0].name, "우리 집");
+        assert_eq!((accounts[0].rows, accounts[0].devices), (1, 1));
+        assert!(db.authenticate(&token, 6).unwrap().is_some());
+        assert_eq!(db.invites().unwrap().len(), 4);
+    }
+}
+
+/// 겹쳐 열기를 기다리는 것이 진짜 오류를 늦추거나 바꾸지 않는다.
+#[test]
+fn a_broken_or_newer_database_is_refused_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let newer = dir.path().join("newer.db");
+    Connection::open(&newer)
+        .unwrap()
+        .pragma_update(None, "user_version", 99)
+        .unwrap();
+    let broken = dir.path().join("broken.db");
+    std::fs::write(&broken, "not a database, not a database".repeat(100)).unwrap();
+    for (path, why) in [(newer, "DatabaseTooFarAhead"), (broken, "NotADatabase")] {
+        let started = std::time::Instant::now();
+        // 두 번째는 앞이 실패한 뒤에도 잠금이 남지 않았는지 본다.
+        for _ in 0..2 {
+            let error = Db::open(&path).err().unwrap();
+            assert!(format!("{error:?}").contains(why), "{error:?}");
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn waiting_for_another_opener_gives_up_in_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let wait = std::time::Duration::from_millis(100);
+    let held = lock_for_opening(&path, wait).unwrap();
+    assert!(held.is_some());
+    let started = std::time::Instant::now();
+    let error = lock_for_opening(&path, wait).err().unwrap();
+    assert!(matches!(error, Error::OpenTimeout { .. }), "{error:?}");
+    assert!(error.to_string().contains("server.db.lock"), "{error}");
+    assert!(started.elapsed() >= wait);
+    drop(held);
+    assert!(lock_for_opening(&path, wait).unwrap().is_some());
+}
+
+/// 연 DB 를 쥐고 있어도 잠금은 풀려 있다 — 서버가 도는 동안 관리 명령이 연다.
+#[test]
+fn an_open_database_does_not_keep_the_lock() {
+    let (_db, dir) = db();
+    let wait = std::time::Duration::from_millis(100);
+    let lock = lock_for_opening(&dir.path().join(DB_FILE), wait).unwrap();
+    assert!(lock.is_some());
+}
+
+#[test]
+fn a_file_system_without_locks_is_opened_unlocked() {
+    let wait = std::time::Duration::from_millis(100);
+    let refused = |error: std::io::Error| {
+        let mut error = Some(error);
+        wait_for_lock(wait, move || {
+            Err(TryLockError::Error(error.take().unwrap()))
+        })
+    };
+    let unsupported = std::io::Error::from(std::io::ErrorKind::Unsupported);
+    assert!(!refused(unsupported).unwrap().unwrap_or(true));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert!(
+        !refused(std::io::Error::from_raw_os_error(ENOLCK))
+            .unwrap()
+            .unwrap_or(true)
+    );
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert!(matches!(refused(denied), Err(Error::Io(_))));
+}

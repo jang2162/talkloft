@@ -116,6 +116,7 @@ async fn an_old_data_folder_is_refused_with_the_migrate_hint() {
             "{error}"
         );
         assert!(!dir.path().join("server.db").exists(), "{old}");
+        assert!(!dir.path().join("server.db.lock").exists(), "{old}");
     }
     // 옮긴 뒤(server.db 가 있다)에는 옛 파일이 남아 있어도 연다.
     let dir = tempfile::tempdir().unwrap();
@@ -218,6 +219,7 @@ async fn an_unfinished_move_is_refused() {
             .expect("an unfinished move must be refused");
         assert!(error.to_string().contains("did not finish"), "{error}");
         assert!(!dir.path().join("server.db").exists());
+        assert!(!dir.path().join("server.db.lock").exists());
     }
     // 옮기기를 마친 폴더에 남은 것은 상관없다.
     let dir = tempfile::tempdir().unwrap();

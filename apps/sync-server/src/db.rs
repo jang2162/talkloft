@@ -1,8 +1,10 @@
 //! 서버 저장소: SQLite 파일 하나(D-71 「서버」). 푸시·풀의 규칙은 docs/guides/design/sync.md 「서버 규칙」이 원본이고,
 //! `talkloft_sync::MemoryServer` 가 같은 규칙의 시험용 구현이다.
 
+use std::fs::TryLockError;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
@@ -67,6 +69,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("cannot create the data directory: {0}")]
     Io(#[from] std::io::Error),
+    #[error("gave up waiting for another process to release the database lock file {}", lock.display())]
+    OpenTimeout { lock: std::path::PathBuf },
     #[error("secure random source is unavailable: {0}")]
     Random(String),
 }
@@ -169,10 +173,13 @@ impl Db {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
+        // WAL 전환과 판 올리기는 `busy_timeout` 으로 겹침을 견디지 못한다. 전환은 기다리지 않고 「database is locked」
+        // 를 내고, `to_latest` 는 판 번호를 트랜잭션 밖에서 읽어 둘이 같은 마이그레이션을 돈다. 돌려줄 때 푼다.
+        let _opening = lock_for_opening(path, OPEN_WAIT)?;
         let mut conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(Duration::from_secs(5))?;
         MIGRATIONS.to_latest(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -925,6 +932,64 @@ impl Db {
             return Err(Error::NotFound);
         }
         Ok(())
+    }
+}
+
+/// 다른 쪽이 DB 를 여는 동안 기다리는 시간.
+const OPEN_WAIT: Duration = Duration::from_secs(30);
+
+/// DB 파일 옆의 `<이름>.lock` 을 잡는다. 돌려준 파일을 버리거나 프로세스가 죽으면 풀린다. 잠금 파일은 지우지 않는다 —
+/// 지우면 기다리던 쪽과 새로 연 쪽이 서로 다른 파일을 잠근다. 잠금이 없는 파일 시스템이면 `None` 이다.
+fn lock_for_opening(path: &Path, wait: Duration) -> Result<Option<std::fs::File>> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&name)?;
+    match wait_for_lock(wait, || file.try_lock())? {
+        Some(true) => Ok(Some(file)),
+        Some(false) => Ok(None),
+        None => Err(Error::OpenTimeout { lock: name.into() }),
+    }
+}
+
+/// 「잠글 수 없음」(ENOLCK, NFS 등). 표준 라이브러리는 이것을 `Unsupported` 로 분류하지 않는다.
+#[cfg(target_os = "linux")]
+const ENOLCK: i32 = 37;
+#[cfg(target_os = "macos")]
+const ENOLCK: i32 = 77;
+
+/// `Some(true)` 잠갔다, `Some(false)` 이 파일 시스템은 잠그지 못한다, `None` 시간 안에 풀리지 않았다.
+fn wait_for_lock(
+    wait: Duration,
+    mut try_lock: impl FnMut() -> Result<(), TryLockError>,
+) -> Result<Option<bool>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match try_lock() {
+            Ok(()) => return Ok(Some(true)),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let no_locks = error.raw_os_error() == Some(ENOLCK);
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                let no_locks = false;
+                if !no_locks && error.kind() != std::io::ErrorKind::Unsupported {
+                    return Err(error.into());
+                }
+                tracing::warn!(
+                    %error,
+                    "this file system cannot lock files; opening the database without the lock"
+                );
+                return Ok(Some(false));
+            }
+        }
     }
 }
 

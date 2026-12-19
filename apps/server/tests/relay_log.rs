@@ -189,6 +189,7 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
                 "server.db",
                 "server.db-wal",
                 "server.db-shm",
+                "server.db.lock",
                 "relay/relay.yaml"
             ]
             .contains(&name),

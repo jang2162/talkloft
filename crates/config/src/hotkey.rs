@@ -56,25 +56,35 @@ pub enum HotkeyAction {
     EditSelection,
     /// 그 프로필을 강제로 써서 녹음한다. 값은 프로필 `id`.
     Profile(String),
-    /// 이번 발화만 미리보기로 바꾼다(floating-ui.md 「입력 방식」의 녹음 중 `Tab`). 설정 칸이 없고 앱이 고정 키
-    /// [`PREVIEW_KEYS`] 로 등록한다(D-51).
+    /// 이번 발화의 미리보기를 켜고 끈다(`hotkeys.preview_once`, floating-ui.md 「입력 방식」). 녹음 중에만 등록한다.
     Preview,
+    /// 녹음을 끝내고 제출한다(`hotkeys.finish_recording`). 녹음 중에만 등록한다.
+    Finish,
     /// 녹음 중인 발화에서 선택 텍스트를 뺀다(selection-context.md 「표시와 제어」의 녹음 중 `Backspace`). 설정 칸이 없고
     /// 앱이 고정 키 [`DROP_SELECTION_KEYS`] 로, 선택 텍스트를 맥락으로 넣은 녹음 중에만 등록한다(D-20).
     DropSelection,
 }
 
-/// [`HotkeyAction::Preview`] 의 고정 키.
-pub const PREVIEW_KEYS: &str = "tab";
-
 /// [`HotkeyAction::DropSelection`] 의 고정 키.
 pub const DROP_SELECTION_KEYS: &str = "backspace";
 
 impl HotkeyAction {
-    /// 녹음이나 처리 중에만 등록하는 동작(`cancel`, 미리보기 `Tab`, 선택 텍스트 빼기 `Backspace`). 늘 등록하면 모든 앱에서
-    /// 그 키가 막힌다. 어느 것을 언제 등록할지는 platform `HotkeyBusy` 가 정한다.
+    /// 녹음이나 처리 중에만 등록하는 동작(`cancel`, `preview_once`, `finish_recording`, 선택 텍스트 빼기 `Backspace`).
+    /// 늘 등록하면 모든 앱에서 그 키가 막힌다. 어느 것을 언제 등록할지는 platform `HotkeyBusy` 가 정한다.
     pub fn only_while_busy(&self) -> bool {
-        matches!(self, Self::Cancel | Self::Preview | Self::DropSelection)
+        matches!(
+            self,
+            Self::Cancel | Self::Preview | Self::Finish | Self::DropSelection
+        )
+    }
+
+    /// 다른 단축키와 겹치면 오류를 내지 않고 지는 동작이면 그 차례(작은 것이 이긴다).
+    fn yield_rank(&self) -> Option<u8> {
+        match self {
+            Self::Preview => Some(0),
+            Self::Finish => Some(1),
+            _ => None,
+        }
     }
 }
 
@@ -112,6 +122,67 @@ impl RegisteredHotkey {
             origin,
         })
     }
+}
+
+/// 진 단축키가 무엇과 겹쳤는가.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YieldedTo {
+    Hotkey(HotkeyOrigin),
+    /// 선택 텍스트 빼기의 고정 키([`DROP_SELECTION_KEYS`]).
+    DropSelection,
+}
+
+/// 다른 단축키와 한 번의 누름에 함께 맞아 등록하지 않는 `preview_once`·`finish_recording`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YieldedHotkey {
+    pub action: HotkeyAction,
+    pub keys: String,
+    pub to: YieldedTo,
+}
+
+/// `hotkeys` 에서 진 것을 떼어 낸다. 순서는 그대로다.
+///
+/// 두 키에는 기본값이 있어, 이미 그 키를 다른 단축키로 쓰던 사용자(`cancel: tab`)의 설정이 업데이트 뒤 겹칠 수 있다.
+/// 오류로 하면 설정을 읽지 못하므로 사용자의 키가 이기고 두 키가 진다. 진 키는 다른 키를 이기지 않는다.
+pub(crate) fn split_yielded(
+    mut hotkeys: Vec<RegisteredHotkey>,
+) -> (Vec<RegisteredHotkey>, Vec<YieldedHotkey>) {
+    let chord = |h: &RegisteredHotkey| Chord::parse(&h.keys).ok();
+    let mut winners: Vec<(Chord, YieldedTo)> = hotkeys
+        .iter()
+        .filter(|h| h.action.yield_rank().is_none())
+        .filter_map(|h| Some((chord(h)?, YieldedTo::Hotkey(h.origin.clone()))))
+        .collect();
+    let drop_selection = Chord::parse(DROP_SELECTION_KEYS).expect("a fixed key parses");
+    winners.push((drop_selection, YieldedTo::DropSelection));
+
+    let mut candidates: Vec<RegisteredHotkey> = hotkeys
+        .iter()
+        .filter(|h| h.action.yield_rank().is_some())
+        .cloned()
+        .collect();
+    candidates.sort_by_key(|h| h.action.yield_rank());
+    let mut yielded = Vec::new();
+    for hotkey in candidates {
+        // 표기가 틀린 것은 검증이 오류로 알린다.
+        let Some(chord) = chord(&hotkey) else {
+            continue;
+        };
+        let to = winners
+            .iter()
+            .find(|(winner, _)| chord.overlap(winner) == Some(Overlap::Same))
+            .map(|(_, to)| to.clone());
+        match to {
+            Some(to) => yielded.push(YieldedHotkey {
+                action: hotkey.action,
+                keys: hotkey.keys,
+                to,
+            }),
+            None => winners.push((chord, YieldedTo::Hotkey(hotkey.origin))),
+        }
+    }
+    hotkeys.retain(|h| !yielded.iter().any(|y| y.action == h.action));
+    (hotkeys, yielded)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -426,7 +497,7 @@ pub const MOUSE_BUTTON_REFUSAL: &str = "마우스 왼쪽·오른쪽 단추는 �
 /// 수정 키 없는 입력 키를 쓸 때의 거부 이유.
 pub const TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다";
 
-/// `cancel`을 뺀 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`, 프로필 단축키)로
+/// 늘 등록되는 단축키([`HotkeyAction::only_while_busy`]가 아닌 것: 녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`, 프로필 단축키)로
 /// 받지 않으면 그 이유(D-36, hotkeys-profiles.md 「녹음 단축키 동작 방식」).
 ///
 /// 판정은 여기 한 곳에 둔다. 설정 검증(가져오기·쓰기 경로)이 이것을 부르고, 설정 화면·첫 실행 안내가 쓰는

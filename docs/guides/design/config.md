@@ -35,6 +35,8 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
     keys: right_option     # Windows 기본값은 ctrl+alt+space. 좌우는 앞에 쓴다(right_option)
     mode: hybrid           # hybrid | push_to_talk | toggle | double_tap
   cancel: escape           # 녹음·처리 중이거나 미리보기 패널이 열려 있을 때만 가로챔
+  preview_once: tab        # 녹음 중에만 가로챔. 이번 발화만 미리보기로 바꾼다. 다른 단축키와 겹치면 쓰지 않음
+  finish_recording: enter  # 녹음 중에만 가로챔. 녹음을 끝내고 제출한다. 다른 단축키와 겹치면 쓰지 않음
   paste_last: null
   retry_last: null
   fix_last: null

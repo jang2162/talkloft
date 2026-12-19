@@ -37,8 +37,8 @@ pub use de::read_yaml_typed;
 pub use diagnostic::{Diagnostic, Diagnostics, KeyPath, Location, Segment, Severity};
 pub use dictionary::{Dictionary, DictionaryLanguage, PackHide, Replacement};
 pub use hotkey::{
-    DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, PREVIEW_KEYS,
-    RegisteredHotkey,
+    DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey,
+    YieldedHotkey, YieldedTo,
 };
 pub use load::{
     ConfigSet, Loaded, RULES_FILE, ResolvedLanguage, Sources, parse_config, parse_dictionary,

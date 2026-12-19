@@ -19,6 +19,7 @@ use talkloft_audio::LevelCallback;
 use talkloft_config::bundle::Bundle;
 use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
+use talkloft_config::profiles::OutputMode as ProfileOutputMode;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::preview::PreviewDraft;
 use talkloft_core::selection::SelectionContext;
@@ -721,7 +722,7 @@ struct Job {
     record_style: Option<RecordStyle>,
     /// `retry_last` 의 다시 처리다. LLM 발화 예산을 누른 때가 아니라 다시 전사가 끝난 때부터 잰다([`Dictation::process`]).
     retry: bool,
-    /// 녹음 중에 `Tab` 을 눌렀다(이번 발화만 미리보기, floating-ui.md 「입력 방식」).
+    /// 이번 발화만 미리보기로 바꿨다([`Dictation::toggle_preview_this_time`], floating-ui.md 「입력 방식」).
     this_time: Arc<AtomicBool>,
     /// 열린 패널의 조각 `index` 를 다시 말하는 녹음이다(D-61). 발화가 아니라 패널의 작업이라 따로 처리한다.
     respeak: Option<usize>,
@@ -784,9 +785,10 @@ impl Dictation {
             }
             (HotkeyAction::RetryLast, _) => self.retry_last(Instant::from_std(command.at)),
             (HotkeyAction::Preview, _) => {
-                self.preview_this_time();
+                self.toggle_preview_this_time();
                 None
             }
+            (HotkeyAction::Finish, _) => self.finish_recording(Instant::from_std(command.at)),
             (HotkeyAction::DropSelection, _) => {
                 self.drop_selection();
                 None
@@ -1378,6 +1380,19 @@ impl Dictation {
         Some(self.finish(active, released_at))
     }
 
+    /// 녹음 중이면 `at` 에 끝내고 제출한다(단축키 `finish_recording`, 알약의 「완료」). 이번 발화의 입력 방식대로 입력하거나
+    /// 미리보기를 연다. 패널의 다시 말하기도 끝낸다. 녹음 중이 아니면 아무것도 하지 않는다.
+    pub fn finish_recording(self: &Arc<Self>, at: Instant) -> Option<JoinHandle<Processed>> {
+        let _entered = self.entered();
+        let Some(processing) = self.stop(at, RecordStyle::Tapped) else {
+            tracing::info!("finish ignored while not recording");
+            return None;
+        };
+        // 녹음 단축키가 시작한 녹음을 다른 길로 끝냈다. 되돌리지 않으면 녹음 키의 다음 누름이 새 녹음 대신 종료가 된다.
+        self.ports.hotkeys.recording_ended();
+        Some(processing)
+    }
+
     fn finish(self: &Arc<Self>, active: Active, released_at: Instant) -> JoinHandle<Processed> {
         let Active {
             session,
@@ -1406,7 +1421,7 @@ impl Dictation {
             job.audio = Some(pcm);
         }
         self.lock().processing.insert(job.id, job.cancel.clone());
-        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Tab`·`Backspace` 를 처리 내내 쥐고 있지 않게(키를 뗀
+        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Tab`·`Enter`·`Backspace` 를 처리 내내 쥐고 있지 않게(키를 뗀
         // 뒤·취소 뒤 모두). 처리가 남아 있으므로 `cancel` 만 둔다.
         self.sync_busy();
         self.spawn_processing(session, job, released_at)
@@ -2277,16 +2292,24 @@ impl Dictation {
         }
     }
 
-    /// 녹음 중 `Tab`: 녹음 중인 발화를 이번만 미리보기로 바꾼다(floating-ui.md 「입력 방식」). 녹음 중이 아니면(녹음이
-    /// 끝나는 순간에 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
-    fn preview_this_time(&self) {
-        match &self.lock().recording {
-            Some(active) => {
-                active.job.this_time.store(true, Ordering::SeqCst);
-                tracing::info!(utterance = %active.job.id, "preview requested for this utterance");
-            }
-            None => tracing::info!("preview key ignored while not recording"),
+    /// 녹음 중인 발화의 「이번만 미리보기」를 켜고 끈다(단축키 `preview_once`, 알약의 「미리보기」). 이미 입력 방식이 정해진
+    /// 녹음(프로필이 `preview`, 명령 방식, 패널의 다시 말하기)은 바꾸지 않는다. 녹음 중이 아니면(녹음이 끝나는 순간에
+    /// 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
+    pub fn toggle_preview_this_time(&self) {
+        let state = self.lock();
+        let Some(Active { job, .. }) = &state.recording else {
+            tracing::info!("preview key ignored while not recording");
+            return;
+        };
+        let always = job
+            .profile()
+            .is_some_and(|p| p.output.mode == ProfileOutputMode::Preview);
+        if always || job.command || job.respeak.is_some() {
+            tracing::info!(utterance = %job.id, "preview key ignored: the output mode is already decided");
+            return;
         }
+        let on = !job.this_time.fetch_xor(true, Ordering::SeqCst);
+        tracing::info!(utterance = %job.id, on, "preview toggled for this utterance");
     }
 
     /// 앱이 끝난다. 열린 미리보기 패널이 있으면 `Esc` 와 같이 취소하고(D-52: `cancelled` + 패널에 띄운 결과, 고쳤으면

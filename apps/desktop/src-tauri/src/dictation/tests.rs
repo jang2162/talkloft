@@ -4409,6 +4409,236 @@ impl Rig {
     }
 }
 
+// --- 녹음 끝내고 제출(`Enter`)·이번만 미리보기 켜고 끄기 ------------------------------------------
+
+impl Rig {
+    fn press(&self, action: HotkeyAction) -> Option<JoinHandle<Processed>> {
+        self.dictation
+            .handle(&command(action, CommandKind::Trigger))
+    }
+
+    fn start_recording(&self) {
+        assert!(self.dictation.handle(&record(CommandKind::Start)).is_none());
+        assert!(self.dictation.is_recording());
+    }
+
+    /// 단축키 쪽에 녹음이 밖에서 끝났다고 알린 횟수.
+    fn ended(&self) -> usize {
+        self.hotkeys.ended.load(Ordering::SeqCst)
+    }
+
+    fn record_styles(&self) -> Vec<Option<RecordStyle>> {
+        let finished = self.ui.finished.lock().unwrap();
+        finished.iter().map(|f| f.record_style).collect()
+    }
+}
+
+#[tokio::test]
+async fn enter_finishes_and_inserts() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    let processing = rig.press(HotkeyAction::Finish).expect("processing");
+    assert!(!rig.dictation.is_recording());
+    // 녹음이 끝나는 즉시 `Enter` 를 쓰지 않는 단계로 내린다.
+    assert_eq!(
+        rig.hotkeys.busy.lock().unwrap().last(),
+        Some(&HotkeyBusy::CancelOnly)
+    );
+    assert_eq!(rig.ended(), 1);
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert!(
+        !rig.output.pasted_options()[0].paste.press_enter,
+        "입력 뒤 Enter 는 프로필이 정한다"
+    );
+    assert_eq!(rig.record_styles(), [Some(RecordStyle::Tapped)]);
+}
+
+#[tokio::test]
+async fn enter_opens_the_preview_when_previewing() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    rig.press(HotkeyAction::Preview);
+    let processing = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.wait_preview().await;
+    assert!(rig.output.pasted_texts().is_empty());
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+    assert!(rig.output.pasted_texts().is_empty());
+}
+
+/// 녹음 키를 누른 채 `Enter` 나 알약의 「완료」로 끝냈다. 뒤이어 온 녹음 키의 종료와 두 번째 `Enter` 는 아무 일도
+/// 하지 않는다.
+#[tokio::test]
+async fn finishing_while_the_record_key_is_held_ends_once() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    let processing = rig
+        .dictation
+        .finish_recording(Instant::now())
+        .expect("processing");
+    assert!(rig.dictation.handle(&record(CommandKind::Stop)).is_none());
+    assert!(rig.press(HotkeyAction::Finish).is_none());
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(rig.ended(), 1);
+    within(processing).await.unwrap();
+    assert_eq!(rig.utterance_count(), 1);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+/// 알약 단추는 단축키와 다른 스레드에서 온다. 동시에 와도 끝내는 것은 하나다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn simultaneous_finishes_end_the_recording_once() {
+    for _ in 0..20 {
+        let rig = preview_rig("auto", vec![slack()]);
+        rig.start_recording();
+        let barrier = std::sync::Barrier::new(3);
+        let started: Vec<_> = std::thread::scope(|scope| {
+            let finishers = [
+                scope.spawn(|| {
+                    barrier.wait();
+                    rig.dictation.finish_recording(Instant::now())
+                }),
+                scope.spawn(|| {
+                    barrier.wait();
+                    rig.press(HotkeyAction::Finish)
+                }),
+                scope.spawn(|| {
+                    barrier.wait();
+                    rig.dictation.handle(&record(CommandKind::Stop))
+                }),
+            ];
+            finishers
+                .into_iter()
+                .filter_map(|finisher| finisher.join().unwrap())
+                .collect()
+        });
+        assert_eq!(started.len(), 1);
+        for processing in started {
+            within(processing).await.unwrap();
+        }
+        assert_eq!(rig.utterance_count(), 1);
+        assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    }
+}
+
+/// 취소와 `Enter` 가 어느 차례로 와도 취소한 것은 입력되지 않는다.
+#[tokio::test]
+async fn cancel_wins_over_enter_in_either_order() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    rig.press(HotkeyAction::Cancel);
+    assert!(rig.press(HotkeyAction::Finish).is_none());
+    until("the cancelled recording settles", || {
+        !rig.dictation.is_busy()
+    })
+    .await;
+    assert!(rig.output.pasted_texts().is_empty());
+
+    rig.start_recording();
+    let processing = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.press(HotkeyAction::Cancel);
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert!(rig.output.pasted_texts().is_empty());
+}
+
+#[tokio::test]
+async fn finish_without_a_recording_does_nothing() {
+    let rig = preview_rig("auto", vec![slack()]);
+    assert!(rig.dictation.finish_recording(Instant::now()).is_none());
+    assert!(rig.press(HotkeyAction::Finish).is_none());
+    assert_eq!(rig.ended(), 0);
+    assert!(rig.ui.pills.lock().unwrap().is_empty());
+    assert_eq!(rig.utterance_count(), 0);
+}
+
+#[tokio::test]
+async fn preview_key_toggles() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    rig.press(HotkeyAction::Preview);
+    rig.press(HotkeyAction::Preview);
+    within(rig.press(HotkeyAction::Finish).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+
+    // 세 번 누르면 다시 켜진다.
+    rig.start_recording();
+    for _ in 0..3 {
+        rig.dictation.toggle_preview_this_time();
+    }
+    let processing = rig.press(HotkeyAction::Finish).unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+}
+
+/// 늘 미리보기인 녹음(프로필이 `preview`, 명령 방식)과 다시 말하기에서는 눌러도 바뀌지 않는다.
+#[tokio::test]
+async fn the_preview_key_changes_nothing_when_the_mode_is_already_decided() {
+    let this_time = |rig: &Rig| {
+        let state = rig.dictation.lock();
+        let active = state.recording.as_ref().expect("recording");
+        active.job.this_time.load(Ordering::SeqCst)
+    };
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.start_recording();
+    rig.press(HotkeyAction::Preview);
+    assert!(!this_time(&rig), "프로필이 preview");
+    let processing = rig.press(HotkeyAction::Finish).unwrap();
+    rig.wait_preview().await;
+
+    rig.start_recording();
+    rig.press(HotkeyAction::Preview);
+    assert!(!this_time(&rig), "다시 말하기");
+    rig.press(HotkeyAction::Cancel);
+    rig.wait_idle().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Start))
+            .is_none()
+    );
+    rig.press(HotkeyAction::Preview);
+    assert!(!this_time(&rig), "명령 방식");
+    let processing = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+}
+
+/// 패널의 다시 말하기 녹음도 `Enter` 로 끝난다. 패널은 열린 채이고 새 발화는 없다.
+#[tokio::test]
+async fn enter_finishes_a_respeak() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
+    rig.dictation
+        .preview_apply(&PreviewOp::Select { index: 1 })
+        .unwrap();
+    rig.start_recording();
+    let ended = rig.ended();
+    assert!(rig.press(HotkeyAction::Finish).is_some());
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(rig.ended(), ended + 1);
+    // 이어서 온 녹음 키의 뗌은 아무 일도 하지 않는다.
+    assert!(rig.dictation.handle(&record(CommandKind::Stop)).is_none());
+    let view = rig.wait_idle().await;
+    assert_eq!(view.segments[1].text, "확인 부탁해");
+    assert_eq!(view.segments[1].op.as_deref(), Some("respeak"));
+    rig.dictation.preview_submit(false, None).unwrap();
+    within(processing).await.unwrap();
+    assert_eq!(rig.utterance_count(), 1);
+}
+
 /// 앞 발화는 빨리, 뒤 발화는 300 ms 걸려 정리한다 — 뒤 발화가 앞 패널이 뜬 뒤에 끝난다.
 fn first_fast_then_slow() -> Arc<FakeLlm> {
     FakeLlm::new(

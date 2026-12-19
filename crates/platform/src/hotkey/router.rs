@@ -75,17 +75,17 @@ enum Behavior {
 /// 탭이 잠시 꺼짐, Secure Input) 다른 앱의 그 키가 계속 막히지 않게 한다.
 pub const HELD_KEY_LIMIT: Duration = Duration::from_secs(2);
 
-/// 바쁠 때만 등록하는 단축키(`cancel`, 미리보기 `Tab`, 선택 텍스트 빼기 `Backspace`,
+/// 바쁠 때만 등록하는 단축키(`cancel`, `preview_once`, `finish_recording`, 선택 텍스트 빼기 `Backspace`,
 /// [`HotkeyAction::only_while_busy`])를 지금 어디까지 등록할지(D-59, D-20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HotkeyBusy {
     /// 녹음·처리 중이 아니다. 모두 내린다.
     #[default]
     Idle,
-    /// 녹음 없이 처리 중이거나, 미리보기 패널이 열린 채 키를 잃었다. `cancel` 만 등록한다. `Tab` 은 처리 중에 할 일이
-    /// 없고 다른 앱과 패널이 쓰므로 막지 않는다.
+    /// 녹음 없이 처리 중이거나, 미리보기 패널이 열린 채 키를 잃었다. `cancel` 만 등록한다. `Tab`·`Enter` 는 처리 중에
+    /// 할 일이 없고 다른 앱과 패널이 쓰므로 막지 않는다.
     CancelOnly,
-    /// 녹음 중이다. `cancel` 과 미리보기 `Tab` 을 등록한다.
+    /// 녹음 중이다. `cancel`, 미리보기(`Tab`), 녹음 끝내기(`Enter`)를 등록한다.
     Recording,
     /// 선택 텍스트를 맥락으로 넣은 녹음 중이다(D-20). [`HotkeyBusy::Recording`] 에 `Backspace`(선택 텍스트 빼기)를
     /// 더한다.
@@ -98,7 +98,10 @@ impl HotkeyBusy {
         match self {
             Self::Idle => false,
             Self::CancelOnly => *action == HotkeyAction::Cancel,
-            Self::Recording => matches!(action, HotkeyAction::Cancel | HotkeyAction::Preview),
+            Self::Recording => matches!(
+                action,
+                HotkeyAction::Cancel | HotkeyAction::Preview | HotkeyAction::Finish
+            ),
             Self::Selection => action.only_while_busy(),
         }
     }
@@ -900,6 +903,38 @@ mod tests {
         );
     }
 
+    /// 녹음 단축키를 누른 채 다른 길(`Enter`, 알약의 「완료」)로 끝냈으면 그 키를 떼도 명령이 없고, 다음 누름이 새
+    /// 녹음을 시작한다.
+    #[test]
+    fn releasing_the_record_key_after_the_recording_ended_does_nothing() {
+        for mode in [
+            HotkeyMode::Hybrid,
+            HotkeyMode::PushToTalk,
+            HotkeyMode::Toggle,
+        ] {
+            let mut r = router();
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            r.set_bindings(
+                vec![binding(HotkeyAction::Record, "right_option", mode)],
+                t0,
+            );
+            let id = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+            assert_eq!(
+                r.on_key(id, Pressed, ms(0)).strip(),
+                cmd(HotkeyAction::Record, CommandKind::Start),
+                "{mode:?}"
+            );
+            r.recording_ended();
+            assert_eq!(r.on_key(id, Released, ms(2000)), None, "{mode:?}");
+            assert_eq!(
+                r.on_key(id, Pressed, ms(3000)).strip(),
+                cmd(HotkeyAction::Record, CommandKind::Start),
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn set_bindings_replaces_previous_registrations() {
         let mut r = router();
@@ -1136,6 +1171,7 @@ mod tests {
     fn with_busy_keys() -> Vec<RegisteredHotkey> {
         let mut bindings = defaults();
         bindings.push(binding(HotkeyAction::Preview, "tab", HotkeyMode::Hybrid));
+        bindings.push(binding(HotkeyAction::Finish, "enter", HotkeyMode::Hybrid));
         bindings.push(binding(
             HotkeyAction::DropSelection,
             talkloft_config::DROP_SELECTION_KEYS,
@@ -1181,6 +1217,35 @@ mod tests {
         assert_eq!(
             r.on_action(&HotkeyAction::Preview, Pressed, t0).strip(),
             None
+        );
+    }
+
+    #[test]
+    fn finish_is_registered_only_while_recording() {
+        let mut r = router();
+        let t0 = Instant::now();
+        let enter = hk(Modifiers::empty(), Key::Return);
+        r.set_bindings(with_busy_keys(), t0);
+        for (busy, registered) in [
+            (HotkeyBusy::Recording, true),
+            (HotkeyBusy::CancelOnly, false),
+            (HotkeyBusy::Selection, true),
+            (HotkeyBusy::Idle, false),
+        ] {
+            r.set_busy(busy, t0);
+            assert_eq!(live(&r, enter), registered, "{busy:?}");
+            let expected = registered.then_some((HotkeyAction::Finish, CommandKind::Trigger));
+            assert_eq!(
+                r.on_action(&HotkeyAction::Finish, Pressed, t0).strip(),
+                expected,
+                "{busy:?}"
+            );
+        }
+        r.set_busy(HotkeyBusy::Recording, t0);
+        let id = r.registrar().id_of(enter);
+        assert_eq!(
+            r.on_key(id, Pressed, t0).strip(),
+            cmd(HotkeyAction::Finish, CommandKind::Trigger)
         );
     }
 

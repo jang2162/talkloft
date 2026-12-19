@@ -14,7 +14,7 @@ use crate::de::{FileContext, ParsedFile, read_typed};
 use crate::defaults::default_text;
 use crate::diagnostic::{Diagnostic, Diagnostics, KeyPath, Severity};
 use crate::dictionary::Dictionary;
-use crate::hotkey::{HotkeyAction, HotkeyOrigin, RegisteredHotkey};
+use crate::hotkey::{HotkeyAction, HotkeyOrigin, RegisteredHotkey, YieldedHotkey, split_yielded};
 use crate::packs::{self, LanguageLayer};
 use crate::platform::Platform;
 use crate::profiles::{Profile, ProfilesFile};
@@ -274,7 +274,19 @@ impl ConfigSet {
     /// 프로필 전용 단축키는 config.yaml의 `hotkeys.profiles.<id>`가 있으면 그것을 쓴다
     /// (`null`이면 이 기기에서 없음). 같은 `id`가 두 번 나오면 앞의 프로필만 본다 —
     /// `ProfilesFile::get`과 같은 규칙이다.
+    ///
+    /// 다른 단축키와 겹쳐서 진 것([`yielded_hotkeys`](Self::yielded_hotkeys))은 들어 있지 않다.
     pub fn hotkeys(&self) -> Vec<RegisteredHotkey> {
+        split_yielded(self.bound_hotkeys()).0
+    }
+
+    /// 다른 단축키나 선택 텍스트 빼기의 고정 키와 겹쳐 등록하지 않는 `preview_once`·`finish_recording`.
+    pub fn yielded_hotkeys(&self) -> Vec<YieldedHotkey> {
+        split_yielded(self.bound_hotkeys()).1
+    }
+
+    /// 키가 있는 단축키 전부. 겹쳐서 진 것도 들어 있다.
+    fn bound_hotkeys(&self) -> Vec<RegisteredHotkey> {
         let mut hotkeys = self.config.hotkeys.registered();
         let overrides = &self.config.hotkeys.profiles;
         let mut seen = HashSet::new();

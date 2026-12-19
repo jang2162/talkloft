@@ -138,7 +138,7 @@ impl Hotkeys {
     /// 감시가 꺼져 있으면 켜고 `bindings` 를 등록한다. 이미 돌고 있으면 등록에 실패한 단축키만 다시 시도한다
     /// (화면의 「다시 시도」).
     pub fn ensure_started(&self, bindings: Vec<RegisteredHotkey>) {
-        let bindings = with_preview(bindings);
+        let bindings = with_drop_selection(bindings);
         let mut inner = self.lock();
         if inner.service.is_some() {
             inner.offer(bindings);
@@ -168,7 +168,7 @@ impl Hotkeys {
     /// 설정을 다시 읽은 뒤. 목록이 같으면 아무것도 하지 않고, 녹음·처리 중이면 끝난 뒤로 미룬다. 감시가 꺼져
     /// 있으면 다음 `ensure_started` 때 그때의 설정으로 등록한다.
     pub fn set_bindings(&self, bindings: Vec<RegisteredHotkey>) {
-        let bindings = with_preview(bindings);
+        let bindings = with_drop_selection(bindings);
         let mut inner = self.lock();
         if inner.service.is_none() {
             return;
@@ -189,7 +189,7 @@ impl Hotkeys {
 
     /// 기록이 끝났다. `configured`(지금 설정의 목록)를 등록한다. 녹음·처리 중이면 끝난 뒤에 한다.
     pub fn end_capture(&self, configured: Vec<RegisteredHotkey>) {
-        let configured = with_preview(configured);
+        let configured = with_drop_selection(configured);
         let mut inner = self.lock();
         if let Some(bindings) = inner.sync.end_capture(configured) {
             inner.apply(bindings);
@@ -287,40 +287,26 @@ pub fn action_name(action: &HotkeyAction) -> String {
         HotkeyAction::EditSelection => "edit_selection".into(),
         HotkeyAction::Profile(id) => format!("profile:{id}"),
         HotkeyAction::Preview => "preview".into(),
+        HotkeyAction::Finish => "finish_recording".into(),
         HotkeyAction::DropSelection => "drop_selection".into(),
     }
 }
 
-/// 설정의 단축키 목록에 녹음 중 `Tab`(이번 발화만 미리보기, D-51)을 더한다. 설정 칸이 없는 고정 키이고 `cancel` 처럼
-/// 바쁠 때만 등록된다(platform `HotkeyAction::only_while_busy`). `cancel` 과 달리 녹음 중에만이고, 처리 중이나 미리보기
-/// 패널만 열린 동안(platform `HotkeyBusy::CancelOnly`)은 등록하지 않는다. 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
-/// 겹쳐 뒤의 것(이것)의 등록이 거절된다 — 그때 `Tab` 은 취소다.
-///
-/// 선택 텍스트 빼기 `Backspace`(D-20)도 같은 방식으로 더한다. 선택 텍스트를 맥락으로 넣은 녹음 중에만 등록된다(platform
-/// `HotkeyBusy::Selection`). `cancel` 을 `backspace` 로 두었으면 이것의 등록이 거절되고 `Backspace` 는 취소다.
-pub fn with_preview(mut bindings: Vec<RegisteredHotkey>) -> Vec<RegisteredHotkey> {
-    for (action, keys, name) in [
-        (
-            HotkeyAction::Preview,
-            talkloft_config::PREVIEW_KEYS,
-            "preview",
-        ),
-        (
-            HotkeyAction::DropSelection,
-            talkloft_config::DROP_SELECTION_KEYS,
-            "drop_selection",
-        ),
-    ] {
-        bindings.push(RegisteredHotkey {
-            action,
-            keys: keys.to_owned(),
-            mode: talkloft_config::HotkeyMode::Hybrid,
-            origin: talkloft_config::HotkeyOrigin {
-                file: talkloft_config::FileKind::Config,
-                path: talkloft_config::KeyPath::root().key("hotkeys").key(name),
-            },
-        });
-    }
+/// 설정의 단축키 목록에 선택 텍스트 빼기(D-20)를 더한다. 설정 칸이 없는 고정 키이고, 선택 텍스트를 맥락으로 넣은 녹음
+/// 중에만 등록된다(platform `HotkeyBusy::Selection`). `cancel` 을 `backspace` 로 두었으면 뒤에 더한 이것의 등록이 거절되고
+/// `Backspace` 는 취소다.
+pub fn with_drop_selection(mut bindings: Vec<RegisteredHotkey>) -> Vec<RegisteredHotkey> {
+    bindings.push(RegisteredHotkey {
+        action: HotkeyAction::DropSelection,
+        keys: talkloft_config::DROP_SELECTION_KEYS.to_owned(),
+        mode: talkloft_config::HotkeyMode::Hybrid,
+        origin: talkloft_config::HotkeyOrigin {
+            file: talkloft_config::FileKind::Config,
+            path: talkloft_config::KeyPath::root()
+                .key("hotkeys")
+                .key("drop_selection"),
+        },
+    });
     bindings
 }
 
@@ -357,6 +343,36 @@ mod tests {
                 path: KeyPath::root().key("hotkeys").key("record"),
             },
         }]
+    }
+
+    /// 앱이 더하는 것은 설정 칸이 없는 선택 텍스트 빼기뿐이다. 나머지는 설정의 목록 그대로다.
+    #[test]
+    fn only_the_drop_selection_key_is_added_to_the_configured_list() {
+        let configured =
+            talkloft_config::settings::initial_settings(talkloft_config::Platform::MacOs)
+                .to_config_set(talkloft_config::Platform::MacOs)
+                .unwrap()
+                .value
+                .hotkeys();
+        let all = with_drop_selection(configured.clone());
+        assert_eq!(all[..configured.len()], configured);
+        let added: Vec<_> = all[configured.len()..]
+            .iter()
+            .map(|h| (h.action.clone(), h.keys.as_str()))
+            .collect();
+        assert_eq!(added, [(HotkeyAction::DropSelection, "backspace")]);
+        let names: Vec<_> = all.iter().map(|h| action_name(&h.action)).collect();
+        assert_eq!(
+            names,
+            [
+                "record",
+                "cancel",
+                "preview",
+                "finish_recording",
+                "profile:ai_coding",
+                "drop_selection"
+            ]
+        );
     }
 
     fn started(keys: &str) -> BindingSync {

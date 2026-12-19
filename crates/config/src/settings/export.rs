@@ -295,6 +295,8 @@ fn config_order() -> Order {
     for slot in [
         &mut hotkeys.record,
         &mut hotkeys.cancel,
+        &mut hotkeys.preview_once,
+        &mut hotkeys.finish_recording,
         &mut hotkeys.paste_last,
         &mut hotkeys.retry_last,
         &mut hotkeys.fix_last,

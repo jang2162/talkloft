@@ -268,6 +268,7 @@ pub(crate) fn link_error(error: RelayLinkError) -> TalkloftError {
             }
         }
         RelayLinkError::Write(error) => error.into(),
+        RelayLinkError::KeyRequired { providers } => TalkloftError::RelayKeyRequired { providers },
         refused => config_error(refused.code().unwrap_or("invalid"), refused.key_path()),
     }
 }

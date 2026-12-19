@@ -605,7 +605,7 @@ async fn an_unreadable_relay_token_blocks_disconnecting_sync_until_forced() {
     assert_eq!(
         device.core.sync_disconnect(false).await.unwrap(),
         SyncDisconnectView::RelayBlocked {
-            cause: "secret".into()
+            cause: SyncRelayBlock::Secret
         }
     );
     assert!(device.core.sync_status().unwrap().connection.is_some());
@@ -710,6 +710,18 @@ fn sync_secrets_stay_out_of_the_log_child() {
             .await
             .unwrap_err();
         d.core.sync_recover_key(text(PASSPHRASE)).await.unwrap();
+        // 동기화 서버의 릴레이: 쓰기의 성공과 토큰 저장 실패, 제안의 성공·401·5xx 도 토큰을 남기지 않는다.
+        a.core.sync_use_relay("home".into()).await.unwrap();
+        a.secrets.refuse_writes("relay-home");
+        a.core.sync_use_relay("home".into()).await.unwrap_err();
+        a.secrets.allow_writes();
+        let account = account_id(&b);
+        for (status, offered) in [(200, true), (401, false), (503, false)] {
+            let relay = info_server(status).await;
+            point_sync_at(&b, &relay.uri(), &account);
+            let offer = b.core.sync_relay_offer().await;
+            assert_eq!(matches!(offer, Ok(Some(_))), offered, "{offer:?}");
+        }
         secrets.push(("wrong passphrase", WRONG.to_owned()));
         secrets.push(("passphrase", PASSPHRASE.to_owned()));
         a.core.sync_disconnect(false).await.unwrap();
@@ -753,4 +765,60 @@ async fn a_cancelled_disconnect_still_finishes_both_steps() {
     .await
     .expect("sync disconnect goes on after the caller is gone");
     assert!(device.core.pipeline_settings().unwrap().relays.is_empty());
+}
+
+fn account_id(device: &crate::tests::Opened) -> String {
+    let status = device.core.host().sync().unwrap().status().unwrap();
+    status.connection.unwrap().account_id
+}
+
+/// 붙은 기기의 동기화 서버 주소를 바꾼다(시험 서버에는 릴레이가 없다). 토큰은 그대로다.
+fn point_sync_at(device: &crate::tests::Opened, url: &str, account: &str) {
+    let path = std::path::Path::new(&device.data_dir).join("settings.db");
+    let id = device.core.host().device_id();
+    let now = talkloft_store::UnixMillis::now();
+    talkloft_store::SettingsStore::open_existing(path)
+        .unwrap()
+        .write_at(id, now, |w| w.set_sync_connection(url, account, id, now))
+        .unwrap();
+}
+
+/// `/v1/info` 만 있는 릴레이 흉내.
+async fn info_server(status: u16) -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
+    let body = serde_json::json!({
+        "protocol": 1, "relay_version": "0.1.1", "bundle_schema": 1,
+        "upstreams": [{ "id": "stt", "role": "stt", "destination": { "kind": "own_server" },
+            "host": "127.0.0.1:1", "retention": "not_stored", "status": "up" }]
+    });
+    wiremock::Mock::given(wiremock::matchers::path("/v1/info"))
+        .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(body))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_offer_comes_from_the_server_and_its_refusals_are_told_apart() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    let account = account_id(&device);
+    let relay = info_server(200).await;
+    point_sync_at(&device, &relay.uri(), &account);
+    let offer = device.core.sync_relay_offer().await.unwrap().unwrap();
+    assert!(offer.preselected && !offer.already_used);
+    assert_eq!(offer.disclosure.relay, "home");
+
+    let relay = info_server(401).await;
+    point_sync_at(&device, &relay.uri(), &account);
+    assert_eq!(device.core.sync_relay_offer().await.unwrap(), None);
+
+    let relay = info_server(503).await;
+    point_sync_at(&device, &relay.uri(), &account);
+    assert_eq!(
+        device.core.sync_relay_offer().await.unwrap_err(),
+        TalkloftError::Network {
+            kind: "status".into()
+        }
+    );
 }

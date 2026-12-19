@@ -25,6 +25,7 @@ import dev.talkloft.android.bridge.FakeTalkloft
 import kotlinx.coroutines.CompletableDeferred
 import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.SyncHoldView
+import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.TalkloftException
 import kotlinx.coroutines.runBlocking
@@ -362,7 +363,7 @@ class SyncScreensTest {
     fun aRelayThatCannotBeRemovedBlocksUntilForced() {
         connectedFake()
         runBlocking { fake.syncUseRelay("home") }
-        fake.relayReleaseFailure = "secret"
+        fake.relayReleaseFailure = SyncRelayBlock.SECRET
         val env = env()
         compose.setContent { SyncScreen(fake, env) {} }
         click("sync_disconnect")
@@ -412,7 +413,7 @@ class SyncScreensTest {
     @Test
     fun aBlockedDisconnectReadsTheStateAgain() {
         connectedFake()
-        fake.relayReleaseFailure = "settings"
+        fake.relayReleaseFailure = SyncRelayBlock.SETTINGS
         var changed = 0
         val env = env()
         compose.setContent { ScreenFrame("sync", {}) { SyncEditor(fake, env) { changed++ } } }

@@ -221,7 +221,8 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 
 | 갈래 | `code` (작업 B 가 내는 것) |
 | --- | --- |
-| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, 릴레이 `relay_uri_*`·`relay_id`·`unknown_relay`·`relay_key_required`(「릴레이」) |
+| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, 릴레이 `relay_uri_*`·`relay_id`·`unknown_relay`(「릴레이」) |
+| `RelayKeyRequired { providers }` | 릴레이 토큰을 필수 키로 쓰는 다른 주소의 제공자 ID. 아무것도 바꾸지 않았다 |
 | `RelayUnfinished { code, reason?, provider?, keysRemoved, replacedOther }` | `relay_not_applied`(설정은 저장했지만 앱이 적용하지 못함, `reason` 은 구성 오류 코드 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, `provider` 는 그 제공자 ID — 문장은 Rust 로그에만 남긴다)·`relay_token_not_stored`(설정은 적용했지만 토큰을 저장하지 못함). 둘 다 설정이 이미 바뀐 뒤다 |
 | `Storage { code }` | `history_db`(`report_insert` 가 기록 DB 에 쓰지 못함), `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
 | `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
@@ -249,7 +250,7 @@ D-74 「기기 쪽 설정과 화면」의 Android 몫이다(`crates/ffi/src/rela
 | URI 꼴 | `Config { relay_uri_scheme \| relay_uri_version \| relay_uri_newer \| relay_uri_token \| relay_uri_address }`(`relay_uri_address` 는 `http(s)` 가 아니거나 호스트가 없거나 userinfo 가 있음) |
 | ID 꼴 | `Config { relay_id, "pipeline.relays" }` |
 | 주소 규칙 | `Config { invalid, "pipeline.relays.<id>.base_url" }` — 쓰기 경로의 전체 검증이 같은 칸에서 내는 것과 같다 |
-| 다른 주소의 필수 키 | `Config { relay_key_required, "stt.providers.<id>.api_key" }` — 아무것도 바꾸지 않았다. 그 제공자의 키를 바꾼다 |
+| 다른 주소의 필수 키 | `RelayKeyRequired { providers }` — 아무것도 바꾸지 않았다. 그 제공자의 키를 바꾼다 |
 | 저장 뒤 적용 실패 | `RelayUnfinished { relay_not_applied }` — 설정 오류를 고치고 다시 연결한다 |
 | 토큰 저장 실패 | `RelayUnfinished { relay_token_not_stored }` — 다시 연결한다 |
 | 연결 확인 | 모르는 릴레이 `Config { unknown_relay, "pipeline.relays" }`, 토큰을 읽지 못함 `Auth { keychain:relay-<id> }`, 그 밖 `Network { kind }`(`RelayCheckError::code`: `invalid_address`·`unauthorized`·`connect`·`timeout`·`status`·`protocol`·`malformed`) |

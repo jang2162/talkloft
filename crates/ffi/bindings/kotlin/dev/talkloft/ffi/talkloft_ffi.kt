@@ -1370,7 +1370,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile() and 0xFFFF) != 48135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 55190) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 53051) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
@@ -3222,7 +3222,7 @@ public interface TalkloftCoreInterface {
      * `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
      * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
      * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 이 토큰을 필수 키로 쓰는 다른 주소의
-     * 제공자가 있으면 `Config { relay_key_required }`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
+     * 제공자가 있으면 `RelayKeyRequired`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
      * 남기지 않는다.
      */
     suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText): RelayUseView
@@ -3778,7 +3778,7 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
      * `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
      * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
      * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 이 토큰을 필수 키로 쓰는 다른 주소의
-     * 제공자가 있으면 `Config { relay_key_required }`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
+     * 제공자가 있으면 `RelayKeyRequired`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
      * 남기지 않는다.
      */
     @Throws(TalkloftException::class)
@@ -8901,11 +8901,10 @@ sealed class SyncDisconnectView {
     }
     
     /**
-     * 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다. `cause` 는 `secret`(보안 저장소)·
-     * `settings`(설정 읽기·쓰기)다.
+     * 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다.
      */
     data class RelayBlocked(
-        val `cause`: kotlin.String) : SyncDisconnectView()
+        val `cause`: dev.talkloft.ffi.SyncRelayBlock) : SyncDisconnectView()
         
     {
         
@@ -8946,7 +8945,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
                 FfiConverterBoolean.read(buf),
                 )
             2 -> SyncDisconnectView.RelayBlocked(
-                FfiConverterString.read(buf),
+                FfiConverterTypeSyncRelayBlock.read(buf),
                 )
             3 -> SyncDisconnectView.SyncFailed(
                 FfiConverterString.read(buf),
@@ -8968,7 +8967,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`cause`)
+                + FfiConverterTypeSyncRelayBlock.allocationSize(value.`cause`)
             )
         }
         is SyncDisconnectView.SyncFailed -> {
@@ -8990,7 +8989,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
             }
             is SyncDisconnectView.RelayBlocked -> {
                 buf.putInt(2)
-                FfiConverterString.write(value.`cause`, buf)
+                FfiConverterTypeSyncRelayBlock.write(value.`cause`, buf)
                 Unit
             }
             is SyncDisconnectView.SyncFailed -> {
@@ -9146,6 +9145,49 @@ public object FfiConverterTypeSyncHoldView : FfiConverterRustBuffer<SyncHoldView
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * 릴레이를 끊지 못한 자리.
+ */
+
+enum class SyncRelayBlock {
+    
+    /**
+     * 보안 저장소.
+     */
+    SECRET,
+    /**
+     * 설정 읽기·쓰기.
+     */
+    SETTINGS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncRelayBlock: FfiConverterRustBuffer<SyncRelayBlock> {
+    override fun read(buf: ByteBuffer) = try {
+        SyncRelayBlock.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SyncRelayBlock) = 4UL
+
+    override fun write(value: SyncRelayBlock, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -9337,6 +9379,17 @@ sealed class TalkloftException: kotlin.Exception() {
     }
     
     /**
+     * 릴레이 토큰을 필수 키로 쓰는 다른 주소의 제공자가 있다. 아무것도 바꾸지 않았다. `providers` 는 제공자 ID.
+     */
+    class RelayKeyRequired(
+        
+        val `providers`: List<kotlin.String>
+        ) : TalkloftException() {
+        override val message
+            get() = "providers=${ `providers` }"
+    }
+    
+    /**
      * 녹음 중에 취소한 세션을 `finish` 했다.
      */
     class Cancelled(
@@ -9401,8 +9454,11 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 FfiConverterSequenceString.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            8 -> TalkloftException.Cancelled()
-            9 -> TalkloftException.Internal(
+            8 -> TalkloftException.RelayKeyRequired(
+                FfiConverterSequenceString.read(buf),
+                )
+            9 -> TalkloftException.Cancelled()
+            10 -> TalkloftException.Internal(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -9450,6 +9506,11 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 + FfiConverterOptionalString.allocationSize(value.`provider`)
                 + FfiConverterSequenceString.allocationSize(value.`keysRemoved`)
                 + FfiConverterBoolean.allocationSize(value.`replacedOther`)
+            )
+            is TalkloftException.RelayKeyRequired -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`providers`)
             )
             is TalkloftException.Cancelled -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -9505,12 +9566,17 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 FfiConverterBoolean.write(value.`replacedOther`, buf)
                 Unit
             }
-            is TalkloftException.Cancelled -> {
+            is TalkloftException.RelayKeyRequired -> {
                 buf.putInt(8)
+                FfiConverterSequenceString.write(value.`providers`, buf)
+                Unit
+            }
+            is TalkloftException.Cancelled -> {
+                buf.putInt(9)
                 Unit
             }
             is TalkloftException.Internal -> {
-                buf.putInt(9)
+                buf.putInt(10)
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }

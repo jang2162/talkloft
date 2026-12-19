@@ -623,7 +623,9 @@ fn link_failures_keep_what_the_screen_has_to_tell() {
         crate::relay::link_error(RelayLinkError::KeyRequired {
             providers: vec!["dg".into()]
         }),
-        config_error("relay_key_required", "stt.providers.dg.api_key")
+        TalkloftError::RelayKeyRequired {
+            providers: vec!["dg".into()]
+        }
     );
 }
 

@@ -38,6 +38,9 @@ pub enum TalkloftError {
         keys_removed: Vec<String>,
         replaced_other: bool,
     },
+    /// 릴레이 토큰을 필수 키로 쓰는 다른 주소의 제공자가 있다. 아무것도 바꾸지 않았다. `providers` 는 제공자 ID.
+    #[error("relay key required")]
+    RelayKeyRequired { providers: Vec<String> },
     /// 녹음 중에 취소한 세션을 `finish` 했다.
     #[error("cancelled")]
     Cancelled,

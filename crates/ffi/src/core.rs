@@ -436,7 +436,7 @@ impl TalkloftCore {
     /// `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
     /// relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
     /// 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 이 토큰을 필수 키로 쓰는 다른 주소의
-    /// 제공자가 있으면 `Config { relay_key_required }`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
+    /// 제공자가 있으면 `RelayKeyRequired`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
     /// 남기지 않는다.
     pub async fn connect_relay(
         &self,

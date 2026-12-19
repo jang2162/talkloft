@@ -63,8 +63,8 @@ pub use session::{
 pub use sync::{
     FirstSyncMode, FirstSyncScopeView, FirstSyncView, SyncConnectionView, SyncDeviceView,
     SyncDevicesView, SyncDisconnectView, SyncErrorView, SyncHoldView, SyncLinkCodeView,
-    SyncRotateView, SyncRunView, SyncScope, SyncScopeCount, SyncScopeView, SyncStatusView,
-    SyncTrigger, SyncUnlockView,
+    SyncRelayBlock, SyncRotateView, SyncRunView, SyncScope, SyncScopeCount, SyncScopeView,
+    SyncStatusView, SyncTrigger, SyncUnlockView,
 };
 pub use views::{
     ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,

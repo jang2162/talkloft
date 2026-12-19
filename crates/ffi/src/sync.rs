@@ -210,6 +210,15 @@ pub struct SyncDeviceView {
     pub this_device: bool,
 }
 
+/// 릴레이를 끊지 못한 자리.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncRelayBlock {
+    /// 보안 저장소.
+    Secret,
+    /// 설정 읽기·쓰기.
+    Settings,
+}
+
 /// 「연결 끊기」의 결과.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncDisconnectView {
@@ -217,9 +226,8 @@ pub enum SyncDisconnectView {
         /// 서버에서 이 기기를 해제했다.
         revoked: bool,
     },
-    /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다. `cause` 는 `secret`(보안 저장소)·
-    /// `settings`(설정 읽기·쓰기)다.
-    RelayBlocked { cause: String },
+    /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다.
+    RelayBlocked { cause: SyncRelayBlock },
     /// 릴레이를 끊은 뒤 동기화를 끊지 못했다. `code` 는 동기화 오류의 종류, `relays` 는 이미 끊은 릴레이다.
     SyncFailed { code: String, relays: Vec<String> },
 }
@@ -769,12 +777,10 @@ impl TalkloftCore {
                 if let Some(error) = failed {
                     if !force {
                         let cause = match error {
-                            TalkloftError::Auth { .. } => "secret",
-                            _ => "settings",
+                            TalkloftError::Auth { .. } => SyncRelayBlock::Secret,
+                            _ => SyncRelayBlock::Settings,
                         };
-                        return Ok(Err(SyncDisconnectView::RelayBlocked {
-                            cause: cause.to_owned(),
-                        }));
+                        return Ok(Err(SyncDisconnectView::RelayBlocked { cause }));
                     }
                     tracing::warn!("sync disconnect goes on with a relay token left");
                 }

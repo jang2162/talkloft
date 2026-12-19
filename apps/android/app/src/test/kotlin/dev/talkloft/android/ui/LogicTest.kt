@@ -220,7 +220,9 @@ class LogicTest {
         for (c in listOf("relay_uri_scheme", "relay_uri_version", "relay_uri_token", "relay_uri_address")) {
             assertEquals(c, dev.talkloft.android.R.string.err_relay_uri, cfg(c))
         }
-        assertEquals(dev.talkloft.android.R.string.err_relay_key_required, cfg("relay_key_required"))
+        val keyRequired = errorMessage(dev.talkloft.ffi.TalkloftException.RelayKeyRequired(listOf("dg", "el")))
+        assertEquals(dev.talkloft.android.R.string.err_relay_key_required, keyRequired.resId)
+        assertEquals("dg, el", keyRequired.args.single())
         for ((code, res) in listOf(
             "relay_not_applied" to dev.talkloft.android.R.string.err_relay_not_applied,
             "relay_token_not_stored" to dev.talkloft.android.R.string.err_relay_token_not_stored,

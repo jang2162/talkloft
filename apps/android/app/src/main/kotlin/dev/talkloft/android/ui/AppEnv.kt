@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import dev.talkloft.ffi.SyncRelayBlock
 import java.io.File
 
 /** 런처에 보이는 앱 하나(프로필 대상 앱 고르기). 목록은 화면을 연 때 한 번 읽고 로그에 남기지 않는다(D-75). */
@@ -87,7 +88,7 @@ class SyncTasks(private val scope: CoroutineScope) {
     val notice = MutableStateFlow<Notice?>(null)
 
     /** 끊기가 릴레이에 막힌 까닭. 「그래도 끊기」를 받는 동안 남는다. */
-    val blocked = MutableStateFlow<String?>(null)
+    val blocked = MutableStateFlow<SyncRelayBlock?>(null)
     val busy = MutableStateFlow(false)
 
     /** 끝난 일의 수. 화면은 이 값이 바뀌면 상태를 다시 읽는다. */

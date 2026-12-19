@@ -2,6 +2,7 @@ package dev.talkloft.android.bridge
 
 import dev.talkloft.ffi.SyncRelayOfferView
 import dev.talkloft.ffi.SyncDisconnectView
+import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.RelayUseView
 import dev.talkloft.ffi.ApiKeyDeleted
 import dev.talkloft.ffi.ApiKeyView
@@ -112,7 +113,7 @@ class FakeTalkloft(
     var relayKeysRemoved: List<String> = emptyList()
 
     /** 동기화 끊기에서 함께 끊는 릴레이를 끊지 못하는 까닭(대본). */
-    var relayReleaseFailure: String? = null
+    var relayReleaseFailure: SyncRelayBlock? = null
 
     /** 다음 제안 묻기의 실패(대본). */
     var relayOfferFailure: TalkloftException? = null

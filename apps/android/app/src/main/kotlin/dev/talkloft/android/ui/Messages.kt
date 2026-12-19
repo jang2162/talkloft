@@ -24,7 +24,6 @@ fun errorMessage(error: Throwable): Message = when (error) {
         "relay_uri_scheme", "relay_uri_version", "relay_uri_token", "relay_uri_address" -> Message(R.string.err_relay_uri)
         "relay_uri_newer" -> Message(R.string.err_relay_uri_newer)
         "relay_id" -> Message(R.string.err_relay_id)
-        "relay_key_required" -> Message(R.string.err_relay_key_required, error.keyPath)
         "unknown_relay" -> Message(R.string.err_unknown_relay)
         "empty_key" -> Message(R.string.err_empty_key)
         "empty_key_name" -> Message(R.string.err_empty_key)
@@ -41,6 +40,8 @@ fun errorMessage(error: Throwable): Message = when (error) {
         else -> Message(R.string.err_config, error.code)
     }
     is TalkloftException.Sync -> syncProblemMessage(error.code)
+    is TalkloftException.RelayKeyRequired ->
+        Message(R.string.err_relay_key_required, error.providers.joinToString(", "))
     is TalkloftException.RelayUnfinished -> Message(
         if (error.code == "relay_not_applied") R.string.err_relay_not_applied else R.string.err_relay_token_not_stored,
     )

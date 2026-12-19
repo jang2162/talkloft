@@ -451,7 +451,7 @@
     <string name="onb_sync_title">동기화 (선택)</string>
     <string name="onb_sync_body">다른 기기가 쓰는 동기화 서버에 연결하면 프로필과 사전을 이 기기로 받아요. 나중에 해도 돼요.</string>
     <!-- 동기화 서버의 릴레이(D-91, 데스크톱 relay.ts·sync.ts 와 같은 뜻) -->
-    <string name="err_relay_key_required">%1$s 는 키가 꼭 필요한데 지금 릴레이 토큰을 키로 써서 연결하지 않았어요. 그 제공자의 키를 바꾼 뒤 다시 연결하세요.</string>
+    <string name="err_relay_key_required">제공자(%1$s)는 키가 꼭 필요한데 지금 릴레이 토큰을 키로 써서 연결하지 않았어요. 그 제공자의 키를 바꾼 뒤 다시 연결하세요.</string>
     <string name="err_relay_not_applied">설정은 저장했지만 앱이 적용하지 못해 릴레이 토큰을 두지 않았어요. 설정 오류를 고치고 다시 연결하세요.</string>
     <string name="err_relay_token_not_stored">설정은 바뀌었지만 이 기기의 보안 저장소에 토큰을 넣지 못했어요. 다시 연결하세요.</string>
     <string name="relay_reason_unknown_llm_provider">LLM 제공자 %1$s 가 설정에 없어요.</string>

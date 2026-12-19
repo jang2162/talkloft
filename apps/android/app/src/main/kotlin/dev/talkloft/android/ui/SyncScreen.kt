@@ -26,6 +26,7 @@ import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
 import dev.talkloft.ffi.SyncDisconnectView
+import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.SyncRelayOfferView
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.SyncStatusView
@@ -697,7 +698,7 @@ private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
     val cause = blocked
     if (cause != null) {
         MessageLine(
-            Message(if (cause == "secret") R.string.sync_disconnect_blocked_secret else R.string.sync_disconnect_blocked_settings),
+            Message(if (cause == SyncRelayBlock.SECRET) R.string.sync_disconnect_blocked_secret else R.string.sync_disconnect_blocked_settings),
             error = true,
         )
         Hint(stringResource(R.string.sync_disconnect_blocked_hint))

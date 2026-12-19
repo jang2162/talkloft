@@ -136,7 +136,7 @@ export const profiles = {
     title: "Typing",
     mode: "Typing mode",
     modeHint: "With preview you can edit before it's typed",
-    modes: { auto: "Type right away", preview: "Always preview", preview_on_change: "Only when changed" },
+    modes: { auto: "Type right away", preview: "Preview" },
     enter: "Press Enter after pasting",
     pressed: "Pressed",
     notPressed: "Not pressed",

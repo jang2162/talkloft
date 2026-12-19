@@ -1173,70 +1173,12 @@ async fn cleaned_with(stt: &str, steps: Vec<Vec<Step>>) -> Trace {
     trace
 }
 
-#[tokio::test(start_paused = true)]
-async fn auto_and_preview_profiles_follow_the_setting_and_tab() {
-    let trace = cleaned_with("리액트 고쳤어", vec![vec![Step::ok("React 고쳤어.", 100)]]).await;
-    assert_eq!(output_mode(Mode::Auto, false, &trace), OutputMode::Auto);
-    assert_eq!(output_mode(Mode::Auto, true, &trace), OutputMode::Preview);
-    assert_eq!(
-        output_mode(Mode::Preview, false, &trace),
-        OutputMode::Preview
-    );
-    // 말투도 그대로고 폴백도 없으면 바로 입력한다.
-    assert_eq!(
-        output_mode(Mode::PreviewOnChange, false, &trace),
-        OutputMode::Auto
-    );
-    assert_eq!(
-        output_mode(Mode::PreviewOnChange, true, &trace),
-        OutputMode::Preview
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn preview_on_change_previews_a_tone_shift() {
-    let trace = cleaned_with(
-        "리액트 고쳤거든요",
-        vec![vec![Step::ok("React 고쳤습니다.", 100)]],
-    )
-    .await;
-    assert_eq!(
-        output_mode(Mode::PreviewOnChange, false, &trace),
-        OutputMode::Preview
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn preview_on_change_previews_a_fallback() {
-    // 체인이 모두 실패해 원문으로 끝났다.
-    let failed = cleaned_with(
-        "리액트 고쳤어",
-        vec![vec![Step::err(ProviderError::auth("http 401"), 50)]],
-    )
-    .await;
-    assert_eq!(
-        output_mode(Mode::PreviewOnChange, false, &failed),
-        OutputMode::Preview
-    );
-    // 앞 칸이 실패하고 뒤 칸이 받았다(출력 검사에 걸린 것도 실패 시도다).
-    let second = cleaned_with(
-        "리액트 고쳤어",
-        vec![
-            vec![Step::err(ProviderError::unavailable("down"), 50)],
-            vec![Step::ok("React 고쳤어.", 100)],
-        ],
-    )
-    .await;
-    assert_eq!(
-        output_mode(Mode::PreviewOnChange, false, &second),
-        OutputMode::Preview
-    );
-    // 체인이 빈 것은 LLM 을 쓰지 않는 설정이라 폴백이 아니다.
-    let empty = cleaned_with("리액트 고쳤어", vec![]).await;
-    assert_eq!(
-        output_mode(Mode::PreviewOnChange, false, &empty),
-        OutputMode::Auto
-    );
+#[test]
+fn auto_and_preview_profiles_follow_the_setting_and_tab() {
+    assert_eq!(output_mode(Mode::Auto, false), OutputMode::Auto);
+    assert_eq!(output_mode(Mode::Auto, true), OutputMode::Preview);
+    assert_eq!(output_mode(Mode::Preview, false), OutputMode::Preview);
+    assert_eq!(output_mode(Mode::Preview, true), OutputMode::Preview);
 }
 
 #[tokio::test(start_paused = true)]

@@ -835,6 +835,19 @@ fn rig(stt: FakeSttSource, output: FakeOutput) -> Rig {
     rig_with(stt, output, |_| {})
 }
 
+/// AI 코딩 도구 프로필을 바로 입력으로 바꾼다. 기본값은 미리보기라 패널의 결정을 기다린다 — 입력 방식을 보는 시험이
+/// 아니면 이것으로 발화를 끝낸다.
+fn coding_auto(dir: &std::path::Path) {
+    let path = dir.join("profiles.yaml");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("      mode: preview "));
+    fs::write(
+        path,
+        text.replace("      mode: preview ", "      mode: auto "),
+    )
+    .unwrap();
+}
+
 /// 기본 YAML(설계 예시 프로필 세 개)에 사전 하나를 더한 몫 파일 폴더로 조립한다. `edit` 로 파일을 더 고친다. 폴더는
 /// 설정 DB 대신 쓰는 시험 입력이다 — 가져오기와 같은 읽기·검증으로 그 OS 처음 값 위에 얹는다(`assemble`).
 fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path::Path)) -> Rig {
@@ -1294,9 +1307,10 @@ async fn the_llm_is_not_warmed_when_recording_does_not_start() {
 /// 전용 단축키로 고른 프로필이면 앱이 고르는 프로필이 아니라 그 프로필로 준비 운전한다.
 #[tokio::test]
 async fn a_dedicated_profile_hotkey_warms_the_llm_with_that_profile() {
-    let rig = rig(
+    let rig = rig_with(
         FakeSttSource::new(&["커밋해"]),
         FakeOutput::new(vec![slack(), slack()]),
+        coding_auto,
     );
     rig.dictation.handle(&command(
         HotkeyAction::Profile("ai_coding".into()),
@@ -1316,9 +1330,10 @@ async fn a_dedicated_profile_hotkey_warms_the_llm_with_that_profile() {
 
 #[tokio::test]
 async fn dedicated_profile_hotkey_overrides_the_app_match() {
-    let rig = rig(
+    let rig = rig_with(
         FakeSttSource::new(&["커밋해"]),
         FakeOutput::new(vec![slack(), slack()]),
+        coding_auto,
     );
     rig.dictation.handle(&command(
         HotkeyAction::Profile("ai_coding".into()),
@@ -1720,9 +1735,10 @@ async fn retry_follows_rule_7_when_the_focus_moves_before_pasting() {
 /// 원래 프로필이 지금 설정에 없으면 누른 순간의 앞 앱으로 다시 고른다.
 #[tokio::test]
 async fn retry_picks_a_profile_again_when_the_original_is_gone() {
-    let rig = rig(
+    let rig = rig_with(
         FakeSttSource::new(&["커밋해"]),
         FakeOutput::new(vec![slack(), slack(), mail()]),
+        coding_auto,
     );
     rig.dictation.handle(&command(
         HotkeyAction::Profile("ai_coding".into()),
@@ -3348,19 +3364,34 @@ async fn tab_while_only_processing_is_ignored() {
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
 }
 
+/// 정리가 원문으로 폴백해도 입력 방식은 프로필대로다: `auto` 는 바로 입력하고 `preview` 는 패널을 연다.
 #[tokio::test]
-async fn preview_on_change_previews_a_fallback_and_skips_an_unchanged_result() {
-    // 정리 결과가 말투를 바꾸지 않았다 → 바로 입력.
-    let rig = preview_rig("preview_on_change", vec![slack()]);
-    let done = rig.dictate().await;
-    assert_eq!(rig.row(&done.id).fields.output_mode, Some(OutputMode::Auto));
-
-    // 제공자가 모두 실패해 원문으로 폴백 → 미리보기.
-    let rig = rig_with(
-        FakeSttSource::new(&LONG_WORDS),
-        FakeOutput::new(vec![slack()]),
-        messenger_mode("preview_on_change"),
+async fn a_fallback_does_not_change_the_output_mode() {
+    // 제공자가 모두 실패해 원문으로 폴백한다.
+    let fallback_rig = |mode| {
+        rig_with(
+            FakeSttSource::new(&LONG_WORDS),
+            FakeOutput::new(vec![slack()]),
+            messenger_mode(mode),
+        )
+    };
+    let rig = fallback_rig("auto");
+    let done = tokio::time::timeout(Duration::from_secs(5), rig.dictate())
+        .await
+        .expect("inserted without a preview panel");
+    let row = rig.row(&done.id);
+    assert!(
+        row.fields
+            .llm_skipped_reason
+            .as_deref()
+            .unwrap()
+            .starts_with("fallback_")
     );
+    assert_eq!(row.fields.output_mode, Some(OutputMode::Auto));
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+
+    let rig = fallback_rig("preview");
     let processing = rig.speak();
     let view = rig.wait_preview().await;
     assert_eq!(view.header.llm_provider, None);

@@ -3,7 +3,7 @@
 //! 원문 맞추기·수정 로그는 core [`talkloft_core::preview`] 를 그대로 쓴다 — 글자 고치기·지우기·다시 정리·다시 말하기는
 //! 띠에 없다.
 //!
-//! 띠를 열지는 Rust 가 정한다(`output.mode` 와 `preview_on_change` 판정, [`talkloft_core::preview::output_mode`]).
+//! 띠를 열지는 Rust 가 정한다(`output.mode`, [`talkloft_core::preview::output_mode`]).
 //! 기록은 처리가 끝난 때 이미 `insert_unconfirmed` 로 남았고, 띠를 닫으면 [`report`] 가 상태와 미리보기 열을 고친다.
 
 use std::sync::{Arc, Mutex, PoisonError};

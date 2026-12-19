@@ -841,10 +841,10 @@ class KeyboardControllerTest {
 
     @Test
     fun autoResultsWithoutAStripAreInsertedDirectly() = runTest {
-        // Rust 가 띠를 싣지 않으면(auto, 걸리지 않은 preview_on_change) 모드와 상관없이 바로 넣는다.
+        // 띠를 열지는 Rust 가 정한다. 띠가 실려 오지 않으면 모드가 무엇이든 바로 넣는다.
         val r = rig()
         r.open()
-        r.talkloft.nextResult = FakeResult("바로", insertMode = InsertMode.PREVIEW_ON_CHANGE)
+        r.talkloft.nextResult = FakeResult("바로", insertMode = InsertMode.PREVIEW)
         tap(r)
         tap(r)
         assertEquals(listOf("바로"), r.input.committed)

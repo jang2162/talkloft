@@ -10,49 +10,18 @@ use serde_json::json;
 use talkloft_config::profiles::OutputMode as ProfileOutputMode;
 use talkloft_store::OutputMode;
 
-use crate::chain::{AttemptOutcome, FallbackReason, LlmOutput};
 use crate::sensitive::Sensitive;
 use crate::tone::{self, ToneLevel};
-use crate::trace::Trace;
 
 // 다시 정리·다시 말하기(D-61)가 발화 트레이스 밖에서 한 번 정리한다. 받아쓰기와 같은 길이다.
 pub use crate::trace::{CleanedInput, clean_when_ready};
 
 /// 이번 발화를 미리보기로 보낼지(floating-ui.md 「입력 방식」). `this_time` 은 녹음 중 `Tab`(이번 발화만 미리보기)이다.
-///
-/// `preview_on_change` 는 LLM 이 말투 등급을 바꿨거나(트레이스 `tone_shift` 가 있음) 정리가 폴백했을 때만 미리보기다.
-/// 폴백은 체인이 `raw` 로 끝났거나 앞 칸이 실패·출력 검사에 걸려 뒤 칸이 받은 경우다. 체인이 비어 `raw` 로 끝난 것
-/// (`fallback_no_provider`)은 LLM 을 쓰지 않는 설정이라 폴백으로 보지 않는다.
-pub fn output_mode(mode: ProfileOutputMode, this_time: bool, trace: &Trace) -> OutputMode {
-    let preview = this_time
-        || match mode {
-            ProfileOutputMode::Auto => false,
-            ProfileOutputMode::Preview => true,
-            ProfileOutputMode::PreviewOnChange => tone_changed(trace) || fell_back(trace),
-        };
-    if preview {
-        OutputMode::Preview
-    } else {
-        OutputMode::Auto
+pub fn output_mode(mode: ProfileOutputMode, this_time: bool) -> OutputMode {
+    match mode {
+        ProfileOutputMode::Auto if !this_time => OutputMode::Auto,
+        ProfileOutputMode::Auto | ProfileOutputMode::Preview => OutputMode::Preview,
     }
-}
-
-fn tone_changed(trace: &Trace) -> bool {
-    trace.tone.as_ref().is_some_and(|t| t.shift.is_some())
-}
-
-fn fell_back(trace: &Trace) -> bool {
-    let Some(llm) = &trace.llm else {
-        return false;
-    };
-    let raw = matches!(
-        &llm.output,
-        LlmOutput::Raw { reason, .. } if *reason != FallbackReason::NoProviders
-    );
-    raw || llm
-        .attempts
-        .iter()
-        .any(|a| matches!(a.outcome, AttemptOutcome::Failed(_)))
 }
 
 /// 조각이 크게 바뀌었다는 표시. 내용은 없다.

@@ -142,7 +142,7 @@ export const profiles = {
     title: "입력",
     mode: "입력 방식",
     modeHint: "미리보기는 넣기 전에 고칠 수 있어요",
-    modes: { auto: "바로 입력", preview: "항상 미리보기", preview_on_change: "바뀌었을 때만" },
+    modes: { auto: "바로 입력", preview: "미리보기" },
     enter: "붙여넣은 뒤 Enter",
     pressed: "누름",
     notPressed: "안 누름",

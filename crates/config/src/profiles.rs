@@ -288,8 +288,9 @@ impl Default for ProfileContext {
 pub enum OutputMode {
     #[default]
     Auto,
+    // 별칭은 지우지 않는다. 옛 판 앱이 이 값을 쓰고 동기화로 보낸다.
+    #[serde(alias = "preview_on_change")]
     Preview,
-    PreviewOnChange,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

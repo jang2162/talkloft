@@ -626,10 +626,10 @@ fn each_field_writes_one_key_of_one_profile() {
         (
             ProfileEdit::SetOutputMode {
                 id: id(),
-                value: "preview_on_change".into(),
+                value: "preview".into(),
             },
             "output.mode",
-            Some(json!("preview_on_change")),
+            Some(json!("preview")),
         ),
         (
             ProfileEdit::SetPressEnter { id: id(), on: true },
@@ -712,7 +712,7 @@ fn each_field_writes_one_key_of_one_profile() {
         (v.on_focus_change.as_str(), v.restore.as_str()),
         ("paste", "fixed_delay")
     );
-    assert_eq!(v.output_mode, "preview_on_change");
+    assert_eq!(v.output_mode, "preview");
     assert_eq!(v.icon.as_deref(), Some("💬"));
 }
 

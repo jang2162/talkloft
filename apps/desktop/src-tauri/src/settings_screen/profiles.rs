@@ -139,7 +139,7 @@ pub struct ProfileView {
     pub instructions: Option<String>,
     pub skip_llm_max_words: u32,
     pub skip_llm_max_words_stored: bool,
-    /// 입력 방식 `output.mode`: `auto`·`preview`·`preview_on_change`(floating-ui.md 「입력 방식」, D-51).
+    /// 입력 방식 `output.mode`: `auto`·`preview`(floating-ui.md 「입력 방식」, D-51).
     pub output_mode: String,
     pub press_enter: bool,
     /// `clipboard`·`paste`.
@@ -616,7 +616,7 @@ pub enum ProfileEdit {
         id: String,
         words: Option<u32>,
     },
-    /// `auto`·`preview`·`preview_on_change`.
+    /// `auto`·`preview`.
     SetOutputMode {
         id: String,
         value: String,

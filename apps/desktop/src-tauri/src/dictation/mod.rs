@@ -1811,7 +1811,6 @@ impl Dictation {
                 let mut mode = talkloft_core::preview::output_mode(
                     output.map(|o| o.mode).unwrap_or_default(),
                     job.this_time.load(Ordering::SeqCst),
-                    &trace,
                 );
                 // 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다(규칙 8, 「맥락 방식의 입력 위치」): 편집 가능한 칸이면 붙여넣기
                 // 직전에 선택을 끝으로 접고, 편집할 수 없거나 판단할 수 없으면 `output.mode` 와 상관없이 미리보기.

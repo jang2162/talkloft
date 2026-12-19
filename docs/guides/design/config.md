@@ -216,7 +216,7 @@ profiles:
       selection_fallback_copy: true
       max_chars: 4000
     output:                # 동작은 text-insertion.md, floating-ui.md 참고
-      mode: preview_on_change      # auto | preview | preview_on_change (D-19)
+      mode: preview                # auto | preview (D-19)
       press_enter: false
       on_focus_change: clipboard   # clipboard | paste
       paste_keys: null             # null이면 Cmd+V / Ctrl+V

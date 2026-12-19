@@ -279,6 +279,24 @@ fn exported_files_start_with_the_header_and_follow_schema_order() {
     assert_eq!(back.dictionary, settings.dictionary);
 }
 
+/// 옛 입력 방식 `preview_on_change` 는 내보낼 때 새 값으로 쓴다. 저장된 값은 그대로다.
+#[test]
+fn export_writes_the_new_mode() {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.profiles.items[1]
+        .body
+        .insert("output".into(), json!({ "mode": "preview_on_change" }));
+    let files = export(&settings, &[Part::Profiles], &plain());
+    let text = text_of(&files, Part::Profiles);
+    let messenger = &text[text.find("id: messenger").unwrap()..];
+    assert!(messenger.contains("mode: preview\n"), "{text}");
+    assert!(!text.contains("preview_on_change"), "{text}");
+    assert_eq!(
+        settings.profiles.items[1].body["output"]["mode"],
+        json!("preview_on_change")
+    );
+}
+
 #[test]
 fn rules_are_written_only_when_stored() {
     let files = export(&initial_settings(Platform::MacOs), &Part::ALL, &plain());

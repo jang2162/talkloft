@@ -14,7 +14,7 @@ fn errors(text: &str) -> String {
 
 #[test]
 fn the_example_file_parses() {
-    let text = include_str!("../../relay.example.yaml");
+    let text = include_str!("../../../server/relay.example.yaml");
     let config = parse(text).unwrap();
     assert_eq!(config.stt.len(), 1);
     assert_eq!(config.llm.len(), 1);

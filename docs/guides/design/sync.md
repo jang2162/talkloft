@@ -14,9 +14,9 @@
 | `talkloft-store` | 설정 DB 2판: `updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙, 받은 판 쓰기(`put_received`), 톰스톤까지 읽기(`rows`). 기록 몫의 행(`HistoryRow`)·받은 판 쓰기(`Store::write_history`)·기록 값 판(`HISTORY_SYNC_SCHEMA_VERSION`) | A, D |
 | `talkloft-host` | OS 를 모르는 몫([D-72](../../adr/d-72-android-ffi-boundary.md)): 진입점 `sync_now`, 받은 값의 검증(`ApplyGate` 구현)과 쓰기 경로로 얹기·보류, 변경 기록 `sync`, 키·토큰을 `SecretStore` 로 읽기. 자리는 [저장소와 크레이트 구조](workspace.md) 「host 에 들어올 것」 | C |
 | `talkloft-runtime` | 언제 돌릴지(데스크톱 타이머), keyring 의 키·토큰 | C |
-| `apps/sync-server` | 아래 「서버 규칙」·「HTTP 와 인증」의 구현(axum, SQLite), 관리 하위 명령, 컨테이너 이미지와 compose 예시 | B |
+| `apps/sync-server`(`talkloft-sync-server`) | 아래 「서버 규칙」·「HTTP 와 인증」의 구현(axum, SQLite)과 계정 DB. 라이브러리이고 실행 파일·명령·이미지는 [통합 서버](server.md) | B |
 
-모델 릴레이(`talkloft-relay`, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md))는 동기화 기기가 아니고 동기화 키를 받지 않는다. 통합 처리에 필요한 프로필·사전은 기기가 세션마다 설정 묶음으로 싣는다 — 동기화 서버와 릴레이 사이에는 연결이 없다.
+모델 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md))는 동기화 기기가 아니고 동기화 키를 받지 않는다. 통합 처리에 필요한 프로필·사전은 기기가 세션마다 설정 묶음으로 싣는다 — 동기화 라이브러리와 릴레이 라이브러리 사이에는 연결이 없다. 둘은 [통합 서버](server.md)에서 계정과 기기 토큰만 함께 쓴다.
 
 `talkloft-sync` 는 core 를 모르고 타이머가 없다. 플랫폼 기능은 trait 으로 받는다: 지금 시각(`Clock`), 암호용 난수(`RandomSource`). 키와 기기 토큰은 호스트가 보안 저장소에서 꺼내 넘기므로 비밀 저장 trait 은 이 크레이트에 없다. D-71 표는 `sync` 가 `config` 에도 의존한다고 적지만 받은 값 검증은 host 의 `SettingsGate` 가 하므로(아래 「호스트가 할 일」) 이 크레이트는 config 를 의존하지 않는다.
 
@@ -137,7 +137,7 @@ sequenceDiagram
 
 D-71 「복구본」의 흐름이다. 모든 기기를 잃었거나, 다른 기기가 키를 바꿔 이 기기의 키가 옛 판일 때 쓴다.
 
-- **복구 초대:** 관리자가 `talkloft-sync-server invite create --recover <계정 ID>` 로 만든다. 링크는 `<서버 주소>/recover/<코드>` 이고 초대처럼 한 번·기본 7일이다. 앱은 `parse_recovery_link` 로 나눠 `/v1/connect/recover` 로 보낸다. 서버는 그 계정에 복구본이 없으면 초대를 쓰지 않고 409 `no_recovery_key` 로 거절한다 — 붙어도 키를 되찾을 길이 없다. 복구 초대 코드는 새 계정 초대 주소(`/v1/connect/invite`)에서 쓰지 못하고, 새 계정 초대 코드는 복구 주소에서 쓰지 못한다(`invite.recover_account_id` 로 가린다).
+- **복구 초대:** 관리자가 `talkloft-server invite create --recover <계정 ID>` 로 만든다. 링크는 `<서버 주소>/recover/<코드>` 이고 초대처럼 한 번·기본 7일이다. 앱은 `parse_recovery_link` 로 나눠 `/v1/connect/recover` 로 보낸다. 서버는 그 계정에 복구본이 없으면 초대를 쓰지 않고 409 `no_recovery_key` 로 거절한다 — 붙어도 키를 되찾을 길이 없다. 복구 초대 코드는 새 계정 초대 주소(`/v1/connect/invite`)에서 쓰지 못하고, 새 계정 초대 코드는 복구 주소에서 쓰지 못한다(`invite.recover_account_id` 로 가린다).
 - **키 되찾기**(host `recover_key`): 기기 토큰으로 `/v1/recovery-key/get` 에서 복구본과 계정의 지금 키 판을 받아 암호문구로 연다. 복구본이 없으면 `no_recovery_key`, 복구본의 판이 계정의 판보다 낮으면 `recovery_stale`(옛 키를 감쌌다 — 정직한 서버는 교체 때 바꾸거나 지우므로 생기지 않는다), 열리지 않으면 `wrong_passphrase` 다. 되찾으면 지금 키로 두고 `previous`·`next` 를 지운 뒤 이 기기의 진행을 비운다(`reset_for_new_key`). 다음 동기화가 처음부터 받아 합친다.
 - **복구 초대로 붙기**(host `connect_recovery`): 붙어 기기 토큰만 두고(지난 연결의 키 자리는 모두 지운다) 바로 키 되찾기를 한다. 암호문구가 틀리면 이 기기는 키 없이 연결된 채로 남고(초대는 이미 썼다), 상태의 `needs_key` 가 참이라 화면이 「동기화 키 되찾기」 카드로 다시 넣게 한다. 되찾으면 연결 코드로 붙을 때처럼 몫 고르기와 첫 동기화(④)로 간다 — 복구본은 이미 있으므로 ③(복구 암호문구 정하기)을 지나지 않는다. 처음에 맞혔든 「동기화 키 되찾기」에서 나중에 맞혔든 같다: `recover_key` 는 되찾기 전에 키가 아예 없었는지(`RecoveredKey::fresh`)를 돌려주고, 앱은 그때 ④를 기다리며(타이머를 멈춤) 화면이 몫 고르기로 간다. 새 기기의 처음 값은 지금 시각이라 서버의 옛 톰스톤을 이길 수 있어 「바꾸기」를 고를 자리가 필요하다. 옛 키만 있던 기기(`fresh` 가 아님)는 곧 합치기로 돈다.
 - **복구본을 둘 때**(`/v1/recovery-key`): 서버는 감싼 키 판이 계정의 지금 판일 때만 받는다(아니면 409 `stale_key`).
@@ -213,7 +213,7 @@ HTTPS 위의 JSON 이다. 요청과 응답마다 `protocol`(지금 1)을 싣고,
 | `GET /invite/<코드>` | 없음 | → 안내 글 | 초대 링크를 브라우저로 열었을 때. 코드를 보지도 쓰지도 않는다(링크 미리보기가 초대를 써 버리지 않게) |
 | `GET /recover/<코드>` | 없음 | → 안내 글 | 복구 초대 링크를 브라우저로 열었을 때. 초대 링크와 같다 |
 
-- **인증:** `Authorization: Bearer <기기 토큰>`. 토큰·초대 코드·연결 토큰은 서버가 256비트 무작위로 만들고(base64url), 서버 DB 에는 SHA-256 해시만 둔다. 무작위가 256비트라 맞혀 보기 횟수 제한은 두지 않는다.
+- **인증:** `Authorization: Bearer <기기 토큰>`. 릴레이만 쓰는 기기(`relay`)의 토큰은 동기화 주소에서 `unauthorized` 다([통합 서버](server.md) 「기기의 종류와 릴레이」). 토큰·초대 코드·연결 토큰은 서버가 256비트 무작위로 만들고(base64url), 서버 DB 에는 SHA-256 해시만 둔다. 무작위가 256비트라 맞혀 보기 횟수 제한은 두지 않는다.
 - **기기 ID:** `ConnectRequest.device_id` 는 이 기기 ID(설정 DB `device_id`, 행의 `updated_by`)다. 서버는 기기 ID 를 따로 매기지 않는다 — `sync_state.device_id` 와 서버의 기기 ID 가 같은 값이다. 같은 계정에 같은 ID 로 다시 붙으면 이름과 토큰을 바꾸고 해제를 푼다(붙이려면 초대 코드나 연결 토큰이 있어야 하므로 그것을 가진 쪽을 그 기기로 본다). 기기 이름은 서버가 평문으로 안다.
 - **초대 링크:** `<서버 주소>/invite/<초대 코드>`. 관리 명령 `invite create --public-url` 이 찍고, 앱은 `parse_invite_link` 로 서버 주소와 코드로 나눠 `/v1/connect/invite` 로 보낸다. 초대는 한 번, 기본 7일이다. QR·연결 코드(`talkloft-sync:` URI)에는 서버 주소와 연결 토큰·동기화 키를 싣는다 — 형식은 아래 「연결 코드」.
 - **오류:** HTTP 상태와 `ErrorResponse {protocol, error, message}`. `error` 는 `protocol`(400, 앱을 올리라고 알림)·`unauthorized`(401, 없거나 해제된 토큰)·`invalid_code`(403, 없거나 쓴 것이거나 지난 코드·토큰)·`not_found`(404)·`bad_request`(400)·`too_large`(413)·`stale_key`·`key_conflict`·`no_recovery_key`(409, 위 「키 교체」·「복구」)·`internal`(500). `message` 는 영어이고 요청의 값을 되읊지 않는다(본문 해석 오류는 종류와 자리만). 판은 본문의 `protocol` 만 먼저 읽어 보므로, 다른 판의 요청은 모양이 달라도 `protocol` 오류다. `HttpTransport` 는 `unauthorized` 를 `TransportError::Unauthorized`, `protocol` 을 `ProtocolMismatch`, `invalid_code` 를 `InvalidCode`, 409 셋을 `StaleKey`·`KeyConflict`·`NoRecoveryKey`, 연결 실패·시간 초과(요청 하나 60초)를 `Unreachable`, 나머지와 JSON 이 아닌 오류 쪽(리버스 프록시)을 `Server` 로 돌려준다.
@@ -222,26 +222,11 @@ HTTPS 위의 JSON 이다. 요청과 응답마다 `protocol`(지금 1)을 싣고,
 
 ## 서버 저장소
 
-SQLite 파일 하나(`<데이터 폴더>/sync.db`, WAL)다. 마이그레이션은 `apps/sync-server/src/migrations/` 에 있다.
-
-| 테이블 | 한 행 | 열 |
-| --- | --- | --- |
-| `account` | 계정 | `id`(ULID), `created_at`, `last_seq`(마지막으로 매긴 순번), `recovery_key`(`WrappedKey` JSON), `key_version`(지금 키 판, 1부터), `key_check`(지금 판의 확인 값, 바꾼 적이 없으면 NULL), `key_changed_at` |
-| `device` | 계정의 기기 | `account_id`·`id`(PK 둘), `name`, `token_hash`(해제하면 비움), `connected_at`, `last_seen_at`(1분 단위로만 고쳐 쓴다), `revoked_at` |
-| `invite` | 초대 | `id`(관리용 ULID), `code_hash`, `note`, `created_at`, `expires_at`, `used_at`, `account_id`(이 초대로 생긴 계정), `recover_account_id`(복구 초대가 되찾을 계정, 새 계정 초대는 NULL) |
-| `link_token` | 연결 토큰 | `token_hash`, `account_id`, `created_by`, `expires_at`. 쓰면 지우고, 지난 것은 새 토큰을 만들 때 지운다 |
-| `envelope` | 행마다 마지막 봉투 | `account_id`·`row_id`(PK 둘), `seq`(계정 안에서 유일), `collection`, `key_version`, `nonce`, `ciphertext` |
-
-- 푸시 한 번은 트랜잭션 하나다(`BEGIN IMMEDIATE`). 연결 하나를 잠가 쓴다 — 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가 한 트랜잭션 안에서 끝난다. DB 일은 `spawn_blocking` 으로 돈다.
-- 계정을 지우면 기기·봉투·연결 토큰·복구본이 함께 지워진다(외래 키 `ON DELETE CASCADE`).
+계정 DB 의 파일·테이블·트랜잭션은 [통합 서버](server.md) 「계정 DB」가 원본이다.
 
 ## 서버 운영
 
-- **실행:** `talkloft-sync-server serve`(듣기 주소 `--listen`/`TALKLOFT_SYNC_LISTEN`, 기본 `127.0.0.1:8787`, 데이터 폴더 `--data-dir`/`TALKLOFT_SYNC_DATA_DIR`, 기본 `./data`). 컨테이너 이미지(`apps/sync-server/Dockerfile`, 빌드 맥락은 저장소 뿌리)는 `0.0.0.0:8787`·`/data` 볼륨·비루트 사용자로 돌고, `talkloft-sync-server health` 로 상태를 본다. `apps/sync-server/compose.yaml` 이 예시다(서비스 `sync-server`). 모델 릴레이는 같은 파일의 서비스 `relay` 로, 다른 이미지·볼륨이고 compose profile 로 고른다([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)).
-- **TLS:** 서버는 HTTP 로만 듣는다(D-71 「서버」). compose 예시는 포트를 `127.0.0.1` 에만 연다. 다른 기기에 직접 열 때는 `.env` 의 `TALKLOFT_SYNC_BIND` 에 이 기계의 사설망(Tailscale) 주소를 넣거나, 앞에 리버스 프록시 + HTTPS 를 둔다(넣을 값은 `apps/sync-server/.env.example`).
-- **관리 하위 명령:** `invite create [--public-url URL] [--expires-in-days N] [--note 글] [--recover <계정 ID>]`(링크는 이때만 보인다, `--recover` 면 복구 초대 `…/recover/<코드>`), `invite list`(복구 초대는 되찾을 계정), `invite delete <id>`, `account list`(기기 수·행 수·순번·키 판·복구본 유무), `account delete <id> --yes`, `device list [--account <id>]`(해제한 기기 포함). 서버가 도는 동안 같은 데이터 폴더로 부른다(컨테이너면 `docker compose exec sync-server talkloft-sync-server …`).
-- **로그:** 요청마다 한 줄 — 방법, 요청 종류(경로 틀, 예: `/invite/{code}`. 주소 자체는 코드가 들 수 있어 남기지 않는다), HTTP 상태, 요청·응답 크기, 계정·기기 ID, 오류 종류, 걸린 시간. 요청 본문·머리말·토큰·기기 이름·`row_id`·컬렉션은 남기지 않는다. 성공한 상태 확인(`/healthz`)은 남기지 않는다. 표준 출력으로 내고, 터미널일 때만 색을 쓴다.
-- **백업·스냅숏에서 되돌리지 않는다.** 볼륨 스냅숏·VM 스냅숏·NAS 의 자동 스냅숏으로 되돌리는 것도 같다. 서버의 순번은 계정마다 늘기만 한다고 기기가 믿는다. 옛 사본으로 되돌린 서버는 기기들이 이미 받은 순번을 다시 매기므로, 기기는 그 사이의 행을 받지 못하고 그 행들의 푸시는 거절만 이어진다(클라이언트는 되감긴 서버를 알아보고 처음부터 다시 받는다 — 아래 「되감긴 서버」. 그래도 알아보기 전까지의 풀은 행을 놓칠 수 있고 정직한 복원만 다룬다). 서버 데이터를 잃었거나 되돌렸으면 그 계정을 지우고(`account delete`) 새 초대로 다시 연결한다. 기기마다 로컬 값이 그대로 있어 첫 동기화가 합친다(D-71 「동기화는 백업이 아니다」). 서버를 옮길 때는 서버를 멈추고 `sync.db`(와 `-wal`·`-shm`)를 그대로 옮긴다.
+실행·관리 명령·배포·백업은 [통합 서버](server.md)가 원본이다. **서버의 계정 DB 는 백업·스냅숏에서 되돌리지 않는다**([통합 서버](server.md) 「백업과 되돌리기」).
 
 ## 한 번의 동기화
 
@@ -330,7 +315,7 @@ QR 과 연결 코드 글자는 같은 내용이다(`talkloft_sync::LinkCode`): `
 - 알아보면 `reset_sync_progress`(받은 순번 0, `sync_row` 비움, 연결과 몫 켜짐은 그대로)를 적고 처음부터 받는다(풀 자리) 또는 다음 풀이 처음부터 받게 한다(푸시 자리, 받은 행의 순번도 되감기 뒤의 것이라 적지 않는다). 한 번의 동기화에서 처음부터 다시 받는 것은 한 번이고, 두 번째부터는 보통 거절로 센다(`MAX_REJECTED_PUSHES` 로 끝난다). 결과는 `PullReport::rewound`·`PushReport::rewound` 다.
 - **남는 틈:** 되돌린 뒤 다른 기기가 먼저 올려 서버의 `last_seq` 가 이 기기의 `pull_seq` 이상으로 다시 차면, 아무것도 올리지 않는 이 기기는 그 사이 순번에 매긴 행을 받지 못한다(두 자리 모두 걸리지 않는다). 그 행이 다시 바뀌거나 이 기기가 그 몫의 행을 올리다 거절되면 풀린다. 막으려면 서버의 「판(되돌릴 때마다 바뀌는 값)」이 와이어에 있어야 한다 — 다음 프로토콜 판의 몫으로 남긴다.
 
-악의 있는 서버의 되감기는 이것으로 막지 못한다(서버가 `last_seq` 를 속인다) — 정직한 복원만 다룬다. 「서버 운영」의 「백업·스냅숏에서 되돌리지 않는다」는 그대로다.
+악의 있는 서버의 되감기는 이것으로 막지 못한다(서버가 `last_seq` 를 속인다) — 정직한 복원만 다룬다. [통합 서버](server.md) 「백업과 되돌리기」는 그대로다.
 
 ## 호스트가 할 일
 
@@ -351,9 +336,9 @@ QR 과 연결 코드 글자는 같은 내용이다(`talkloft_sync::LinkCode`): `
 - 단위 시험(`crates/sync/src/tests.rs`, 모듈별 시험): 하위 키, 복구본(틀린 암호문구·계정·키 판, NFC·NFD, 길이 하한, 매개변수 상한), 봉투(행 이름이 키를 숨김, 옮김·바꿔치기·다른 키·다른 계정, 같은 키 바이트의 다른 판, 내용과 행 이름 불일치, 새 판, 모르는 컬렉션), 보류와 다시 얹기, gate 가 받는 바꾸기 전 행과 같은 트랜잭션의 변경 기록, 몫 켜고 끄기, 쪽 나누기, 순번이 늘지 않는 쪽, 보내지 않은 행 이름의 받음, `SettingsRow` 의 `Debug` 가 키를 숨김.
 - 세 기기 흉내(`crates/sync/tests/three_devices.rs`): 기기마다 실제 설정 DB(임시 폴더)와 클라이언트, 메모리 서버 하나. 시각(`ManualClock`, 기기마다 어긋나게)과 난수(`Seeded`, splitmix64)를 주입해 결정적이다. 같은 행 동시 수정(진 변경 수, 같은 밀리초면 기기 ID), 풀과 푸시 사이에 끼어든 푸시의 거절, 지우기 대 고치기(되살리기 포함), 같은 `position`, 시계가 늦은 기기·앞선 기기, 오프라인, `config` 문서가 나가지 않음. 그리고 씨앗 셋으로 합쳐 1만 회 넘는 무작위 편집·풀·푸시·동기화·시계 진행·오프라인 뒤 모든 기기와 서버의 행이 같고, 행마다 어느 기기에서든 쓰인 가장 나중 판이 남았는지 본다(`TALKLOFT_SYNC_SIM_STEPS` 로 횟수를 바꾼다).
 - 서버 단위 시험(`apps/sync-server/src/db/tests.rs`): 초대 한 번·만료·지우기, 토큰·코드가 DB 파일에 평문으로 없음, 연결 토큰 10분·한 번·같은 계정, 해제한 토큰 거절, 같은 기기 ID 다시 연결, 행 단위 비교 후 교체(같은 요청의 같은 행 포함), 쪽 나누기·`limit` 줄이기, 계정 분리, 다시 열어도 이어지는 순번, 계정 지우기, 복구본, `last_seen_at` 간격.
-- HTTP 맞물림(`apps/sync-server/tests/http.rs`): 임시 데이터 폴더의 실제 서버를 루프백 임의 포트에 띄운다. 「서버 규칙」을 같은 차례로 물어 메모리 서버와 실제 서버의 답이 같은지, 실제 클라이언트 세 기기(초대·연결 토큰으로 붙음)가 같은 행 동시 수정·끼어든 푸시의 거절·지우기 대 고치기와 무작위 300걸음 뒤 서버와 같은 행을 갖는지, 1,100행이 푸시·풀 쪽으로 나뉘는지, 초대 링크·기기 목록·해제·복구본, HTTP 오류(상태·본문, 판, 값을 되읊지 않는 문구, 겉모양이 틀린 봉투·너무 큰 푸시), 그리고 틀리게 답하는 가짜 서버(보내지 않은 행 이름의 `accepted`, 순번이 늘지 않는 쪽, JSON 이 아닌 오류 쪽, 꺼진 서버).
+- HTTP 맞물림(`apps/server/tests/sync_http.rs`): 임시 데이터 폴더의 실제 서버를 루프백 임의 포트에 띄운다. 「서버 규칙」을 같은 차례로 물어 메모리 서버와 실제 서버의 답이 같은지, 실제 클라이언트 세 기기(초대·연결 토큰으로 붙음)가 같은 행 동시 수정·끼어든 푸시의 거절·지우기 대 고치기와 무작위 300걸음 뒤 서버와 같은 행을 갖는지, 1,100행이 푸시·풀 쪽으로 나뉘는지, 초대 링크·기기 목록·해제·복구본, HTTP 오류(상태·본문, 판, 값을 되읊지 않는 문구, 겉모양이 틀린 봉투·너무 큰 푸시), 그리고 틀리게 답하는 가짜 서버(보내지 않은 행 이름의 `accepted`, 순번이 늘지 않는 쪽, JSON 이 아닌 오류 쪽, 꺼진 서버).
 - 되감김·첫 동기화(`crates/sync/tests/rewind_and_first_sync.rs`): 풀만 하는 기기가 `last_seq` 로, 다른 기기가 순번을 다시 채운 뒤에는 거절의 `current_seq` 로 되감김을 알아보고 처음부터 받아 수렴하는지, 첫 동기화 미리보기가 아무것도 쓰지 않고 두 방식의 수를 세는지, 합치기·바꾸기의 결과. 연결 코드·서버 주소 검사는 `link` 모듈 시험.
 - 기록 몫(`crates/sync/src/history_tests.rs`, 메모리 서버와 실제 기록 DB 파일): 기본 꺼짐, 봉투 평문에 정한 칸만(선택 텍스트·트레이스 없음), 두 기기 수렴(다른 기기의 발화에 단 수정, 만든 기기의 상태 바꾸기), 더 새 기록 값 판은 기록 몫만 보류하고 설정 몫·기록 목록·통계는 그대로, 같은 판의 모르는 `status` 는 `unreadable`, 기록 DB 없이 켠 몫의 거절, 가리키는 발화가 없는 수정의 보류, 첫 동기화 바꾸기가 이 기기 기록을 남김, 되감긴 서버, 끄고 켜기. 첫 올리기 측정은 `#[ignore]`. store 쪽(`crates/store/src/history_sync_tests.rs`): 받은 판 쓰기(동기화 열만, 이 기기 트레이스 열 유지), 틀린 ID·없는 참조 거부, 로컬 쓰기 시각 규칙, 값 판 고정, 설정 DB `sync_row` 를 나눠 읽기, `open_for_sync`.
-- host(`crates/host/src/sync/tests.rs`, 메모리 서버): 없는 제공자를 가리키는 받은 프로필의 보류와 제공자를 더한 뒤 다시 얹기, 받아쓰기 언어 고르기·`hide`·프로필 `language` 의 두 기기 왕복(`language_choice_hide_and_profile_language_round_trip_between_two_devices`), 없는 가져온 팩을 고른 받은 `language`·프로필의 보류(`missing_language_packs`)와 그 팩을 가져온 뒤 다시 얹기, 없는 팩과 다른 문제가 함께인 사유, 이 판이 모르는 키를 담은 받은 프로필의 보류, 바꾸기 전 값의 변경 기록과 되돌리기, 같은 처음 값의 두 기기, 상태와 할 일 판정, 연결 전 주소·코드 거절, 연결 끊기. 실제 서버와의 HTTP 맞물림은 `apps/sync-server/tests/host.rs`(초대 → 복구본 → 연결 코드 → 첫 동기화 → 변경 기록 → 기기 해제 → 연결 끊기, 백업으로 되돌린 서버).
-- 키 교체(`crates/sync/tests/key_rotation.rs`, 메모리 서버): 새 판이 이미 있는 행의 다시 봉하기(거절돼도 옛 판이 지워지고 나중 판이 남음, 두 방향), 다시 봉한 봉투마다 다른 논스, 다시 봉한 뒤 서버의 봉투가 모두 새 판이고 옛 키로는 아무것도 열리지 않으며 옛 행 이름이 사라짐(새 키 바이트가 옛 것과 다름), 옛 키의 기기가 모든 몫을 보류하고 아무것도 올리지 않다가 새 키로 다시 연결하면 수렴, 풀과 푸시 사이에 낀 교체의 `stale_key`, 알린 뒤 끊긴 교체(같은 교체 다시 알리기, 다른 새 키의 충돌, 새 키로 붙은 기기가 옛 판을 건너뛰고 나중에 받음), 꺼 둔 몫의 행도 다시 봉함, 난수원이 같은 바이트를 내면 키를 만들지 않음. 첫 동기화 바꾸기의 `language` 남기기는 `rewind_and_first_sync.rs`. 서버 몫은 `apps/sync-server/tests/key_rotation.rs`(실제 HTTP: 다시 봉하기와 옛 판 거절, 복구 초대의 거절·한 번·주소 가르기, 복구본 꺼내기·판 검사·교체 때 지움, 새 주소의 해제 토큰 401·인증 전 16 KiB, 해제 뒤 권고 수). host(`crates/host/src/sync/tests.rs`): 교체 → 옛 키의 기기 보류 → 틀린·맞는 암호문구로 되찾기, 복구본이 없거나 옛 판일 때, 끊긴 교체를 다음 동기화가 같은 키로 이어 함, 먼저 바꾼 기기와의 충돌, 다시 봉하기가 남았을 때 두 번째 교체를 막음, 연결 끊기가 키 자리를 모두 지움, 카나리아. CLI(`apps/cli/tests/sync.rs`): 암호문구는 표준 입력으로만, 서버에 닿기 전의 오류.
-- 서버 로그(`apps/sync-server/tests/log.rs`): 요청마다 한 줄에 종류·상태·크기·계정·기기가 있고, 본문·토큰·초대 코드·연결 토큰·기기 이름·`row_id`·컬렉션이 로그 어디에도 없다.
+- host(`crates/host/src/sync/tests.rs`, 메모리 서버): 없는 제공자를 가리키는 받은 프로필의 보류와 제공자를 더한 뒤 다시 얹기, 받아쓰기 언어 고르기·`hide`·프로필 `language` 의 두 기기 왕복(`language_choice_hide_and_profile_language_round_trip_between_two_devices`), 없는 가져온 팩을 고른 받은 `language`·프로필의 보류(`missing_language_packs`)와 그 팩을 가져온 뒤 다시 얹기, 없는 팩과 다른 문제가 함께인 사유, 이 판이 모르는 키를 담은 받은 프로필의 보류, 바꾸기 전 값의 변경 기록과 되돌리기, 같은 처음 값의 두 기기, 상태와 할 일 판정, 연결 전 주소·코드 거절, 연결 끊기. 실제 서버와의 HTTP 맞물림은 `apps/server/tests/sync_host.rs`(초대 → 복구본 → 연결 코드 → 첫 동기화 → 변경 기록 → 기기 해제 → 연결 끊기, 백업으로 되돌린 서버).
+- 키 교체(`crates/sync/tests/key_rotation.rs`, 메모리 서버): 새 판이 이미 있는 행의 다시 봉하기(거절돼도 옛 판이 지워지고 나중 판이 남음, 두 방향), 다시 봉한 봉투마다 다른 논스, 다시 봉한 뒤 서버의 봉투가 모두 새 판이고 옛 키로는 아무것도 열리지 않으며 옛 행 이름이 사라짐(새 키 바이트가 옛 것과 다름), 옛 키의 기기가 모든 몫을 보류하고 아무것도 올리지 않다가 새 키로 다시 연결하면 수렴, 풀과 푸시 사이에 낀 교체의 `stale_key`, 알린 뒤 끊긴 교체(같은 교체 다시 알리기, 다른 새 키의 충돌, 새 키로 붙은 기기가 옛 판을 건너뛰고 나중에 받음), 꺼 둔 몫의 행도 다시 봉함, 난수원이 같은 바이트를 내면 키를 만들지 않음. 첫 동기화 바꾸기의 `language` 남기기는 `rewind_and_first_sync.rs`. 서버 몫은 `apps/server/tests/sync_key_rotation.rs`(실제 HTTP: 다시 봉하기와 옛 판 거절, 복구 초대의 거절·한 번·주소 가르기, 복구본 꺼내기·판 검사·교체 때 지움, 새 주소의 해제 토큰 401·인증 전 16 KiB, 해제 뒤 권고 수). host(`crates/host/src/sync/tests.rs`): 교체 → 옛 키의 기기 보류 → 틀린·맞는 암호문구로 되찾기, 복구본이 없거나 옛 판일 때, 끊긴 교체를 다음 동기화가 같은 키로 이어 함, 먼저 바꾼 기기와의 충돌, 다시 봉하기가 남았을 때 두 번째 교체를 막음, 연결 끊기가 키 자리를 모두 지움, 카나리아. CLI(`apps/cli/tests/sync.rs`): 암호문구는 표준 입력으로만, 서버에 닿기 전의 오류.
+- 서버 로그(`apps/server/tests/sync_log.rs`): 요청마다 한 줄에 종류·상태·크기·계정·기기가 있고, 본문·토큰·초대 코드·연결 토큰·기기 이름·`row_id`·컬렉션이 로그 어디에도 없다.

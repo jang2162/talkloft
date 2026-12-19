@@ -259,7 +259,7 @@ pub struct AttemptRecord {
 #[serde(deny_unknown_fields)]
 pub struct RelayInfo {
     pub protocol: u32,
-    /// 릴레이 실행 파일의 판(`talkloft-relay --version`).
+    /// 릴레이 라이브러리의 판(`talkloft-relay` 크레이트 판).
     pub relay_version: String,
     /// 릴레이가 읽는 가장 새 설정 묶음 스키마 판.
     pub bundle_schema: u32,

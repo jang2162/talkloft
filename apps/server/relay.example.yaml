@@ -1,5 +1,5 @@
-# talkloft-relay 업스트림 설정(D-74 「업스트림과 라우팅」). 컨테이너에서는 /config/relay.yaml 로 둔다(compose.yaml).
-# 고치면 `docker compose kill -s HUP relay` 로 다시 읽는다(읽지 못하면 앞 설정을 그대로 쓴다).
+# 모델 릴레이 업스트림 설정(D-74 「업스트림과 라우팅」). 데이터 폴더의 relay/relay.yaml 로 둔다(compose.yaml).
+# 고치면 `docker compose kill -s HUP server` 로 다시 읽는다(읽지 못하면 앞 설정을 그대로 쓴다).
 #
 # - 항목 꼴은 앱의 stt.providers·llm.providers 와 같다(type·base_url·model·timeout_ms·vocabulary 등)에 id·allow_cloud.
 # - 위에서부터 시도한다. 꺼진(상태 확인 실패) 자체 서버 업스트림은 건너뛴다.

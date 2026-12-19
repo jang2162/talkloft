@@ -16,7 +16,7 @@
 | 5 | [설정 스키마와 저장](design/config.md), [로컬 저장소 스키마](design/storage.md) | 1단계 첫 작업 대상 |
 | 6 | [로그와 진단 정보](design/logging.md) | 첫 줄부터 지켜야 할 내용 보호 규칙 |
 | 7 | [평가 세트와 채점 도구](design/evaluation.md) | `talkloft eval`과 남은 결정을 정하는 방법 |
-| 8 | 작업하는 영역의 설계 문서 | 아래 "문서 지도" |
+| 8 | 작업하는 영역의 설계 문서. 동기화·릴레이 서버면 [통합 서버](design/server.md) 부터 | 아래 "문서 지도" |
 
 ## 어기면 안 되는 규칙
 
@@ -156,6 +156,7 @@ cargo run -p talkloft-platform --example paste_probe -- --switch                
 | 로그 | [logging](design/logging.md) |
 | 평가 | [evaluation](design/evaluation.md), [eval/](../../eval/README.md) |
 | 크레이트 구조 | [workspace](design/workspace.md) |
+| 동기화·릴레이 서버(2단계) | [server](design/server.md), [sync](design/sync.md), [relay](design/relay.md) |
 | 서명·설치 파일·업데이트 | [distribution](design/distribution.md) |
 | 2단계(모바일·동기화) | [phase2](plan/phase2.md) |
 

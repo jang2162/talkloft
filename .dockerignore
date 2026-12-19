@@ -1,4 +1,4 @@
-# 동기화 서버 이미지(apps/sync-server/Dockerfile)의 빌드 맥락에서 뺄 것. 맥락은 저장소 뿌리다(워크스페이스 전체의
+# 서버 이미지(apps/server/Dockerfile)의 빌드 맥락에서 뺄 것. 맥락은 저장소 뿌리다(워크스페이스 전체의
 # Cargo.toml 이 있어야 cargo 가 워크스페이스를 읽는다).
 target
 **/node_modules
@@ -6,6 +6,9 @@ target
 .codegraph
 .worktrees
 apps/desktop/ui/dist
+apps/server/.env
+apps/server/relay.yaml
+# 옛 서버 둘의 자리. 손으로 만든 파일이 남아 있을 수 있어 계속 뺀다.
 apps/sync-server/.env
 apps/sync-server/relay.yaml
 eval

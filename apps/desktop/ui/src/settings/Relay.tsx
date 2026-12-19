@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { commands, events, type RelayCheckView, type RelayScreenView } from "../bindings";
+import {
+  commands,
+  events,
+  type PipelineDisclosureView,
+  type RelayCheckView,
+  type RelayScreenView,
+  type SyncRelayOfferView,
+} from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
@@ -11,8 +18,11 @@ import {
   gatewayReplaceText,
   gatewayUsersLine,
   integratedProfilesLine,
+  linkFailureLines,
+  offerNoneText,
+  relayConnectedLines,
+  showSyncRelayButton,
 } from "./relayLogic";
-import { fieldErrorText } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
 import { type SaveResult, SaveNote } from "./useScreen";
 import { ConfirmStep, Group, type Notice, NoticeLine, Row, StatusDot, Switch } from "./ui";
@@ -20,12 +30,15 @@ import { ConfirmStep, Group, type Notice, NoticeLine, Row, StatusDot, Switch } f
 /**
  * 「릴레이」(D-74 「기기 쪽 설정과 화면」). 연결 전에는 「릴레이에 연결」 카드(연결 링크 붙여넣기), 연결 뒤에는 연결 상태와
  * 「연결 확인」, 「통합 처리로 받아쓰기」, 전송 표시, 다른 링크로 다시 연결, 연결 끊기와 해제 안내다. 화면 값은 설정 DB 만 읽고
- * (`relay_screen`), 릴레이에 묻는 것은 화면을 연 때 한 번과 「연결 확인」을 누를 때뿐이다(규칙 11).
+ * (`relay_screen`), 릴레이에 묻는 것은 화면을 연 때 한 번과 「연결 확인」을 누를 때뿐이다(규칙 11). 동기화에 연결했으면
+ * 「동기화 서버의 릴레이 쓰기」가 더 있고, 동기화 서버에는 그 단추를 누를 때만 묻는다(D-91).
  */
 export function Relay() {
   const [load, setLoad] = useState<Load<RelayScreenView>>({ state: "loading" });
   const [check, setCheck] = useState<RelayCheckView | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // 동기화와 같은 기기 토큰을 쓰는 릴레이. 읽기 전에는 `null`.
+  const [shared, setShared] = useState<string[] | null>(null);
   const read = useCallback(() => void commands.relayScreen().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
     read();
@@ -37,6 +50,10 @@ export function Relay() {
   useEffect(() => {
     if (connected) void commands.relayCheck().then((r) => r.status === "ok" && setCheck(r.data));
   }, [connected]);
+  const data = load.state === "ready" ? load.data : null;
+  useEffect(() => {
+    if (data) void commands.syncSharedRelays().then((r) => setShared(r.status === "ok" ? r.data : []));
+  }, [data]);
   if (load.state === "loading") return <Loading />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   return (
@@ -44,6 +61,7 @@ export function Relay() {
       view={load.data}
       check={check}
       notice={notice}
+      shared={shared}
       onView={(data) => setLoad({ state: "ready", data })}
       onCheck={setCheck}
       onNotice={setNotice}
@@ -60,6 +78,7 @@ export function RelayScreen({
   view,
   check,
   notice,
+  shared,
   onView,
   onCheck,
   onNotice,
@@ -67,20 +86,38 @@ export function RelayScreen({
   view: RelayScreenView;
   check: RelayCheckView | null;
   notice: Notice | null;
+  shared: string[] | null;
   onView: (view: RelayScreenView) => void;
   onCheck: (check: RelayCheckView | null) => void;
   onNotice: (notice: Notice | null) => void;
 }) {
   const text = t().relay;
+  // 설정이 이미 바뀐 뒤의 실패. 카드가 갈릴 수 있어 화면 머리에 알린다.
+  const changed = (data: RelayScreenView, message: string) => {
+    onCheck(null);
+    onView(data);
+    onNotice({ tone: "error", text: message });
+  };
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
       <NoticeLine notice={notice} />
+      {showSyncRelayButton(view, shared) && (
+        <SyncRelayCard
+          onConnected={(data, done) => {
+            onCheck(null);
+            onView(data);
+            onNotice(done);
+          }}
+          onChanged={changed}
+        />
+      )}
       {!view.relay ? (
         <ConnectCard
           title={text.connect.title}
           hint={text.connect.hint}
           note={text.integrated.profilesBeforeConnect}
+          onChanged={changed}
           onConnected={(data, done) => {
             onCheck(null);
             onView(data);
@@ -96,6 +133,7 @@ export function RelayScreen({
             title={text.connect.replaceTitle}
             hint={text.connect.replaceHint}
             note={null}
+            onChanged={changed}
             onConnected={(data) => {
               onCheck(null);
               onView(data);
@@ -104,6 +142,7 @@ export function RelayScreen({
           />
           <Disconnect
             view={view}
+            shared={shared}
             onDone={(data) => {
               onCheck(null);
               onView(data);
@@ -122,10 +161,13 @@ function ConnectCard({
   hint,
   note,
   onConnected,
+  onChanged,
 }: {
   title: string;
   hint: string;
   note: string | null;
+  /** 연결하지 못했지만 설정은 바뀌었다. */
+  onChanged: (view: RelayScreenView, message: string) => void;
   /** `done` 은 결과 문구. 처음 연결이면 이 카드가 사라지므로 부르는 쪽이 보인다. */
   onConnected: (view: RelayScreenView, done: string) => void;
 }) {
@@ -144,13 +186,17 @@ function ConnectCard({
         setError([commandErrorText(r.error)]);
         return;
       }
-      if (r.data.status === "rejected") {
-        setError(r.data.errors.map(fieldErrorText));
+      if (r.data.status === "rejected" || r.data.status === "key_required") {
+        setError(linkFailureLines(r.data));
+        return;
+      }
+      if (r.data.status !== "connected") {
+        onChanged(r.data.view, linkFailureLines(r.data).join(" "));
         return;
       }
       // 링크에는 토큰이 있다 — 연결했으면 칸을 비운다.
       setInput("");
-      const done = r.data.reconnected ? text.reconnected : text.connected;
+      const done = relayConnectedLines(r.data).join(" ");
       setDone(done);
       onConnected(r.data.view, done);
     });
@@ -265,11 +311,20 @@ export function Integrated({ view, onView }: { view: RelayScreenView; onView: (v
 
 /** 전송 표시: 무엇이 어느 릴레이로 가는가와, 연결 확인 뒤면 업스트림(릴레이의 자기 신고). */
 export function Disclosure({ view, check }: { view: RelayScreenView; check: RelayCheckView | null }) {
-  const text = t().relay.disclosure;
   const disclosure = check?.status === "ok" && check.disclosure ? check.disclosure : view.disclosure;
   if (!disclosure) return null;
   return (
-    <Group title={text.title}>
+    <Group title={t().relay.disclosure.title}>
+      <DisclosureBody disclosure={disclosure} />
+    </Group>
+  );
+}
+
+/** 전송 표시의 내용. 동기화 서버의 릴레이를 고르는 자리도 같은 것을 보인다. */
+export function DisclosureBody({ disclosure }: { disclosure: PipelineDisclosureView }) {
+  const text = t().relay.disclosure;
+  return (
+    <>
       {disclosureLines(disclosure).map((line) => (
         <p key={line}>{line}</p>
       ))}
@@ -280,12 +335,97 @@ export function Disclosure({ view, check }: { view: RelayScreenView; check: Rela
           </span>
         </Row>
       ))}
+    </>
+  );
+}
+
+/**
+ * 「동기화 서버의 릴레이 쓰기」(D-91). 누르면 서버에 한 번 물어 전송 표시를 보이고, 「쓰기」를 눌러야 잇는다.
+ */
+function SyncRelayCard({
+  onConnected,
+  onChanged,
+}: {
+  onConnected: (view: RelayScreenView, done: Notice) => void;
+  onChanged: (view: RelayScreenView, message: string) => void;
+}) {
+  const text = t().relay.syncRelay;
+  const [offer, setOffer] = useState<SyncRelayOfferView | null>(null);
+  const [busy, setBusy] = useState<"asking" | "using" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const ask = () => {
+    setBusy("asking");
+    setError(null);
+    void commands.syncRelayOffer().then((r) => {
+      setBusy(null);
+      if (r.status === "ok") setOffer(r.data);
+      else setError(commandErrorText(r.error));
+    });
+  };
+  const use = () => {
+    setBusy("using");
+    setError(null);
+    void commands.syncUseRelay().then((r) => {
+      setBusy(null);
+      if (r.status === "error") {
+        setError(commandErrorText(r.error));
+        return;
+      }
+      const data = r.data;
+      if (data.status === "rejected" || data.status === "key_required") {
+        setError(linkFailureLines(data).join(" "));
+        return;
+      }
+      setOffer(null);
+      if (data.status !== "connected") {
+        onChanged(data.view, linkFailureLines(data).join(" "));
+        return;
+      }
+      const [, ...rest] = relayConnectedLines(data);
+      onConnected(data.view, { tone: rest.length > 0 ? "warn" : "ok", text: [text.connected, ...rest].join(" ") });
+    });
+  };
+  return (
+    <Group title={text.title} hint={text.hint}>
+      {offer?.status === "offer" && !offer.already_used ? (
+        <>
+          <DisclosureBody disclosure={offer.disclosure} />
+          <div className="actions">
+            <button type="button" disabled={busy !== null} onClick={use}>
+              {busy === "using" ? text.using : text.use}
+            </button>
+            <button type="button" className="secondary" disabled={busy !== null} onClick={() => setOffer(null)}>
+              {text.cancel}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="actions">
+          <button type="button" disabled={busy !== null} onClick={ask}>
+            {busy === "asking" ? text.asking : text.ask}
+          </button>
+        </div>
+      )}
+      {offer && (offer.status === "none" || offer.already_used) && (
+        <p className="callout tone-warn" role="status">
+          {offer.status === "none" ? offerNoneText(offer.code) : text.alreadyUsed}
+        </p>
+      )}
+      {error && <ErrorState message={error} />}
     </Group>
   );
 }
 
 /** 연결 끊기와 해제 안내(D-74 「대가」: 기기 목록이 둘 — 두 화면의 해제 안내에 서로를 적는다). 화면 안에서 한 번 더 묻는다. */
-function Disconnect({ view, onDone }: { view: RelayScreenView; onDone: (view: RelayScreenView) => void }) {
+function Disconnect({
+  view,
+  shared,
+  onDone,
+}: {
+  view: RelayScreenView;
+  shared: string[] | null;
+  onDone: (view: RelayScreenView) => void;
+}) {
   const text = t().relay.disconnect;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -304,7 +444,7 @@ function Disconnect({ view, onDone }: { view: RelayScreenView; onDone: (view: Re
   const gateway = gatewayUsersLine(view.gateway_users);
   return (
     <Group title={text.title} hint={text.hint}>
-      {disconnectNotes(view).map((note) => (
+      {disconnectNotes(view, shared).map((note) => (
         <p className="hint" key={note}>
           {note}
         </p>

@@ -1,13 +1,19 @@
 import type {
+  CommandError,
   GatewayUserView,
   PipelineDisclosureView,
   RelayCheckView,
+  RelayConnected,
   RelayProfileView,
   RelayScreenView,
+  SyncRelayOfferView,
 } from "../bindings.ts";
-import { t } from "../i18n/index.ts";
+import { commandErrorText } from "../format.ts";
+import { lookup, t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
-import { vendorName } from "./screen.ts";
+import { fieldErrorText, vendorName } from "./screen.ts";
+import { syncProblemText } from "./syncLogic.ts";
+import type { Notice } from "./ui.tsx";
 
 // 「릴레이」 화면(D-74 「기기 쪽 설정과 화면」)의 상태 → 문구. `relayLogic.test.ts` 가 시험한다.
 
@@ -58,16 +64,24 @@ export function integratedProfilesLine(view: RelayScreenView): string | null {
   return t().relay.integrated.profiles(names(view.integrated_profiles));
 }
 
+function providerNames(users: GatewayUserView[]): string {
+  const { parts } = t().relay.gateway;
+  return users.map((u) => `${parts[u.part]} ${u.provider}`).join(", ");
+}
+
 /** 끊으면 키가 없어지는 게이트웨이 제공자. 없으면 `null`. */
 export function gatewayUsersLine(users: GatewayUserView[]): string | null {
   if (users.length === 0) return null;
-  const text = t().relay.gateway;
-  return text.users(users.map((u) => `${text.parts[u.part]} ${u.provider}`).join(", "));
+  return t().relay.gateway.users(providerNames(users));
 }
 
-/** 해제 안내: 이 기기 토큰을 지운다 + 릴레이 서버의 토큰 해제 + (동기화를 쓰면) 동기화 기기 목록. D-74 「대가」. */
-export function disconnectNotes(view: RelayScreenView): string[] {
+/**
+ * 해제 안내: 서버의 토큰 해제 + (동기화를 쓰면) 동기화 기기 목록. D-74 「대가」. 동기화와 같은 기기 토큰(`shared`)이면 기기
+ * 해제 하나가 둘을 끊는다(D-91).
+ */
+export function disconnectNotes(view: RelayScreenView, shared: string[] | null = null): string[] {
   const text = t().relay.disconnect;
+  if (view.relay && shared?.includes(view.relay.id)) return [text.sharedDevice];
   return view.sync_connected ? [text.serverToken, text.alsoSync] : [text.serverToken];
 }
 
@@ -75,4 +89,74 @@ export function disconnectNotes(view: RelayScreenView): string[] {
 export function gatewayReplaceText(current: string | null | undefined, gateway: string): string | null {
   if (!current || current === gateway) return null;
   return t().relay.gateway.replace(current, gateway);
+}
+
+// ---- 동기화 서버의 릴레이(D-91 「앱의 연결」) ----
+
+/** 연결한 결과: 성공 문구, 지운 키의 제공자, 다른 릴레이를 바꿨으면 옛 기기 해제 부탁. */
+export function relayConnectedLines(result: Extract<RelayConnected, { status: "connected" }>): string[] {
+  const text = t().relay.connect;
+  const lines = [result.reconnected ? text.reconnected : text.connected];
+  if (result.keys_removed.length > 0) lines.push(text.keysRemoved(providerNames(result.keys_removed)));
+  if (result.replaced_other) lines.push(text.replacedOther);
+  return lines;
+}
+
+/** 연결하지 못한 까닭과 할 일. */
+export function linkFailureLines(result: Exclude<RelayConnected, { status: "connected" }>): string[] {
+  const text = t().relay.connect;
+  if (result.status === "rejected") return result.errors.map(fieldErrorText);
+  if (result.status === "key_required") return [text.keyRequired(result.providers.join(", "))];
+  const lines =
+    result.status === "not_applied"
+      ? [text.notApplied, ...(result.reason ? [text.notAppliedReason(result.reason)] : [])]
+      : [text.tokenNotStored];
+  if (result.keys_removed.length > 0) lines.push(text.keysRemoved(providerNames(result.keys_removed)));
+  return lines;
+}
+
+/** 제안을 보일 때: 서버에 쓸 릴레이가 있고 아직 쓰고 있지 않다. */
+export function offerVisible(offer: SyncRelayOfferView | null): offer is Extract<SyncRelayOfferView, { status: "offer" }> {
+  return offer?.status === "offer" && !offer.already_used;
+}
+
+/** 「이 서버의 릴레이도 쓰기」가 켜졌는가. 사람이 고르기 전(`choice` 가 `null`)에는 제안의 처음 값이다. */
+export function relayWanted(offer: SyncRelayOfferView | null, choice: boolean | null): boolean {
+  return offerVisible(offer) && (choice ?? offer.preselected);
+}
+
+type UseResult = { status: "ok"; data: RelayConnected } | { status: "error"; error: CommandError };
+
+/** 연결 흐름에서 「다음」을 눌렀다. 고른 때에만 릴레이를 쓰고, 알릴 것이 있으면 돌려준다. 실패해도 동기화 연결은 남는다. */
+export async function leaveScopes(wanted: boolean, useRelay: () => Promise<UseResult>): Promise<Notice | null> {
+  if (!wanted) return null;
+  const result = await useRelay();
+  const text = t().relay.syncRelay;
+  if (result.status === "error") {
+    return { tone: "error", text: [text.onlyRelayFailed, commandErrorText(result.error)].join(" ") };
+  }
+  const data = result.data;
+  if (data.status !== "connected") {
+    return { tone: "error", text: [text.onlyRelayFailed, ...linkFailureLines(data)].join(" ") };
+  }
+  const warn = data.keys_removed.length > 0 || data.replaced_other;
+  const [, ...rest] = relayConnectedLines(data);
+  return { tone: warn ? "warn" : "ok", text: [text.connected, ...rest].join(" ") };
+}
+
+/** 제안하지 못한 까닭(`RelayOfferFailure::code`): 릴레이 없음, 연결 확인의 코드, 동기화 오류의 종류. */
+export function offerNoneText(code: string): string {
+  if (code === "no_relay") return t().relay.syncRelay.none;
+  return lookup(t().relay.status.failures, code) ?? syncProblemText(code);
+}
+
+/** 「동기화 서버의 릴레이 쓰기」 단추: 동기화에 연결했고 그 릴레이를 쓰고 있지 않을 때. 아직 모르면(`null`) 숨긴다. */
+export function showSyncRelayButton(view: RelayScreenView, shared: string[] | null): boolean {
+  if (!view.sync_connected || shared === null) return false;
+  return !(view.relay?.in_use && shared.includes(view.relay.id));
+}
+
+/** 동기화를 끊으면 함께 끊기는 릴레이. 없으면 `null`. */
+export function sharedRelayLine(ids: string[]): string | null {
+  return ids.length > 0 ? t().sync.disconnect.shared(ids.join(", ")) : null;
 }

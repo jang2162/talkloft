@@ -12,6 +12,7 @@ use serde_json::json;
 use talkloft_config::Platform;
 use talkloft_engine::supervisor::SupervisorOptions;
 use talkloft_runtime::secrets::MemorySecretStore;
+use talkloft_runtime::sync::{RelayOffer, RelayOfferFailure, SYNC_TOKEN_SECRET};
 use talkloft_runtime::{Paths, Runtime, RuntimeOptions, SettingsSource};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -95,12 +96,10 @@ impl RunningRelay {
     }
 }
 
-fn connected(
-    result: Result<std::result::Result<host_relay::Connected, Vec<FieldError>>>,
-) -> host_relay::Connected {
+fn connected(result: Result<LinkResult>) -> host_relay::Connected {
     match result.unwrap() {
         Ok(connected) => connected,
-        Err(errors) => panic!("refused: {errors:?}"),
+        Err(failure) => panic!("refused: {failure:?}"),
     }
 }
 
@@ -201,9 +200,12 @@ fn bad_links_are_field_errors_with_codes() {
         ),
     ];
     for (link, code, path) in cases {
-        let errors = connect_flow(runtime.host(), &SecretString::from(link))
+        let failure = connect_flow(runtime.host(), &SecretString::from(link))
             .unwrap()
             .expect_err(link);
+        let LinkFailure::Rejected(errors) = failure else {
+            panic!("{link}: {failure:?}");
+        };
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].code, Some(code), "{link}");
         assert_eq!(errors[0].path, path);
@@ -420,4 +422,194 @@ fn use_relay_for_llm_rewrites_a_local_of_another_kind() {
         Some("https://relay.home.ts.net/v1")
     );
     assert_eq!(local.model, GATEWAY_MODEL);
+}
+
+// ---- 동기화 서버의 릴레이(D-91 「앱의 연결」) ----
+
+const DEVICE_TOKEN: &str = "device-token-0123456789";
+const SERVER: &str = "https://home.ts.net";
+
+/// 동기화에 연결한 것처럼 기기 토큰을 둔다. 끊기·견주기는 설정 DB 의 연결이 아니라 이 토큰을 본다.
+fn hold_device_token(runtime: &Runtime) {
+    runtime
+        .secrets()
+        .set_api_key(SYNC_TOKEN_SECRET, SecretString::from(DEVICE_TOKEN))
+        .unwrap();
+}
+
+fn use_server(runtime: &Runtime) -> UsedSyncRelay {
+    use_sync_relay(runtime.host(), SERVER, SecretString::from(DEVICE_TOKEN)).unwrap()
+}
+
+fn offer(preselected: bool) -> RelayOffer {
+    RelayOffer {
+        server_url: SERVER.to_owned(),
+        info: serde_json::from_value(json!({
+            "protocol": talkloft_llm::relay_proto::PROTOCOL_VERSION,
+            "relay_version": "0.1.1",
+            "bundle_schema": 1,
+            "upstreams": [{ "id": "stt", "role": "stt", "destination": { "kind": "own_server" },
+                "host": "127.0.0.1:1", "retention": "not_stored", "status": "up" }],
+        }))
+        .unwrap(),
+        preselected,
+        already_used: false,
+    }
+}
+
+#[test]
+fn the_offer_carries_the_disclosure_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let view = offer_view(&set(&runtime), Ok(offer(true)));
+    let SyncRelayOfferView::Offer {
+        host,
+        disclosure,
+        preselected,
+        already_used,
+    } = view
+    else {
+        panic!("{view:?}");
+    };
+    assert_eq!(host, "home.ts.net");
+    assert!(preselected && !already_used);
+    assert!(disclosure.audio && disclosure.dictionary);
+    assert_eq!(disclosure.relay_host, "home.ts.net");
+    assert_eq!(disclosure.upstreams.unwrap().len(), 1);
+    assert!(set(&runtime).config.pipeline.relays.is_empty());
+
+    assert_eq!(
+        offer_view(&set(&runtime), Err(RelayOfferFailure::NoRelay)),
+        SyncRelayOfferView::None {
+            code: "no_relay".to_owned()
+        }
+    );
+}
+
+#[test]
+fn using_the_server_relay_copies_the_device_token_and_keeps_the_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    hold_device_token(&runtime);
+    let used = use_server(&runtime);
+    assert!(used.result.is_ok() && !used.replaced_other);
+    let config = set(&runtime);
+    assert_eq!(
+        config.config.pipeline.relay.as_deref(),
+        Some(DESKTOP_RELAY_ID)
+    );
+    assert_eq!(config.config.pipeline.mode, PipelineMode::Steps);
+    assert_eq!(
+        host_relay::synced_relays(runtime.host()).unwrap(),
+        [DESKTOP_RELAY_ID]
+    );
+    // 다시 써도 「다른 릴레이를 바꿨다」가 아니다.
+    assert!(!use_server(&runtime).replaced_other);
+}
+
+#[test]
+fn using_the_server_relay_over_another_one_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    connect_fake(&runtime);
+    hold_device_token(&runtime);
+    assert!(use_server(&runtime).replaced_other);
+}
+
+#[test]
+fn connect_failures_keep_what_the_screen_has_to_say() {
+    let not_applied = link_refusal(RelayLinkError::NotApplied {
+        reason: Some("llm.providers.local: 키가 없다".to_owned()),
+        keys_removed: vec![("llm", "local".to_owned())],
+    })
+    .unwrap();
+    assert_eq!(
+        not_applied,
+        LinkFailure::NotApplied {
+            reason: Some("llm.providers.local: 키가 없다".to_owned()),
+            keys_removed: vec![GatewayUserView {
+                part: GatewayPart::Llm,
+                provider: "local".to_owned()
+            }],
+        }
+    );
+    let stored = link_refusal(RelayLinkError::TokenNotStored {
+        source: talkloft_runtime::SecretError::EmptyKey,
+        keys_removed: vec![("stt", "remote".to_owned())],
+    })
+    .unwrap();
+    assert!(
+        matches!(stored, LinkFailure::TokenNotStored { keys_removed } if keys_removed.len() == 1)
+    );
+    assert_eq!(
+        link_refusal(RelayLinkError::KeyRequired {
+            providers: vec!["dg".to_owned()]
+        })
+        .unwrap(),
+        LinkFailure::KeyRequired {
+            providers: vec!["dg".to_owned()]
+        }
+    );
+}
+
+#[test]
+fn releasing_before_a_sync_disconnect_removes_only_the_shared_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    hold_device_token(&runtime);
+    use_server(&runtime);
+    let uri = SecretString::from("talkloft-relay:1:AbCdEfGhIjKlMnOpQr:https://office.ts.net");
+    host_relay::connect(runtime.host(), "office", &uri).unwrap();
+    assert_eq!(
+        release_synced_relays(runtime.host()).unwrap(),
+        [DESKTOP_RELAY_ID]
+    );
+    assert_eq!(
+        set(&runtime)
+            .config
+            .pipeline
+            .relays
+            .keys()
+            .collect::<Vec<_>>(),
+        ["office"]
+    );
+}
+
+/// 동기화 끊기는 릴레이를 먼저 끊는다. 못 끊으면 동기화를 두고 까닭을 돌려주고, 「그래도 끊기」는 동기화만이라도 끊는다.
+#[tokio::test]
+async fn a_sync_disconnect_releases_the_relays_first() {
+    use std::sync::Mutex;
+    for (fails, force, order, disconnected) in [
+        (false, false, vec!["release", "disconnect"], true),
+        (true, false, vec!["release"], false),
+        (true, true, vec!["release", "disconnect"], true),
+    ] {
+        let log = Mutex::new(Vec::new());
+        let view = disconnect_releasing_relays(
+            force,
+            async {
+                log.lock().unwrap().push("release");
+                Ok(if fails {
+                    Err(RelayBlocked {
+                        error: CommandError::Keychain,
+                        errors: Vec::new(),
+                    })
+                } else {
+                    Ok(())
+                })
+            },
+            async {
+                log.lock().unwrap().push("disconnect");
+                Ok(true)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(*log.lock().unwrap(), order, "fails={fails} force={force}");
+        assert_eq!(
+            matches!(view, SyncDisconnectView::Disconnected { revoked: true }),
+            disconnected,
+            "{view:?}"
+        );
+    }
 }

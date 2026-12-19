@@ -11,6 +11,14 @@ import {
   gatewayReplaceText,
   gatewayUsersLine,
   integratedProfilesLine,
+  leaveScopes,
+  linkFailureLines,
+  offerNoneText,
+  offerVisible,
+  relayConnectedLines,
+  relayWanted,
+  sharedRelayLine,
+  showSyncRelayButton,
 } from "./relayLogic.ts";
 
 afterEach(() => setLang("ko"));
@@ -105,7 +113,7 @@ test("해제 안내: 릴레이 서버 토큰, 동기화를 쓰면 동기화 기�
   assert.equal(disconnectNotes(view()).length, 1);
   const both = disconnectNotes(view({ sync_connected: true }));
   assert.equal(both.length, 2);
-  assert.match(both[0]!, /token revoke/);
+  assert.match(both[0]!, /device revoke/);
   assert.match(both[1]!, /동기화/);
   assert.equal(gatewayUsersLine([]), null);
   assert.equal(
@@ -121,4 +129,85 @@ test("영어 문구도 같은 꼴이다", () => {
     "Your spoken audio, the dictionary and style and instructions are sent to the relay (relay.home.ts.net).",
   );
   assert.match(disconnectNotes(view({ sync_connected: true }))[1]!, /two device lists/);
+});
+
+const offer = (over: Record<string, unknown> = {}) =>
+  ({ status: "offer", host: "home.ts.net", disclosure: disclosure(), preselected: true, already_used: false, ...over }) as never;
+const removed = [{ part: "llm" as const, provider: "local" }];
+
+test("제안: 있고 아직 안 쓸 때만 보이고, 처음 값은 preselected 를 따른다", () => {
+  assert.equal(offerVisible(offer()), true);
+  assert.equal(offerVisible(offer({ already_used: true })), false);
+  assert.equal(offerVisible({ status: "none", code: "connect" }), false);
+  assert.equal(offerVisible(null), false);
+  assert.equal(relayWanted(offer(), null), true);
+  assert.equal(relayWanted(offer({ preselected: false }), null), false);
+  assert.equal(relayWanted(offer({ preselected: false }), true), true);
+  assert.equal(relayWanted(offer(), false), false);
+  assert.equal(relayWanted(null, true), false);
+});
+
+test("「다음」: 고른 때에만 릴레이를 쓰고, 실패해도 릴레이만 실패했다고 알린다", async () => {
+  let calls = 0;
+  const fail = async () => {
+    calls += 1;
+    return { status: "error" as const, error: { kind: "keychain" as const } };
+  };
+  assert.equal(await leaveScopes(false, fail), null);
+  assert.equal(calls, 0);
+  const notice = await leaveScopes(true, fail);
+  assert.equal(calls, 1);
+  assert.equal(notice?.tone, "error");
+  assert.match(notice!.text, /동기화는 연결됐고 릴레이만/);
+  assert.match(notice!.text, /「릴레이」 화면에서 다시/);
+  assert.match(notice!.text, /키체인/);
+  const done = await leaveScopes(true, async () => ({
+    status: "ok" as const,
+    data: { status: "connected" as const, reconnected: false, replaced_other: true, keys_removed: removed, view: view() },
+  }));
+  assert.equal(done?.tone, "warn");
+  assert.match(done!.text, /정리 local/);
+  assert.match(done!.text, /옛 릴레이 기기 해제를 부탁/);
+});
+
+test("연결 실패 셋은 서로 다른 할 일을 알리고, 지운 키의 제공자도 알린다", () => {
+  const keyRequired = linkFailureLines({ status: "key_required", providers: ["dg"] }).join(" ");
+  assert.match(keyRequired, /dg/);
+  assert.match(keyRequired, /키를 바꾼/);
+  const notApplied = linkFailureLines({ status: "not_applied", reason: "까닭 줄", keys_removed: removed, view: view() }).join(" ");
+  assert.match(notApplied, /까닭 줄/);
+  assert.match(notApplied, /설정 오류를 고치고 다시 연결/);
+  assert.match(notApplied, /정리 local/);
+  const notStored = linkFailureLines({ status: "token_not_stored", keys_removed: removed, view: view() }).join(" ");
+  assert.match(notStored, /다시 연결/);
+  assert.doesNotMatch(notStored, /설정 오류/);
+  assert.match(notStored, /정리 local/);
+});
+
+test("연결 결과: 지운 키가 있으면 그 제공자를 알린다", () => {
+  const lines = relayConnectedLines({ status: "connected", reconnected: true, replaced_other: false, keys_removed: removed, view: view() });
+  assert.equal(lines.length, 2);
+  assert.match(lines[1]!, /정리 local/);
+});
+
+test("제안이 없는 까닭과 「동기화 서버의 릴레이 쓰기」 단추", () => {
+  assert.match(offerNoneText("no_relay"), /릴레이가 없어요/);
+  assert.match(offerNoneText("connect"), /닿지 않아요/);
+  assert.match(offerNoneText("unreachable"), /서버에 닿지 못했어요/);
+  const synced = view({ sync_connected: true });
+  assert.equal(showSyncRelayButton(synced, []), true);
+  assert.equal(showSyncRelayButton(synced, ["home"]), false);
+  assert.equal(showSyncRelayButton({ ...synced, relay: { ...synced.relay!, in_use: false } }, ["home"]), true);
+  assert.equal(showSyncRelayButton({ ...synced, relay: null }, []), true);
+  assert.equal(showSyncRelayButton(synced, null), false);
+  assert.equal(showSyncRelayButton(view(), []), false);
+});
+
+test("같은 기기 토큰의 릴레이: 해제하면 동기화와 릴레이가 함께 끊긴다고 적는다", () => {
+  const synced = view({ sync_connected: true });
+  const shared = disconnectNotes(synced, ["home"]).join(" ");
+  assert.match(shared, /동기화와 릴레이가 함께 끊/);
+  assert.doesNotMatch(shared, /기기 목록이 둘/);
+  assert.equal(sharedRelayLine([]), null);
+  assert.match(sharedRelayLine(["home"])!, /home/);
 });

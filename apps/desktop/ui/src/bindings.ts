@@ -333,8 +333,14 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  되찾으면 연결 코드로 붙을 때처럼 몫 고르기와 첫 동기화(④)로 간다.
 	 */
 	syncConnectRecovery: (link: string, passphrase: string) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_connect_recovery", { link, passphrase })),
-	/**  「연결 끊기」: 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). 서버에서 이 기기를 해제했으면 `true`. */
-	syncDisconnect: () => typedError<boolean, CommandError>(__TAURI_INVOKE("sync_disconnect")),
+	/**  「연결 끊기」: 같은 기기 토큰을 쓰는 릴레이를 먼저 끊고, 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). */
+	syncDisconnect: (force: boolean) => typedError<SyncDisconnectView, CommandError>(__TAURI_INVOKE("sync_disconnect", { force })),
+	/**  동기화 서버에 릴레이가 있는지 한 번 묻는다. 화면은 연결 흐름과 사람이 누른 때에만 부른다(규칙 11). */
+	syncRelayOffer: () => typedError<SyncRelayOfferView, CommandError>(__TAURI_INVOKE("sync_relay_offer")),
+	/**  「이 서버의 릴레이도 쓰기」: 기기 토큰을 릴레이 토큰으로 복사해 잇는다. `pipeline.mode` 는 바꾸지 않는다(규칙 6). */
+	syncUseRelay: () => typedError<RelayConnected, CommandError>(__TAURI_INVOKE("sync_use_relay")),
+	/**  동기화를 끊으면 함께 끊기는 릴레이 ID. 서버에 묻지 않는다. */
+	syncSharedRelays: () => typedError<string[], CommandError>(__TAURI_INVOKE("sync_shared_relays")),
 	/**  지금 값. 설정 DB 만 읽고 릴레이에 묻지 않는다. */
 	relayScreen: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_screen")),
 	/**
@@ -346,7 +352,7 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	relayCheck: () => typedError<RelayCheckView, CommandError>(__TAURI_INVOKE("relay_check")),
 	/**
 	 *  「연결 끊기」([`disconnect_flow`]): 통합 처리였으면 `pipeline.mode` → `steps`, 릴레이 설정·토큰을 지운다. 릴레이 서버의
-	 *  토큰은 그대로다 — 화면이 `token revoke` 안내를 보인다.
+	 *  토큰은 그대로다 — 화면이 서버에서 기기를 해제하라는 안내를 보인다.
 	 */
 	relayDisconnect: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_disconnect")),
 	aboutView: () => __TAURI_INVOKE<AboutView>("about_view"),
@@ -2211,10 +2217,20 @@ disclosure: PipelineDisclosureView | null } |
  */
 { status: "failed"; code: string };
 
-/**  연결 결과. 거절이면 그 칸 옆 오류. */
+/**  연결 결과. 거절이면 그 칸 옆 오류. `NotApplied`·`TokenNotStored` 는 설정이 이미 바뀐 뒤라 새 화면 값을 함께 싣는다. */
 export type RelayConnected = { status: "connected"; 
 /**  같은 릴레이에 다시 연결했다(주소·토큰만 바뀜). */
-reconnected: boolean; view: RelayScreenView } | { status: "rejected"; errors: FieldError[] };
+reconnected: boolean; 
+/**  동기화 서버의 릴레이가 다른 릴레이 자리를 바꿨다. 옛 릴레이의 기기 해제는 그 운영자의 몫이다. */
+replaced_other: boolean; 
+/**  주소가 새 서버가 아니라 `api_key` 를 지운 제공자. */
+keys_removed: GatewayUserView[]; view: RelayScreenView } | { status: "rejected"; errors: FieldError[] } | 
+/**  이 릴레이의 토큰이 다른 서버 제공자의 필수 키다. 아무것도 바꾸지 않았다. */
+{ status: "key_required"; providers: string[] } | 
+/**  설정은 저장했지만 앱이 적용하지 못했다. 릴레이 토큰이 없다. */
+{ status: "not_applied"; reason: string | null; keys_removed: GatewayUserView[]; view: RelayScreenView } | 
+/**  설정은 적용했지만 보안 저장소에 토큰을 넣지 못했다. */
+{ status: "token_not_stored"; keys_removed: GatewayUserView[]; view: RelayScreenView };
 
 export type RelayConnectionView = {
 	id: string,
@@ -2598,11 +2614,23 @@ export type SyncDevicesView = {
 	revoked_since_key_change: number,
 };
 
+/**  동기화 끊기의 결과. */
+export type SyncDisconnectView = { status: "disconnected"; 
+/**  서버에서 이 기기를 해제했다. */
+revoked: boolean } | 
+/**  함께 끊을 릴레이를 끊지 못해 동기화를 두었다. 「그래도 끊기」(`force`)로 끊을 수 있다. */
+{ status: "relay_blocked"; error: CommandError; errors: FieldError[] };
+
 export type SyncErrorView = {
 	/**  [`SyncProblem::kind`]: 화면이 문구를 고른다. */
 	problem: string,
 	since: number | null,
 };
+
+/**  「이 서버의 릴레이도 쓰기」의 제안. */
+export type SyncRelayOfferView = 
+/**  `RelayOfferFailure::code`. */
+{ status: "none"; code: string } | { status: "offer"; host: string; disclosure: PipelineDisclosureView; preselected: boolean; already_used: boolean };
 
 /**  키 교체 결과. */
 export type SyncRotateView = {

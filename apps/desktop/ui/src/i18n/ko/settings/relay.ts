@@ -7,7 +7,7 @@ export const relay = {
     "직접 띄운 모델 릴레이가 받아쓰기를 한 번에 처리하게 해요(통합 처리). 릴레이에 닿지 않으면 그 발화는 이 기기가 지금처럼 단계별로 다시 해요.",
   connect: {
     title: "릴레이에 연결",
-    hint: "릴레이 서버에서 `talkloft-relay token create --name <기기 이름>` 이 보여 준 연결 링크를 붙여 넣으세요. 토큰은 키체인에만 둬요.",
+    hint: "서버 운영자가 관리자 콘솔이나 `talkloft-server device create --account <계정 ID> --name <기기 이름>` 으로 만든 연결 링크를 붙여 넣으세요(링크는 서버에 공개 주소가 있어야 나와요). 토큰은 키체인에만 둬요.",
     label: "연결 링크",
     placeholder: "talkloft-relay:1:…",
     submit: "연결",
@@ -17,6 +17,28 @@ export const relay = {
     replaceHint: "새 링크를 붙여 넣으면 지금 릴레이의 주소와 토큰이 그것으로 바뀌어요. 바꾸지 않으려면 그대로 두세요.",
     reconnected: "새 링크로 다시 연결했어요.",
     connected: "연결했어요. 아래 「연결 확인」이 릴레이에 한 번 물어봐요.",
+    keysRemoved: (names: string) => `주소가 새 서버가 아닌 제공자(${names})의 키는 지웠어요.`,
+    replacedOther: "옛 릴레이의 서버에는 이 기기가 남아 있어요. 서버 운영자에게 옛 릴레이 기기 해제를 부탁하세요.",
+    keyRequired: (providers: string) =>
+      `제공자(${providers})는 키가 꼭 필요한데 지금 릴레이 토큰을 키로 써서 연결하지 않았어요. 그 제공자의 키를 바꾼 뒤 다시 연결하세요.`,
+    notApplied: "설정은 저장했지만 앱이 적용하지 못해 릴레이 토큰을 두지 않았어요. 설정 오류를 고치고 다시 연결하세요.",
+    notAppliedReason: (reason: string) => `까닭: ${reason}`,
+    tokenNotStored: "설정은 바뀌었지만 키체인에 토큰을 넣지 못했어요. 다시 연결하세요.",
+  },
+  /** D-91 「앱의 연결」: 동기화 서버의 릴레이를 함께 쓴다(연결 흐름과 「릴레이」 화면의 단추). */
+  syncRelay: {
+    title: "동기화 서버의 릴레이",
+    hint: "동기화 서버에 릴레이가 있으면 같은 기기 토큰으로 쓸 수 있어요. 누를 때만 서버에 물어봐요.",
+    ask: "동기화 서버의 릴레이 쓰기",
+    asking: "확인하는 중…",
+    choose: "이 서버의 릴레이도 쓰기",
+    use: "쓰기",
+    cancel: "그만두기",
+    using: "연결하는 중…",
+    connected: "이 서버의 릴레이를 연결했어요.",
+    alreadyUsed: "이미 이 서버의 릴레이를 쓰고 있어요.",
+    none: "이 서버에는 쓸 릴레이가 없어요.",
+    onlyRelayFailed: "동기화는 연결됐고 릴레이만 연결하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.",
   },
   status: {
     title: "연결",
@@ -82,7 +104,10 @@ export const relay = {
     title: "연결 끊기",
     hint: "릴레이를 해제하면 이 기기의 토큰을 지우고, 통합 처리를 끄고, 릴레이 설정을 지워요.",
     /** D-74 「대가」: 기기 목록이 둘이다. 해제 안내에 서로를 적는다. */
-    serverToken: "릴레이 서버의 토큰은 남아요. 기기를 잃었으면 릴레이 서버에서 `talkloft-relay token revoke <기기 이름>` 으로 그 기기 토큰을 해제하세요.",
+    serverToken:
+      "서버의 토큰은 남아요. 기기를 잃었으면 서버 운영자가 관리자 콘솔이나 `talkloft-server device revoke <계정 ID> <기기 ID>` 로 그 기기를 해제해야 해요.",
+    sharedDevice:
+      "이 릴레이는 동기화와 같은 기기 토큰을 써요. 서버에서 이 기기를 해제하면 동기화와 릴레이가 함께 끊겨요. 잃은 기기는 「동기화」 화면의 기기 목록에서 해제하세요.",
     alsoSync: "동기화도 쓰고 있으면 「동기화」 화면의 기기 목록에서도 그 기기를 해제하세요 — 기기 목록이 둘이에요.",
     button: "연결 끊기",
     confirm: "정말 끊을까요?",

@@ -19,6 +19,7 @@ use tauri::State;
 use tauri_specta::Event;
 
 use crate::commands::{CommandError, CommandResult as Result, blocking, services};
+use crate::relay::{self, AppSettings, RelayConnected, SyncDisconnectView, SyncRelayOfferView};
 use crate::shell::{Services, Shell, lock};
 
 // ---- 화면 값 ----
@@ -677,15 +678,69 @@ pub async fn sync_revoke(shell: State<'_, Shell>, device_id: String) -> Result<(
     driver(&services)?.revoke(&device_id).await.map_err(problem)
 }
 
-/// 「연결 끊기」: 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). 서버에서 이 기기를 해제했으면 `true`.
+/// 동기화 서버에 릴레이가 있는지 한 번 묻는다. 화면은 연결 흐름과 사람이 누른 때에만 부른다(규칙 11).
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_disconnect(shell: State<'_, Shell>) -> Result<bool> {
+pub async fn sync_relay_offer(shell: State<'_, Shell>) -> Result<SyncRelayOfferView> {
     let services = Arc::clone(services(&shell)?);
-    let revoked = driver(&services)?.disconnect().await.map_err(problem)?;
-    services.sync_first_pending.store(false, Ordering::SeqCst);
-    services.after_sync(None).await;
-    Ok(revoked)
+    let offer = driver(&services)?.relay_offer().await;
+    blocking(move || {
+        let loaded = services
+            .runtime
+            .stored_settings()
+            .map_err(CommandError::of_settings_read)?;
+        Ok(relay::offer_view(&loaded.set, offer))
+    })
+    .await?
+}
+
+/// 「이 서버의 릴레이도 쓰기」: 기기 토큰을 릴레이 토큰으로 복사해 잇는다. `pipeline.mode` 는 바꾸지 않는다(규칙 6).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_use_relay(shell: State<'_, Shell>) -> Result<RelayConnected> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let (server_url, token) = driver(&services)?.relay_credentials().map_err(problem)?;
+        let used = relay::use_sync_relay(&AppSettings(&services), &server_url, token)?;
+        relay::finish_connect(&services, used.result, used.replaced_other)
+    })
+    .await?
+}
+
+/// 동기화를 끊으면 함께 끊기는 릴레이 ID. 서버에 묻지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_shared_relays(shell: State<'_, Shell>) -> Result<Vec<String>> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || relay::shared_relays(&AppSettings(&services))).await?
+}
+
+/// 「연결 끊기」: 같은 기기 토큰을 쓰는 릴레이를 먼저 끊고, 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_disconnect(shell: State<'_, Shell>, force: bool) -> Result<SyncDisconnectView> {
+    let services = Arc::clone(services(&shell)?);
+    let release = {
+        let services = Arc::clone(&services);
+        async move {
+            blocking(move || {
+                let released = relay::release_synced_relays(&AppSettings(&services));
+                // 일부만 끊고 실패했을 수도 있어 둘 다 키 상태를 다시 읽는다.
+                if !released.as_ref().is_ok_and(Vec::is_empty) {
+                    services.reload_keys();
+                }
+                released.map(|_| ())
+            })
+            .await
+        }
+    };
+    let disconnect = async {
+        let revoked = driver(&services)?.disconnect().await.map_err(problem)?;
+        services.sync_first_pending.store(false, Ordering::SeqCst);
+        services.after_sync(None).await;
+        Ok(revoked)
+    };
+    relay::disconnect_releasing_relays(force, release, disconnect).await
 }
 
 #[cfg(test)]

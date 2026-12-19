@@ -1,6 +1,10 @@
 <!-- source: README.md @ v0.1.1 -->
 <p align="center"><a href="README.md">English</a> | <b>한국어</b></p>
 
+<p align="center">
+  <img src="docs/manual/images/logo.png" width="120" alt="">
+</p>
+
 <h1 align="center">Talkloft</h1>
 
 <p align="center">말하면 다듬어진 글이 커서 자리에 들어갑니다. 어디서 처리할지는 직접 고릅니다: 내 기기, 내 서버, 또는 내 API 키.</p>

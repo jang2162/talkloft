@@ -163,17 +163,6 @@ body.settings-window {
 .brand-mark {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  display: grid;
-  place-items: center;
-}
-
-.brand-mark .icon {
-  width: 13px;
-  height: 13px;
-  stroke-width: 2.2;
 }
 
 .nav-group-title {

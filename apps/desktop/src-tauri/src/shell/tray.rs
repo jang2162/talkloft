@@ -28,6 +28,25 @@ const CONTENT_DEBUG: &str = "content_debug";
 
 const TOOLTIP: &str = "Talkloft";
 
+/// 메뉴 막대에 그릴 마크(검정과 투명만). 밝은 막대와 어두운 막대의 색은 macOS 가 바꾼다.
+#[cfg(target_os = "macos")]
+const MENU_BAR_MARK: Image<'_> = tauri::include_image!("icons/tray-template.png");
+
+/// 평소 아이콘이 템플릿 이미지인가. 점을 붙인 아이콘은 늘 아니다([`tray_icons`]).
+const NORMAL_IS_TEMPLATE: bool = cfg!(target_os = "macos");
+
+/// 평소 아이콘과, 내용 디버그 모드의 빨간 점을 붙인 아이콘. 점은 macOS 에서도 마크가 아니라 앱 아이콘에 붙인다 —
+/// 템플릿 이미지는 색을 버리므로 거기 붙이면 빨간 점이 막대 글자색이 되어 마크와 구별되지 않는다.
+fn tray_icons(app_icon: &Image<'_>) -> (Image<'static>, Image<'static>) {
+    let (width, height) = (app_icon.width(), app_icon.height());
+    let badged = Image::new_owned(badge_rgba(app_icon.rgba(), width, height), width, height);
+    #[cfg(target_os = "macos")]
+    let normal = MENU_BAR_MARK;
+    #[cfg(not(target_os = "macos"))]
+    let normal = app_icon.clone().to_owned();
+    (normal, badged)
+}
+
 pub struct Tray {
     status: MenuItem<Wry>,
     menu: Menu<Wry>,
@@ -101,17 +120,11 @@ impl Tray {
                     }
                 }
             });
-        let icons = app.default_window_icon().map(|icon| {
-            let normal = icon.clone().to_owned();
-            let badged = Image::new_owned(
-                badge_rgba(normal.rgba(), normal.width(), normal.height()),
-                normal.width(),
-                normal.height(),
-            );
-            (normal, badged)
-        });
+        let icons = app.default_window_icon().map(tray_icons);
         if let Some((normal, _)) = &icons {
-            builder = builder.icon(normal.clone());
+            builder = builder
+                .icon(normal.clone())
+                .icon_as_template(NORMAL_IS_TEMPLATE);
         }
         let icon = builder.build(app)?;
         Ok(Self {
@@ -196,8 +209,13 @@ impl Tray {
             None => {}
         }
         if let Some((normal, badged)) = &self.icons {
-            let icon = if text.is_some() { badged } else { normal };
-            self.icon.set_icon(Some(icon.clone()))?;
+            let (icon, is_template) = if text.is_some() {
+                (badged, false)
+            } else {
+                (normal, NORMAL_IS_TEMPLATE)
+            };
+            self.icon
+                .set_icon_with_as_template(Some(icon.clone()), is_template)?;
         }
         self.icon.set_tooltip(Some(match text {
             Some(text) => format!("{TOOLTIP} — {text}"),
@@ -247,6 +265,33 @@ fn menu_route(id: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_badge_keeps_its_color_next_to_the_normal_icon() {
+        let app_icon = tauri::include_image!("icons/32x32.png");
+        let (normal, badged) = tray_icons(&app_icon);
+        let reddish = |image: &Image<'_>| {
+            image
+                .rgba()
+                .chunks(4)
+                .filter(|p| p[3] == 255 && p[0] > 200 && p[1] < 100 && p[2] < 100)
+                .count()
+        };
+        assert_eq!(reddish(&normal), 0);
+        assert!(reddish(&badged) > 50);
+    }
+
+    /// 템플릿 이미지는 알파만 쓴다. 색이 들어 있으면 잘못된 원본에서 만든 것이다.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_menu_bar_mark_is_black_and_clear_only() {
+        let mark = MENU_BAR_MARK;
+        assert_eq!((mark.width(), mark.height()), (36, 36));
+        let pixels = || mark.rgba().chunks(4);
+        assert!(pixels().all(|p| p[..3] == [0, 0, 0]));
+        assert!(pixels().any(|p| p[3] == 255));
+        assert!(pixels().any(|p| p[3] == 0));
+    }
 
     #[test]
     fn content_debug_menu_opens_troubleshooting() {

@@ -211,9 +211,7 @@ export function Sidebar({
   return (
     <nav className="sidebar" aria-label={text.navLabel}>
       <p className="brand">
-        <span className="brand-mark">
-          <Icon name="mic" />
-        </span>
+        <img className="brand-mark" src="/favicon.svg" alt="" />
         talkloft
       </p>
       {navGroups().map((group, i) => (

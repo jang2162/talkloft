@@ -13,6 +13,11 @@ use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE};
 use crate::LEGACY_RELAY_DB_FILE;
 use crate::relay_store::{CONFIG_FILE, RELAY_DIR, prepare_private_dir};
 
+/// 옮기는 동안 대상 안에 두는 임시 폴더의 이름 앞부분.
+const WORK_PREFIX: &str = ".migrate-";
+
+const STILL_RUNNING: &str = "the old server is still running; stop it and migrate again";
+
 /// 옛 릴레이의 토큰을 받는 계정의 이름.
 const RELAY_ACCOUNT_NAME: &str = "가져온 릴레이 기기";
 
@@ -52,11 +57,8 @@ pub fn migrate(target: &Path, from: &MigrateSources, now: i64) -> anyhow::Result
 
     std::fs::create_dir_all(target)
         .with_context(|| format!("create the data folder {}", target.display()))?;
-    // 버리면 지워진다. 프로세스가 죽어 남은 것은 이름이 겹치지 않고 아무도 읽지 않는다.
-    let work = tempfile::Builder::new()
-        .prefix(".migrate-")
-        .tempdir_in(target)
-        .context("create a temporary folder in the data folder")?;
+    // 버리면 지워진다. 프로세스가 죽어 남으면 `open_db` 가 끝나지 않은 옮기기로 안다.
+    let work = work_dir(target)?;
 
     let new_db = work.path().join(DB_FILE);
     if let Some(source) = &sync_db {
@@ -107,25 +109,63 @@ pub fn migrate(target: &Path, from: &MigrateSources, now: i64) -> anyhow::Result
     })
 }
 
-/// `server.db` 가 옮기기를 마친 표시라 마지막에 놓는다. 그것이 실패하면 먼저 놓은 설정을 도로 치운다.
-fn place(work: &Path, target: &Path, with_config: bool) -> anyhow::Result<()> {
-    let relay = target.join(RELAY_DIR);
-    let made_relay = with_config && !relay.try_exists()?;
-    if with_config {
-        prepare_private_dir(&relay).with_context(|| format!("prepare {}", relay.display()))?;
-        std::fs::rename(work.join(CONFIG_FILE), relay.join(CONFIG_FILE))
-            .context("put relay.yaml in place")?;
+/// `dir` 에 있는 임시 폴더의 이름. 옮기는 중이거나 옮기다 죽어 남은 것이다. 없는 폴더는 빈 목록이다.
+pub fn unfinished(dir: &Path) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.starts_with(WORK_PREFIX) {
+            found.push(name);
+        }
     }
-    if let Err(e) = std::fs::rename(work.join(DB_FILE), target.join(DB_FILE)) {
+    found.sort();
+    Ok(found)
+}
+
+/// 토큰 해시와 봉투의 사본이 들어 0700 이다.
+fn work_dir(target: &Path) -> anyhow::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(WORK_PREFIX);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir_in(target)
+        .context("create a temporary folder in the data folder")
+}
+
+/// `server.db` 가 옮기기를 마친 표시라 마지막에 놓는다. 어느 이름 바꾸기든 실패하면 놓은 것을 도로 치운다.
+fn place(work: &Path, target: &Path, with_config: bool) -> anyhow::Result<()> {
+    // 시작한 뒤에 다른 실행이 놓은 것을 덮지 않는다.
+    refuse_used_target(target)?;
+    let relay = target.join(RELAY_DIR);
+    let config = relay.join(CONFIG_FILE);
+    let made_relay = with_config && !relay.try_exists()?;
+    let mut placed_config = false;
+    let placed = (|| {
         if with_config {
-            let _ = std::fs::remove_file(relay.join(CONFIG_FILE));
+            prepare_private_dir(&relay).with_context(|| format!("prepare {}", relay.display()))?;
+            std::fs::rename(work.join(CONFIG_FILE), &config).context("put relay.yaml in place")?;
+            placed_config = true;
+        }
+        std::fs::rename(work.join(DB_FILE), target.join(DB_FILE)).context("put server.db in place")
+    })();
+    if placed.is_err() {
+        if placed_config {
+            let _ = std::fs::remove_file(&config);
         }
         if made_relay {
             let _ = std::fs::remove_dir(&relay);
         }
-        return Err(e).context("put server.db in place");
     }
-    Ok(())
+    placed
 }
 
 /// 대상이 원본 폴더이거나 그 안이면 원본 폴더에 파일이 생긴다. 아직 없는 대상은 있는 조상까지 올라가 본다.
@@ -214,24 +254,76 @@ fn read_config(path: &Path) -> anyhow::Result<(Vec<u8>, RelayConfig)> {
     Ok((bytes, parsed))
 }
 
-/// DB 와 `-wal` 만 복사한다(`-shm` 은 SQLite 가 다시 만든다). `fs::copy` 는 읽기 전용 권한까지 옮기므로 내용만 옮긴다.
+/// DB 와 `-wal` 만 복사한다(`-shm` 은 SQLite 가 다시 만든다). 도는 원본의 사본은 행을 잃고도 내용 검사를 지날 수
+/// 있어, 누가 쥐고 있는지 먼저 보고 복사한 뒤 원본과 다시 견준다.
 fn copy_database(from: &Path, to: &Path) -> anyhow::Result<()> {
+    copy_database_with(from, to, || {})
+}
+
+/// `between` 은 복사와 견주기 사이에 돈다. 시험이 그 사이에 원본을 바꾼다.
+fn copy_database_with(from: &Path, to: &Path, between: impl FnOnce()) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    ensure!(!is_locked(from)?, STILL_RUNNING);
+    // `fs::copy` 는 읽기 전용 권한까지 옮기므로 내용만 옮긴다.
     for suffix in ["", "-wal"] {
-        let with = |p: &Path| {
-            let mut name = p.as_os_str().to_owned();
-            name.push(suffix);
-            PathBuf::from(name)
-        };
-        let source = with(from);
+        let source = with_suffix(from, suffix);
         let mut reader = match std::fs::File::open(&source) {
             Ok(file) => file,
             Err(e) if !suffix.is_empty() && e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e).with_context(|| format!("read {}", source.display())),
         };
-        std::io::copy(&mut reader, &mut std::fs::File::create(with(to))?)
-            .with_context(|| format!("copy {}", source.display()))?;
+        std::io::copy(
+            &mut reader,
+            &mut std::fs::File::create(with_suffix(to, suffix))?,
+        )
+        .with_context(|| format!("copy {}", source.display()))?;
+    }
+    between();
+    // `-wal` 이 생기거나 사라진 것도 다름이다.
+    for suffix in ["", "-wal"] {
+        let source = read_if_present(&with_suffix(from, suffix))?;
+        ensure!(
+            source == read_if_present(&with_suffix(to, suffix))?,
+            STILL_RUNNING
+        );
     }
     Ok(())
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn read_if_present(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+/// 다른 프로세스가 SQLite 연결을 쥐고 있는가. SQLite 는 연결을 쥔 동안 DB 파일의 공유 잠금 구간을 잠근다. 묻기만
+/// 하므로 원본은 그대로다. 물을 수 없는 파일 시스템이면 아니라고 답하고 복사 뒤의 견주기에 맡긴다.
+#[cfg(unix)]
+fn is_locked(path: &Path) -> anyhow::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    /// SQLite 의 `SHARED_FIRST`·`SHARED_SIZE`.
+    const SHARED_FIRST: libc::off_t = 0x4000_0002;
+    const SHARED_SIZE: libc::off_t = 510;
+
+    let file = std::fs::File::open(path).with_context(|| format!("read {}", path.display()))?;
+    // SAFETY: `flock` 은 정수 칸만 있는 C 구조체라 0 으로 채운 값이 옳다.
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as _;
+    lock.l_whence = libc::SEEK_SET as _;
+    lock.l_start = SHARED_FIRST;
+    lock.l_len = SHARED_SIZE;
+    // SAFETY: 열린 파일의 fd 와 살아 있는 `flock` 을 넘기고, `F_GETLK` 는 그 구조체에만 쓴다.
+    let asked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+    Ok(asked == 0 && i64::from(lock.l_type) != i64::from(libc::F_UNLCK))
 }
 
 /// 빈 파일이나 다른 DB 를 판 올리기에 넘기면 빈 서버가 만들어진다. 판 번호와 내용 검사로 거른다.
@@ -280,3 +372,6 @@ fn checkpoint(path: &Path) -> anyhow::Result<()> {
     ensure!(busy == 0, "the new database is in use");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

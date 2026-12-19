@@ -10,7 +10,7 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use talkloft_relay::{RelayConfig, Upstreams};
 use talkloft_relay_proto::ConnectUri;
-use talkloft_server::migrate::{MigrateSources, migrate};
+use talkloft_server::migrate::{MigrateSources, migrate, unfinished};
 use talkloft_server::relay_store::RELAY_DIR;
 use talkloft_server::{DEFAULT_LISTEN, RelayStore, Roles, Server, ServerOptions, open_db};
 use talkloft_sync_proto::path;
@@ -559,6 +559,16 @@ fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
                 ),
             }
             println!("The token is shown only now.");
+            if db
+                .accounts()?
+                .iter()
+                .any(|a| a.id == account && !a.relay_enabled)
+            {
+                eprintln!(
+                    "warning: relay is off for this account, so the device will be refused; run \
+                     `talkloft-server account relay {account} on`"
+                );
+            }
         }
         DeviceCommand::Move {
             account,
@@ -591,6 +601,12 @@ fn move_old(data_dir: &Path, sources: &MigrateSources) -> anyhow::Result<()> {
         for key in &report.unreadable_keys {
             println!("  {key}");
         }
+    }
+    for name in unfinished(data_dir)? {
+        println!(
+            "left over from an earlier move: {}; delete it if no other migrate is running",
+            data_dir.join(name).display()
+        );
     }
     println!(
         "After the new server has been used, do not go back to the old servers: devices would miss changes."

@@ -103,11 +103,18 @@ pub fn open_db(dir: &Path) -> anyhow::Result<Db> {
     Db::open_in(dir).with_context(|| format!("open the database in {}", dir.display()))
 }
 
-/// 옛 서버의 데이터만 있는 폴더를 그냥 열면 빈 서버로 떠서 기기가 모두 401 이 된다. `server.db` 를 만들기 전에
-/// 거절한다.
+/// 옛 서버의 데이터만 있는 폴더나 옮기기가 끝나지 않은 폴더를 그냥 열면 빈 서버로 떠서 기기가 모두 401 이 된다.
+/// `server.db` 를 만들기 전에 거절한다.
 fn refuse_legacy_folder(dir: &Path) -> anyhow::Result<()> {
     if dir.join(DB_FILE).try_exists()? {
         return Ok(());
+    }
+    if !migrate::unfinished(dir)?.is_empty() {
+        bail!(
+            "a move into {} did not finish or is still running. If no `talkloft-server migrate` is \
+             running, empty this folder and migrate again",
+            dir.display()
+        );
     }
     for old in [LEGACY_DB_FILE, LEGACY_RELAY_DB_FILE] {
         if dir.join(old).try_exists()? {

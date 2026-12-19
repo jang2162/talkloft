@@ -203,3 +203,25 @@ async fn a_private_relay_folder_is_left_alone() {
     drop(support::open(dir.path(), "sync,relay"));
     assert_eq!(changed(), before);
 }
+
+/// 옮기다 죽었거나 옮기는 중인 폴더를 빈 서버로 열지 않는다.
+#[tokio::test]
+async fn an_unfinished_move_is_refused() {
+    for with_config in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".migrate-abc")).unwrap();
+        if with_config {
+            support::write_relay_yaml(dir.path(), READY);
+        }
+        let error = Server::open(support::options(dir.path(), "sync,relay"))
+            .err()
+            .expect("an unfinished move must be refused");
+        assert!(error.to_string().contains("did not finish"), "{error}");
+        assert!(!dir.path().join("server.db").exists());
+    }
+    // 옮기기를 마친 폴더에 남은 것은 상관없다.
+    let dir = tempfile::tempdir().unwrap();
+    drop(support::open(dir.path(), "sync"));
+    std::fs::create_dir(dir.path().join(".migrate-abc")).unwrap();
+    drop(support::open(dir.path(), "sync,relay"));
+}

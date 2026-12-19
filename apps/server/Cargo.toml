@@ -35,6 +35,10 @@ tempfile.workspace = true
 # 관리 명령의 때 표시.
 jiff.workspace = true
 
+# 옮기기 전에 옛 서버가 원본을 쥐고 있는지 묻는다(migrate.rs).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 # 옮겨 온 동기화 시험: 실제 클라이언트(talkloft-sync)와 앱의 진입점(talkloft-host)이 서버와 맞물리는지 본다.
 talkloft-sync.workspace = true

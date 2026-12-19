@@ -269,6 +269,63 @@ fn admin_commands_refuse_an_old_data_folder() {
 }
 
 #[test]
+fn admin_commands_refuse_an_unfinished_move() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".migrate-abc")).unwrap();
+    for args in [
+        ["account", "list"].as_slice(),
+        &["invite", "create"],
+        &["admin-key", "create"],
+        &["device", "list"],
+    ] {
+        let error = fails(dir.path(), args);
+        assert!(error.contains("did not finish"), "{error}");
+    }
+    assert!(!dir.path().join("server.db").exists());
+}
+
+/// 릴레이가 꺼진 계정의 릴레이 기기 토큰은 401 이다. 만들되 켜는 법을 알린다.
+#[test]
+fn device_create_warns_when_the_account_has_no_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    for (flag, warned) in [(Some("--no-relay"), true), (None, false)] {
+        let mut args = vec!["account", "create", "--name", "a"];
+        args.extend(flag);
+        let account = field(&ok(dir.path(), &args), "account").to_owned();
+        let output = run(
+            dir.path(),
+            &["device", "create", "--account", &account, "--name", "p"],
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("token: "));
+        let hint = format!("account relay {account} on");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).contains(&hint),
+            warned,
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn migrate_names_leftover_temporary_folders() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("data");
+    std::fs::create_dir_all(target.join(".migrate-left")).unwrap();
+    let config = root.path().join("relay.yaml");
+    std::fs::write(&config, "llm: []\n").unwrap();
+    let text = ok(
+        &target,
+        &["migrate", "--relay-config", config.to_str().unwrap()],
+    );
+    assert!(
+        text.contains(".migrate-left") && text.contains("delete"),
+        "{text}"
+    );
+    assert!(target.join(".migrate-left").is_dir());
+}
+
+#[test]
 fn check_config_reads_the_file_in_the_data_folder() {
     let dir = tempfile::tempdir().unwrap();
     let text = ok(dir.path(), &["check-config"]);

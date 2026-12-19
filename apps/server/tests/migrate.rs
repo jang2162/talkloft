@@ -3,6 +3,7 @@
 mod support;
 
 use std::collections::BTreeMap;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
@@ -455,5 +456,68 @@ fn references_that_cannot_be_read_are_reported() {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+}
+
+/// 원본을 쥔 다른 프로세스 노릇. 아래 시험이 이 시험 바이너리를 다시 띄운다.
+#[test]
+#[ignore = "a helper process for a_source_held_by_another_process_is_refused"]
+fn hold_a_source() {
+    let Ok(db) = std::env::var("TALKLOFT_TEST_HOLD") else {
+        return;
+    };
+    let conn = open_wal(Path::new(&db));
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS held (v); INSERT INTO held VALUES (1);")
+        .unwrap();
+    println!("holding");
+    // 부모가 표준 입력을 닫거나 이 프로세스를 끝낼 때까지 쥔다.
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+/// 그 PID 로만 끝낸다.
+struct Holder(std::process::Child);
+
+impl Holder {
+    fn new(db: &Path) -> Self {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["hold_a_source", "--exact", "--ignored", "--nocapture"])
+            .env("TALKLOFT_TEST_HOLD", db)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let held = out.lines().any(|l| l.unwrap().contains("holding"));
+        let holder = Self(child);
+        assert!(held, "the helper did not open {db:?}");
+        holder
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// 도는 옛 서버의 원본은 거절하고 건드리지 않는다. 죽고 남은 `-wal` 은 옮긴다.
+#[cfg(unix)]
+#[test]
+fn a_source_held_by_another_process_is_refused() {
+    for (folder, file) in [("old-sync", "sync.db"), ("old-relay", "relay.db")] {
+        let old = Old::new();
+        let db = old.root.path().join(folder).join(file);
+        let holder = Holder::new(&db);
+        let before = (tree(&old.sync()), tree(&old.relay()));
+        let error = migrate(&old.target(), &old.all(), NOW).unwrap_err();
+        assert!(format!("{error:#}").contains("still running"), "{error:#}");
+        assert_eq!(names(&old.target()), Vec::<String>::new(), "{file}");
+        assert_eq!((tree(&old.sync()), tree(&old.relay())), before, "{file}");
+
+        drop(holder);
+        let wal = db.with_file_name(format!("{file}-wal"));
+        assert!(std::fs::metadata(wal).unwrap().len() > 0);
+        migrate(&old.target(), &old.all(), NOW).unwrap();
     }
 }

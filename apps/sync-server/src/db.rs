@@ -960,7 +960,7 @@ fn lock_for_opening(path: &Path, wait: Duration) -> Result<Option<std::fs::File>
         Ok(file) => file,
         // 다른 사용자(root)로 돌린 명령이 만든 잠금 파일이 서버를 못 뜨게 하지 않는다. DB 파일의 권한은 SQLite 가 본다.
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            tracing::warn!(%error, "cannot open the database lock file; opening the database without the lock");
+            tracing::warn!(lock = %lock.display(), %error, "cannot open the database lock file; opening the database without the lock");
             return Ok(None);
         }
         Err(source) => return Err(Error::Lock { lock, source }),

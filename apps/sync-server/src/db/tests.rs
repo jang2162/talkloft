@@ -897,6 +897,7 @@ fn waiting_is_announced_once() {
 }
 
 /// 폴더는 있으므로 「데이터 폴더를 만들 수 없다」로 말하지 않는다.
+#[cfg(unix)]
 #[test]
 fn a_lock_file_error_names_the_lock_file() {
     let dir = tempfile::tempdir().unwrap();

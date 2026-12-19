@@ -106,6 +106,65 @@ async fn an_empty_answer_still_passed_authentication() {
     );
 }
 
+/// 200 이어도 LLM 의 답이 아니면 연결됨이 아니다(주소를 잘못 적은 경우).
+#[tokio::test]
+async fn a_200_that_is_no_llm_answer_is_unrecognized() {
+    let huge = format!(r#"{{"pad":"{}"}}"#, "a".repeat(1024 * 1024));
+    let cases = [
+        ("html", "<html>hello</html>".to_owned()),
+        ("empty object", "{}".to_owned()),
+        ("other json", r#"{"status":"ok"}"#.to_owned()),
+        ("no choices", r#"{"choices":[]}"#.to_owned()),
+        ("empty choice", r#"{"choices":[{}]}"#.to_owned()),
+        ("too large", huge),
+    ];
+    for kind in [
+        LlmProviderType::OpenaiCompatible,
+        LlmProviderType::Anthropic,
+    ] {
+        for (name, body) in &cases {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body.clone()))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let config = config(kind, Some(format!("{}/v1", server.uri())));
+            let check = check_llm(&config, key(), WAIT).await;
+            assert_eq!(check, LlmCheck::Unrecognized, "{kind:?} {name}");
+        }
+    }
+}
+
+/// 답의 꼴은 맞고 글만 없거나 잘린 것은 연결된 것이다.
+#[tokio::test]
+async fn an_answer_shape_without_text_is_connected() {
+    let cases = [
+        (
+            LlmProviderType::OpenaiCompatible,
+            json!({ "choices": [{ "message": { "content": null }, "finish_reason": "stop" }] }),
+        ),
+        (
+            LlmProviderType::OpenaiCompatible,
+            json!({ "choices": [{ "finish_reason": "length" }] }),
+        ),
+        (
+            LlmProviderType::Anthropic,
+            json!({ "content": [], "stop_reason": "end_turn" }),
+        ),
+    ];
+    for (kind, body) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&server)
+            .await;
+        let config = config(kind, Some(format!("{}/v1", server.uri())));
+        let check = check_llm(&config, key(), WAIT).await;
+        assert_eq!(check, LlmCheck::Connected, "{body}");
+    }
+}
+
 #[tokio::test]
 async fn a_closed_port_and_a_slow_server_are_unreachable() {
     let closed = {

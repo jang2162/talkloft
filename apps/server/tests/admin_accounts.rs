@@ -544,11 +544,13 @@ async fn only_relay_devices_move() {
     let path = format!("/api/accounts/{from}/devices/{relay}/move");
     assert_eq!(
         console
-            .refused(&path, json!({ "to_account": "nope" }))
+            .refused(&path, json!({ "to_account": "이름-카나리아-to" }))
             .await,
         (404, "not_found".to_owned())
     );
     assert_eq!(console.snapshot(), snapshot);
+    // 거절한 요청의 본문 값은 감사 줄에 남지 않는다.
+    assert!(!log_text().contains("카나리아-to"), "{}", log_text());
     console.ok(&path, body).await;
     let moved = console.db().all_devices(Some(&to)).unwrap();
     assert_eq!(moved.len(), 1);
@@ -986,7 +988,7 @@ async fn a_dropped_request_is_still_audited() {
             .router
             .clone()
             .oneshot(request("POST", &path, &console.cookie, &body));
-        let dropped = tokio::time::timeout(Duration::from_millis(300), sent).await;
+        let dropped = tokio::time::timeout(Duration::from_secs(1), sent).await;
         assert!(dropped.is_err(), "{path}: answered while locked");
         lock.execute_batch("COMMIT").unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);

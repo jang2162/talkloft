@@ -358,13 +358,16 @@ async fn move_device(
     Path((id, device)): Path<(String, String)>,
     AdminJson(body): AdminJson<MoveDevice>,
 ) -> Result<StatusCode, AdminError> {
-    let target = format!("{}>{}", device_target(&id, &device), body.to_account);
-    audited("device_move", target, move |_| {
+    let target = device_target(&id, &device);
+    audited("device_move", target, move |target| {
         console
             .server
             .db
             .move_relay_device(&id, &device, &body.to_account)
-            .map_err(refused)
+            .map_err(refused)?;
+        // 확인하지 않은 본문 값은 감사 줄에 남기지 않는다. 옮긴 뒤에야 계정 ID 다.
+        *target = format!("{target}>{}", body.to_account);
+        Ok(())
     })
     .await
     .map(|()| StatusCode::NO_CONTENT)

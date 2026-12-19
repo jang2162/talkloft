@@ -220,6 +220,36 @@ impl LlmProvider for OpenAiCompatibleLlm {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
+        self.answer(req, cancel).await.map_err(|f| f.error)
+    }
+
+    /// 고정 내용에 `max_tokens: 1` 로 한 번 보낸다. 응답은 성공 상태이고 JSON 이면 되고, 내용·종료 사유(1토큰이라
+    /// 대개 `length`)는 보지 않는다. 연결 시간 제한이 있는 `warm_up_client` 로 보낸다(D-60).
+    async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> {
+        let body = WarmUpRequest {
+            model: &self.model,
+            messages: [Message {
+                role: "user",
+                content: WARM_UP_TEXT,
+            }],
+            max_tokens: 1,
+            stream: false,
+        };
+        let mut request = self.warm_up_client.post(self.endpoint.clone()).json(&body);
+        if let Some(key) = &self.api_key {
+            request = request.header(AUTHORIZATION, http::secret_header("Bearer ", key)?);
+        }
+        let _: serde::de::IgnoredAny = http::send_json(request, &cancel).await?;
+        Ok(())
+    }
+}
+
+impl OpenAiCompatibleLlm {
+    pub(crate) async fn answer(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+    ) -> Result<LlmResult, http::Failure> {
         let started = Instant::now();
         let system = req.system.expose();
         let mut messages = Vec::with_capacity(req.messages.len() + 1);
@@ -243,9 +273,13 @@ impl LlmProvider for OpenAiCompatibleLlm {
         if let Some(key) = &self.api_key {
             request = request.header(AUTHORIZATION, http::secret_header("Bearer ", key)?);
         }
-        let response: ChatResponse = http::send_json(request, &cancel).await?;
+        let response: ChatResponse = http::send_answer(request, &cancel).await?;
 
         let choice = response.choices.into_iter().next();
+        // 답의 꼴: 첫 `choices` 항목에 `message` 나 `finish_reason` 이 있다.
+        let shaped = choice
+            .as_ref()
+            .is_some_and(|c| c.message.is_some() || c.finish_reason.is_some());
         let finish_reason = choice.as_ref().and_then(|c| c.finish_reason.clone());
         let text = choice
             .and_then(|c| c.message)
@@ -254,10 +288,13 @@ impl LlmProvider for OpenAiCompatibleLlm {
         // 종료 사유를 먼저 본다. 잘리거나 걸러진 응답은 내용이 일부만 오고, 추론 토큰이 한도를 다 쓰면
         // 내용이 비어 오는데 그때도 원인은 「잘림」이다.
         if let Some(reason) = finish_reason.as_deref().and_then(abnormal_finish) {
-            return Err(ProviderError::invalid_output(reason));
+            return Err(ProviderError::invalid_output(reason).into());
         }
         if text.trim().is_empty() {
-            return Err(ProviderError::invalid_output(http::EMPTY_RESPONSE));
+            return Err(http::Failure {
+                error: ProviderError::invalid_output(http::EMPTY_RESPONSE),
+                unrecognized: !shaped,
+            });
         }
         let usage = response.usage;
         Ok(LlmResult {
@@ -267,25 +304,5 @@ impl LlmProvider for OpenAiCompatibleLlm {
             output_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
             elapsed: started.elapsed(),
         })
-    }
-
-    /// 고정 내용에 `max_tokens: 1` 로 한 번 보낸다. 응답은 성공 상태이고 JSON 이면 되고, 내용·종료 사유(1토큰이라
-    /// 대개 `length`)는 보지 않는다. 연결 시간 제한이 있는 `warm_up_client` 로 보낸다(D-60).
-    async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> {
-        let body = WarmUpRequest {
-            model: &self.model,
-            messages: [Message {
-                role: "user",
-                content: WARM_UP_TEXT,
-            }],
-            max_tokens: 1,
-            stream: false,
-        };
-        let mut request = self.warm_up_client.post(self.endpoint.clone()).json(&body);
-        if let Some(key) = &self.api_key {
-            request = request.header(AUTHORIZATION, http::secret_header("Bearer ", key)?);
-        }
-        let _: serde::de::IgnoredAny = http::send_json(request, &cancel).await?;
-        Ok(())
     }
 }

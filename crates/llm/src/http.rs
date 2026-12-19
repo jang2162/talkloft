@@ -168,6 +168,35 @@ impl CallError {
     }
 }
 
+/// 정리 요청의 실패. `unrecognized` 는 200 이지만 LLM 의 답이 아니었다는 표시다 — 발화 처리는 `error` 만 보고, 연결
+/// 확인([`crate::check_llm`])만 이 둘을 가른다.
+pub(crate) struct Failure {
+    pub(crate) error: ProviderError,
+    pub(crate) unrecognized: bool,
+}
+
+impl From<ProviderError> for Failure {
+    fn from(error: ProviderError) -> Self {
+        Self {
+            error,
+            unrecognized: false,
+        }
+    }
+}
+
+/// 정리 요청의 [`send_json`]. 읽지 못한 본문(JSON 이 아니거나 너무 큼)은 LLM 의 답이 아니다.
+pub(crate) async fn send_answer<T: DeserializeOwned>(
+    request: RequestBuilder,
+    cancel: &CancelToken,
+) -> Result<T, Failure> {
+    send_json_detailed(request, cancel)
+        .await
+        .map_err(|error| Failure {
+            unrecognized: matches!(error, CallError::Malformed | CallError::TooLarge),
+            error: error.into_provider_error(),
+        })
+}
+
 /// 요청을 보내고 성공 응답 본문을 `T` 로 읽는다. `cancel` 이 오면 요청 future 를 버려 연결을 끊고
 /// 곧바로 `Cancelled` 를 낸다.
 pub(crate) async fn send_json<T: DeserializeOwned>(

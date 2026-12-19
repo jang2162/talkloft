@@ -436,7 +436,8 @@ pub fn key_check_of(result: Result<(), ProviderError>, model: &str) -> KeyCheck 
 
 fn key_check(check: LlmCheck, model: &str) -> KeyCheck {
     match check {
-        LlmCheck::Connected => KeyCheck::Valid,
+        // 인증을 지난 것만 본다. 답의 꼴은 키 확인과 상관없다.
+        LlmCheck::Connected | LlmCheck::Unrecognized => KeyCheck::Valid,
         LlmCheck::AuthFailed => KeyCheck::InvalidKey,
         LlmCheck::ModelNotFound => KeyCheck::ModelNotFound {
             model: model.to_owned(),

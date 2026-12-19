@@ -4,8 +4,13 @@
 use std::time::Duration;
 
 use secrecy::SecretString;
-use talkloft_config::config_file::LlmProviderConfig;
-use talkloft_core::{CancelToken, ChatMessage, ChatRole, LlmRequest, ProviderError, Sensitive};
+use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
+use talkloft_core::{
+    CancelToken, ChatMessage, ChatRole, LlmRequest, LlmResult, ProviderError, Sensitive,
+};
+
+use crate::http::Failure;
+use crate::{AnthropicLlm, OpenAiCompatibleLlm};
 
 /// 확인 요청의 지시문과 본문. 고정 문장이다 — 받아쓴 내용이나 사용자 값을 싣지 않는다.
 const CHECK_SYSTEM: &str = "받아쓴 문장의 띄어쓰기와 문장 부호만 고쳐 그대로 돌려준다.";
@@ -16,6 +21,8 @@ const CHECK_TEXT: &str = "키 확인 문장입니다";
 pub enum LlmCheck {
     /// 정리 요청이 인증을 지났다.
     Connected,
+    /// 200 이지만 LLM 의 답이 아니다(JSON 이 아님, 너무 큼, 답의 꼴이 없음). 대개 주소가 틀렸다. [`check_llm`] 만 낸다.
+    Unrecognized,
     /// HTTP 401·403, 키가 필요한데 없음.
     AuthFailed,
     /// HTTP 404: 모델이 없다(또는 이 키로 쓸 수 없다).
@@ -34,9 +41,6 @@ pub async fn check_llm(
     api_key: Option<SecretString>,
     timeout: Duration,
 ) -> LlmCheck {
-    let Ok(llm) = crate::provider_from_config("check", config, api_key) else {
-        return LlmCheck::InvalidConfig;
-    };
     let request = LlmRequest {
         system: Sensitive::from(CHECK_SYSTEM),
         messages: vec![ChatMessage {
@@ -47,8 +51,31 @@ pub async fn check_llm(
         max_output_tokens: 32,
     };
     let cancel = CancelToken::new();
-    match tokio::time::timeout(timeout, llm.complete(request, cancel.clone())).await {
-        Ok(result) => llm_check_of(result.map(drop)),
+    match config.kind {
+        LlmProviderType::OpenaiCompatible => {
+            let Ok(llm) = OpenAiCompatibleLlm::from_config("check", config, api_key) else {
+                return LlmCheck::InvalidConfig;
+            };
+            within(timeout, &cancel, llm.answer(request, cancel.clone())).await
+        }
+        LlmProviderType::Anthropic => {
+            let Ok(llm) = AnthropicLlm::from_config("check", config, api_key) else {
+                return LlmCheck::InvalidConfig;
+            };
+            within(timeout, &cancel, llm.answer(request, cancel.clone())).await
+        }
+    }
+}
+
+async fn within(
+    timeout: Duration,
+    cancel: &CancelToken,
+    answer: impl Future<Output = Result<LlmResult, Failure>>,
+) -> LlmCheck {
+    match tokio::time::timeout(timeout, answer).await {
+        Ok(Ok(_)) => LlmCheck::Connected,
+        Ok(Err(failure)) if failure.unrecognized => LlmCheck::Unrecognized,
+        Ok(Err(failure)) => llm_check_of(Err(failure.error)),
         Err(_) => {
             cancel.cancel();
             LlmCheck::Unreachable

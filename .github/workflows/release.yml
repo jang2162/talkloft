@@ -168,7 +168,7 @@ jobs:
       # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
-          install_args: node pnpm cmake
+          install_args: node npm:pnpm cmake
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

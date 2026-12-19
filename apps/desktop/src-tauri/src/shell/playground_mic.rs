@@ -20,8 +20,7 @@ use std::time::Duration;
 
 use crate::dictation::{NotStarted, Recording, hold_while_recording};
 
-/// 녹음 길이 상한(playground.md 「입력과 다시 돌리기」, 근거는 판단 기록 `docs/superpowers/reports/2026-11-26-playground-record-c.md`
-/// 「구현 중에 코디네이터가 정한 것」). 플레이그라운드는 짧은 발화로 칸을 바꿔 보는 곳이고 오디오를 메모리에만 둔다
+/// 녹음 길이 상한(playground.md 「입력과 다시 돌리기」). 플레이그라운드는 짧은 발화로 칸을 바꿔 보는 곳이고 오디오를 메모리에만 둔다
 /// (16 kHz f32 라 5분에 약 19 MB).
 pub const LIMIT: Duration = Duration::from_secs(5 * 60);
 

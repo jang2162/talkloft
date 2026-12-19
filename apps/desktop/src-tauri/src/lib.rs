@@ -235,7 +235,7 @@ pub fn run() {
                 services.media.finish(std::time::Duration::from_secs(3));
             }
             // 받아 둔 업데이트를 설치한다(다음 시작부터 새 판, distribution.md 「자동 업데이트」). 받을 때 확인한 서명을
-            // 설치 직전에 한 번 더 확인한다. 실패하면 지금 판이 그대로 남고 로그에 까닭이 남는다.
+            // 설치 직전에 한 번 더 확인한다. 실패하면 지금 판이 그대로 남고, 까닭은 다음 실행의 「정보」가 보인다.
             if let Ok(services) = app.state::<shell::Shell>().services() {
                 let _ = services.updater.install_pending();
             }

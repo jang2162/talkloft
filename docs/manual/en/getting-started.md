@@ -50,12 +50,12 @@ Talkloft needs Accessibility access for the global shortcut, for sending the pas
 
 Talkloft checks for a new version only when you ask it to:
 
-- **Check for updates automatically** on: once a day, Talkloft downloads the new-version info (`latest.json`) from GitHub Releases. GitHub sees your Mac's IP address when it does. Nothing else is sent.
+- **Check for updates automatically** on: once a day, Talkloft downloads the new-version info (`latest.json`) from GitHub Releases. If there is a new version, it downloads the update file too. GitHub sees your Mac's IP address when it does. Nothing else is sent.
 - Off (the default): Talkloft checks only when you press **Check for Updates** in **Settings > About**.
 
 You can change the choice in the **Updates** setup step or in **Settings > About**.
 
-When a new version is found, Talkloft downloads it in the background and checks its signature. A file whose signature does not match is not installed, and **Settings > About** shows the reason. The new version is applied the next time Talkloft starts: press **Restart Now** in **Settings > About**, or quit Talkloft from the menu bar and open it again. Talkloft does not offer **Restart Now** while you are recording, while a dictation is being processed, or while the preview panel is open.
+When a new version is found, Talkloft downloads it in the background and checks its signature. A file whose signature does not match is not installed, and **Settings > About** shows the reason. The new version is applied the next time Talkloft starts. Press **Restart Now** in **Settings > About**, or quit Talkloft from the menu bar and open it again. Talkloft does not offer **Restart Now** while you are recording, while a dictation is being processed, or while the preview panel is open.
 
 Expected result: after the restart, **Settings > About** shows the new version.
 

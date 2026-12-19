@@ -120,6 +120,8 @@ plist = "1.10.1"
 tracing-appender = "0.2.5"
 # 로그 파일 이름의 날짜(사용자 시간대)와 `content_debug_until`(RFC 3339) 해석. config 검증도 같은 해석으로 본다.
 jiff = "0.2.38"
+# 업데이트의 판 비교. 업데이터 플러그인이 이미 쓰는 크레이트다.
+semver = "1.0.28"
 # 진단 정보 zip. 기본 기능은 C 라이브러리(bzip2·zstd·lzma)를 끌어오므로 순수 Rust deflate 만 켠다.
 zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
@@ -128,8 +130,8 @@ keyring = { version = "3.6.3", default-features = false }
 gethostname = "1.1.0"
 
 # talkloft-sync (D-71 작업 A). 암호는 RustCrypto 한 벌이다. sha2 0.10 과 같은 digest 0.10 세대에 맞춰
-# chacha20poly1305 0.10·hkdf 0.12·hmac 0.12·argon2 0.5 를 쓴다(새 세대로 올릴 때는 sha2 와 함께 올린다,
-# docs/superpowers/reports/2026-11-26-sync-a.md). 난수는 getrandom 으로 OS 에서 받는다.
+# chacha20poly1305 0.10·hkdf 0.12·hmac 0.12·argon2 0.5 를 쓴다. 새 세대는 digest 0.11 이라 sha2 가 두 벌이 된다 — 올릴 때는
+# sha2 와 함께 올린다. 난수는 getrandom 으로 OS 에서 받는다.
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 hkdf = "0.12.4"
 hmac = "0.12.1"
@@ -148,7 +150,7 @@ qrcode = { version = "0.14.1", default-features = false }
 
 # talkloft-opus (D-74 작업 B). 순수 Rust Opus 구현이다(C 빌드 없이 Android 두 대상에 교차 빌드된다). 0.1 판은
 # 판마다 인코더 출력이 바뀌므로 정확히 고정한다 — 올리면 평가 캐시가 저절로 갈리도록 `talkloft_opus::ENCODER` 도
-# 함께 바꾼다(시험이 Cargo.lock 과 견준다). 까닭은 docs/superpowers/reports/2026-11-26-opus-b.md.
+# 함께 바꾼다(시험이 Cargo.lock 과 견준다). 고른 까닭은 docs/guides/design/workspace.md 「`talkloft-opus`」.
 opus-rs = "=0.1.42"
 # 시험 전용: 기준 구현 libopus 1.6.1(opusic-sys 가 cmake 로 묶어 빌드)과 왕복을 맞댄다.
 opus = "=0.4.0"

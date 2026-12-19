@@ -21,6 +21,7 @@ export const about = {
       downloading: (version: string, percent: number | null) =>
         percent == null ? `Downloading version ${version}` : `Downloading version ${version} (${percent}%)`,
       ready: (version: string) => `Version ${version} is downloaded. Restart the app to apply it.`,
+      install_failed: (version: string, reason: string) => `Version ${version} wasn't installed when Talkloft quit. ${reason}`,
     },
     failed: {
       not_configured: "This build has no update signing key, so it can't check. Get new versions from GitHub Releases",
@@ -29,7 +30,8 @@ export const about = {
       bad_manifest: "Couldn't read the new-version info. Try again in a moment",
       no_release: "GitHub has no auto-update info. Download new versions from GitHub Releases",
       no_build_for_this_device: "The new version has no file for this Mac",
-      not_installable: "Not downloaded because this isn't the installed app",
+      not_installable: "Not checked because this isn't the installed app",
+      read_only_location: "Talkloft is in a place it can't change. Move it to the Applications folder, open it again, and check for updates",
       other: "Couldn't update. Report it with the diagnostics in Troubleshoot",
     },
     restart: "Restart Now",

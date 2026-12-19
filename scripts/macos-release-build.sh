@@ -196,6 +196,8 @@ if [[ "$step" != "package" ]]; then
     echo "error: $plist 의 LSMinimumSystemVersion 이 $min_macos 가 아니다(출시 설정이 합쳐지지 않았다)." >&2
     exit 1
   fi
+  # 판·번들 식별자·실행 파일 이름이 원본과 같은지.
+  scripts/check-bundle-plist.sh "$app" "$version"
   if [[ ! -f "$app/Contents/Resources/silero_vad_v4.onnx" ]]; then
     echo "error: 번들에 silero_vad_v4.onnx 가 없다(models.md 「카탈로그」)." >&2
     exit 1

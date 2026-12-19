@@ -1,6 +1,7 @@
 [tools]
 node = "24.21.0"
-pnpm = "10.33.0"
+# 옛 mise 의 기본 backend 로는 pnpm 11 이 깔리지 않는다. npm 패키지 그대로 받는다.
+"npm:pnpm" = "10.33.0"
 cmake = "4.1.6"
 # Android 앱(apps/android) 의 Gradle 이 쓰는 JDK(D-75 작업 A). Gradle 은 래퍼가 판을 고정한다.
 java = "temurin-21.0.12.1+1.0.LTS"

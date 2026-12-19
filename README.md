@@ -1,19 +1,16 @@
 <p align="center"><b>English</b> | <a href="README.ko.md">한국어</a></p>
 
 <p align="center">
-  <img src="docs/manual/images/logo.png" width="120" alt="">
+  <img src="docs/manual/images/logo.png" width="120" alt="Talkloft logo">
 </p>
 
 <h1 align="center">Talkloft</h1>
 
 <p align="center">Speak, and polished text lands at your cursor. You choose where it runs: your device, your server, or your own API keys.</p>
 
-<!--
-Screenshot slot: docs/manual/images/preview-panel.png (English UI), not captured yet.
 <p align="center">
-  <img src="docs/manual/images/preview-panel.png" width="700" alt="The preview panel showing a cleaned-up Korean sentence with one changed word highlighted, above the Insert and Edit keys">
+  <img src="docs/manual/images/preview-panel.png" width="700" alt="The preview panel with four cleaned-up Korean sentences, one corrected word highlighted in the first, and the Insert and Edit keys below">
 </p>
--->
 
 ## Overview
 
@@ -56,7 +53,9 @@ The check prints the file name followed by `OK`.
 
 ### Updates
 
-Talkloft checks for a new version only when you ask it to. With **Check for updates automatically** on (the last step of **Get Started**, or **Settings > About**), it downloads only the new-version info (`latest.json`) from GitHub Releases once a day, and GitHub sees your Mac's IP address when it does. When it is off (the default), Talkloft checks only when you press **Check for Updates** in **Settings > About**. A new version is downloaded in the background, its signature is checked, and it is applied when Talkloft restarts. See [Getting started](docs/manual/en/getting-started.md#updates) and [Where your data goes](docs/manual/en/data-and-privacy.md).
+Talkloft checks for a new version only when you ask it to. Turn on **Check for updates automatically** in the last step of **Get Started** or in **Settings > About** to check once a day. When the setting is off (the default), Talkloft checks only when you press **Check for Updates** in **Settings > About**.
+
+Each check downloads the new-version info (`latest.json`) from GitHub Releases. If there is a new version, Talkloft also downloads the update file in the background and checks its signature. The update is applied when Talkloft restarts. GitHub sees your Mac's IP address when Talkloft checks or downloads. See [Getting started](docs/manual/en/getting-started.md#updates) and [Where your data goes](docs/manual/en/data-and-privacy.md).
 
 ## Quick Start
 

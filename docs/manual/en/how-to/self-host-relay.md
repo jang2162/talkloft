@@ -28,7 +28,7 @@ Edit `relay.yaml`. It lists speech recognition (`stt`) and cleanup (`llm`) serve
 
 ## 2. Start the relay
 
-The relay is the `relay` service in the same `compose.yaml` as the sync server. Set `TALKLOFT_RELAY_PUBLIC_URL` in `.env` (copy `.env.example` if you have none) to the address your devices use to reach the relay, then start it:
+The relay is the `relay` service in the same `compose.yaml` as the sync server. If you have no `.env` file yet, copy `.env.example` to `.env`. In it, set `TALKLOFT_RELAY_PUBLIC_URL` to the address your devices use to reach the relay. If you keep `relay.yaml` somewhere else, set `TALKLOFT_RELAY_CONFIG_FILE` to its path. Then start the relay:
 
 ```bash
 docker compose --profile relay up -d --build
@@ -36,7 +36,7 @@ docker compose --profile relay up -d --build
 
 This also starts the sync server. To run only the relay, add the service name: `docker compose --profile relay up -d --build relay`.
 
-The relay listens on port `8790`, opened only on `127.0.0.1` in the example. To reach it from other machines, set `TALKLOFT_RELAY_BIND` in `.env` to this machine's private network address, or put a reverse proxy with HTTPS in front. After editing `relay.yaml`, reload it without a restart:
+The relay listens on port `8790`, opened only on `127.0.0.1` in the example. To reach it from other machines, set `TALKLOFT_RELAY_BIND` in `.env` to this machine's private network address. You can also put a reverse proxy with HTTPS in front. After editing `relay.yaml`, reload it without a restart:
 
 ```bash
 docker compose kill -s HUP relay

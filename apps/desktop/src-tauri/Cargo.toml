@@ -81,7 +81,7 @@ talkloft-relay.workspace = true
 zip.workspace = true
 # 업데이터 시험이 앱 설정의 공개키가 minisign 공개키인지 본다.
 base64.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util", "net", "io-util"] }
 # 정산이 오지 않는 붙여넣기를 흉내 낸다(`PasteInFlight::with_limit`).
 talkloft-platform = { workspace = true, features = ["test-support"] }
 # 로그를 보는 시험을 자식 프로세스 + 전역 구독자로 돌린다(`talkloft_core::test_support`).

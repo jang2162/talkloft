@@ -21,7 +21,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
-use tauri_plugin_updater::{Error as PluginError, Update, Updater};
+use tauri_plugin_updater::{Error as PluginError, Update, Updater, UpdaterBuilder, UpdaterExt};
 use tauri_specta::Event;
 
 use crate::commands::{CommandError, CommandResult};
@@ -36,8 +36,12 @@ pub const AUTO_CHECK_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
 pub const FIRST_TICK: Duration = Duration::from_secs(30);
 /// 자동 확인 판정 주기. 판정은 설정과 상태 파일만 보고 네트워크를 쓰지 않는다 — 켜고 하루가 지났을 때만 요청한다.
 pub const TICK: Duration = Duration::from_secs(60);
-/// 업데이트 요청 하나의 시간 제한(확인·받기 각각).
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// 확인 요청 전체의 시간 제한. 플러그인은 이것을 받기에 넘기지 않는다.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
+/// 확인과 받기에서 이만큼 한 바이트도 오지 않으면 끊는다. 이것이 없으면 잠자기나 망 전환으로 멈춘 받기가 끝나지 않고,
+/// [`UpdaterCore::check`] 의 잠금이 풀리지 않아 앱을 다시 켤 때까지 업데이트 확인도 막힌다. 받기 전체에는 제한을 두지
+/// 않는다 — 느린 망에서 늘 실패한다.
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 화면이 보는 업데이트 상태.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -494,8 +498,13 @@ pub fn configured_pubkey<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 
 /// 앱의 업데이터. 시간 제한만 더하고 주소·공개키는 플러그인 설정을 쓴다.
 pub fn make_updater<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> MakeUpdater {
-    use tauri_plugin_updater::UpdaterExt;
-    Box::new(move || app.updater_builder().timeout(REQUEST_TIMEOUT).build())
+    Box::new(move || limited(app.updater_builder(), STALL_TIMEOUT).build())
+}
+
+fn limited(builder: UpdaterBuilder, stall: Duration) -> UpdaterBuilder {
+    builder
+        .timeout(CHECK_TIMEOUT)
+        .configure_client(move |client| client.read_timeout(stall))
 }
 
 // ---- 명령 ----

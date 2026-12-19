@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde_json::json;
 use tauri::test::MockRuntime;
-use tauri_plugin_updater::UpdaterExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -17,6 +16,8 @@ const TEST_PUBKEY: &str = include_str!("../../tests/fixtures/updater/test-key.pu
 const SIGNATURE: &str = include_str!("../../tests/fixtures/updater/update.bin.sig");
 const ARTIFACT: &[u8] = include_bytes!("../../tests/fixtures/updater/update.bin");
 const NOW: i64 = 1_800_000_000_000;
+/// 시험의 「진행 없음」 제한. 루프백 서버는 바로 답한다.
+const STALL: Duration = Duration::from_millis(500);
 
 fn mock_app() -> tauri::App<MockRuntime> {
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
@@ -53,8 +54,7 @@ async fn harness(configured: bool) -> Harness {
         installable: true,
         data_dir: dir.path().to_path_buf(),
         make: Box::new(move || {
-            handle
-                .updater_builder()
+            limited(handle.updater_builder(), STALL)
                 .endpoints(vec![endpoint.clone()])?
                 .build()
         }),
@@ -185,6 +185,56 @@ async fn a_release_without_latest_json_says_so() {
 }
 
 // ---- (b) 서명이 틀린 파일 거절 ----
+
+/// 앞부분만 보내고 멈춘 받기는 실패로 끝나고 잠금을 푼다. 다음 확인은 다시 받는다.
+#[tokio::test]
+async fn a_stalled_download_fails_and_the_next_check_works() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let h = harness(true).await;
+    let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = stalled.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = stalled.accept().await.unwrap();
+        let mut request = [0_u8; 4096];
+        let _ = socket.read(&mut request).await.unwrap();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\npart")
+            .await
+            .unwrap();
+        // 연결을 열어 둔 채 더 보내지 않는다.
+        std::future::pending::<()>().await;
+    });
+    let mut broken = manifest(&h.server, "99.0.0", SIGNATURE);
+    broken["platforms"][tauri_plugin_updater::target().unwrap()]["url"] =
+        json!(format!("http://{address}/Talkloft.app.tar.gz"));
+    serve(&h.server, broken, ARTIFACT.to_vec()).await;
+
+    let phase = tokio::time::timeout(Duration::from_secs(20), h.core.check(Trigger::Manual, NOW))
+        .await
+        .expect("a stalled download must end");
+    assert_eq!(
+        phase,
+        UpdatePhase::Failed {
+            reason: UpdateFailure::Network
+        }
+    );
+    server.abort();
+
+    h.server.reset().await;
+    serve(
+        &h.server,
+        manifest(&h.server, "99.0.0", SIGNATURE),
+        ARTIFACT.to_vec(),
+    )
+    .await;
+    assert_eq!(
+        h.core.check(Trigger::Manual, NOW).await,
+        UpdatePhase::Ready {
+            version: "99.0.0".to_owned()
+        }
+    );
+}
 
 #[tokio::test]
 async fn a_tampered_update_file_is_rejected_with_the_reason_and_not_kept() {

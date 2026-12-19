@@ -286,7 +286,7 @@ test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세
   const about = createElement(UpdatesBody, { view: update, onChanged: () => undefined });
   const step = createElement(Onboarding, { step: "updates", readiness: null });
   for (const element of [about, step]) {
-    both(element, ["켜면 하루 한 번, 끄면 「업데이트 확인」을 누를 때만 확인해요."], ["On: once a day. Off: only when you press Check for Updates."]);
+    both(element, ["켜면 하루 한 번 확인해 새 판을 받아 두고, 끄면 「업데이트 확인」을 누를 때만 확인해요."], ["On: once a day, downloading any new version. Off: only when you press Check for Updates."]);
     for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, element), /latest\.json|IP|그 밖에는|Otherwise/);
   }
   both(about, ["녹음·처리·미리보기가 끝나면 재시작할 수 있어요."], ["You can restart once recording, processing, and the preview are done."]);

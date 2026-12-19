@@ -56,7 +56,8 @@ services:
       # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - relay-data:/data
-      - ./relay.yaml:/config/relay.yaml:ro
+      # 저장소를 다시 받는 서버에서는 저장소 밖의 파일을 가리킨다. 기본값은 이 폴더의 `relay.yaml` 이고 커밋되지 않는다.
+      - ${TALKLOFT_RELAY_CONFIG_FILE:-./relay.yaml}:/config/relay.yaml:ro
     ports:
       # 기본은 이 기계 안에서만 연다. 다른 기기에 직접 열려면 `.env` 에 이 기계의 사설망 주소를 넣는다.
       - "${TALKLOFT_RELAY_BIND:-127.0.0.1}:8790:8790"

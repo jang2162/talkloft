@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
 use talkloft_config::{ConfigSet, SecretRef};
-use talkloft_core::{CancelToken, ChatMessage, ChatRole, LlmRequest, ProviderError, Sensitive};
+use talkloft_core::ProviderError;
+use talkloft_llm::LlmCheck;
 
 /// 「API 먼저」·「API만」이 쓰는 제공자(D-07).
 pub const API_PROVIDER: &str = "anthropic-fast";
@@ -391,10 +392,6 @@ impl KeyCheck {
     }
 }
 
-/// 키 확인 요청의 지시문과 본문. 고정 문장이다 — 받아쓴 내용이나 사용자 값을 싣지 않는다.
-const KEY_CHECK_SYSTEM: &str = "받아쓴 문장의 띄어쓰기와 문장 부호만 고쳐 그대로 돌려준다.";
-const KEY_CHECK_TEXT: &str = "키 확인 문장입니다";
-
 /// 안내의 「키 저장하고 확인」: 확인한 뒤 결과와 상관없이 `store` 로 키를 넣는다(onboarding.md 「정리 방식(LLM)」 —
 /// 「실패해도 키는 저장하고 이유를 보인다」). 제공자 정의를 읽지 못했으면(`Err`, 설정 DB 읽기 실패) 확인 요청을
 /// 보내지 않고 [`KeyCheck::SettingsUnreadable`] 로 둔 채 저장은 계속한다. 저장이 실패한 것만 오류다.
@@ -424,50 +421,29 @@ pub async fn check_api_key(
     let Some(config) = provider.filter(|p| p.kind == LlmProviderType::Anthropic) else {
         return KeyCheck::NotConfigured;
     };
-    let llm = match talkloft_llm::provider_from_config(API_PROVIDER, config, Some(key)) {
-        Ok(llm) => llm,
-        Err(_) => return KeyCheck::NotConfigured,
-    };
-    let request = LlmRequest {
-        system: Sensitive::from(KEY_CHECK_SYSTEM),
-        messages: vec![ChatMessage {
-            role: ChatRole::User,
-            content: Sensitive::from(KEY_CHECK_TEXT),
-        }],
-        temperature: 0.0,
-        max_output_tokens: 32,
-    };
-    let cancel = CancelToken::new();
-    let result = tokio::time::timeout(timeout, llm.complete(request, cancel.clone())).await;
-    let check = match result {
-        Err(_) => {
-            cancel.cancel();
-            KeyCheck::Unreachable
-        }
-        Ok(result) => key_check_of(result.map(drop), &config.model),
+    let check = match talkloft_llm::check_llm(config, Some(key), timeout).await {
+        LlmCheck::InvalidConfig => return KeyCheck::NotConfigured,
+        check => key_check(check, &config.model),
     };
     tracing::info!(outcome = check.kind(), "api key checked");
     check
 }
 
-/// 요청 결과 → 확인 결과. 출력이 잘리거나 비어도(`InvalidOutput`) 인증은 지난 것이다.
+/// 요청 결과 → 확인 결과(`talkloft_llm::llm_check_of`).
 pub fn key_check_of(result: Result<(), ProviderError>, model: &str) -> KeyCheck {
-    match result {
-        Ok(()) | Err(ProviderError::InvalidOutput { .. }) => KeyCheck::Valid,
-        Err(ProviderError::Auth { .. }) => KeyCheck::InvalidKey,
-        Err(ProviderError::Timeout) => KeyCheck::Unreachable,
-        Err(ProviderError::Unavailable { detail }) if detail == "http 404" => {
-            KeyCheck::ModelNotFound {
-                model: model.to_owned(),
-            }
-        }
-        Err(ProviderError::Unavailable { detail })
-            if detail == "connect failed" || detail == "request failed" =>
-        {
-            KeyCheck::Unreachable
-        }
-        Err(ProviderError::Unavailable { detail }) => KeyCheck::Failed { detail },
-        Err(ProviderError::Cancelled) => KeyCheck::Unreachable,
+    key_check(talkloft_llm::llm_check_of(result), model)
+}
+
+fn key_check(check: LlmCheck, model: &str) -> KeyCheck {
+    match check {
+        LlmCheck::Connected => KeyCheck::Valid,
+        LlmCheck::AuthFailed => KeyCheck::InvalidKey,
+        LlmCheck::ModelNotFound => KeyCheck::ModelNotFound {
+            model: model.to_owned(),
+        },
+        LlmCheck::Unreachable => KeyCheck::Unreachable,
+        LlmCheck::Failed { detail } => KeyCheck::Failed { detail },
+        LlmCheck::InvalidConfig => KeyCheck::NotConfigured,
     }
 }
 

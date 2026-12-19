@@ -1,73 +1,97 @@
 name: Release
 
-# 태그 v0.x.y 를 밀면 태그 검사(꼴, 앱 버전과 같음, main 위의 커밋) → 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 → (서명·공증했고 업데이터 비밀값이 있으면)
-# 자동 업데이트 산출물·latest.json → GitHub Release 초안. 게시는 사람이 확인한 뒤 한다(distribution.md 「출시 빌드 과정」).
+# 태그 v0.x.y 를 밀면 계획(태그 꼴, 앱 버전과 같음, main 위의 커밋, 비밀값 유무) → 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 →
+# (서명·공증했고 업데이터 비밀값이 있으면) 자동 업데이트 산출물·latest.json → GitHub Release 초안. 게시는 사람이 확인한 뒤
+# 한다(distribution.md 「출시 빌드 과정」).
 # 앱은 게시된 최신 Release 의 latest.json 만 본다(releases/latest/download/latest.json) — 초안인 동안은 아무도 받지 않는다.
+#
+# 시험 실행(dry-run): 출시 파일을 바꾼 PR 과 손으로 부른 실행은 같은 길로 빌드·서명·공증까지 하고 거기서 끝난다. Release 를
+# 만들지 않고, 서명한 파일을 artifact 로 올리지 않는다(공개 저장소의 artifact 는 로그인한 누구나 받는다).
 on:
   push:
-    tags: ["v0.*.*"]
+    # 글롭은 넓게 받고 꼴은 plan 잡의 정규식이 거른다. 좁게 받으면 꼴이 틀린 태그(v1.0.0 등)가 아무 일도 일으키지 않는다.
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/macos-release-build.sh
+      - scripts/macos-updater-artifacts.sh
+      - scripts/verify-updater-signature.mjs
+      - scripts/codesign-kind.sh
+      - scripts/check-bundle-notices.sh
+      - scripts/check-bundle-plist.sh
+      - apps/desktop/src-tauri/tauri*.conf.json
+      - apps/desktop/src-tauri/Info.plist
+      - apps/desktop/src-tauri/Entitlements.plist
+      # 앱 버전의 원천. 버전을 올린 PR 이 새 버전의 파일 이름으로 이 길을 먼저 탄다.
+      - Cargo.toml
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # 긴 빌드 전에 태그를 본다. main 위의 커밋이 아니면 리뷰를 거치지 않은 코드가 서명돼 나간다. 이 검사는 그 커밋의
+  # 긴 빌드 전에 태그와 비밀값을 본다. main 위의 커밋이 아니면 리뷰를 거치지 않은 코드가 서명돼 나간다. 이 검사는 그 커밋의
   # 워크플로가 스스로 하는 것이라 우회할 수 있다 — GitHub 의 태그 ruleset 과 함께 둔다.
-  tag:
-    name: check the tag
+  plan:
+    name: plan
+    # 포크 PR 에는 비밀값이 없다.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+      tauri_cli: ${{ steps.version.outputs.tauri_cli }}
+      signing: ${{ steps.secrets.outputs.signing }}
+      updater: ${{ steps.secrets.outputs.updater }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
-      - env:
+      # 공개는 태그를 민 실행뿐이다. ref 만 보면 태그를 골라 손으로 부른 실행과 구별되지 않아 이벤트까지 본다.
+      - name: Version and tag
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
         run: |
-          if ! [[ "$TAG" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::태그 꼴이 v0.x.y 가 아니다: $TAG"
-            exit 1
-          fi
           version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
-          if [[ "$TAG" != "v$version" ]]; then
-            echo "::error::태그 $TAG 가 Cargo.toml 의 버전 v$version 과 다르다."
-            exit 1
+          [[ -n "$version" ]] || { echo "::error::Cargo.toml 에서 앱 버전을 읽지 못했다."; exit 1; }
+          publish=false
+          if [[ "$EVENT" == "push" && "$REF_TYPE" == "tag" ]]; then
+            publish=true
+            if ! [[ "$TAG" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::태그 꼴이 v0.x.y 가 아니다: $TAG"
+              exit 1
+            fi
+            if [[ "$TAG" != "v$version" ]]; then
+              echo "::error::태그 $TAG 가 Cargo.toml 의 버전 v$version 과 다르다."
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::태그 커밋이 main 위에 없다."
+              exit 1
+            fi
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::태그 커밋이 main 위에 없다."
-            exit 1
-          fi
+          # 업데이터 서명 잡은 저장소를 받지 않으므로 CLI 판을 여기서 넘긴다(package.json 이 정확한 판을 고정한다).
+          tauri_cli="$(node -p 'require("./apps/desktop/ui/package.json").devDependencies["@tauri-apps/cli"]')"
+          [[ "$tauri_cli" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::@tauri-apps/cli 판이 고정돼 있지 않다: $tauri_cli"; exit 1; }
+          {
+            echo "version=$version"
+            echo "publish=$publish"
+            echo "tauri_cli=$tauri_cli"
+          } >>"$GITHUB_OUTPUT"
 
-  ci:
-    needs: tag
-    uses: ./.github/workflows/ci.yml
-
-  macos:
-    name: macOS arm64
-    needs: ci
-    runs-on: macos-latest
-    # 공증은 앱과 dmg 두 번 기다린다.
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
-      # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
-      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
-        with:
-          install_args: node pnpm cmake
-      - run: pnpm install --frozen-lockfile
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      # 비밀값은 그것을 쓰는 스텝의 env 에만 둔다. 잡 env 에 두면 pnpm install·서드파티 액션·의존성의 build.rs·
-      # tauri build 가 모두 환경 변수로 본다. 여기서는 있는지만 출력으로 내보낸다(스텝 if 에서는 secrets 를 직접 못 본다).
+      # 있는지만 본다. 값이 아니라 참·거짓을 env 로 받는다.
       # 다섯 중 하나라도 있으면 다섯 다 있어야 한다. 일부만 넣은 실수가 조용히 unsigned 빌드가 되지 않게.
       #
       # 업데이터 비밀값(TAURI_SIGNING_PRIVATE_KEY·_PASSWORD)도 둘 다 있거나 둘 다 없어야 한다. 둘 다 있어도 macOS 서명이
@@ -76,18 +100,18 @@ jobs:
       - name: Check signing secrets
         id: secrets
         env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+          MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 != '' }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID != '' }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID != '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
         run: |
           present=()
           missing=()
           for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_NOTARY_KEY_P8 MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID; do
-            if [[ -n "${!name}" ]]; then present+=("$name"); else missing+=("$name"); fi
+            if [[ "${!name}" == "true" ]]; then present+=("$name"); else missing+=("$name"); fi
           done
           if [[ ${#present[@]} -eq 0 ]]; then
             echo "signing=false" >>"$GITHUB_OUTPUT"
@@ -99,30 +123,71 @@ jobs:
             exit 1
           fi
 
-          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" && -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
-            echo "updater=false" >>"$GITHUB_OUTPUT"
-            echo "::warning::업데이터 비밀값이 없어 latest.json 을 올리지 않는다(자동 업데이트 없음)."
-          elif [[ -z "$TAURI_SIGNING_PRIVATE_KEY" || -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
+          if [[ "$TAURI_SIGNING_PRIVATE_KEY" != "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
             echo "::error::업데이터 비밀값은 TAURI_SIGNING_PRIVATE_KEY·TAURI_SIGNING_PRIVATE_KEY_PASSWORD 둘 다 있어야 한다."
             exit 1
+          elif [[ "$TAURI_SIGNING_PRIVATE_KEY" != "true" ]]; then
+            echo "updater=false" >>"$GITHUB_OUTPUT"
+            echo "::warning::업데이터 비밀값이 없어 latest.json 을 올리지 않는다(자동 업데이트 없음)."
           elif [[ ${#present[@]} -eq 0 ]]; then
             echo "updater=false" >>"$GITHUB_OUTPUT"
             echo "::warning::macOS 서명 비밀값이 없어(unsigned) 자동 업데이트 산출물·latest.json 을 만들지 않는다."
           else
             echo "updater=true" >>"$GITHUB_OUTPUT"
           fi
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PUBLISH: ${{ steps.version.outputs.publish }}
+          SIGNING: ${{ steps.secrets.outputs.signing }}
+          UPDATER: ${{ steps.secrets.outputs.updater }}
+        run: |
+          {
+            echo "| version | publish | signed and notarized | auto-update files |"
+            echo "| --- | --- | --- | --- |"
+            echo "| $VERSION | $PUBLISH | $SIGNING | $UPDATER |"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  # PR 은 ci.yml 이 스스로 같은 시험을 돌리므로 여기서 한 번 더 돌리지 않는다.
+  ci:
+    needs: plan
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  macos:
+    name: macOS arm64
+    needs: [plan, ci]
+    # PR 에서는 ci 를 건너뛴다. 조건을 적지 않으면 건너뛴 잡에 기대는 이 잡도 건너뛰어진다.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
+    runs-on: macos-latest
+    # 공증은 앱과 dmg 두 번 기다린다.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
+      # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install_args: node npm:pnpm cmake
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # 비밀값은 그것을 쓰는 스텝의 env 에만 둔다. 잡 env 에 두면 pnpm install·서드파티 액션·의존성의 build.rs·
+      # tauri build 가 모두 환경 변수로 본다. 업데이터 비밀키는 이 잡에 아예 두지 않는다 — 새면 바꿀 수 없는 키인데 이 잡은
+      # 저장소 코드(PR 이면 병합 전 코드)를 돌린다. 여기서는 일회용 키로 만들고 `updater` 잡이 다시 서명한다.
 
       # 번들만 만든다. 이 스텝에는 비밀값도 키체인도 없다.
       - name: Build bundle
         run: scripts/macos-release-build.sh
         env:
           TALKLOFT_RELEASE_STEP: build
-          TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+          TALKLOFT_EXPECT_VERSION: ${{ needs.plan.outputs.version }}
 
       # 서명 인증서의 발급자(Developer ID G2 중간 인증서). 키체인에 없으면 codesign 이 인증서를 무효로 본다. 러너 이미지나
       # .p12 에 늘 들어 있다고 기대하지 않는다.
       - name: Apple intermediate certificate (Developer ID G2)
-        if: steps.secrets.outputs.signing == 'true'
+        if: needs.plan.outputs.signing == 'true'
         run: |
           cer="$RUNNER_TEMP/DeveloperIDG2CA.cer"
           curl -fsSL --retry 3 -o "$cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
@@ -135,14 +200,14 @@ jobs:
       # (실패해도) 지운다. 마지막 정리 스텝은 취소처럼 trap 이 못 도는 경우를 덮는다.
       - name: Sign, notarize and package
         env:
-          SIGNING: ${{ steps.secrets.outputs.signing }}
-          MACOS_CERTIFICATE_P12: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_CERTIFICATE_P12 || '' }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
-          MACOS_NOTARY_KEY_P8: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_NOTARY_KEY_P8 || '' }}
-          MACOS_NOTARY_KEY_ID: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_NOTARY_KEY_ID || '' }}
-          MACOS_NOTARY_ISSUER_ID: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_NOTARY_ISSUER_ID || '' }}
+          SIGNING: ${{ needs.plan.outputs.signing }}
+          MACOS_CERTIFICATE_P12: ${{ needs.plan.outputs.signing == 'true' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ needs.plan.outputs.signing == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_NOTARY_KEY_P8: ${{ needs.plan.outputs.signing == 'true' && secrets.MACOS_NOTARY_KEY_P8 || '' }}
+          MACOS_NOTARY_KEY_ID: ${{ needs.plan.outputs.signing == 'true' && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MACOS_NOTARY_ISSUER_ID: ${{ needs.plan.outputs.signing == 'true' && secrets.MACOS_NOTARY_ISSUER_ID || '' }}
           TALKLOFT_RELEASE_STEP: package
-          TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+          TALKLOFT_EXPECT_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           keychain="$RUNNER_TEMP/talkloft-signing.keychain-db"
           cleanup() {
@@ -150,6 +215,8 @@ jobs:
             security delete-keychain "$keychain" 2>/dev/null || true
           }
           trap cleanup EXIT
+          # 인증서·키 파일을 이 사용자만 읽게 만든다.
+          umask 077
 
           if [[ "$SIGNING" == "true" ]]; then
             keychain_password="$(openssl rand -hex 24)"
@@ -186,25 +253,38 @@ jobs:
           # 비밀값이 없으면 스크립트가 임시 서명으로 묶고 이름에 unsigned 를 붙인다.
           scripts/macos-release-build.sh
 
-      # 자동 업데이트 산출물: 서명·공증을 마친 번들을 .app.tar.gz 로 묶어 업데이터 키로 서명하고 latest.json 을 만든다.
-      # 업데이터 비밀키는 이 스텝 env 에만 있다(빌드·서명·공증 스텝은 보지 못한다).
-      - name: Updater artifacts
-        if: steps.secrets.outputs.updater == 'true'
+      # 자동 업데이트 산출물: 서명·공증을 마친 번들을 .app.tar.gz 로 묶어 일회용 키로 서명하고 latest.json 을 만든다. 운영 키
+      # 서명은 저장소를 받지 않는 `updater` 잡이 한다. 시험 실행은 비밀값 없이도 이 길을 끝까지 탄다.
+      - name: Updater artifacts (throwaway key)
+        if: needs.plan.outputs.signing == 'true' && (needs.plan.outputs.updater == 'true' || needs.plan.outputs.publish != 'true')
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           TALKLOFT_RELEASE_STEP: updater
-          TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
-          TALKLOFT_UPDATE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+          TALKLOFT_EXPECT_VERSION: ${{ needs.plan.outputs.version }}
+          TALKLOFT_UPDATE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ needs.plan.outputs.version }}
         run: |
-          scripts/macos-release-build.sh
+          key="$RUNNER_TEMP/throwaway-updater.key"
+          password="$(openssl rand -hex 24)"
+          pnpm --dir apps/desktop/ui exec tauri signer generate --ci -p "$password" -w "$key" >/dev/null
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$password" \
+            TALKLOFT_UPDATER_PUBKEY="$(cat "$key.pub")" scripts/macos-release-build.sh
+          rm -f "$key" "$key.pub"
           if [[ ! -s target/release/dist/latest.json ]]; then
-            echo "::error::업데이터 비밀값이 있는데 latest.json 이 만들어지지 않았다."
+            echo "::error::latest.json 이 만들어지지 않았다."
             exit 1
           fi
 
-      # Release 는 쓰기 권한을 가진 다음 잡이 만든다. 빌드(의존성의 build.rs 등)가 도는 이 잡의 토큰은 읽기뿐이다.
+      - name: List what was built
+        run: |
+          {
+            echo '```'
+            (cd target/release/dist && shasum -a 256 -- *)
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # 공개 실행만 올린다. 시험 실행의 서명된 앱을 올리면 병합하지 않은 코드의 서명된 앱을 누구나 받는다.
+      # Release 는 쓰기 권한을 가진 `draft` 잡이 만든다. 빌드(의존성의 build.rs 등)가 도는 이 잡의 토큰은 읽기뿐이다.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.plan.outputs.publish == 'true'
         with:
           name: release-macos
           path: target/release/dist/
@@ -215,13 +295,94 @@ jobs:
       - name: Remove signing material
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/throwaway-updater.key"
           security delete-keychain "$RUNNER_TEMP/talkloft-signing.keychain-db" 2>/dev/null || true
+
+  # 업데이터 운영 키로 다시 서명한다. 저장소를 받지 않고 캐시도 쓰지 않는다 — 키가 있는 러너에서 저장소 코드와 의존성이
+  # 돌지 않는다. 앱의 공개키와 짝인지는 키가 없는 `assets` 잡이 본다(`signer sign` 은 짝인지 보지 않는다).
+  # pnpm 은 러너에 없고 깔려면 저장소의 mise.toml 이 필요해, 러너에 있는 npx 로 판을 고정해 부른다.
+  updater:
+    name: sign the update
+    needs: [plan, macos]
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.updater == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-macos
+          path: dist
+      - name: Sign with the updater key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_CLI: ${{ needs.plan.outputs.tauri_cli }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          tarball="dist/Talkloft_${VERSION}_aarch64.app.tar.gz"
+          rm "$tarball.sig"
+          npx --yes "@tauri-apps/cli@$TAURI_CLI" signer sign --app-version "$VERSION" "$tarball" >/dev/null
+          test -s "$tarball.sig"
+          mkdir signed
+          jq --rawfile sig "$tarball.sig" \
+            '.platforms["darwin-aarch64"].signature = ($sig | gsub("\n"; ""))' dist/latest.json >signed/latest.json
+          mv "$tarball.sig" signed/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-updater-signature
+          path: signed/
+          if-no-files-found: error
+          retention-days: 3
+
+  # 올릴 파일을 모아 검사하고 체크섬을 적는다. 비밀값도 쓰기 토큰도 없다.
+  assets:
+    name: check the assets
+    needs: [plan, macos, updater]
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.macos.result == 'success' && (needs.updater.result == 'success' || needs.updater.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-macos
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.plan.outputs.updater == 'true'
+        with:
+          name: release-updater-signature
+          path: signed
+      - name: Verify the update signature and write checksums
+        env:
+          UPDATER: ${{ needs.plan.outputs.updater }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          if [[ "$UPDATER" == "true" ]]; then
+            cp signed/* dist/
+            tarball="dist/Talkloft_${VERSION}_aarch64.app.tar.gz"
+            pubkey="$(jq -r .plugins.updater.pubkey apps/desktop/src-tauri/tauri.conf.json)"
+            node scripts/verify-updater-signature.mjs "$tarball" "$tarball.sig" "$VERSION" "$pubkey"
+            # 앱은 .sig 파일이 아니라 latest.json 에 든 서명을 읽는다.
+            test "$(jq -r '.platforms["darwin-aarch64"].signature' dist/latest.json)" = "$(tr -d '\n' <"$tarball.sig")"
+            test "$(jq -r .version dist/latest.json)" = "$VERSION"
+          fi
+          # 목록 파일 자신이 들어가지 않게 밖에 쓴 뒤 옮긴다.
+          (cd dist && sha256sum -- *) >"$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" dist/SHA256SUMS
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
 
   # 저장소를 받지 않고 앞 잡이 만든 파일만 올린다 — 쓰기 토큰이 있는 러너에서 저장소 코드가 돌지 않는다.
   draft:
     name: draft release
-    needs: macos
+    needs: [plan, assets]
+    # `updater` 를 건너뛴 실행에서도 돌아야 해 조건을 직접 적는다.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.plan.outputs.publish == 'true' && needs.assets.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -229,7 +390,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: release-macos
+          name: release-assets
           path: dist
       - name: Create draft release
         env:

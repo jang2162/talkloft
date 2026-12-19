@@ -1,6 +1,6 @@
 # 동기화 클라이언트와 프로토콜 (D-71)
 
-- 상태: 확정 (2026-11-26). 작업 A 구현(`talkloft-sync-proto`, `talkloft-sync`, 설정 DB 2판, [판단 기록](../../superpowers/reports/2026-11-26-sync-a.md)). 서버와 HTTP 전송은 작업 B([판단 기록](../../superpowers/reports/2026-11-26-sync-b.md)). host 의 동기화 구동·runtime 의 타이머·CLI·설정 창 「동기화」 화면과 되감긴 서버 알아보기는 작업 C([판단 기록](../../superpowers/reports/2026-11-26-sync-c.md)). 받아쓰기 기록 몫(기본 꺼짐)은 작업 D([판단 기록](../../superpowers/reports/2026-11-28-sync-history-d.md)). 키 교체와 복구 흐름은 작업 F([D-79](../../adr/d-79-sync-key-rotation-handover.md), [판단 기록](../../superpowers/reports/2026-11-28-sync-keys-f.md)).
+- 상태: 확정. 서버, 기기 쪽 동기화, CLI, 설정 창 「동기화」 화면, 받아쓰기 기록 몫(기본 꺼짐), 키 교체와 복구까지 구현돼 있다.
 - 관련 결정: [D-71](../../adr/d-71-self-hosted-sync.md)(이 문서의 결정), [D-79](../../adr/d-79-sync-key-rotation-handover.md)(키 교체 뒤 새 키를 받는 길), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-21 크레이트](../../adr/d-21-workspace.md), [저장소](storage.md) 「설정 DB」, [설정](config.md), [배포](distribution.md) 「버전과 호환」
 
 한 사람이 여러 기기에서 같은 프로필·사전·프롬프트 사용자 층으로 받아쓰도록, 설정 DB 의 행을 사용자가 띄운 서버를 거쳐 암호문으로 주고받는다. 서버는 내용도 행의 이름도 모르고 순서만 지킨다. 합치는 일은 기기가 하고, 모든 기기가 같은 규칙(행 단위 마지막 수정 우선)으로 같은 답을 낸다. 무엇을 왜 동기화하는지, 계정·연결·화면은 D-71 이 정하고 이 문서는 그 아래의 모양(테이블, 키, 봉투, 와이어, 한 번의 동기화)을 정한다.

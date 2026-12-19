@@ -9,6 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Media while recording** in **General > Input** pauses what is playing, or lowers the Mac's volume to 20%, while you record, and puts it back when recording ends. Talkloft resumes only what it paused. The default, **Leave as is**, changes nothing.
+- `TALKLOFT_SYNC_BIND` and `TALKLOFT_RELAY_BIND` in the server's `.env` choose the address each port opens on, and `TALKLOFT_RELAY_CONFIG_FILE` sets where `relay.yaml` is.
+- A `SHA256SUMS` file on the release page lists the checksum of every file in the release.
+
+### Changed
+
+- Talkloft has a new logo, in the app icon, the menu bar, Settings, and the Android launcher. The accent color is now the teal of the logo, on the desktop and on Android.
+- Self-hosted servers read their addresses from a `.env` file next to `compose.yaml`. If you run a server from an earlier version, do this before you update it:
+  - Copy `.env.example` to `.env`, and set `TALKLOFT_SYNC_PUBLIC_URL`. It no longer defaults to `http://localhost:8787`. Without it, `invite create` prints only the invite code.
+  - If you edited the `ports` lines in `compose.yaml`, restore the file and set `TALKLOFT_SYNC_BIND` or `TALKLOFT_RELAY_BIND` instead.
+
+### Fixed
+
+- An update download that stops receiving data now ends after 60 seconds. Before, it never ended, and checking for updates did nothing until you restarted Talkloft.
+- If an update cannot be installed when Talkloft quits, the **About** screen says why the next time you open it. When Talkloft runs from a place it cannot change, such as the opened `.dmg`, it asks you to move it to the Applications folder before it downloads anything.
 
 ## [0.1.1] - 2026-12-18
 

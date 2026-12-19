@@ -41,6 +41,10 @@ struct Harness {
 }
 
 async fn harness(configured: bool) -> Harness {
+    harness_with(configured, true, false).await
+}
+
+async fn harness_with(configured: bool, installable: bool, read_only: bool) -> Harness {
     let server = MockServer::start().await;
     let app = mock_app();
     let handle = app.handle().clone();
@@ -51,7 +55,8 @@ async fn harness(configured: bool) -> Harness {
     let core = UpdaterCore::new(CoreParts {
         current_version: "0.1.0".to_owned(),
         configured,
-        installable: true,
+        installable,
+        read_only: Box::new(move || read_only),
         data_dir: dir.path().to_path_buf(),
         make: Box::new(move || {
             limited(handle.updater_builder(), STALL)
@@ -340,6 +345,131 @@ async fn a_build_without_a_public_key_never_asks() {
     );
     assert!(requested_paths(&h.server).await.is_empty());
     assert!(!h.core.view(true).configured);
+}
+
+/// 개발 빌드·번들 밖의 실행은 확인도 하지 않는다. 자동 확인은 조용하고, 단추를 누르면 까닭을 보인다.
+#[tokio::test]
+async fn a_run_that_cannot_install_never_asks() {
+    let h = harness_with(true, false, false).await;
+    serve(
+        &h.server,
+        manifest(&h.server, "99.0.0", SIGNATURE),
+        ARTIFACT.to_vec(),
+    )
+    .await;
+
+    assert!(!h.core.tick(true, NOW).await);
+    assert_eq!(h.core.phase(), UpdatePhase::Idle);
+    assert_eq!(
+        h.core.check(Trigger::Manual, NOW).await,
+        UpdatePhase::Failed {
+            reason: UpdateFailure::NotInstallable
+        }
+    );
+    assert!(requested_paths(&h.server).await.is_empty());
+}
+
+#[test]
+fn only_a_release_build_in_an_app_bundle_may_install() {
+    let bundled = Path::new("/Applications/Talkloft.app/Contents/MacOS/talkloft-app");
+    let bare = Path::new("/work/target/debug/talkloft-app");
+    assert!(may_install(bundled, false, false));
+    assert!(!may_install(bundled, true, false), "a development bundle");
+    assert!(may_install(bundled, true, true), "the local update test");
+    assert!(!may_install(bare, false, false));
+    assert!(!may_install(bare, true, true));
+}
+
+/// DMG 안에서 연 앱: 새 판이 있다는 것까지만 보고, 받지 않고 옮기라고 알린다.
+#[tokio::test]
+async fn an_app_on_a_read_only_volume_says_so_before_downloading() {
+    let h = harness_with(true, true, true).await;
+    serve(
+        &h.server,
+        manifest(&h.server, "99.0.0", SIGNATURE),
+        ARTIFACT.to_vec(),
+    )
+    .await;
+
+    assert_eq!(
+        h.core.check(Trigger::Manual, NOW).await,
+        UpdatePhase::Failed {
+            reason: UpdateFailure::ReadOnlyLocation
+        }
+    );
+    assert_eq!(requested_paths(&h.server).await, ["/latest.json"]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_sealed_system_volume_is_read_only_and_the_temp_dir_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(on_read_only_volume(Path::new("/")));
+    assert!(!on_read_only_volume(dir.path()));
+    assert!(!on_read_only_volume(Path::new("/no/such/path")));
+}
+
+// ---- 끝날 때의 설치 실패 ----
+
+fn restarted(dir: &Path, current_version: &str) -> Arc<UpdaterCore> {
+    UpdaterCore::new(CoreParts {
+        current_version: current_version.to_owned(),
+        configured: true,
+        installable: true,
+        read_only: Box::new(|| false),
+        data_dir: dir.to_path_buf(),
+        make: Box::new(|| Err(PluginError::ReleaseNotFound)),
+        busy: Box::new(|| false),
+        changed: Box::new(|| {}),
+    })
+}
+
+/// 설치는 창이 닫힌 뒤에 돈다. 실패한 까닭을 다음 실행이 보이고, 다시 확인하면 사라진다.
+#[tokio::test]
+async fn a_failed_install_is_shown_on_the_next_start_until_the_next_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = restarted(dir.path(), "0.1.0")
+        .installed("0.2.0".to_owned(), Err(UpdateFailure::ReadOnlyLocation));
+    assert_eq!(result, Err(UpdateFailure::ReadOnlyLocation));
+
+    let shown = UpdatePhase::InstallFailed {
+        version: "0.2.0".to_owned(),
+        reason: UpdateFailure::ReadOnlyLocation,
+    };
+    // 「정보」를 열지 않고 다시 끝내도 남는다.
+    assert_eq!(restarted(dir.path(), "0.1.0").phase(), shown);
+    let core = restarted(dir.path(), "0.1.0");
+    assert_eq!(core.phase(), shown);
+
+    core.check(Trigger::Manual, NOW).await;
+    assert_ne!(core.phase(), shown);
+    assert_eq!(restarted(dir.path(), "0.1.0").phase(), UpdatePhase::Idle);
+}
+
+#[test]
+fn a_failed_install_is_forgotten_once_that_version_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let _ = restarted(dir.path(), "0.1.0").installed("0.2.0".to_owned(), Err(UpdateFailure::Other));
+    assert_eq!(restarted(dir.path(), "0.2.0").phase(), UpdatePhase::Idle);
+    assert_eq!(
+        UpdaterStore::new(dir.path()).load().install_failure,
+        None,
+        "the note is removed, not only hidden"
+    );
+}
+
+/// 이 칸이 없던 판이 쓴 상태 파일도 읽는다(읽지 못하면 하루 한 번 세기가 처음으로 돌아간다).
+#[test]
+fn a_state_file_without_the_install_note_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(STATE_FILE),
+        format!(r#"{{"version":1,"last_attempt_ms":{NOW},"last_success_ms":null}}"#),
+    )
+    .unwrap();
+    let file = UpdaterStore::new(dir.path()).load();
+    assert_eq!(file.last_attempt_ms, Some(NOW));
+    assert_eq!(file.install_failure, None);
 }
 
 // ---- (d) 녹음·처리·미리보기 중에는 재시작을 묻지 않는다 ----

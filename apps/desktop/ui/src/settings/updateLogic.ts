@@ -21,6 +21,8 @@ export function updateStatus(phase: UpdatePhase): { text: string; tone: Tone } {
       return { text: text.status.ready(phase.version), tone: "ok" };
     case "failed":
       return { text: updateFailureText(phase.reason), tone: phase.reason.kind === "bad_signature" ? "error" : "warn" };
+    case "install_failed":
+      return { text: text.status.install_failed(phase.version, updateFailureText(phase.reason)), tone: "warn" };
   }
 }
 
@@ -44,7 +46,9 @@ export function restartPrompt(view: UpdateView): "offer" | "waiting" | null {
   return null;
 }
 
-/** 홈 알림: 받아 둔 새 판이 있을 때만. */
-export function homeUpdateNotice(view: UpdateView | null): string | null {
-  return view?.phase.kind === "ready" ? t().home.updateReady(view.phase.version) : null;
+/** 홈 알림: 받아 둔 새 판이 있거나, 지난 실행이 끝날 때 설치하지 못했을 때. */
+export function homeUpdateNotice(view: UpdateView | null): { text: string; tone: Tone } | null {
+  if (view?.phase.kind === "ready") return { text: t().home.updateReady(view.phase.version), tone: "ok" };
+  if (view?.phase.kind === "install_failed") return updateStatus(view.phase);
+  return null;
 }

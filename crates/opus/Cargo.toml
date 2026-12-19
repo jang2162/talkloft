@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 # Opus 인코드·디코드와 조각 본문 틀(D-74 「Opus 압축 업로드」). 인코더 의존은 이 크레이트 하나에 가둔다 —
-# 바꿀 때 이 크레이트만 고친다(인코더를 고른 까닭: docs/superpowers/reports/2026-11-26-opus-b.md).
+# 바꿀 때 이 크레이트만 고친다(인코더를 고른 까닭: docs/guides/design/workspace.md 「`talkloft-opus`」).
 [dependencies]
 opus-rs.workspace = true
 thiserror.workspace = true

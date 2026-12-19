@@ -2,19 +2,16 @@
 <p align="center"><a href="README.md">English</a> | <b>한국어</b></p>
 
 <p align="center">
-  <img src="docs/manual/images/logo.png" width="120" alt="">
+  <img src="docs/manual/images/logo.png" width="120" alt="Talkloft 로고">
 </p>
 
 <h1 align="center">Talkloft</h1>
 
 <p align="center">말하면 다듬어진 글이 커서 자리에 들어갑니다. 어디서 처리할지는 직접 고릅니다: 내 기기, 내 서버, 또는 내 API 키.</p>
 
-<!--
-스크린샷 자리: docs/manual/images/ko/preview-panel.png (한국어 화면), 아직 찍지 않음.
 <p align="center">
-  <img src="docs/manual/images/ko/preview-panel.png" width="700" alt="정리된 한국어 문장과 바뀐 낱말 하나를 표시한 미리보기 패널, 아래에 입력·고치기 키">
+  <img src="docs/manual/images/ko/preview-panel.png" width="700" alt="정리된 한국어 문장 네 개와 첫 문장에서 고친 낱말 하나를 표시한 미리보기 패널, 아래에 입력·고치기 키">
 </p>
--->
 
 ## 소개
 
@@ -57,7 +54,9 @@ shasum -a 256 -c Talkloft_<version>_aarch64.dmg.sha256
 
 ### 업데이트
 
-Talkloft 는 사용자가 시킬 때만 새 판을 확인합니다. **업데이트 자동 확인**(첫 실행 안내의 마지막 단계, 또는 **설정 > 정보**)을 켜면 하루 한 번 GitHub Releases 에서 새 판 정보(`latest.json`)만 받고, 이때 GitHub 에 Mac 의 IP 주소가 보입니다. 끄면(기본값) **설정 > 정보** 의 **업데이트 확인** 을 누를 때만 확인합니다. 새 판은 백그라운드로 받아 서명을 확인한 뒤, Talkloft 를 다시 시작할 때 적용합니다. 자세한 내용은 [시작하기](docs/manual/ko/getting-started.md#업데이트)와 [데이터가 가는 곳](docs/manual/ko/data-and-privacy.md)을 보세요.
+Talkloft 는 사용자가 시킬 때만 새 판을 확인합니다. 하루 한 번 확인하게 하려면 **시작하기** 의 마지막 단계나 **설정 > 정보** 에서 **업데이트 자동 확인** 을 켜세요. 끄면(기본값) **설정 > 정보** 의 **업데이트 확인** 을 누를 때만 확인합니다.
+
+확인할 때마다 GitHub Releases 에서 새 판 정보(`latest.json`)를 받습니다. 새 판이 있으면 업데이트 파일도 백그라운드로 받아 서명을 확인합니다. 새 판은 Talkloft 를 다시 시작할 때 적용됩니다. 확인하거나 받을 때 GitHub 에 Mac 의 IP 주소가 보입니다. 자세한 내용은 [시작하기](docs/manual/ko/getting-started.md#업데이트)와 [데이터가 가는 곳](docs/manual/ko/data-and-privacy.md)을 보세요.
 
 ## 빠른 시작
 

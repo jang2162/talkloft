@@ -23,6 +23,7 @@ export const about = {
       downloading: (version: string, percent: number | null) =>
         percent == null ? `새 판 ${version} 을 받는 중이에요` : `새 판 ${version} 을 받는 중이에요 (${percent}%)`,
       ready: (version: string) => `새 판 ${version} 을 받아 두었어요. 앱을 다시 시작하면 적용돼요.`,
+      install_failed: (version: string, reason: string) => `앱을 끝낼 때 새 판 ${version} 을 설치하지 못했어요. ${reason}`,
     },
     failed: {
       not_configured: "이 빌드에는 업데이트 서명 키가 없어 확인할 수 없어요. 새 판은 GitHub Releases 에서 받으세요",
@@ -31,7 +32,8 @@ export const about = {
       bad_manifest: "새 판 정보를 읽지 못했어요. 잠시 뒤 다시 확인해 주세요",
       no_release: "GitHub 에 자동 업데이트 정보가 없어요. 새 판은 GitHub Releases 에서 직접 받으세요",
       no_build_for_this_device: "새 판에 이 Mac 용 파일이 없어요",
-      not_installable: "설치한 앱에서 연 것이 아니라 업데이트를 받지 않았어요",
+      not_installable: "설치한 앱에서 연 것이 아니라 업데이트를 확인하지 않았어요",
+      read_only_location: "Talkloft 가 바꿀 수 없는 자리에 있어요. 앱을 「응용 프로그램」 폴더로 옮겨 다시 연 뒤 업데이트를 확인해 주세요",
       other: "업데이트하지 못했어요. 문제 해결의 진단 정보로 알려 주세요",
     },
     restart: "지금 재시작",

@@ -20,7 +20,7 @@ import { setLang } from "../i18n/index.ts";
 const profile = (over = {}) => ({
   id: "ai_coding",
   name: "AI 코딩",
-  color: "#7c5cff",
+  color: DEFAULT_COLOR,
   icon: "⌘",
   source: "app_match",
   ...over,
@@ -32,7 +32,7 @@ test("녹음: 프로필 이름·색과 고른 방식. 프로필 아이콘은 쓰
   assert.equal(view.startedAt, 1000);
   assert.equal(view.head.name, "AI 코딩");
   assert.equal("icon" in view.head, false);
-  assert.equal(view.head.accent, "#7c5cff");
+  assert.equal(view.head.accent, DEFAULT_COLOR);
   assert.deepEqual(view.head.pick, { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" });
 });
 
@@ -62,9 +62,9 @@ test("프로필 색이 바탕과 대비가 모자라면 이름은 기본 글자�
   const dark = pillHead(profile({ color: "#1a237e" }), "dark");
   assert.equal(dark.nameColor, PILL_FG.dark);
   assert.equal(dark.accent, "#1a237e");
-  // 기본 보라는 어두운 알약에서 글자로는 모자라다(4.5:1 미만).
-  const purple = pillHead(profile(), "dark");
-  assert.equal(purple.nameColor, PILL_FG.dark);
+  // 기본 색은 어두운 알약에서 글자로는 모자라다(4.5:1 미만).
+  const base = pillHead(profile(), "dark");
+  assert.equal(base.nameColor, PILL_FG.dark);
   assert.equal(pillHead(profile({ color: "#1a237e" }), "light").nameColor, "#1a237e");
   // 노랑은 밝은 알약 위에서 읽히지 않는다.
   assert.equal(pillHead(profile({ color: "#ffeb3b" }), "light").nameColor, PILL_FG.light);

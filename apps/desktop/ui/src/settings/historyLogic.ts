@@ -3,6 +3,7 @@ import type { Tone } from "../format.ts";
 import type { IconName } from "../iconPaths.ts";
 import { t } from "../i18n/index.ts";
 import { type NamedProfile, profileName } from "../i18n/profileName.ts";
+import { DEFAULT_COLOR } from "../pill/view.ts";
 
 // 「기록」 화면의 순수 함수(storage.md 「수정을 어떻게 수집하나」, D-68 「기록」): 경로 필터, 드롭다운 값, 날짜 묶음, 상태
 // 칩, 빈 목록 문구. `historyLogic.test.ts` 가 시험한다.
@@ -251,9 +252,6 @@ export function highlighted(item: { status: string; created_at_ms: number | null
   return statusChip(item.status, false)?.attention === true && item.created_at_ms >= now - ATTENTION_WINDOW_MS;
 }
 
-/** 프로필 편집 화면의 기본 색과 같다(색을 정하지 않은 프로필). */
-export const PROFILE_DEFAULT_COLOR = "#7c5cff";
-
 /**
  * 줄의 프로필 색 점. 지금 설정에 있는 프로필이면 그 색(없으면 기본 색)과 이름, 지운 프로필이면 색 없이 id 다. 프로필이 없는
  * 발화는 점이 없다.
@@ -265,5 +263,5 @@ export function profileDot(
   if (profileId == null) return null;
   const profile = profiles.find((p) => p.id === profileId);
   if (!profile) return { color: null, name: profileId };
-  return { color: profile.color ?? PROFILE_DEFAULT_COLOR, name: profileName(profile) };
+  return { color: profile.color ?? DEFAULT_COLOR, name: profileName(profile) };
 }

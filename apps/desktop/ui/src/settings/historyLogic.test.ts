@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ROUTES } from "../bindings.ts";
+import { DEFAULT_COLOR } from "../pill/view.ts";
 import {
   attentionChipLabel,
   clockText,
@@ -182,7 +183,7 @@ test("the profile dot uses the profile colour, a default, or none", () => {
     { id: "code", name: null, color: null },
   ];
   assert.deepEqual(profileDot("chat", profiles), { color: "#0f766e", name: "채팅" });
-  assert.deepEqual(profileDot("code", profiles), { color: "#7c5cff", name: "code" });
+  assert.deepEqual(profileDot("code", profiles), { color: DEFAULT_COLOR, name: "code" });
   assert.deepEqual(profileDot("gone", profiles), { color: null, name: "gone" }, "지운 프로필은 색 없이 id");
   assert.equal(profileDot(null, profiles), null);
 });

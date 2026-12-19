@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import dev.talkloft.android.R
 import dev.talkloft.android.bridge.PreviewSegment
+import dev.talkloft.android.ui.TalkloftTheme
 import dev.talkloft.ffi.ProfileChoiceSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,7 +86,7 @@ fun KeyboardScreen(
     onOpenNetworkSettings: () -> Unit = {},
 ) {
     val ui by controller.ui.collectAsState()
-    MaterialTheme {
+    TalkloftTheme {
         Surface(tonalElevation = 2.dp) {
             Column(
                 modifier = Modifier.fillMaxWidth().height(260.dp).padding(horizontal = 8.dp, vertical = 6.dp),

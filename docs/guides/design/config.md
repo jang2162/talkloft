@@ -208,7 +208,7 @@ profiles:
         축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
     skip_llm_max_words: 4  # 이 단어 수 이하면 LLM을 건너뜀
     display:               # 플로팅 UI 표시 (D-19)
-      color: "#7c5cff"
+      color: "#0083a3"
       icon: "⌘"
     context:               # 선택 텍스트 맥락 (D-20)
       selected_text: true

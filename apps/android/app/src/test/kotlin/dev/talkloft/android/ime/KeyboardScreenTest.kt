@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.talkloft.android.bridge.FakeResult
 import dev.talkloft.android.bridge.FakeTalkloft
+import dev.talkloft.android.ui.TalkloftColors
 import dev.talkloft.ffi.InsertMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +41,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.lightColorScheme
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
 import android.graphics.Bitmap
@@ -412,9 +412,8 @@ class KeyboardScreenTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun theRingIsDrawnInsideTheCircleInAContrastingColor() {
-        // 키보드는 `MaterialTheme` 에 색을 주지 않으므로 기본 밝은 색 묶음이다.
-        val ring = lightColorScheme().onTertiary
-        val fill = lightColorScheme().tertiary
+        val ring = TalkloftColors.onTertiary
+        val fill = TalkloftColors.tertiary
         show()
         controller.micClick()
         compose.waitForIdle()

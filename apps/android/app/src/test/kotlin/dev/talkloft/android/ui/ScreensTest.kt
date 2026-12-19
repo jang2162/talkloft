@@ -1,5 +1,8 @@
 package dev.talkloft.android.ui
 
+import org.junit.Assert.assertNotNull
+import dev.talkloft.android.R
+import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.TalkloftException
 import dev.talkloft.ffi.FirstSyncMode
 import android.content.Context
@@ -212,6 +215,34 @@ class ScreensTest {
         press("onb_next")
         assertTrue(closed)
         assertTrue(env.onboarding.load()!!.completed)
+    }
+
+    /** 첫 실행의 동기화 단계에서 남은 알림·막힘은 그 단계를 떠나면 지운다(「동기화」 화면에 다시 뜨지 않는다). */
+    @Test
+    fun leavingTheSyncStepForgetsItsNotice() {
+        val env = env()
+        compose.setContent { OnboardingScreen(fake, env, onClose = {}, full = true) }
+        press("onb_next")
+        press("onb_skip")
+        env.sync.tasks.notice.value = Notice(listOf(Message(R.string.sync_disconnect_done)), error = false)
+        env.sync.tasks.blocked.value = SyncRelayBlock.SECRET
+        compose.waitForIdle()
+        press("onb_skip")
+        compose.waitForIdle()
+        assertNull(env.sync.tasks.notice.value)
+        assertNull(env.sync.tasks.blocked.value)
+    }
+
+    @Test
+    fun rotatingTheSyncStepKeepsItsNotice() {
+        val env = env()
+        compose.setContent { OnboardingScreen(fake, env, onClose = {}, full = true) }
+        press("onb_next")
+        press("onb_skip")
+        env.sync.tasks.notice.value = Notice(listOf(Message(R.string.sync_disconnect_done)), error = false)
+        compose.waitForIdle()
+        compose.activityRule.scenario.recreate()
+        assertNotNull(env.sync.tasks.notice.value)
     }
 
     /**

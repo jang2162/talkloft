@@ -105,7 +105,6 @@ export function relayConnectedLines(result: Extract<RelayConnected, { status: "c
   return lines;
 }
 
-/** 연결하지 못한 까닭과 할 일. */
 /** 적용하지 못한 까닭(구성 오류 코드와 제공자). 모르는 코드면 적지 않는다. */
 function reasonLines(reason: NotAppliedReason | null): string[] {
   const texts = t().relay.connect.notAppliedReason;
@@ -113,6 +112,7 @@ function reasonLines(reason: NotAppliedReason | null): string[] {
   return [texts[reason.code as keyof typeof texts](reason.provider)];
 }
 
+/** 연결하지 못한 까닭과 할 일. */
 export function linkFailureLines(result: Exclude<RelayConnected, { status: "connected" }>): string[] {
   const text = t().relay.connect;
   if (result.status === "rejected") return result.errors.map(fieldErrorText);

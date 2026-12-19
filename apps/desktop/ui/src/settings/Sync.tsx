@@ -80,6 +80,20 @@ export function Sync() {
   );
 }
 
+/** 화면 위의 알림. 누른 단추(끊기)는 아래일 수 있어 새 알림이 오면 보이는 자리까지 스크롤한다. */
+function Notices({ notice, relayNotice }: { notice: Notice | null; relayNotice: Notice | null }) {
+  const area = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (notice || relayNotice) area.current?.scrollIntoView({ block: "nearest" });
+  }, [notice, relayNotice]);
+  return (
+    <div ref={area}>
+      <NoticeLine notice={notice} />
+      <NoticeLine notice={relayNotice} />
+    </div>
+  );
+}
+
 /**
  * 「동기화」 화면의 몸. 카드는 연결 상태·흐름 단계에 따라 통째로 갈리므로, 결과를 낸 카드가 곧바로 사라지는 결과 문구(복구
  * 암호문구 건너뜀의 D-71 경고, 복구 초대의 암호문구 오류, 키 되찾음, 연결 끊음)는 카드가 아니라 여기(`notice`)에 둔다 — 카드
@@ -131,8 +145,7 @@ export function SyncScreen({
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
-      <NoticeLine notice={notice} />
-      <NoticeLine notice={relayNotice} />
+      <Notices notice={notice} relayNotice={relayNotice} />
       {!view.connection ? (
         <>
           <ConnectCard

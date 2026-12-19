@@ -74,13 +74,6 @@ class AppEnv(
 }
 
 /**
- * 동기화 화면 → 앱 프로세스(D-75 작업 E). 시험은 기본값(아무것도 안 함)이나 기록하는 가짜를 넣는다.
- *
- * - [ensureSchedule]: 연결 상태에 맞춰 WorkManager 15분 주기 작업을 두거나 지운다(연결·끊기 뒤).
- * - [copyLinkCode]: 연결 코드를 민감 표시와 함께 클립보드에 올리고 1분 뒤 아직 그 코드면 지운다.
- * - [requestSync]: 연결 흐름을 떠난 뒤 곧 한 번 동기화한다(기본: 합치기).
- */
-/**
  * 화면보다 오래 사는 동기화 일과 그 결과. 화면이 다시 만들어져도(회전) 끊기·릴레이 쓰기가 끝까지 돌고 결과 알림이 남는다.
  * 앱 프로세스에 하나다([dev.talkloft.android.TalkloftApp]).
  */
@@ -110,6 +103,13 @@ class SyncTasks(private val scope: CoroutineScope) {
     }
 }
 
+/**
+ * 동기화 화면 → 앱 프로세스(D-75 작업 E). 시험은 기본값(아무것도 안 함)이나 기록하는 가짜를 넣는다.
+ *
+ * - [ensureSchedule]: 연결 상태에 맞춰 WorkManager 15분 주기 작업을 두거나 지운다(연결·끊기 뒤).
+ * - [copyLinkCode]: 연결 코드를 민감 표시와 함께 클립보드에 올리고 1분 뒤 아직 그 코드면 지운다.
+ * - [requestSync]: 연결 흐름을 떠난 뒤 곧 한 번 동기화한다(기본: 합치기).
+ */
 class SyncHooks(
     val ensureSchedule: () -> Unit = {},
     val copyLinkCode: (CharSequence) -> Unit = {},

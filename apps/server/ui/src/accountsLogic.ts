@@ -127,3 +127,8 @@ export function afterChangeNotice(reloaded: boolean, message?: string): string |
   if (reloaded) return message ?? null;
   return [message, t("accounts.reloadFailed")].filter(Boolean).join(" ");
 }
+
+/** 링크를 만든 뒤의 읽기가 끝났을 때의 알림. 그 읽기가 늦으면 그사이 다른 일이 띄운 알림이 있다. */
+export function noticeAfterLink(shown: string | null, reloaded: boolean): string | null {
+  return reloaded ? shown : afterChangeNotice(false, shown ?? undefined);
+}

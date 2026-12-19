@@ -9,6 +9,7 @@ import {
   expiryText,
   inviteTitle,
   lastSeen,
+  noticeAfterLink,
   oneAtATime,
   relayDeviceNeedsRelay,
   requestFor,
@@ -233,4 +234,12 @@ test("바꾼 뒤 다시 읽기가 실패하면 바꿨다는 것과 함께 앞 �
 
 test("창 안의 「대상이 없습니다」는 창을 닫으라고 한다", () => {
   assert.match(errorText("not_found"), /창을 닫고 새로 고침/);
+});
+
+test("링크를 만든 뒤의 늦은 읽기는 그사이 뜬 알림을 지우지 않는다", () => {
+  setLang("ko");
+  assert.equal(noticeAfterLink("해제 안내", true), "해제 안내");
+  assert.equal(noticeAfterLink(null, true), null);
+  assert.equal(noticeAfterLink(null, false), t("accounts.reloadFailed"));
+  assert.equal(noticeAfterLink("해제 안내", false), `해제 안내 ${t("accounts.reloadFailed")}`);
 });

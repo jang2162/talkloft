@@ -8,6 +8,7 @@ import {
   expiryText,
   inviteTitle,
   lastSeen,
+  noticeAfterLink,
   relayDeviceNeedsRelay,
   requestFor,
   revokeNotice,
@@ -103,7 +104,8 @@ export function Accounts() {
           onLink={async (next) => {
             setOpen(null);
             setLink(next);
-            setNotice(afterChangeNotice(await load(true)));
+            const reloaded = await load(true);
+            setNotice((shown) => noticeAfterLink(shown, reloaded));
           }}
         />
       )}

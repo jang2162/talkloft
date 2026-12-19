@@ -161,7 +161,7 @@ async fn connect_puts_the_token_in_the_secret_store_and_a_reference_in_the_setti
         )
         .await
         .unwrap();
-    assert!(result.applied);
+    assert!(result.written.applied);
     assert_eq!(opened.secrets.value("relay-home").as_deref(), Some(TOKEN));
     let pipeline = stored_pipeline(&opened);
     assert_eq!(
@@ -584,6 +584,69 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
             "{step}"
         );
     }
+}
+
+/// 설정이 바뀐 뒤의 실패는 까닭과 지운 키를 싣고, 필수 키 거절은 그 제공자의 칸을 가리킨다.
+#[test]
+fn link_failures_keep_what_the_screen_has_to_tell() {
+    use talkloft_host::relay::RelayLinkError;
+    let removed = vec![("stt", "gpu".to_owned())];
+    assert_eq!(
+        crate::relay::link_error(RelayLinkError::NotApplied {
+            reason: Some("까닭".into()),
+            keys_removed: removed.clone(),
+        }),
+        TalkloftError::RelayUnfinished {
+            code: "relay_not_applied".into(),
+            reason: Some("까닭".into()),
+            keys_removed: vec!["stt.providers.gpu".into()],
+            replaced_other: false,
+        }
+    );
+    assert_eq!(
+        crate::relay::link_error(RelayLinkError::TokenNotStored {
+            source: talkloft_host::SecretError::EmptyName,
+            keys_removed: removed,
+        }),
+        TalkloftError::RelayUnfinished {
+            code: "relay_token_not_stored".into(),
+            reason: None,
+            keys_removed: vec!["stt.providers.gpu".into()],
+            replaced_other: false,
+        }
+    );
+    assert_eq!(
+        crate::relay::link_error(RelayLinkError::KeyRequired {
+            providers: vec!["dg".into()]
+        }),
+        config_error("relay_key_required", "stt.providers.dg.api_key")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_shows_what_would_be_sent_without_writing_settings() {
+    use talkloft_host::relay::relay_proto::RelayInfo;
+    use talkloft_host::sync::RelayOffer;
+    let opened = open().await;
+    let set = opened.core.host().stored_settings().unwrap().set;
+    let view = crate::relay::offer_view(
+        &set,
+        RelayOffer {
+            server_url: "https://sync.example.com".into(),
+            info: RelayInfo {
+                protocol: 1,
+                relay_version: "1".into(),
+                bundle_schema: 1,
+                upstreams: Vec::new(),
+            },
+            preselected: true,
+            already_used: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(view.disclosure.relay_host, "sync.example.com");
+    assert!(view.disclosure.sends.audio && view.preselected && !view.already_used);
+    assert!(opened.core.pipeline_settings().unwrap().relays.is_empty());
 }
 
 const LOG_CHILD: &str =

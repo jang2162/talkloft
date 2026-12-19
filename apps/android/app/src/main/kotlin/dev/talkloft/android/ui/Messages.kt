@@ -2,6 +2,7 @@ package dev.talkloft.android.ui
 
 import androidx.annotation.StringRes
 import dev.talkloft.android.R
+import dev.talkloft.ffi.RelayUseView
 import dev.talkloft.ffi.TalkloftException
 
 /** 문구 자원과 인자. 문구는 코드로 고른다(D-72 「오류」, D-70: Rust 는 문장을 넘기지 않는다). */
@@ -23,6 +24,7 @@ fun errorMessage(error: Throwable): Message = when (error) {
         "relay_uri_scheme", "relay_uri_version", "relay_uri_token", "relay_uri_address" -> Message(R.string.err_relay_uri)
         "relay_uri_newer" -> Message(R.string.err_relay_uri_newer)
         "relay_id" -> Message(R.string.err_relay_id)
+        "relay_key_required" -> Message(R.string.err_relay_key_required, error.keyPath)
         "unknown_relay" -> Message(R.string.err_unknown_relay)
         "empty_key" -> Message(R.string.err_empty_key)
         "empty_key_name" -> Message(R.string.err_empty_key)
@@ -39,11 +41,36 @@ fun errorMessage(error: Throwable): Message = when (error) {
         else -> Message(R.string.err_config, error.code)
     }
     is TalkloftException.Sync -> syncProblemMessage(error.code)
+    is TalkloftException.RelayUnfinished -> Message(
+        if (error.code == "relay_not_applied") R.string.err_relay_not_applied else R.string.err_relay_token_not_stored,
+    )
     is TalkloftException.Auth -> Message(R.string.err_auth)
     is TalkloftException.Network -> networkMessage(error.kind)
     is TalkloftException.Storage -> Message(R.string.err_storage, error.code)
     else -> Message(R.string.err_unknown)
 }
+
+/** 화면에 함께 알리는 문구들. */
+class Notice(val lines: List<Message>, val error: Boolean)
+
+/** 릴레이 연결 실패: 할 일, 그리고 설정이 바뀐 뒤의 실패면 까닭과 지운 키. */
+fun relayFailureMessages(error: Throwable): List<Message> = buildList {
+    add(errorMessage(error))
+    if (error is TalkloftException.RelayUnfinished) {
+        error.reason?.let { add(Message(R.string.relay_failure_reason, it)) }
+        addAll(keysRemovedMessages(error.keysRemoved))
+        if (error.replacedOther) add(Message(R.string.relay_replaced_other))
+    }
+}
+
+/** 릴레이를 이은 뒤 알릴 것: 지운 키, 바꾼 옛 릴레이의 기기 해제 부탁. */
+fun relayUsedMessages(view: RelayUseView): List<Message> = buildList {
+    addAll(keysRemovedMessages(view.keysRemoved))
+    if (view.replacedOther) add(Message(R.string.relay_replaced_other))
+}
+
+private fun keysRemovedMessages(keys: List<String>): List<Message> =
+    if (keys.isEmpty()) emptyList() else listOf(Message(R.string.relay_keys_removed, keys.joinToString(", ")))
 
 /** 연결 확인(릴레이)의 `Network(kind)` → 문구. */
 fun networkMessage(kind: String): Message = Message(

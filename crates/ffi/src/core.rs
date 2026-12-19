@@ -15,7 +15,9 @@ use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
 use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
 use crate::preview::{self, PreviewDraft, PreviewResult};
-use crate::relay::{self, PipelineDisclosureView, PipelineSettingsView, RelayCheckView};
+use crate::relay::{
+    self, PipelineDisclosureView, PipelineSettingsView, RelayCheckView, RelayUseView,
+};
 use crate::screens::{
     self, DiagnosticsFileView, HistoryDetailView, HistoryItemView, LanguageSettingsView,
     SttCheckView,
@@ -433,12 +435,14 @@ impl TalkloftCore {
     /// `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」를 사람이 확인하면
     /// `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
     /// relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
-    /// 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
+    /// 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 이 토큰을 필수 키로 쓰는 다른 주소의
+    /// 제공자가 있으면 `Config { relay_key_required }`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
+    /// 남기지 않는다.
     pub async fn connect_relay(
         &self,
         relay_id: String,
         uri: Arc<SensitiveText>,
-    ) -> Result<SettingsWriteResult, TalkloftError> {
+    ) -> Result<RelayUseView, TalkloftError> {
         let uri = SecretString::from(uri.expose_ref().to_owned());
         self.blocking(move |host| relay::connect(host, &relay_id, &uri))
             .await

@@ -450,4 +450,34 @@
     <string name="ready_language_pack_missing">동기화로 받은 설정이 이 기기에 없는 언어 팩을 가리켜요.</string>
     <string name="onb_sync_title">동기화 (선택)</string>
     <string name="onb_sync_body">다른 기기가 쓰는 동기화 서버에 연결하면 프로필과 사전을 이 기기로 받아요. 나중에 해도 돼요.</string>
+    <!-- 동기화 서버의 릴레이(D-91, 데스크톱 relay.ts·sync.ts 와 같은 뜻) -->
+    <string name="err_relay_key_required">%1$s 는 키가 꼭 필요한데 지금 릴레이 토큰을 키로 써서 연결하지 않았어요. 그 제공자의 키를 바꾼 뒤 다시 연결하세요.</string>
+    <string name="err_relay_not_applied">설정은 저장했지만 앱이 적용하지 못해 릴레이 토큰을 두지 않았어요. 설정 오류를 고치고 다시 연결하세요.</string>
+    <string name="err_relay_token_not_stored">설정은 바뀌었지만 이 기기의 보안 저장소에 토큰을 넣지 못했어요. 다시 연결하세요.</string>
+    <string name="relay_failure_reason">까닭: %1$s</string>
+    <string name="relay_keys_removed">주소가 새 서버가 아닌 제공자(%1$s)의 키는 지웠어요.</string>
+    <string name="relay_replaced_other">옛 릴레이의 서버에는 이 기기가 남아 있어요. 서버 운영자에게 옛 릴레이 기기 해제를 부탁하세요.</string>
+    <string name="relay_shared_device">이 릴레이는 동기화와 같은 기기 토큰을 써요. 서버에서 이 기기를 해제하면 동기화와 릴레이가 함께 끊겨요. 잃은 기기는 「동기화」 화면의 기기 목록에서 해제하세요.</string>
+    <string name="sync_relay_title">동기화 서버의 릴레이</string>
+    <string name="sync_relay_hint">동기화 서버에 릴레이가 있으면 같은 기기 토큰으로 쓸 수 있어요. 누를 때만 서버에 물어봐요.</string>
+    <string name="sync_relay_ask">동기화 서버의 릴레이 쓰기</string>
+    <string name="sync_relay_asking">확인하는 중…</string>
+    <string name="sync_relay_choose">이 서버의 릴레이도 쓰기</string>
+    <string name="sync_relay_use">쓰기</string>
+    <string name="sync_relay_cancel">그만두기</string>
+    <string name="sync_relay_using">연결하는 중…</string>
+    <string name="sync_relay_connected">이 서버의 릴레이를 연결했어요.</string>
+    <string name="sync_relay_already_used">이미 이 서버의 릴레이를 쓰고 있어요.</string>
+    <string name="sync_relay_none">이 서버에는 쓸 릴레이가 없어요.</string>
+    <string name="sync_relay_only_failed">동기화는 연결됐고 릴레이만 연결하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.</string>
+    <string name="sync_disconnect_shared">같은 기기 토큰을 쓰는 릴레이(%1$s)도 함께 끊겨요.</string>
+    <string name="sync_disconnect_shared_unknown">함께 끊기는 릴레이를 확인하지 못했어요: %1$s</string>
+    <string name="sync_disconnect_blocked_secret">이 기기의 보안 저장소 오류로 릴레이를 끊지 못해 동기화도 아직 끊지 않았어요.</string>
+    <string name="sync_disconnect_blocked_settings">설정을 읽거나 저장하지 못해 릴레이를 끊지 못했고, 동기화도 아직 끊지 않았어요.</string>
+    <string name="sync_disconnect_blocked_hint">「그래도 끊기」를 누르면 동기화를 끊어요. 그때 릴레이 토큰이 이 기기에 남을 수 있어요.</string>
+    <string name="sync_disconnect_force">그래도 끊기</string>
+    <string name="sync_disconnect_token_may_remain">릴레이 토큰이 이 기기에 남아 있을 수 있어요. 「릴레이」 화면에서 확인하세요.</string>
+    <string name="sync_relay_offer_failed">이 서버의 릴레이를 확인하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.</string>
+    <string name="sync_disconnect_sync_failed">%1$s. 릴레이(%2$s)는 이미 끊었어요.</string>
+    <string name="sync_devices_relay_note">이 서버의 릴레이를 같은 기기 토큰으로 쓰는 기기는, 해제하면 동기화와 릴레이가 함께 끊겨요. 링크로 연결한 릴레이는 따로 해제해야 해요(「릴레이」 화면 안내).</string>
 </resources>

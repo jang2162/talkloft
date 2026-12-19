@@ -1,5 +1,7 @@
 package dev.talkloft.android.ui
 
+import dev.talkloft.ffi.TalkloftException
+import dev.talkloft.ffi.FirstSyncMode
 import android.content.Context
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -524,5 +526,55 @@ class ScreensTest {
         click("diag_export")
         compose.waitForIdle()
         assertFalse(AppLocale.PREFS in device.shared.single())
+    }
+
+    // ---- 동기화 서버의 릴레이(D-91) ----
+
+    private fun syncedWithRelay() = runBlocking {
+        fake.syncConnect("https://sync.example.com/invite/abc")
+        fake.syncFirst(FirstSyncMode.MERGE)
+        fake.sync.hasRelay = true
+    }
+
+    @Test
+    fun theRelayScreenUsesTheSyncServersRelayOnlyAfterAPress() {
+        syncedWithRelay()
+        val env = env()
+        compose.setContent { RelayScreen(fake, env) {} }
+        compose.waitForIdle()
+        click("relay_sync_ask")
+        compose.waitForIdle()
+        compose.onNodeWithText("Sent to the relay sync.example.com", substring = true).assertExists()
+        assertTrue(fake.pipelineSettings().relays.isEmpty())
+        click("relay_sync_use")
+        compose.waitForIdle()
+        assertEquals("home", fake.pipelineSettings().relay)
+        compose.onNodeWithTag("relay_sync_ask").assertDoesNotExist()
+        compose.onNodeWithText("same device token as sync", substring = true).assertExists()
+    }
+
+    @Test
+    fun aLinkConnectionTellsWhichKeysWereRemoved() {
+        fake.relayKeysRemoved = listOf("stt.providers.gw")
+        val env = env()
+        compose.setContent { RelayScreen(fake, env) {} }
+        type("relay_uri", "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net")
+        click("relay_connect")
+        compose.waitForIdle()
+        compose.onNodeWithText("stt.providers.gw", substring = true).assertExists()
+    }
+
+    @Test
+    fun aFailureAfterTheSettingsChangedRefreshesTheScreen() {
+        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_not_applied", "why it failed", listOf("llm.providers.gw"), false)
+        val env = env()
+        compose.setContent { RelayScreen(fake, env) {} }
+        type("relay_uri", "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net")
+        click("relay_connect")
+        compose.waitForIdle()
+        compose.onNodeWithTag("relay_row_home").assertExists()
+        compose.onNodeWithText("Fix the settings error", substring = true).assertExists()
+        compose.onNodeWithText("why it failed", substring = true).assertExists()
+        compose.onNodeWithText("llm.providers.gw", substring = true).assertExists()
     }
 }

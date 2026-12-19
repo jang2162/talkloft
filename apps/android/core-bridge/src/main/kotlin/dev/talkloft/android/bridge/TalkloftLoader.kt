@@ -89,6 +89,7 @@ object TalkloftLoader {
         is TalkloftException.Auth -> "auth"
         is TalkloftException.NotReady -> "not_ready"
         is TalkloftException.Sync -> "sync"
+        is TalkloftException.RelayUnfinished -> "relay"
         is TalkloftException.Cancelled -> "cancelled"
         is TalkloftException.Internal -> "internal"
     }
@@ -101,6 +102,7 @@ object TalkloftLoader {
         is TalkloftException.Auth -> "auth"
         is TalkloftException.NotReady -> e.reason
         is TalkloftException.Sync -> e.code
+        is TalkloftException.RelayUnfinished -> e.code
         is TalkloftException.Cancelled -> "cancelled"
         is TalkloftException.Internal -> e.code
     }

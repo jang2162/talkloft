@@ -27,6 +27,16 @@ pub enum TalkloftError {
     /// 동기화 실패(작업 D).
     #[error("sync: {code}")]
     Sync { code: String },
+    /// 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 에 까닭)·
+    /// `relay_token_not_stored`(보안 저장소에 넣지 못함). `keys_removed` 는 `api_key` 를 지운 제공자의 키 경로,
+    /// `replaced_other` 는 `RelayUseView` 와 같은 뜻이다.
+    #[error("relay unfinished: {code}")]
+    RelayUnfinished {
+        code: String,
+        reason: Option<String>,
+        keys_removed: Vec<String>,
+        replaced_other: bool,
+    },
     /// 녹음 중에 취소한 세션을 `finish` 했다.
     #[error("cancelled")]
     Cancelled,

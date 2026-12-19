@@ -81,6 +81,49 @@ export function oneAtATime() {
 export type DialogState =
   | { kind: "invite" }
   | { kind: "account" }
-  | { kind: "rename" | "relayOff" | "recovery" | "relayDevice" | "delete"; account: Account }
+  | { kind: "rename" | "relayOn" | "relayOff" | "recovery" | "relayDevice" | "delete"; account: Account }
   | { kind: "move" | "revoke"; account: Account; device: Device }
   | { kind: "deleteInvite"; invite: Invite };
+
+/** 창의 입력 칸. 창마다 쓰는 것만 읽는다. */
+export type Input = { name: string; relay: boolean; days: string; target: string };
+
+export function requestFor(open: DialogState, input: Input): { path: string; body: object } {
+  const id = encodeURIComponent;
+  const at = (account: Account, path: string) => `/api/accounts/${id(account.id)}${path}`;
+  const days = { expires_in_days: Number(input.days) };
+  switch (open.kind) {
+    case "invite":
+      return { path: "/api/invites", body: { account_name: input.name, relay_enabled: input.relay, ...days } };
+    case "account":
+      return { path: "/api/accounts", body: { name: input.name, relay_enabled: input.relay } };
+    case "rename":
+      return { path: at(open.account, "/update"), body: { name: input.name } };
+    case "relayOn":
+    case "relayOff":
+      return { path: at(open.account, "/update"), body: { relay_enabled: open.kind === "relayOn" } };
+    case "recovery":
+      return { path: at(open.account, "/recovery-invite"), body: days };
+    case "relayDevice":
+      return { path: at(open.account, "/relay-devices"), body: { name: input.name } };
+    case "delete":
+      return { path: at(open.account, "/delete"), body: { confirm_name: input.name } };
+    case "revoke":
+      return { path: at(open.account, `/devices/${id(open.device.id)}/revoke`), body: {} };
+    case "move":
+      return { path: at(open.account, `/devices/${id(open.device.id)}/move`), body: { to_account: input.target } };
+    case "deleteInvite":
+      return { path: `/api/invites/${id(open.invite.id)}/delete`, body: {} };
+  }
+}
+
+export function confirmBlocked(open: DialogState, input: Input): boolean {
+  if (open.kind === "delete") return !canDelete(input.name, open.account.name);
+  return open.kind === "move" && !input.target;
+}
+
+/** 바꾼 뒤의 알림. 다시 읽기만 실패한 것이 바꾸기의 실패로 읽히면 같은 일을 또 한다. */
+export function afterChangeNotice(reloaded: boolean, message?: string): string | null {
+  if (reloaded) return message ?? null;
+  return [message, t("accounts.reloadFailed")].filter(Boolean).join(" ");
+}

@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import {
+  afterChangeNotice,
   blockedReason,
-  canDelete,
   canMove,
+  confirmBlocked,
   type DialogState,
   expiryText,
   inviteTitle,
   lastSeen,
-  oneAtATime,
   relayDeviceNeedsRelay,
+  requestFor,
   revokeNotice,
 } from "./accountsLogic";
 import { api, type ApiError } from "./api";
@@ -17,7 +18,6 @@ import { errorText } from "./format";
 import { lang, t } from "./i18n/index.ts";
 import { LinkDialog } from "./LinkDialog";
 import type {
-  Account,
   Accounts as List,
   InviteReply,
   LinkReply,
@@ -37,38 +37,40 @@ export function Accounts() {
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<DialogState | null>(null);
   const [link, setLink] = useState<Link | null>(null);
-  const [once] = useState(oneAtATime);
-  const opener = useRef<HTMLElement | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const latest = useRef(0);
 
-  /** 늦게 온 앞 답이 새 목록을 덮지 않는다. */
-  const load = useCallback(async () => {
+  /**
+   * 늦게 온 앞 답이 새 목록을 덮지 않는다. 읽지 못하면 거짓이다. 바꾼 뒤의 읽기(`changed`)는 실패를 오류로 보이지 않고
+   * 부른 쪽이 알림으로 말한다.
+   */
+  const load = useCallback(async (changed = false) => {
     const turn = ++latest.current;
     setBusy(true);
+    let read = true;
     try {
       const [accounts, server] = await Promise.all([
         api.get<List>("/api/accounts"),
         api.get<Overview>("/api/overview"),
       ]);
-      if (turn !== latest.current) return;
+      if (turn !== latest.current) return true;
       setList(accounts);
       setOverview(server);
       setFailed(null);
     } catch (error) {
-      if (turn === latest.current) setFailed((error as ApiError).code);
+      read = false;
+      if (turn === latest.current && !changed) setFailed((error as ApiError).code);
     }
     if (turn === latest.current) setBusy(false);
+    return read;
   }, []);
 
   useEffect(() => void load(), [load]);
 
-  // 창이 다 닫히면 누른 것으로 초점을 돌린다. 그것이 목록에서 사라졌으면 화면 제목이다.
+  // 긴 목록 아래에서 누른 뒤에도 알림이 보인다. 창이 초점을 돌려준 뒤에 옮긴다.
   useEffect(() => {
-    if (open || link || !opener.current) return;
-    const to = opener.current.isConnected ? opener.current : document.querySelector<HTMLElement>("main h1");
-    opener.current = null;
-    to?.focus();
-  }, [open, link]);
+    if (notice && !open && !link) noticeRef.current?.focus();
+  }, [notice, open, link]);
 
   return (
     <>
@@ -78,27 +80,16 @@ export function Accounts() {
         busy={busy}
         failed={failed}
         notice={notice}
+        noticeRef={noticeRef}
         onRefresh={() => {
           if (busy) return;
           setNotice(null);
           void load();
         }}
-        onOpen={(next, from) => {
-          opener.current = from;
+        onOpen={(next) => {
           setNotice(null);
           setOpen(next);
         }}
-        onRelayOn={(account) =>
-          void once(async () => {
-            setNotice(null);
-            try {
-              await api.post(`/api/accounts/${encodeURIComponent(account.id)}/update`, { relay_enabled: true });
-              await load();
-            } catch (error) {
-              setFailed((error as ApiError).code);
-            }
-          })
-        }
       />
       {open && list && (
         <AccountDialog
@@ -106,14 +97,13 @@ export function Accounts() {
           list={list}
           onClose={() => setOpen(null)}
           onDone={async (message) => {
-            await load();
-            setNotice(message ?? null);
+            setNotice(afterChangeNotice(await load(true), message));
             setOpen(null);
           }}
-          onLink={(next) => {
+          onLink={async (next) => {
             setOpen(null);
             setLink(next);
-            void load();
+            setNotice(afterChangeNotice(await load(true)));
           }}
         />
       )}
@@ -128,12 +118,13 @@ type ViewProps = {
   busy: boolean;
   failed: string | null;
   notice: string | null;
+  noticeRef?: Ref<HTMLParagraphElement>;
   onRefresh: () => void;
-  onOpen: (dialog: DialogState, from: HTMLElement) => void;
-  onRelayOn: (account: Account) => void;
+  onOpen: (dialog: DialogState) => void;
 };
 
-export function AccountsView({ list, overview, busy, failed, notice, onRefresh, onOpen, onRelayOn }: ViewProps) {
+export function AccountsView(props: ViewProps) {
+  const { list, overview, busy, failed, notice, noticeRef, onRefresh, onOpen } = props;
   const number = new Intl.NumberFormat(lang());
   const now = Date.now();
   const noInvite = blockedReason(overview, "sync");
@@ -149,10 +140,15 @@ export function AccountsView({ list, overview, busy, failed, notice, onRefresh, 
     <button
       type="button"
       className="secondary"
-      disabled={!!blocked}
+      // 목록이 없으면 창이 뜨지 않는다.
+      disabled={!list || !!blocked}
       aria-label={of === undefined ? undefined : `${label}: ${of}`}
       aria-describedby={blocked ? "blocked" : undefined}
-      onClick={(e) => onOpen(dialog, e.currentTarget)}
+      onClick={(e) => {
+        // Safari 는 눌러도 단추에 초점을 주지 않는다. 창이 닫힐 때 돌아올 곳이다.
+        e.currentTarget.focus();
+        onOpen(dialog);
+      }}
     >
       {label}
     </button>
@@ -176,7 +172,7 @@ export function AccountsView({ list, overview, busy, failed, notice, onRefresh, 
         </p>
       )}
       {notice && (
-        <p className="callout tone-warn" role="status">
+        <p ref={noticeRef} tabIndex={-1} className="callout tone-warn" role="status">
           {notice}
         </p>
       )}
@@ -228,18 +224,9 @@ export function AccountsView({ list, overview, busy, failed, notice, onRefresh, 
                 )}
                 <div className="actions">
                   {button(t("accounts.rename"), { kind: "rename", account }, account.name)}
-                  {account.relay_enabled ? (
-                    button(t("accounts.relayOff"), { kind: "relayOff", account }, account.name)
-                  ) : (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={`${t("accounts.relayOn")}: ${account.name}`}
-                      onClick={() => onRelayOn(account)}
-                    >
-                      {t("accounts.relayOn")}
-                    </button>
-                  )}
+                  {account.relay_enabled
+                    ? button(t("accounts.relayOff"), { kind: "relayOff", account }, account.name)
+                    : button(t("accounts.relayOn"), { kind: "relayOn", account }, account.name)}
                   {button(t("accounts.relayDevice"), { kind: "relayDevice", account }, account.name, noDevice)}
                   {account.has_recovery_key &&
                     button(t("accounts.recovery"), { kind: "recovery", account }, account.name, noInvite)}
@@ -288,16 +275,25 @@ type DialogProps = {
 
 /** 창 하나의 입력과 요청. 입력은 창과 함께 사라진다. */
 export function AccountDialog({ open, list, onClose, onDone, onLink }: DialogProps) {
-  const account = "account" in open ? open.account : null;
-  const device = "device" in open ? open.device : null;
-  const others = list.accounts.filter((a) => a.id !== account?.id);
+  const others = list.accounts.filter((a) => !("account" in open) || a.id !== open.account.id);
   const [name, setName] = useState(open.kind === "rename" ? open.account.name : "");
   const [relay, setRelay] = useState(true);
   const [days, setDays] = useState("7");
   const [target, setTarget] = useState(others[0]?.id ?? "");
+  const input = { name, relay, days, target };
 
-  const at = (path: string) => `/api/accounts/${encodeURIComponent(account?.id ?? "")}${path}`;
-  const linkTitle = (of: string) => `${t("link.title")} · ${of}`;
+  const send = <T,>() => {
+    const { path, body } = requestFor(open, input);
+    return api.post<T>(path, body);
+  };
+  const done = async () => {
+    await send();
+    await onDone();
+  };
+  const linked = async (of: string, note: string | null = null) => {
+    const reply = await send<InviteReply | RelayDeviceReply | LinkReply>();
+    onLink({ title: `${t("link.title")} · ${of}`, reply, note });
+  };
 
   const textField = (label: string) => (
     <label className="field">
@@ -318,177 +314,133 @@ export function AccountDialog({ open, list, onClose, onDone, onLink }: DialogPro
     </label>
   );
 
+  const shell = (
+    title: string,
+    confirmLabel: string,
+    onConfirm: () => Promise<void>,
+    children: ReactNode,
+    danger = false,
+  ) => (
+    <ConfirmDialog
+      title={title}
+      confirmLabel={confirmLabel}
+      danger={danger}
+      blocked={confirmBlocked(open, input)}
+      onClose={onClose}
+      onConfirm={onConfirm}
+    >
+      {children}
+    </ConfirmDialog>
+  );
+  const create = t("accounts.create");
+
   switch (open.kind) {
     case "invite":
-      return (
-        <ConfirmDialog
-          title={t("accounts.createInvite")}
-          confirmLabel={t("accounts.create")}
-          onClose={onClose}
-          onConfirm={async () => {
-            const reply = await api.post<InviteReply>("/api/invites", {
-              account_name: name,
-              relay_enabled: relay,
-              expires_in_days: Number(days),
-            });
-            onLink({ title: linkTitle(name.trim()), reply, note: null });
-          }}
-        >
+      return shell(
+        t("accounts.createInvite"),
+        create,
+        () => linked(name.trim()),
+        <>
           {textField(t("accounts.name"))}
           {relayField}
           {daysField}
-        </ConfirmDialog>
+        </>,
       );
     case "account":
-      return (
-        <ConfirmDialog
-          title={t("accounts.createAccount")}
-          confirmLabel={t("accounts.create")}
-          onClose={onClose}
-          onConfirm={async () => {
-            await api.post("/api/accounts", { name, relay_enabled: relay });
-            await onDone();
-          }}
-        >
+      return shell(
+        t("accounts.createAccount"),
+        create,
+        done,
+        <>
           {textField(t("accounts.name"))}
           {relayField}
-        </ConfirmDialog>
+        </>,
       );
     case "rename":
-      return (
-        <ConfirmDialog
-          title={t("accounts.rename")}
-          confirmLabel={t("accounts.save")}
-          onClose={onClose}
-          onConfirm={async () => {
-            await api.post(at("/update"), { name });
-            await onDone();
-          }}
-        >
-          {textField(t("accounts.name"))}
-        </ConfirmDialog>
+      return shell(t("accounts.rename"), t("accounts.save"), done, textField(t("accounts.name")));
+    case "relayOn":
+      return shell(
+        t("accounts.relayOnTitle", { name: open.account.name }),
+        t("accounts.relayOn"),
+        done,
+        <p>{t("accounts.relayOnBody")}</p>,
       );
     case "relayOff":
-      return (
-        <ConfirmDialog
-          title={t("accounts.relayOffTitle", { name: open.account.name })}
-          confirmLabel={t("accounts.relayOff")}
-          danger
-          onClose={onClose}
-          onConfirm={async () => {
-            await api.post(at("/update"), { relay_enabled: false });
-            await onDone();
-          }}
-        >
-          <p>{t("accounts.relayOffBody", { count: open.account.devices.length })}</p>
-        </ConfirmDialog>
+      return shell(
+        t("accounts.relayOffTitle", { name: open.account.name }),
+        t("accounts.relayOff"),
+        done,
+        <p>{t("accounts.relayOffBody", { count: open.account.devices.length })}</p>,
+        true,
       );
     case "recovery":
-      return (
-        <ConfirmDialog
-          title={t("accounts.recovery")}
-          confirmLabel={t("accounts.create")}
-          onClose={onClose}
-          onConfirm={async () => {
-            const reply = await api.post<LinkReply>(at("/recovery-invite"), { expires_in_days: Number(days) });
-            onLink({ title: linkTitle(open.account.name), reply, note: null });
-          }}
-        >
+      return shell(
+        t("accounts.recovery"),
+        create,
+        () => linked(open.account.name),
+        <>
           <p>{t("accounts.recoveryBody", { name: open.account.name })}</p>
           {daysField}
-        </ConfirmDialog>
+        </>,
       );
     case "relayDevice": {
       const note = relayDeviceNeedsRelay(open.account);
-      return (
-        <ConfirmDialog
-          title={t("accounts.relayDevice")}
-          confirmLabel={t("accounts.create")}
-          onClose={onClose}
-          onConfirm={async () => {
-            const reply = await api.post<RelayDeviceReply>(at("/relay-devices"), { name });
-            onLink({ title: linkTitle(name.trim()), reply, note });
-          }}
-        >
+      return shell(
+        t("accounts.relayDevice"),
+        create,
+        () => linked(name.trim(), note),
+        <>
           {note && <p className="callout tone-warn">{note}</p>}
           {textField(t("accounts.deviceName"))}
-        </ConfirmDialog>
+        </>,
       );
     }
     case "delete":
-      return (
-        <ConfirmDialog
-          title={t("accounts.deleteTitle", { name: open.account.name })}
-          confirmLabel={t("accounts.delete")}
-          danger
-          blocked={!canDelete(name, open.account.name)}
-          onClose={onClose}
-          onConfirm={async () => {
-            await api.post(at("/delete"), { confirm_name: name });
-            await onDone();
-          }}
-        >
+      return shell(
+        t("accounts.deleteTitle", { name: open.account.name }),
+        t("accounts.delete"),
+        done,
+        <>
           <p>{t("accounts.deleteBody", { count: open.account.devices.length, rows: open.account.rows })}</p>
           {/* 이름의 이어진 공백까지 그대로 보여야 똑같이 넣는다. */}
           <p className="exact">
             <bdi>{open.account.name}</bdi>
           </p>
           {textField(t("accounts.deleteConfirm"))}
-        </ConfirmDialog>
+        </>,
+        true,
       );
     case "move":
-      return (
-        <ConfirmDialog
-          title={`${t("accounts.move")} · ${device?.name}`}
-          confirmLabel={t("accounts.move")}
-          blocked={!target}
-          onClose={onClose}
-          onConfirm={async () => {
-            await api.post(at(`/devices/${encodeURIComponent(device?.id ?? "")}/move`), { to_account: target });
-            await onDone();
-          }}
-        >
-          <label className="field">
-            {t("accounts.moveTo")}
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              {others.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </ConfirmDialog>
+      return shell(
+        `${t("accounts.move")} · ${open.device.name}`,
+        t("accounts.move"),
+        done,
+        <label className="field">
+          {t("accounts.moveTo")}
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            {others.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>,
       );
     case "revoke":
-      return (
-        <ConfirmDialog
-          title={t("accounts.revokeTitle", { name: open.device.name })}
-          confirmLabel={t("accounts.revoke")}
-          danger
-          onClose={onClose}
-          onConfirm={async () => {
-            const path = at(`/devices/${encodeURIComponent(open.device.id)}/revoke`);
-            await onDone(revokeNotice(open.device.name, await api.post<RevokeReply>(path, {})));
-          }}
-        >
-          <p>{t(open.device.access === "full" ? "accounts.revokeFull" : "accounts.revokeRelay")}</p>
-        </ConfirmDialog>
+      return shell(
+        t("accounts.revokeTitle", { name: open.device.name }),
+        t("accounts.revoke"),
+        async () => onDone(revokeNotice(open.device.name, await send<RevokeReply>())),
+        <p>{t(open.device.access === "full" ? "accounts.revokeFull" : "accounts.revokeRelay")}</p>,
+        true,
       );
     case "deleteInvite":
-      return (
-        <ConfirmDialog
-          title={t("accounts.inviteDeleteTitle", { name: inviteTitle(open.invite, list.accounts) })}
-          confirmLabel={t("accounts.delete")}
-          danger
-          onClose={onClose}
-          onConfirm={async () => {
-            await api.post(`/api/invites/${encodeURIComponent(open.invite.id)}/delete`, {});
-            await onDone();
-          }}
-        >
-          <p>{t("accounts.inviteDeleteBody")}</p>
-        </ConfirmDialog>
+      return shell(
+        t("accounts.inviteDeleteTitle", { name: inviteTitle(open.invite, list.accounts) }),
+        t("accounts.delete"),
+        done,
+        <p>{t("accounts.inviteDeleteBody")}</p>,
+        true,
       );
   }
 }

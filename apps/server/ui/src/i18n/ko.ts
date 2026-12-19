@@ -100,7 +100,7 @@ export const ko = {
   "link.copy": "링크 복사",
   "link.copied": "복사했습니다.",
   "link.copyByHand": "이 주소에서는 자동 복사를 쓸 수 없습니다. 선택된 링크를 직접 복사합니다.",
-  "error.not_found": "대상이 없습니다. 새로 고침을 누릅니다.",
+  "error.not_found": "대상이 없습니다. 창을 닫고 새로 고침을 누릅니다.",
   "error.bad_name": "이름은 1~64자이고 제어 문자를 쓸 수 없습니다.",
   "error.not_relay_device": "릴레이 전용 기기만 옮길 수 있습니다.",
   "error.bad_expiry": "유효 기간은 1~90일입니다.",
@@ -110,6 +110,10 @@ export const ko = {
   "error.name_mismatch": "계정 이름이 다릅니다.",
   "error.internal": "서버에서 오류가 났습니다. 서버 로그를 확인합니다.",
   "error.bad_request": "서버가 요청을 읽지 못했습니다. 화면을 새로 고칩니다.",
+  "accounts.reloadFailed": "바꿨지만 목록을 다시 읽지 못했습니다. 새로 고침을 누릅니다.",
+  "accounts.relayOnTitle": "「{name}」 릴레이 켜기",
+  "accounts.relayOnBody": "이 계정의 기기가 이 서버의 추론 서버를 쓰게 됩니다. 클라우드 추론 서버가 있으면 요금이 들 수 있습니다.",
+  "error.unexpected": "예상하지 못한 오류가 났습니다. 창을 닫고 새로 고침을 누릅니다.",
 } as const;
 
 export type Key = keyof typeof ko;

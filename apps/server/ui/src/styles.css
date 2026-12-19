@@ -356,6 +356,11 @@ div.callout {
   margin-bottom: 16px;
 }
 
+div.callout ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
 .stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

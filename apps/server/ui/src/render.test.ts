@@ -88,7 +88,8 @@ test("로그인: 키 칸은 저장을 권하지 않게 하고 값을 들고 있�
 
 const { AccountsView, AccountDialog } = await import("./Accounts.tsx");
 const { LinkDialog, copyLink } = await import("./LinkDialog.tsx");
-const { ConfirmDialog } = await import("./ConfirmDialog.tsx");
+const { ConfirmDialog, Failure, failureOf, returnFocus } = await import("./ConfirmDialog.tsx");
+const { ApiError } = await import("./api.ts");
 
 const longName = `<img src=x onerror=alert(1)>${"가".repeat(30)}`;
 const device = { connected_at: 0, last_seen_at: null };
@@ -131,7 +132,6 @@ const accountsView = (props: { overview?: Overview; notice?: string | null } = {
     notice: null,
     onRefresh: () => {},
     onOpen: () => {},
-    onRelayOn: () => {},
     ...props,
   });
 
@@ -221,4 +221,55 @@ test("복사: clipboard 가 없거나 거절하면 직접 복사하게 한다", 
   let got = "";
   assert.equal(await copyLink({ writeText: async (text: string) => void (got = text) }, "x"), true);
   assert.equal(got, "x");
+});
+
+test("계정: 목록이 없으면 「초대 만들기」·「계정 만들기」가 꺼져 있다", () => {
+  const html = render(
+    "ko",
+    createElement(AccountsView, {
+      list: null,
+      overview: null,
+      busy: true,
+      failed: null,
+      notice: null,
+      onRefresh: () => {},
+      onOpen: () => {},
+    }),
+  );
+  for (const label of ["초대 만들기", "계정 만들기"])
+    assert.match(html, new RegExp(`<button[^>]* disabled=""[^>]*>${label}`));
+});
+
+test("계정: 알림은 초점을 받을 수 있는 status 다", () => {
+  const html = render("ko", accountsView({ notice: "알림" }));
+  assert.match(html, /<p[^>]*tabindex="-1"[^>]*role="status"[^>]*>알림|<p[^>]*role="status"[^>]*tabindex="-1"[^>]*>알림/i);
+});
+
+test("릴레이 켜기도 확인 창을 거치고 요금을 알린다", () => {
+  const html = dialog({ kind: "relayOn", account: other });
+  assert.match(html, /^<dialog/);
+  assert.ok(html.includes("추론 서버를 쓰게 됩니다"));
+  assert.ok(html.includes("요금이 들 수 있습니다"));
+});
+
+test("창의 실패: problems 를 보이고, ApiError 가 아니어도 문구가 나온다", () => {
+  const problems = render(
+    "ko",
+    createElement(Failure, { failure: failureOf(new ApiError(422, "bad_name", ["stt[0]: <x>"])) }),
+  );
+  assert.ok(problems.includes(t("error.bad_name")));
+  assert.ok(problems.includes("stt[0]: &lt;x&gt;"));
+  const other = render("ko", createElement(Failure, { failure: failureOf(new TypeError("boom")) }));
+  assert.match(other, /role="alert"/);
+  assert.ok(other.includes(t("error.unexpected")));
+  assert.ok(!other.includes("boom") && !other.includes("undefined"));
+});
+
+test("초점: 누른 것이 남았으면 거기로, 사라졌으면 화면 제목으로", () => {
+  const seen: string[] = [];
+  const to = (name: string, isConnected: boolean) => ({ isConnected, focus: () => void seen.push(name) });
+  returnFocus(to("button", true), to("title", true));
+  returnFocus(to("button", false), to("title", true));
+  returnFocus(null, to("title", true));
+  assert.deepEqual(seen, ["button", "title", "title"]);
 });

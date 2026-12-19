@@ -1,19 +1,31 @@
 // 콘솔의 창. `window.confirm` 대신 `<dialog>` 의 `showModal` 이라 초점이 안에 머물고 Esc 로 닫힌다.
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { oneAtATime } from "./accountsLogic";
-import type { ApiError } from "./api";
+import { ApiError } from "./api";
 import { errorText } from "./format";
 import { t } from "./i18n/index.ts";
 
 type DialogProps = { labelledBy: string; busy?: boolean; onClose: () => void; children: ReactNode };
 
-/** 바깥을 눌러서는 닫히지 않는다. 처리 중에는 Esc 로도 닫지 않는다. */
+type Target = { isConnected: boolean; focus: () => void };
+
+/** 누른 것이 사라졌으면 화면 제목으로. */
+export function returnFocus(opener: Target | null, heading: Target | null) {
+  (opener?.isConnected ? opener : heading)?.focus();
+}
+
+/** 바깥을 눌러서는 닫히지 않는다. 처리 중에는 Esc 로도 닫지 않는다. 닫히면 열 때 초점이 있던 곳으로 돌려준다 —
+ * 창을 DOM 에서 뺀 뒤라 네이티브 `<dialog>` 는 돌려주지 못한다. */
 export function Dialog({ labelledBy, busy = false, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
+    const opener = document.activeElement === document.body ? null : (document.activeElement as HTMLElement | null);
     if (!dialog?.open) dialog?.showModal();
-    return () => dialog?.close();
+    return () => {
+      dialog?.close();
+      returnFocus(opener, document.querySelector<HTMLElement>("main h1"));
+    };
   }, []);
 
   return (
@@ -36,13 +48,40 @@ export function Dialog({ labelledBy, busy = false, onClose, children }: DialogPr
   );
 }
 
+export type Failed = { code: string; problems: string[] };
+
+/** `ApiError` 가 아닌 예외의 글은 보이지 않는다. */
+export function failureOf(error: unknown): Failed {
+  return error instanceof ApiError
+    ? { code: error.code, problems: error.problems }
+    : { code: "unexpected", problems: [] };
+}
+
+/** `problems` 는 서버가 쓴 문장이다(자리와 까닭). */
+export function Failure({ failure }: { failure: Failed }) {
+  return (
+    <div className="callout tone-error" role="alert">
+      <p>{errorText(failure.code)}</p>
+      {failure.problems.length > 0 && (
+        <ul>
+          {failure.problems.map((line, i) => (
+            <li key={i}>
+              <code>{line}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 type Props = {
   title: string;
   confirmLabel: string;
   danger?: boolean;
   /** 참이면 확인 단추가 꺼져 있다. */
   blocked?: boolean;
-  /** 실패하면 `ApiError` 를 던진다. 창과 입력이 남고 까닭이 보인다. 성공한 뒤 닫는 것은 부른 쪽이다. */
+  /** 실패하면 던진다(`ApiError` 면 그 코드와 `problems` 를 보인다). 창과 입력이 남고 까닭이 보인다. 성공한 뒤 닫는 것은 부른 쪽이다. */
   onConfirm: () => Promise<void>;
   onClose: () => void;
   children?: ReactNode;
@@ -52,7 +91,7 @@ type Props = {
 export function ConfirmDialog({ title, confirmLabel, danger, blocked, onConfirm, onClose, children }: Props) {
   const id = useId();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Failed | null>(null);
   const [once] = useState(oneAtATime);
 
   const submit = (event: FormEvent) => {
@@ -64,7 +103,7 @@ export function ConfirmDialog({ title, confirmLabel, danger, blocked, onConfirm,
       try {
         await onConfirm();
       } catch (error) {
-        setFailed((error as ApiError).code);
+        setFailed(failureOf(error));
       }
       setBusy(false);
     });
@@ -75,11 +114,7 @@ export function ConfirmDialog({ title, confirmLabel, danger, blocked, onConfirm,
       <form onSubmit={submit}>
         <h2 id={id}>{title}</h2>
         {children}
-        {failed && (
-          <p className="callout tone-error" role="alert">
-            {errorText(failed)}
-          </p>
-        )}
+        {failed && <Failure failure={failed} />}
         <div className="actions end">
           <button type="button" className="secondary" onClick={() => !busy && onClose()} aria-disabled={busy}>
             {t("dialog.cancel")}

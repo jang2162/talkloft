@@ -103,7 +103,7 @@ export const en: Record<Key, string> = {
   "link.copy": "Copy link",
   "link.copied": "Copied.",
   "link.copyByHand": "Automatic copy is not available at this address. Copy the selected link yourself.",
-  "error.not_found": "It no longer exists. Press Refresh.",
+  "error.not_found": "It no longer exists. Close this dialog and press Refresh.",
   "error.bad_name": "A name is 1 to 64 characters without control characters.",
   "error.not_relay_device": "Only relay-only devices can be moved.",
   "error.bad_expiry": "The validity period is 1 to 90 days.",
@@ -113,4 +113,8 @@ export const en: Record<Key, string> = {
   "error.name_mismatch": "The account name does not match.",
   "error.internal": "The server ran into an error. Check the server log.",
   "error.bad_request": "The server could not read the request. Reload the page.",
+  "accounts.reloadFailed": "Changed, but the list could not be read again. Press Refresh.",
+  "accounts.relayOnTitle": "Turn relay on for “{name}”",
+  "accounts.relayOnBody": "This account’s devices can then use the inference servers of this server. If one of them is a cloud server, it can cost money.",
+  "error.unexpected": "Something unexpected went wrong. Close this dialog and press Refresh.",
 };

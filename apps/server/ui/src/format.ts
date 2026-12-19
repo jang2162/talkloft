@@ -45,6 +45,7 @@ const ERRORS: Record<string, Key> = {
   name_mismatch: "error.name_mismatch",
   internal: "error.internal",
   bad_request: "error.bad_request",
+  unexpected: "error.unexpected",
 };
 
 export function errorText(code: string): string {

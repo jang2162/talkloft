@@ -468,6 +468,17 @@ async fn a_broken_file_never_shows_where_it_lives() {
     assert!(why.starts_with("relay.yaml:"), "{why}");
 }
 
+/// 되돌리기의 까닭은 고칠 파일인 직전 판을 가리킨다.
+#[tokio::test]
+async fn a_broken_previous_file_is_named_in_the_refusal() {
+    let console = console_with("llm: []\n").await;
+    std::fs::write(console.file("relay.previous.yaml"), "stt: [").unwrap();
+    let (status, reply) = console.restore().await;
+    assert_eq!(status, 422, "{reply}");
+    let why = reply["problems"][0].as_str().unwrap();
+    assert!(why.starts_with("relay.previous.yaml:"), "{why}");
+}
+
 /// 키가 필요한 종류는 키 없이 보내지 않는다.
 #[tokio::test]
 async fn an_anthropic_test_without_a_key_sends_nothing() {

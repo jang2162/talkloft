@@ -149,10 +149,12 @@ impl RelayStore {
     pub fn restore(&self, revision: &str) -> Result<(), SaveError> {
         let _changing = self.lock();
         let current = self.current_at(revision)?;
-        let previous = read_if_any(&self.sibling(PREVIOUS_FILE))?.ok_or(SaveError::NoPrevious)?;
+        let path = self.sibling(PREVIOUS_FILE);
+        let previous = read_if_any(&path)?.ok_or(SaveError::NoPrevious)?;
         let text = std::str::from_utf8(&previous)
             .map_err(|_| SaveError::Invalid(vec!["the previous file is not UTF-8".to_owned()]))?;
-        let upstreams = build(&self.config, text)?;
+        // 까닭이 고칠 파일을 가리키게 직전 판의 경로로 검증한다.
+        let upstreams = build(&path, text)?;
         self.replace(&previous, current.as_deref())?;
         self.install(upstreams);
         self.delete_unused_keys();

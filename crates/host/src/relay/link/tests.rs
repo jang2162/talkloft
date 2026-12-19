@@ -831,3 +831,53 @@ fn a_disconnect_that_fails_halfway_can_be_run_again() {
     assert_eq!(disconnect_synced(&opened.host).unwrap(), ["home"]);
     assert_eq!(opened.token("relay-home"), None);
 }
+
+/// 토큰 없이 남은 같은 주소의 릴레이(앞 연결의 다시 시도)와 없는 릴레이는 다른 릴레이가 아니고, 주소나 토큰이 다르면
+/// 다른 릴레이다. 토큰을 읽지 못하면 다르다고 본다.
+#[test]
+fn another_relay_means_another_origin_or_another_token() {
+    let other = |opened: &Opened| {
+        let set = opened.host.stored_settings().unwrap().set;
+        let token = SecretString::from(TOKEN);
+        replaces_other(&opened.host, &set, "home", "https://b.ts.net", &token)
+    };
+    assert!(!other(&open()));
+    for (address, token, delete, expected) in [
+        ("https://b.ts.net", TOKEN, false, false),
+        ("https://b.ts.net", TOKEN, true, false),
+        ("https://b.ts.net", OLD_TOKEN, false, true),
+        ("https://a.ts.net", TOKEN, true, true),
+    ] {
+        let opened = open();
+        connect_token(&opened.host, "home", address, SecretString::from(token)).unwrap();
+        if delete {
+            opened.host.secrets().delete_api_key("relay-home").unwrap();
+        }
+        assert_eq!(other(&opened), expected, "{address} delete={delete}");
+    }
+    let opened = open();
+    connect(&opened.host, "home", &uri("https://b.ts.net")).unwrap();
+    *opened.store.locked.lock().unwrap() = Some("relay-home".to_owned());
+    assert!(other(&opened));
+}
+
+#[test]
+fn a_half_done_release_reports_only_what_it_removed() {
+    let opened = open();
+    put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+    for id in ["home", "office"] {
+        connect_token(
+            &opened.host,
+            id,
+            "https://b.ts.net",
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+    }
+    let mut watching = Watching::new(&opened);
+    watching.fail_from = Some(2);
+    let failed = release_synced(&watching).unwrap_err();
+    assert!(matches!(failed.error, RelayLinkError::Write(_)));
+    assert_eq!(failed.released, ["home"]);
+    assert_eq!(release_synced(&opened.host).unwrap(), ["office"]);
+}

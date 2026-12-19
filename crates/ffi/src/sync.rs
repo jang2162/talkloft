@@ -754,21 +754,12 @@ impl TalkloftCore {
     /// 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을 지운다. 로컬 값은 남는다. 릴레이를 끊지 못하면
     /// `RelayBlocked` 로 동기화를 두고, `force` 면 이어 간다(릴레이 토큰이 남을 수 있다). Kotlin 은 끊은 뒤 주기 작업을 지운다.
     pub async fn sync_disconnect(&self, force: bool) -> Result<SyncDisconnectView, TalkloftError> {
-        // 실패하면 host 는 어디까지 끊었는지 알려 주지 않으므로, 앞의 목록 가운데 설정에서 사라진 것을 센다.
         let (released, failed) = self
             .blocking(|host| {
-                let before = match host_relay::synced_relays(host) {
-                    Ok(before) => before,
-                    Err(error) => return Ok((Vec::new(), Some(relay::link_error(error)))),
-                };
-                match host_relay::disconnect_synced(host) {
-                    Ok(released) => Ok((released, None)),
-                    Err(error) => {
-                        let left = host.stored_settings()?.set.config.pipeline.relays.clone();
-                        let gone = before.into_iter().filter(|id| !left.contains_key(id));
-                        Ok((gone.collect(), Some(relay::link_error(error))))
-                    }
-                }
+                Ok(match host_relay::release_synced(host) {
+                    Ok(released) => (released, None),
+                    Err(failed) => (failed.released, Some(relay::link_error(failed.error))),
+                })
             })
             .await?;
         if let Some(error) = failed {

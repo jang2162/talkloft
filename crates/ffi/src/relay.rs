@@ -6,7 +6,7 @@
 //! 토큰은 URI 를 읽자마자 `SecretString` 으로 감싸고 로그·오류·레코드 어디에도 싣지 않는다. 연결 확인은 사람이 누를 때만
 //! 부른다(규칙 11).
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use talkloft_config::pipeline::{RELAY_SECRET_PREFIX, RelayConfig};
 use talkloft_config::{ConfigSet, SecretRef};
 use talkloft_host::Host;
@@ -169,12 +169,7 @@ pub(crate) fn use_sync_relay(
     token: SecretString,
 ) -> Result<RelayUseView, TalkloftError> {
     let set = host.stored_settings()?.set;
-    let replaced_other = set
-        .config
-        .pipeline
-        .relays
-        .get(relay_id)
-        .is_some_and(|relay| replaces_other(host, relay_id, &relay.base_url, server_url, &token));
+    let replaced_other = host_relay::replaces_other(host, &set, relay_id, server_url, &token);
     let connected =
         host_relay::connect_token(host, relay_id, server_url, token).map_err(|error| {
             let mut error = link_error(error);
@@ -188,28 +183,6 @@ pub(crate) fn use_sync_relay(
             error
         })?;
     Ok(use_view(connected, replaced_other))
-}
-
-/// 있던 릴레이가 지금 잇는 것과 다른가(데스크톱 `replaces_other` 와 같다): 주소의 origin 이 다르거나, 이 기기 토큰이 아닌
-/// 토큰이 있다. 토큰이 없고 origin 이 같으면 앞 연결이 토큰을 두지 못한 것이라 같은 릴레이다. 토큰을 읽지 못하면 다르다고
-/// 본다 — 해제 부탁을 한 번 더 보이는 쪽이 빠뜨리는 쪽보다 낫다.
-fn replaces_other(
-    host: &Host,
-    relay_id: &str,
-    old_url: &str,
-    server_url: &str,
-    token: &SecretString,
-) -> bool {
-    !host_relay::same_origin(old_url, server_url)
-        || host
-            .secrets()
-            .store()
-            .get(&host_relay::token_name(relay_id))
-            .map_or(true, |stored| {
-                stored.is_some_and(|stored| {
-                    stored.expose_secret().trim() != token.expose_secret().trim()
-                })
-            })
 }
 
 fn use_view(connected: host_relay::Connected, replaced_other: bool) -> RelayUseView {

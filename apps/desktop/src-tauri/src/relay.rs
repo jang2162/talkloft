@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
@@ -652,7 +652,7 @@ pub fn connect_flow(target: &impl RelaySettings, uri: &SecretString) -> Result<L
 /// 동기화 서버의 릴레이를 함께 쓴 결과.
 pub struct UsedSyncRelay {
     pub result: LinkResult,
-    /// 그 자리에 다른 릴레이가 있었다([`replaces_other`]).
+    /// 그 자리에 다른 릴레이가 있었다([`host_relay::replaces_other`]).
     pub replaced_other: bool,
 }
 
@@ -665,40 +665,12 @@ pub fn use_sync_relay(
     let loaded = target
         .stored_settings()
         .map_err(CommandError::of_settings_read)?;
-    let (id, existed) = connect_id(&loaded.set);
-    let replaced_other = existed && replaces_other(target, &loaded.set, &id, server_url, &token);
+    let (id, _) = connect_id(&loaded.set);
+    let replaced_other = host_relay::replaces_other(target, &loaded.set, &id, server_url, &token);
     Ok(UsedSyncRelay {
         result: link_result(host_relay::connect_token(target, &id, server_url, token))?,
         replaced_other,
     })
-}
-
-/// 있던 릴레이 `id` 가 지금 잇는 것과 다른가: 주소의 origin 이 다르거나(읽지 못하면 다르다), 이 기기 토큰이 아닌 토큰이
-/// 있다. 토큰이 없고 origin 이 같으면 앞 연결이 토큰을 두지 못한 것이라 같은 릴레이다. 토큰을 읽지 못하면 다르다고 본다 —
-/// 해제 부탁을 한 번 더 보이는 쪽이 빠뜨리는 쪽보다 낫다. 연결은 어느 쪽이든 이어 간다(망가진 항목을 고치는 길이다).
-fn replaces_other(
-    target: &impl RelaySettings,
-    set: &ConfigSet,
-    id: &str,
-    server_url: &str,
-    token: &SecretString,
-) -> bool {
-    let same_address = set
-        .config
-        .pipeline
-        .relays
-        .get(id)
-        .is_some_and(|relay| host_relay::same_origin(&relay.base_url, server_url));
-    !same_address
-        || target
-            .secrets()
-            .store()
-            .get(&host_relay::token_name(id))
-            .map_or(true, |stored| {
-                stored.is_some_and(|stored| {
-                    stored.expose_secret().trim() != token.expose_secret().trim()
-                })
-            })
 }
 
 /// 연결 결과를 화면 값으로. 설정이 바뀐 결과에만 `view` 를 부른다.
@@ -835,18 +807,9 @@ pub fn shared_relays(target: &impl RelaySettings) -> Result<Vec<String>> {
 pub fn release_synced_relays(
     target: &impl RelaySettings,
 ) -> std::result::Result<Vec<String>, RelayBlocked> {
-    // 실패하면 host 는 어디까지 끊었는지 알려 주지 않으므로, 앞의 목록 가운데 설정에서 사라진 것을 센다.
-    let before = host_relay::synced_relays(target).map_err(blocked)?;
-    host_relay::disconnect_synced(target).map_err(|error| {
-        let mut failure = blocked(error);
-        if let Ok(loaded) = target.stored_settings() {
-            let left = &loaded.set.config.pipeline.relays;
-            failure.released = before
-                .into_iter()
-                .filter(|id| !left.contains_key(id))
-                .collect();
-        }
-        failure
+    host_relay::release_synced(target).map_err(|failed| RelayBlocked {
+        released: failed.released,
+        ..blocked(failed.error)
     })
 }
 

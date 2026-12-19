@@ -350,6 +350,64 @@ pub fn synced_relays(target: &impl RelaySettings) -> Result<Vec<String>, RelayLi
     Ok(ids)
 }
 
+/// 있던 릴레이 `id` 가 지금 잇는 것과 다른가: 주소의 origin 이 다르거나(읽지 못하면 다르다), 이 기기 토큰이 아닌 토큰이
+/// 있다. 토큰이 없고 origin 이 같으면 앞 연결이 토큰을 두지 못한 것이라 같은 릴레이다. 토큰을 읽지 못하면 다르다고 본다 —
+/// 해제 부탁을 한 번 더 보이는 쪽이 빠뜨리는 쪽보다 낫다. 그런 릴레이가 설정에 없으면 거짓이다. 연결하기 **전에** 부른다.
+pub fn replaces_other(
+    target: &impl RelaySettings,
+    set: &talkloft_config::ConfigSet,
+    id: &str,
+    server_url: &str,
+    token: &SecretString,
+) -> bool {
+    let Some(relay) = set.config.pipeline.relays.get(id) else {
+        return false;
+    };
+    !same_origin(&relay.base_url, server_url)
+        || target
+            .secrets()
+            .store()
+            .get(&token_name(id))
+            .map_or(true, |stored| {
+                stored.is_some_and(|stored| {
+                    stored.expose_secret().trim() != token.expose_secret().trim()
+                })
+            })
+}
+
+/// [`release_synced`] 가 끝까지 끊지 못했다.
+#[derive(Debug)]
+pub struct ReleaseFailed {
+    pub error: RelayLinkError,
+    /// 실패하기 전에 끊은 릴레이.
+    pub released: Vec<String>,
+}
+
+/// 동기화를 끊기 전에 [`disconnect_synced`] 를 부르고, 실패하면 어디까지 끊었는지 함께 돌려준다.
+pub fn release_synced(target: &impl RelaySettings) -> Result<Vec<String>, Box<ReleaseFailed>> {
+    let nothing = |error| {
+        Box::new(ReleaseFailed {
+            error,
+            released: Vec::new(),
+        })
+    };
+    let before = synced_relays(target).map_err(nothing)?;
+    disconnect_synced(target).map_err(|error| {
+        // host 의 끊기는 어디까지 갔는지 알려 주지 않으므로, 앞의 목록 가운데 설정에서 사라진 것을 센다.
+        let released = match target.stored_settings() {
+            Ok(loaded) => {
+                let left = &loaded.set.config.pipeline.relays;
+                before
+                    .into_iter()
+                    .filter(|id| !left.contains_key(id))
+                    .collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        Box::new(ReleaseFailed { error, released })
+    })
+}
+
 /// [`synced_relays`] 를 모두 끊는다. 동기화를 끊기 **전에** 부른다(끊고 나면 견줄 토큰이 없다). 끊은 ID 를 돌려준다.
 pub fn disconnect_synced(target: &impl RelaySettings) -> Result<Vec<String>, RelayLinkError> {
     let ids = synced_relays(target)?;

@@ -31,11 +31,11 @@ use crate::Assembly;
 use crate::secrets::SecretError;
 
 mod link;
-pub use link::same_origin;
 pub use link::{
     Connected, Disconnected, RelayLinkError, RelaySettings, connect, connect_token, disconnect,
     disconnect_synced, gateway_users, synced_relays, token_name, token_reference, uri_code,
 };
+pub use link::{ReleaseFailed, release_synced, replaces_other, same_origin};
 
 /// 프로필이 없는 발화의 프로필(`{"id": ""}`, 데스크톱 받아쓰기 흐름의 `profile_defaults` 와 같다).
 pub fn no_profile() -> Profile {

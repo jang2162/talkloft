@@ -677,37 +677,6 @@ fn a_half_done_release_reports_only_what_it_removed() {
     assert_eq!(failure.released, ["home"]);
 }
 
-/// 다시 시도(토큰 없이 남은 같은 주소의 릴레이)는 다른 릴레이가 아니고, 주소나 토큰이 다르면 다른 릴레이다.
-#[test]
-fn another_relay_means_another_origin_or_another_token() {
-    for (address, token, delete, other) in [
-        (SERVER, DEVICE_TOKEN, true, false),
-        (SERVER, "link-token-0123456789", false, true),
-        ("https://office.ts.net", DEVICE_TOKEN, true, true),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = start(dir.path());
-        host_relay::connect_token(
-            runtime.host(),
-            DESKTOP_RELAY_ID,
-            address,
-            SecretString::from(token),
-        )
-        .unwrap();
-        if delete {
-            runtime
-                .secrets()
-                .delete_api_key(&host_relay::token_name(DESKTOP_RELAY_ID))
-                .unwrap();
-        }
-        assert_eq!(
-            use_server(&runtime).replaced_other,
-            other,
-            "{address} delete={delete}"
-        );
-    }
-}
-
 #[test]
 fn the_screen_result_carries_the_replaced_relay_and_the_removed_keys() {
     let dir = tempfile::tempdir().unwrap();

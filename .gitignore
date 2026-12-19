@@ -16,6 +16,8 @@ node_modules/
 .superpowers/
 # 에이전트 워크트리
 /.worktrees/
+# IDE 개인 설정
+/.idea/
 # Orca 개인용 이슈 명령
 /.orca/issue-command
 # codegraph 인덱스 (로컬에서 다시 만드는 생성물)
@@ -29,6 +31,10 @@ node_modules/
 # Silero VAD 모델은 scripts/fetch-silero-vad.sh 가 받는다(저장소에 넣지 않는다)
 /apps/desktop/src-tauri/resources/silero_vad_v4.onnx
 /apps/desktop/src-tauri/resources/*.part
+
+# 셀프 호스팅 서버의 실제 설정(주소·키 참조). 예시(.env.example, apps/relay/relay.example.yaml)만 커밋한다
+/apps/sync-server/.env
+/apps/sync-server/relay.yaml
 
 # START Ruler Generated Files
 /.agents/skills

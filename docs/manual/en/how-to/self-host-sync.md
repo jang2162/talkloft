@@ -16,11 +16,11 @@ Set the address your devices use to reach the server, then start the container:
 
 ```bash
 cd apps/sync-server
-export TALKLOFT_SYNC_PUBLIC_URL=https://sync.example.com
+cp .env.example .env   # set TALKLOFT_SYNC_PUBLIC_URL to that address
 docker compose up -d --build
 ```
 
-The server listens on port `8787`. The example `compose.yaml` opens it only on `127.0.0.1`. To reach it from other machines, change the `ports` line or put a reverse proxy with HTTPS in front.
+The server listens on port `8787`. The example `compose.yaml` opens it only on `127.0.0.1`. To reach it from other machines, set `TALKLOFT_SYNC_BIND` in `.env` to this machine's private network address, or put a reverse proxy with HTTPS in front.
 
 ## 2. Create an invite link
 

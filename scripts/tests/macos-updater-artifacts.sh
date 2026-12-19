@@ -120,8 +120,13 @@ if [[ ! -x "$tauri" ]]; then
 fi
 "$tauri" signer generate --ci -p test-password -w "$work/key/test.key" >/dev/null
 key="$(cat "$work/key/test.key")"
+pubkey="$(cat "$work/key/test.key.pub")"
+expect 1 "앱의 공개키와 짝이 아닌 키로 서명하면 실패한다" env TAURI_SIGNING_PRIVATE_KEY="$key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test-password \
+  "$script" "$app" 9.8.7 "$work/other-key" "$base/"
+check "짝이 아니라고 알린다" grep -q "짝이 아니다" "$work/out"
+check "짝이 아니면 latest.json 을 만들지 않는다" test ! -e "$work/other-key/latest.json"
 expect 0 "시험 키로 산출물을 만든다" env TAURI_SIGNING_PRIVATE_KEY="$key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test-password \
-  "$script" "$app" 9.8.7 "$work/dist" "$base/"
+  TALKLOFT_UPDATER_PUBKEY="$pubkey" "$script" "$app" 9.8.7 "$work/dist" "$base/"
 
 tarball="$work/dist/Talkloft_9.8.7_aarch64.app.tar.gz"
 check ".app.tar.gz 가 있다" test -s "$tarball"
@@ -136,6 +141,14 @@ check "묶음의 모든 경로가 Talkloft.app 아래다" all_under_app "$entrie
 check "실행 파일이 들어 있다" grep -q "^Talkloft.app/Contents/MacOS/talkloft-app$" <<<"$entries"
 check "AppleDouble(._*) 파일이 없다" no_appledouble "$entries"
 check "서명의 신뢰 주석에 판이 든다" sig_has_version "$tarball.sig"
+
+# 서명 확인기: 파일이 바뀌었거나 판이 다르면 실패한다.
+verify() { node "$repo_root/scripts/verify-updater-signature.mjs" "$@"; }
+expect 0 "맞는 서명은 통과한다" verify "$tarball" "$tarball.sig" 9.8.7 "$pubkey"
+expect 1 "서명한 판이 다르면 실패한다" verify "$tarball" "$tarball.sig" 9.8.8 "$pubkey"
+cp "$tarball" "$work/changed"
+printf 'x' >>"$work/changed"
+expect 1 "파일이 바뀌었으면 실패한다" verify "$work/changed" "$tarball.sig" 9.8.7 "$pubkey"
 
 manifest="$work/dist/latest.json"
 field() { node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(eval("m." + process.argv[2]))' "$manifest" "$1"; }

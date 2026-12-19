@@ -310,8 +310,16 @@ if [[ "$mode" == "notarized" ]]; then
   notarize "$dmg"
   xcrun stapler staple "$dmg"
   xcrun stapler validate "$dmg"
-  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
-  spctl --assess --type execute --verbose=2 "$app"
+  # 받아들인 것만으로는 모자란다: 로컬 규칙으로도 accepted 가 나온다. 공증한 Developer ID 로 받아들였는지 본다.
+  for assessed in \
+    "$(spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg" 2>&1)" \
+    "$(spctl --assess --type execute --verbose=2 "$app" 2>&1)"; do
+    echo "$assessed"
+    if ! grep -qxF "source=Notarized Developer ID" <<<"$assessed"; then
+      echo "error: Gatekeeper 가 공증한 Developer ID 로 보지 않는다." >&2
+      exit 1
+    fi
+  done
 fi
 
 (cd "$dist" && shasum -a 256 "$(basename "$dmg")" >"$(basename "$dmg").sha256")

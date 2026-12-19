@@ -6,6 +6,7 @@
 #
 #   TAURI_SIGNING_PRIVATE_KEY           업데이터 비밀키(`tauri signer generate` 가 만든 파일의 내용)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  그 키의 암호
+#   TALKLOFT_UPDATER_PUBKEY             서명을 확인할 공개키. 시험 키로 만들 때만 준다. 기본은 앱에 든 것(tauri.conf.json)
 #
 # 비밀키가 없으면 아무것도 만들지 않고 0 으로 끝난다(업데이터 갈래 건너뜀). 암호만 있으면 실패한다(일부만 넣은 실수).
 # 앱을 서명·공증할지는 부르는 쪽(scripts/macos-release-build.sh)이 정한다 — 이 스크립트는 받은 번들을 그대로 묶는다.
@@ -70,11 +71,10 @@ if [[ ! -s "$tarball.sig" ]]; then
   echo "error: $tarball.sig 를 만들지 못했다." >&2
   exit 1
 fi
+# 앱이 할 검사를 올리기 전에 여기서 한다. 비밀키가 앱의 공개키와 짝이 아니어도 서명은 성공한다.
+pubkey="${TALKLOFT_UPDATER_PUBKEY:-$(plutil -extract plugins.updater.pubkey raw -o - "$repo_root/apps/desktop/src-tauri/tauri.conf.json")}"
+node "$repo_root/scripts/verify-updater-signature.mjs" "$tarball" "$tarball.sig" "$version" "$pubkey"
 signature="$(tr -d '\n' <"$tarball.sig")"
-if ! base64 --decode <<<"$signature" 2>/dev/null | grep -q "^trusted comment: .*version:${version}\$"; then
-  echo "error: $tarball.sig 의 신뢰 주석에 version:$version 이 없다." >&2
-  exit 1
-fi
 
 # latest.json. 값은 node 로 JSON 문자열로 옮긴다(서명·주소에 따옴표가 들어도 깨지지 않게).
 pub_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

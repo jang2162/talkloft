@@ -29,16 +29,15 @@ cp ../relay/relay.example.yaml relay.yaml
 
 ## 2. 릴레이 띄우기
 
-릴레이는 동기화 서버와 같은 `compose.yaml` 의 `relay` 서비스입니다.
+릴레이는 동기화 서버와 같은 `compose.yaml` 의 `relay` 서비스입니다. 기기가 릴레이에 닿는 주소를 `.env`(없으면 `.env.example` 을 복사)의 `TALKLOFT_RELAY_PUBLIC_URL` 에 넣고 띄웁니다.
 
 ```bash
-export TALKLOFT_RELAY_PUBLIC_URL=https://relay.example.com
 docker compose --profile relay up -d --build
 ```
 
 이 명령은 동기화 서버도 함께 띄웁니다. 릴레이만 띄우려면 끝에 서비스 이름을 붙이세요: `docker compose --profile relay up -d --build relay`.
 
-릴레이는 `8790` 포트로 듣고, 예시는 `127.0.0.1` 에만 엽니다. `relay.yaml` 을 고친 뒤에는 다시 시작하지 않고 다시 읽게 합니다.
+릴레이는 `8790` 포트로 듣고, 예시는 `127.0.0.1` 에만 엽니다. 다른 기계에서 닿게 하려면 `.env` 의 `TALKLOFT_RELAY_BIND` 에 이 기계의 사설망 주소를 넣거나 HTTPS 리버스 프록시를 앞에 둡니다. `relay.yaml` 을 고친 뒤에는 다시 시작하지 않고 다시 읽게 합니다.
 
 ```bash
 docker compose kill -s HUP relay

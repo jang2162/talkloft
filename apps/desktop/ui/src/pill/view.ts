@@ -1,5 +1,5 @@
-import type { Notice, PillLlm, PillProfile, PillSelection, PillStage, PillState, ProfilePick } from "../bindings";
-import { noticeTone, pillNoticeText, type Tone } from "../format.ts";
+import type { Notice, PillLlm, PillOutput, PillProfile, PillSelection, PillStage, PillState, ProfilePick } from "../bindings";
+import { keyLabel, noticeTone, pillNoticeText, type Tone } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import type { IconName } from "../iconPaths.ts";
@@ -40,11 +40,19 @@ export type PillView =
       startedAt: number | null;
       selection: PillSelectionView | null;
       warming: boolean;
+      /** 단추가 명령에 싣는 발화 ID. 이 녹음이 끝난 뒤 닿은 클릭이 다음 녹음을 바꾸지 않게 한다. */
+      utteranceId: string;
+      preview: PillPreview | null;
+      /** 「완료」 옆 키. 없거나 다른 단축키에 진 키면 `null`. */
+      finishKeys: string | null;
     }
   // `stage` 는 단계 이름(「받아쓰는 중」·「정리 중」·「모델을 올리는 중」), `model` 은 지금 부르는 LLM 칸의 표시 이름
   // (부르기 전과 부르지 않는 발화는 `null`). `progress` 는 진행선: 단계 수 중 지금 단계(1부터).
   | { kind: "processing"; head: PillHead; stage: string; model: string | null; progress: PillProgress }
   | ({ kind: "notice"; earlier: boolean } & PillNoticeView);
+
+/** 「미리보기」 자리. 켜고 끄는 단추이거나, 프로필·명령 방식이 정해 바꿀 수 없으면 글이다. */
+export type PillPreview = { kind: "toggle"; on: boolean; keys: string | null } | { kind: "always" };
 
 export type PillProgress = { step: number; steps: number };
 
@@ -104,6 +112,9 @@ export function pillView(state: PillState, theme: Theme, mac: boolean): PillView
         startedAt: state.started_at_ms,
         selection: selectionView(state.selection),
         warming: state.warming,
+        utteranceId: state.utterance_id,
+        preview: previewView(state.output, pillKeys(state.keys.preview, mac)),
+        finishKeys: pillKeys(state.keys.finish, mac),
       };
     case "processing":
       return {
@@ -115,6 +126,17 @@ export function pillView(state: PillState, theme: Theme, mac: boolean): PillView
     case "notice":
       return { kind: "notice", ...noticeView(state.notice, state.earlier, mac), earlier: state.earlier };
   }
+}
+
+function previewView(output: PillOutput | null, keys: string | null): PillPreview | null {
+  if (!output) return null;
+  return output === "always" ? { kind: "always" } : { kind: "toggle", on: output === "this_time", keys };
+}
+
+/** 단추 옆 키. 자리가 좁아 수정 키 없는 `enter` 는 이름 대신 기호로 보인다. */
+function pillKeys(keys: string | null, mac: boolean): string | null {
+  if (!keys) return null;
+  return keys === "enter" ? "↵" : keyLabel(keys, mac);
 }
 
 function stageView(stage: PillStage): { stage: string; model: string | null } {

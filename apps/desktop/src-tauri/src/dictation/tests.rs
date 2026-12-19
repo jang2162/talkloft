@@ -26,8 +26,8 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::events::{
-    EditSource, NotReadyReason, Notice, PillLlm, PillSelection, PillStage, PillState,
-    PillTranscriptChanged, ProfilePick, RecordStyle,
+    EditSource, NotReadyReason, Notice, PillKeys, PillLlm, PillOutput, PillSelection, PillStage,
+    PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 use crate::media::RecordingMedia;
@@ -4476,7 +4476,7 @@ async fn finishing_while_the_record_key_is_held_ends_once() {
     rig.start_recording();
     let processing = rig
         .dictation
-        .finish_recording(Instant::now())
+        .finish_recording(Instant::now(), None)
         .expect("processing");
     assert!(rig.dictation.handle(&record(CommandKind::Stop)).is_none());
     assert!(rig.press(HotkeyAction::Finish).is_none());
@@ -4498,7 +4498,7 @@ async fn simultaneous_finishes_end_the_recording_once() {
             let finishers = [
                 scope.spawn(|| {
                     barrier.wait();
-                    rig.dictation.finish_recording(Instant::now())
+                    rig.dictation.finish_recording(Instant::now(), None)
                 }),
                 scope.spawn(|| {
                     barrier.wait();
@@ -4547,7 +4547,11 @@ async fn cancel_wins_over_enter_in_either_order() {
 #[tokio::test]
 async fn finish_without_a_recording_does_nothing() {
     let rig = preview_rig("auto", vec![slack()]);
-    assert!(rig.dictation.finish_recording(Instant::now()).is_none());
+    assert!(
+        rig.dictation
+            .finish_recording(Instant::now(), None)
+            .is_none()
+    );
     assert!(rig.press(HotkeyAction::Finish).is_none());
     assert_eq!(rig.ended(), 0);
     assert!(rig.ui.pills.lock().unwrap().is_empty());
@@ -4569,7 +4573,7 @@ async fn preview_key_toggles() {
     // 세 번 누르면 다시 켜진다.
     rig.start_recording();
     for _ in 0..3 {
-        rig.dictation.toggle_preview_this_time();
+        rig.dictation.toggle_preview_this_time(None);
     }
     let processing = rig.press(HotkeyAction::Finish).unwrap();
     rig.wait_preview().await;
@@ -4637,6 +4641,286 @@ async fn enter_finishes_a_respeak() {
     rig.dictation.preview_submit(false, None).unwrap();
     within(processing).await.unwrap();
     assert_eq!(rig.utterance_count(), 1);
+}
+
+// --- 녹음 알약의 단추(「미리보기」·「완료」) -------------------------------------------------------
+
+impl Rig {
+    /// 녹음 알약이 온 차례대로의 입력 방식.
+    fn pill_outputs(&self) -> Vec<Option<PillOutput>> {
+        let pills = self.ui.pills.lock().unwrap();
+        pills
+            .iter()
+            .filter_map(|pill| match pill {
+                PillState::Recording { output, .. } => Some(*output),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 마지막 녹음 알약의 발화 ID. 알약의 단추가 명령에 싣는 값이다.
+    fn pill_utterance(&self) -> String {
+        let pills = self.ui.pills.lock().unwrap();
+        pills
+            .iter()
+            .rev()
+            .find_map(|pill| match pill {
+                PillState::Recording { utterance_id, .. } => Some(utterance_id.clone()),
+                _ => None,
+            })
+            .expect("a recording pill")
+    }
+
+    fn pill_keys(&self) -> PillKeys {
+        let pills = self.ui.pills.lock().unwrap();
+        pills
+            .iter()
+            .rev()
+            .find_map(|pill| match pill {
+                PillState::Recording { keys, .. } => Some(keys.clone()),
+                _ => None,
+            })
+            .expect("a recording pill")
+    }
+}
+
+#[tokio::test]
+async fn the_pill_shows_whether_this_utterance_opens_the_preview() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    let id = rig.pill_utterance();
+    rig.dictation.toggle_preview_this_time(Some(&id));
+    assert_eq!(
+        rig.pill_outputs(),
+        [Some(PillOutput::Auto), Some(PillOutput::ThisTime)]
+    );
+    // 단축키도 같은 알약을 다시 보낸다.
+    rig.press(HotkeyAction::Preview);
+    assert_eq!(rig.pill_outputs().last(), Some(&Some(PillOutput::Auto)));
+    assert_eq!(rig.pill_utterance(), id);
+
+    rig.dictation.toggle_preview_this_time(Some(&id));
+    let processing = rig
+        .dictation
+        .finish_recording(Instant::now(), Some(&id))
+        .expect("processing");
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+}
+
+/// 이미 입력 방식이 정해진 녹음은 눌러도 알약이 다시 오지 않는다.
+#[tokio::test]
+async fn the_pill_shows_when_the_output_mode_is_already_decided() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.start_recording();
+    rig.dictation
+        .toggle_preview_this_time(Some(&rig.pill_utterance()));
+    assert_eq!(
+        rig.pill_outputs(),
+        [Some(PillOutput::Always)],
+        "프로필이 preview"
+    );
+    let processing = rig.press(HotkeyAction::Finish).unwrap();
+    rig.wait_preview().await;
+
+    rig.start_recording();
+    rig.dictation
+        .toggle_preview_this_time(Some(&rig.pill_utterance()));
+    assert_eq!(
+        rig.pill_outputs(),
+        [Some(PillOutput::Always), None],
+        "다시 말하기"
+    );
+    assert_eq!(rig.pill_keys().finish.as_deref(), Some("enter"));
+    rig.press(HotkeyAction::Cancel);
+    rig.wait_idle().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Start))
+            .is_none()
+    );
+    assert_eq!(rig.pill_outputs(), [Some(PillOutput::Always)], "명령 방식");
+    rig.press(HotkeyAction::Cancel);
+    until("the cancelled command settles", || !rig.dictation.is_busy()).await;
+}
+
+/// 선택 텍스트가 늦게 채워지거나(복사 키) 뺐을 때 다시 온 알약에도 켠 것이 남는다.
+#[tokio::test]
+async fn a_late_selection_keeps_the_pill_output() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(100)),
+    );
+    rig.start_recording();
+    rig.dictation
+        .toggle_preview_this_time(Some(&rig.pill_utterance()));
+    until("the copied selection reaches the pill", || {
+        recording_selections(&rig).last().unwrap().is_some()
+    })
+    .await;
+    assert_eq!(rig.pill_outputs().last(), Some(&Some(PillOutput::ThisTime)));
+    rig.press(HotkeyAction::DropSelection);
+    assert_eq!(recording_selections(&rig).last(), Some(&None));
+    assert_eq!(rig.pill_outputs().last(), Some(&Some(PillOutput::ThisTime)));
+    assert_eq!(rig.pill_keys().preview.as_deref(), Some("tab"));
+    rig.press(HotkeyAction::Cancel);
+    until("the cancelled recording settles", || {
+        !rig.dictation.is_busy()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relay_warming_keeps_the_pill_output() {
+    let relay = FakeRelay::default();
+    relay.warming.store(true, Ordering::SeqCst);
+    let (rig, relay) = relay_rig(
+        relay,
+        // 릴레이는 선택 텍스트가 정해진 뒤에 열린다. 그 전에 켠다.
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(100)),
+    );
+    let opened = relay.opened.notified();
+    rig.start_recording();
+    rig.dictation
+        .toggle_preview_this_time(Some(&rig.pill_utterance()));
+    within(opened).await;
+    let warming_output = || {
+        let pills = rig.ui.pills.lock().unwrap();
+        pills.iter().find_map(|pill| match pill {
+            PillState::Recording {
+                warming: true,
+                output,
+                ..
+            } => Some(*output),
+            _ => None,
+        })
+    };
+    until("the warming pill", || warming_output().is_some()).await;
+    assert_eq!(warming_output(), Some(Some(PillOutput::ThisTime)));
+    rig.press(HotkeyAction::Cancel);
+    until("the cancelled recording settles", || {
+        !rig.dictation.is_busy()
+    })
+    .await;
+}
+
+/// 녹음이 끝난 뒤에 온 알약 명령은 아무것도 하지 않는다. 다음 녹음이 이미 시작됐어도 그 녹음에 닿지 않는다.
+#[tokio::test]
+async fn a_late_pill_click_changes_nothing() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    let earlier = rig.pill_utterance();
+    within(rig.press(HotkeyAction::Finish).unwrap())
+        .await
+        .unwrap();
+    let ended = rig.ended();
+    let pills = rig.ui.pills.lock().unwrap().len();
+    rig.dictation.toggle_preview_this_time(Some(&earlier));
+    assert!(
+        rig.dictation
+            .finish_recording(Instant::now(), Some(&earlier))
+            .is_none()
+    );
+    assert_eq!(rig.ui.pills.lock().unwrap().len(), pills);
+
+    rig.start_recording();
+    assert_ne!(rig.pill_utterance(), earlier);
+    rig.dictation.toggle_preview_this_time(Some(&earlier));
+    assert!(
+        rig.dictation
+            .finish_recording(Instant::now(), Some(&earlier))
+            .is_none()
+    );
+    assert!(rig.dictation.is_recording());
+    assert_eq!(rig.ended(), ended, "녹음 단축키 상태도 그대로다");
+    assert_eq!(rig.pill_outputs().last(), Some(&Some(PillOutput::Auto)));
+    within(rig.press(HotkeyAction::Finish).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED, CLEANED]);
+}
+
+/// 알약의 「완료」는 단축키와 다른 스레드에서 돈다. 앞 녹음을 끝내는 사이 다음 녹음이 시작됐으면 앞 발화의 처리
+/// 알약이 녹음 알약을 덮지 않는다.
+#[tokio::test]
+async fn finishing_does_not_cover_the_next_recording_pill() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.start_recording();
+    let earlier = rig.dictation.lock().recording.take().expect("recording");
+    rig.start_recording();
+    let processing = rig.dictation.finish(earlier, Instant::now());
+    assert!(
+        matches!(rig.last_pill(), Some(PillState::Recording { .. })),
+        "{:?}",
+        rig.last_pill()
+    );
+    within(processing).await.unwrap();
+    within(rig.press(HotkeyAction::Finish).unwrap())
+        .await
+        .unwrap();
+}
+
+/// 알약에는 실제로 등록하는 키만 보인다: 없앤 키와 다른 단축키에 진 키는 없다.
+#[tokio::test]
+async fn the_pill_shows_only_the_keys_that_are_registered() {
+    let keys_with = |from: &'static str, to: &'static str| {
+        let rig = rig_with(
+            FakeSttSource::new(&LONG_WORDS),
+            FakeOutput::new(vec![slack()]),
+            move |dir| {
+                let path = dir.join("config.yaml");
+                let text = fs::read_to_string(&path).unwrap();
+                assert!(text.contains(from), "{from}");
+                fs::write(path, text.replace(from, to)).unwrap();
+            },
+        );
+        rig.start_recording();
+        rig.pill_keys()
+    };
+    let keys = |preview: Option<&str>, finish: Option<&str>| PillKeys {
+        preview: preview.map(str::to_owned),
+        finish: finish.map(str::to_owned),
+    };
+    assert_eq!(
+        keys_with("cancel: escape", "cancel: escape"),
+        keys(Some("tab"), Some("enter"))
+    );
+    assert_eq!(
+        keys_with("preview_once: tab", "preview_once: null"),
+        keys(None, Some("enter")),
+        "없앤 키"
+    );
+    assert_eq!(
+        keys_with("cancel: escape", "cancel: enter"),
+        keys(Some("tab"), None),
+        "취소에 진 키"
+    );
+}
+
+/// 패널의 다시 말하기는 원래 발화의 구성으로 받아쓰지만, 알약의 키는 지금 등록된 것이다.
+#[tokio::test]
+async fn a_respeak_pill_shows_the_keys_of_the_current_settings() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.reload(|dir| {
+        let path = dir.join("config.yaml");
+        let text = fs::read_to_string(&path).unwrap();
+        let changed = text.replace("finish_recording: enter", "finish_recording: f5");
+        assert_ne!(changed, text);
+        fs::write(path, changed).unwrap();
+    });
+    rig.start_recording();
+    assert_eq!(rig.pill_keys().finish.as_deref(), Some("f5"));
+    rig.press(HotkeyAction::Cancel);
+    rig.wait_idle().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
 }
 
 /// 앞 발화는 빨리, 뒤 발화는 300 ms 걸려 정리한다 — 뒤 발화가 앞 패널이 뜬 뒤에 끝난다.

@@ -164,6 +164,29 @@ pub fn pill_transcript(shell: State<'_, Shell>) -> Result<Option<String>> {
         .map(|text| text.expose().clone()))
 }
 
+/// 알약의 「미리보기」: 이번 발화의 미리보기를 켜고 끈다. 단축키 `preview_once` 와 같은 일이다. `utterance_id` 는 알약이
+/// 보던 녹음이고, 그 녹음이 이미 끝났으면 아무것도 하지 않는다.
+///
+/// 메인 스레드에서 돌면 다른 스레드가 먼저 보낸 알약 상태를 앞질러, 화면에 옛 상태가 나중에 닿는다. 그래서 `async` 다.
+#[tauri::command]
+#[specta::specta]
+pub async fn pill_toggle_preview(shell: State<'_, Shell>, utterance_id: String) -> Result<()> {
+    services(&shell)?
+        .dictation
+        .toggle_preview_this_time(Some(&utterance_id));
+    Ok(())
+}
+
+/// 알약의 「완료」: 녹음을 끝내고 제출한다. 단축키 `finish_recording` 과 같은 일이다. `utterance_id` 는
+/// [`pill_toggle_preview`] 와 같다. 마이크를 멈추므로 블로킹 스레드에서 돈다.
+#[tauri::command]
+#[specta::specta]
+pub async fn pill_finish(shell: State<'_, Shell>, utterance_id: String) -> Result<()> {
+    let at = tokio::time::Instant::now();
+    let dictation = Arc::clone(&services(&shell)?.dictation);
+    blocking(move || drop(dictation.finish_recording(at, Some(&utterance_id)))).await
+}
+
 // --- 미리보기 패널 (floating-ui.md 「미리보기 패널」) --------------------------------------
 
 /// 패널 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우).

@@ -1346,7 +1346,7 @@ textarea.practice {
 }
 
 /* --- 녹음 알약 ------------------------------------------------------------------------------
- * 창(src-tauri `shell::pill` 의 WIDTH×HEIGHT, 320×60)을 가득 채운다. 테두리 대신 가는 안쪽 선만 두고 떠 보이는 것은 OS 창
+ * 창(src-tauri `shell::pill` 의 WIDTH×HEIGHT, 440×60)을 가득 채운다. 테두리 대신 가는 안쪽 선만 두고 떠 보이는 것은 OS 창
  * 그림자에 맡긴다 — 창이 투명하지 않아(manual-check.md 「녹음 알약 (모양)」) CSS 바깥 그림자는 창 밖에 그려지지 않고, 창을
  * 키우면 D-38 의 창 위치 계산이 달라진다. 프로필 색(--profile)은 이름 옆 작은 점에만 쓰고, 녹음 점은 늘 --rec 이다(D-68).
  */
@@ -1384,6 +1384,7 @@ textarea.practice {
   gap: 6px;
   min-width: 0;
   flex-shrink: 1;
+  overflow: hidden;
 }
 
 /* 녹음 점: 빨간 점과 옅은 고리. 고리가 숨 쉬듯 옅어진다(움직임 줄이기면 멈춘 고리). */
@@ -1488,6 +1489,67 @@ textarea.practice {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * 녹음 중 단추. 자리가 모자라면 이름이 줄고 단추·시간은 줄지 않는다(`.pill-head` 만 줄어든다). 단축키 조합은 길이에 끝이
+ * 없어 키캡만 폭을 묶는다.
+ */
+.pill-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pill-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: default;
+}
+
+.pill-button:where(:hover) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.pill-button:where(:active) {
+  background: var(--line);
+  border-color: var(--accent);
+}
+
+.pill-button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.pill-button kbd {
+  box-sizing: border-box;
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.pill-always {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
 /* 처리 중: 회전 표시. 움직임 줄이기면 멈춘 고리로 남는다. */
 .pill-spinner {
   flex: none;
@@ -1580,6 +1642,8 @@ textarea.practice {
 /* 조각 텍스트: 흐리게 한 줄. 넘치면 앞을 자른다 — 안쪽 줄을 오른쪽에 붙이고 왼쪽으로 넘친 것을 감춘다. */
 .pill-partial {
   display: flex;
+  flex: 1;
+  min-width: 0;
   justify-content: flex-start;
   overflow: hidden;
   color: var(--muted);

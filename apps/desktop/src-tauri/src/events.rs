@@ -15,6 +15,8 @@ use tauri_specta::Event;
 pub enum PillState {
     Hidden,
     Recording {
+        /// 이 녹음의 발화. 알약의 단추가 명령에 실어, 늦게 온 클릭이 다음 녹음에 닿지 않게 한다.
+        utterance_id: String,
         profile: Option<PillProfile>,
         /// 녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다.
         started_at_ms: f64,
@@ -24,6 +26,10 @@ pub enum PillState {
         /// 통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(D-74 `warming`, D-60 과 같은 표시). 알약은 녹음 표시 곁에
         /// 「모델을 올리는 중」을 보인다. 단계별 녹음은 늘 `false`.
         warming: bool,
+        /// 이번 발화의 입력 방식. 알약의 「미리보기」 단추가 이것을 보인다. 패널의 다시 말하기는 입력할 글이 아니라 `None`.
+        output: Option<PillOutput>,
+        /// 단추 옆에 보일 단축키.
+        keys: PillKeys,
     },
     Processing {
         profile: Option<PillProfile>,
@@ -41,6 +47,35 @@ pub enum PillState {
         /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림).
         earlier: bool,
     },
+}
+
+impl PillState {
+    /// 알약 창이 클릭을 받는가. 아니면 클릭은 아래 앱으로 통과한다(`shell::pill`).
+    pub fn accepts_clicks(&self) -> bool {
+        matches!(self, Self::Recording { .. })
+    }
+}
+
+/// 녹음 중인 발화가 미리보기로 열리는가.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PillOutput {
+    /// 바로 입력한다. 이번만 미리보기로 바꿀 수 있다.
+    Auto,
+    /// 이번 발화만 미리보기로 바꿨다. 되돌릴 수 있다.
+    ThisTime,
+    /// 프로필이나 명령 방식이 정해 늘 미리보기다. 바꿀 수 없다.
+    Always,
+}
+
+/// 녹음을 시작할 때의 설정에서 실제로 등록하는 키(`right_option` 같은 설정 표기). 없앴거나 다른 단축키와 겹쳐서 진 키는
+/// `None` 이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Type)]
+pub struct PillKeys {
+    /// `hotkeys.preview_once`
+    pub preview: Option<String>,
+    /// `hotkeys.finish_recording`
+    pub finish: Option<String>,
 }
 
 /// 처리 중 알약의 단계 수(받아쓰기 꼬리 → 정리). [`PillState::Processing::stages`] 의 값.
@@ -430,6 +465,33 @@ pub enum EditSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 알약은 녹음 중에만 클릭을 받는다. 나머지는 아래 앱으로 통과시킨다.
+    #[test]
+    fn only_a_recording_pill_accepts_clicks() {
+        let recording = PillState::Recording {
+            utterance_id: "01JTEST".into(),
+            profile: None,
+            started_at_ms: 1.0,
+            selection: None,
+            warming: false,
+            output: Some(PillOutput::Auto),
+            keys: PillKeys::default(),
+        };
+        assert!(recording.accepts_clicks());
+        let processing = PillState::Processing {
+            profile: None,
+            stage: PillStage::Transcribing,
+            stages: PROCESSING_STAGES,
+        };
+        let notice = PillState::Notice {
+            notice: Notice::NothingHeard,
+            earlier: false,
+        };
+        for state in [PillState::Hidden, processing, notice] {
+            assert!(!state.accepts_clicks(), "{state:?}");
+        }
+    }
 
     /// D-61: 패널 내용이 바뀌었다는 알림은 발화 ID 하나뿐이다 — 받아쓴 글·조각은 싣지 않는다(규칙 3).
     #[test]

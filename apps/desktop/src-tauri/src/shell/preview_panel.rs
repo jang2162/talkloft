@@ -6,10 +6,8 @@
 //! 않는다(`set_focus` 는 앱을 활성화한다). 알약과 같은 `CanJoinAllSpaces`·`FullScreenAuxiliary`·창 레벨로 다른 앱의 전체
 //! 화면 Space 위에도 뜬다(앱이 Accessory 정책일 때, D-38).
 //!
-//! 창 클래스 바꾸기: tao 의 창은 `TaoWindow`(`NSWindow` 의 하위 클래스, 덧붙인 ivar `focusable` 하나)다. 같은 ivar 를
-//! 가진 `NSPanel` 하위 클래스를 런타임에 만들어 `object_setClass` 로 바꾼다(tauri-nspanel 과 같은 방법). `NSPanel` 은
-//! `NSWindow` 에 ivar 를 더하지 않아 객체 크기가 그대로다. 만든 뒤에 `NonactivatingPanel` 을 더하면 활성화 방지가 켜지지
-//! 않아 비공개 `_setPreventsActivation:` 을 함께 부른다([`convert_to_key_panel`]).
+//! 창 바꾸기는 알약과 함께 쓰는 [`super::nonactivating`] 이 하고, 키 윈도가 될 수 있다는 것과 아래의 입력기·키 알림
+//! 훅은 이 패널의 클래스(`TalkloftPreviewPanel`)만 갖는다.
 //!
 //! 입력기: 패널은 앱을 활성화하지 않아 편집 칸의 입력 문맥이 저절로 켜지지 않는다. 편집 칸이 열릴 때와 패널 창에
 //! 키가 올 때(`sendEvent:`) 켜고, 패널이 키를 잃을 때(`resignKeyWindow`)와 닫을 때 끈다([`input_context`]).
@@ -33,6 +31,8 @@ use tauri::{
 };
 use tauri_specta::Event;
 
+#[cfg(target_os = "macos")]
+use super::nonactivating;
 use super::pill;
 use crate::events::PreviewPanelState;
 
@@ -191,84 +191,21 @@ fn make_key_panel(window: &WebviewWindow) {
     }
 }
 
-/// 패널을 띄우고 내릴 때의 AppKit 자동 애니메이션. 끈다(D-64). 기본값이면 `orderOut` 이 약 170ms 페이드를 돌려
-/// 패널이 화면 목록에서 빠지기까지 260~280ms 가 걸리고, 그만큼 미리보기 입력이 늦는다(D-63 은 빠질 때까지 키를 붙잡는다).
-/// 띄울 때는 기본값에서도 페이드가 없다(알파가 처음부터 1). 녹음 알약 창은 바꾸지 않는다. 프로브 `fade` 로 다시 잰다.
-#[cfg(target_os = "macos")]
-const PANEL_ANIMATION: objc2_app_kit::NSWindowAnimationBehavior =
-    objc2_app_kit::NSWindowAnimationBehavior::None;
-
-/// [`convert_to_key_panel`] 이 한 일. 실제 앱 로그와 프로브(`examples/preview_panel_probe.rs`)가 같은 값을 적는다.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Debug)]
-pub struct Converted {
-    /// 활성화 방지를 켜는 `_setPreventsActivation:` 을 불렀는가(그 선택자가 없으면 `false`).
-    pub prevents_activation_set: bool,
-    /// 바꾼 뒤 AppKit 이 이 창을 활성화를 막는 창으로 다루는가([`prevents_activation`]). 못 읽으면 `None`.
-    pub prevents_activation: Option<bool>,
-}
-
 /// `ns_window` 를 활성화되지 않는 키 패널(`TalkloftPreviewPanel`)로 바꾼다.
-///
-/// `styleMask` 에 `NonactivatingPanel` 을 더하는 것만으로는 「활성화를 막는 창」이 되지 않는다. AppKit 은 창을 만들 때의
-/// 스타일로 활성화 방지(`_preventsActivation`)를 정하고, 만든 뒤 `setStyleMask:` 로 더하면 `_isNonactivatingPanel` 만
-/// 켜지고 활성화 방지는 꺼진 채 남는다(macOS 27.2 에서 `examples/preview_panel_probe.rs flags` 로 본 값). 그러면
-/// `makeKeyWindow` 로 패널이 키 윈도가 되어도(대상 앱 창 제목이 흐려진다) 실제 키보드 이벤트가 패널에 오지 않는다 —
-/// 실제 앱 확인 1회차(2026-11-11)에 본 것이다. 비공개 `-[NSWindow _setPreventsActivation:]` 이 그것을 켠다(Wine
-/// `winemac.drv` 가 같은 이유로 2022년부터 부른다). 비공개라 선택자가 있을 때만 부르고, 없으면
-/// `prevents_activation_set = false` 로 알린다.
 ///
 /// # Safety
 ///
-/// 메인 스레드에서 부른다. `ns_window` 는 ivar 를 `focusable`(`BOOL`) 하나만 더한 `NSWindow` 하위 클래스(tao 의
-/// `TaoWindow`)의 객체여야 한다 — 클래스를 같은 ivar 를 가진 `NSPanel` 하위 클래스로 바꾼다.
+/// 메인 스레드에서 부른다. `ns_window` 는 [`nonactivating::convert`] 가 요구하는 창(tao 의 `TaoWindow`)이어야 한다.
 #[cfg(target_os = "macos")]
-pub unsafe fn convert_to_key_panel(ns_window: &objc2_app_kit::NSWindow) -> Converted {
-    use objc2::runtime::{AnyObject, NSObjectProtocol};
-    use objc2::{msg_send, sel};
-    use objc2_app_kit::{NSPanel, NSWindowStyleMask};
-
-    let object = std::ptr::from_ref(ns_window).cast_mut().cast::<AnyObject>();
-    // SAFETY: 바꿀 클래스는 `NSPanel`(ivar 를 더하지 않는 `NSWindow` 하위 클래스)의 하위 클래스이고 호출자가 보장한
-    // 원래 클래스와 같은 ivar(`focusable`)를 가진다. 메인 스레드다.
-    unsafe {
-        objc2::ffi::object_setClass(object, panel_class());
-    }
-    // SAFETY: 위에서 클래스를 바꾼 같은 객체다.
-    let panel = unsafe { &*std::ptr::from_ref(ns_window).cast::<NSPanel>() };
-    ns_window.setStyleMask(ns_window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-    let selector = sel!(_setPreventsActivation:);
-    let prevents_activation_set = ns_window.respondsToSelector(selector);
-    if prevents_activation_set {
-        // SAFETY: 선택자가 있음을 위에서 확인했다. 인자는 `BOOL` 하나, 반환은 없다(Wine `winemac.drv` 와 같은 형식).
-        let () = unsafe { msg_send![ns_window, _setPreventsActivation: true] };
-    }
-    panel.setFloatingPanel(true);
+pub unsafe fn convert_to_key_panel(
+    ns_window: &objc2_app_kit::NSWindow,
+) -> nonactivating::Converted {
+    // SAFETY: 호출자가 보장한 창과 스레드이고, 클래스는 `nonactivating::panel_class` 로 만들었다.
+    let converted = unsafe { nonactivating::convert(ns_window, panel_class()) };
+    // SAFETY: 위에서 `NSPanel` 하위 클래스로 바꾼 같은 객체다.
+    let panel = unsafe { &*std::ptr::from_ref(ns_window).cast::<objc2_app_kit::NSPanel>() };
     panel.setBecomesKeyOnlyIfNeeded(false);
-    ns_window.setHidesOnDeactivate(false);
-    ns_window.setCollectionBehavior(pill::pill_collection_behavior(
-        ns_window.collectionBehavior(),
-    ));
-    ns_window.setLevel(pill::pill_window_level());
-    ns_window.setAnimationBehavior(PANEL_ANIMATION);
-    Converted {
-        prevents_activation_set,
-        prevents_activation: prevents_activation(ns_window),
-    }
-}
-
-/// AppKit 이 이 창을 「활성화를 막는 창」으로 다루는가(비공개 `-[NSWindow _preventsActivation]`). 패널을 만들 때의 로그
-/// 한 줄(`preview panel converted`)과 프로브에만 쓴다 — 시험으로는 이 값을 볼 수 없다(메인 스레드 창이 필요하다). 선택자가
-/// 없으면 `None`.
-#[cfg(target_os = "macos")]
-pub fn prevents_activation(ns_window: &objc2_app_kit::NSWindow) -> Option<bool> {
-    use objc2::runtime::NSObjectProtocol;
-    use objc2::{msg_send, sel};
-    if !ns_window.respondsToSelector(sel!(_preventsActivation)) {
-        return None;
-    }
-    // SAFETY: 선택자가 있음을 위에서 확인했다. 인자 없음, 반환 `BOOL`.
-    Some(unsafe { msg_send![ns_window, _preventsActivation] })
+    converted
 }
 
 /// 패널이 키를 얻고(`true`) 잃을 때(`false`) 부를 함수(D-59). 메인 스레드에서 부르므로 오래 걸리는 일은 넘겨서 한다.
@@ -292,54 +229,34 @@ fn key_changed(has_key: bool) {
     }
 }
 
-/// 키 윈도가 될 수 있고 메인 윈도는 될 수 없는 `NSPanel` 하위 클래스. tao 가 읽는 ivar `focusable` 을 둔다.
+/// 키 윈도가 될 수 있고 메인 윈도는 될 수 없는 `NSPanel` 하위 클래스.
 #[cfg(target_os = "macos")]
 fn panel_class() -> &'static objc2::runtime::AnyClass {
     use std::sync::OnceLock;
 
-    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
-    use objc2::{class, sel};
-
-    extern "C-unwind" fn yes(_: &AnyObject, _: Sel) -> Bool {
-        Bool::YES
-    }
-    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
-        Bool::NO
-    }
+    use objc2::runtime::AnyClass;
+    use objc2::sel;
 
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
-        let mut builder = ClassBuilder::new(c"TalkloftPreviewPanel", class!(NSPanel))
-            .expect("TalkloftPreviewPanel is declared once");
-        // SAFETY: 선택자와 함수의 인자·반환 형식이 맞다(`BOOL canBecomeKeyWindow`).
-        unsafe {
-            builder.add_method(
-                sel!(canBecomeKeyWindow),
-                yes as extern "C-unwind" fn(_, _) -> _,
-            );
-            builder.add_method(
-                sel!(canBecomeMainWindow),
-                no as extern "C-unwind" fn(_, _) -> _,
-            );
-        }
-        // SAFETY: 세 함수 모두 선택자의 인자·반환 형식(`void sendEvent:(NSEvent *)`, `void becomeKeyWindow`,
-        // `void resignKeyWindow`)과 맞고, 안에서 `NSPanel` 의 원래 구현을 부른다.
-        unsafe {
-            builder.add_method(
-                sel!(sendEvent:),
-                panel_send_event as extern "C-unwind" fn(_, _, _),
-            );
-            builder.add_method(
-                sel!(becomeKeyWindow),
-                panel_become_key as extern "C-unwind" fn(_, _),
-            );
-            builder.add_method(
-                sel!(resignKeyWindow),
-                panel_resign_key as extern "C-unwind" fn(_, _),
-            );
-        }
-        builder.add_ivar::<Bool>(c"focusable");
-        builder.register()
+        nonactivating::panel_class(c"TalkloftPreviewPanel", true, |builder| {
+            // SAFETY: 세 함수 모두 선택자의 인자·반환 형식(`void sendEvent:(NSEvent *)`, `void becomeKeyWindow`,
+            // `void resignKeyWindow`)과 맞고, 안에서 `NSPanel` 의 원래 구현을 부른다.
+            unsafe {
+                builder.add_method(
+                    sel!(sendEvent:),
+                    panel_send_event as extern "C-unwind" fn(_, _, _),
+                );
+                builder.add_method(
+                    sel!(becomeKeyWindow),
+                    panel_become_key as extern "C-unwind" fn(_, _),
+                );
+                builder.add_method(
+                    sel!(resignKeyWindow),
+                    panel_resign_key as extern "C-unwind" fn(_, _),
+                );
+            }
+        })
     })
 }
 
@@ -533,16 +450,15 @@ fn hide(window: &WebviewWindow) {
 mod tests {
     #[test]
     fn panel_class_can_become_key_but_not_main() {
-        use objc2::runtime::{AnyClass, Bool, Sel};
+        use objc2::runtime::AnyClass;
         use objc2::sel;
+
+        use crate::shell::nonactivating::answers;
         let class = super::panel_class();
         assert_eq!(class.superclass().map(AnyClass::name), Some(c"NSPanel"));
         assert!(class.instance_variable(c"focusable").is_some());
-        let key: Sel = sel!(canBecomeKeyWindow);
-        let main: Sel = sel!(canBecomeMainWindow);
-        assert!(class.instance_method(key).is_some());
-        assert!(class.instance_method(main).is_some());
-        let _ = Bool::YES;
+        assert!(answers(class, sel!(canBecomeKeyWindow)));
+        assert!(!answers(class, sel!(canBecomeMainWindow)));
     }
 
     /// 입력 문맥을 켜고 끄는 `sendEvent:`·`resignKeyWindow` 와 키를 얻었다고 알리는 `becomeKeyWindow`(D-59)를 이
@@ -557,18 +473,5 @@ mod tests {
         assert!(own(sel!(sendEvent:)));
         assert!(own(sel!(resignKeyWindow)));
         assert!(own(sel!(becomeKeyWindow)));
-    }
-
-    /// 만든 뒤 붙인 `NonactivatingPanel` 을 실제로 켜는 비공개 메서드가 이 macOS 에 있다. 없어지면
-    /// `convert_to_key_panel` 은 조용히 건너뛰고(로그 `prevents_activation_set=false`) 패널이 다시 키를 못 받는다.
-    #[test]
-    fn appkit_has_the_private_prevents_activation_methods() {
-        use objc2::runtime::{AnyClass, Sel};
-        use objc2::sel;
-        let window = AnyClass::get(c"NSWindow").expect("AppKit is linked");
-        let set: Sel = sel!(_setPreventsActivation:);
-        let get: Sel = sel!(_preventsActivation);
-        assert!(window.instance_method(set).is_some());
-        assert!(window.instance_method(get).is_some());
     }
 }

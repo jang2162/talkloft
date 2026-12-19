@@ -4,6 +4,8 @@
 pub mod hotkeys;
 pub mod idle;
 pub mod key_capture;
+#[cfg(target_os = "macos")]
+pub mod nonactivating;
 pub mod pill;
 pub mod playground_mic;
 pub mod playground_slot;

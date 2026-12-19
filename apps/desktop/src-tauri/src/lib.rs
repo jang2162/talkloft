@@ -44,6 +44,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::readiness,
             commands::pill_state,
             commands::pill_transcript,
+            commands::pill_toggle_preview,
+            commands::pill_finish,
             commands::preview_panel_state,
             commands::preview_view,
             commands::preview_apply,

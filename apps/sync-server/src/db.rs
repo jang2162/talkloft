@@ -71,6 +71,11 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("gave up waiting for another process to release the database lock file {}", lock.display())]
     OpenTimeout { lock: std::path::PathBuf },
+    #[error("cannot lock the database lock file {}: {source}", lock.display())]
+    Lock {
+        lock: std::path::PathBuf,
+        source: std::io::Error,
+    },
     #[error("secure random source is unavailable: {0}")]
     Random(String),
 }
@@ -939,20 +944,35 @@ impl Db {
 const OPEN_WAIT: Duration = Duration::from_secs(30);
 
 /// DB 파일 옆의 `<이름>.lock` 을 잡는다. 돌려준 파일을 버리거나 프로세스가 죽으면 풀린다. 잠금 파일은 지우지 않는다 —
-/// 지우면 기다리던 쪽과 새로 연 쪽이 서로 다른 파일을 잠근다. 잠금이 없는 파일 시스템이면 `None` 이다.
+/// 지우면 기다리던 쪽과 새로 연 쪽이 서로 다른 파일을 잠근다. 잠금이 없는 파일 시스템이거나 잠금 파일을 열 권한이 없으면
+/// `None` 이다.
 fn lock_for_opening(path: &Path, wait: Duration) -> Result<Option<std::fs::File>> {
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
-    let file = std::fs::OpenOptions::new()
+    let opened = std::fs::OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .truncate(false)
-        .open(&name)?;
-    match wait_for_lock(wait, || file.try_lock())? {
-        Some(true) => Ok(Some(file)),
-        Some(false) => Ok(None),
-        None => Err(Error::OpenTimeout { lock: name.into() }),
+        .open(&name);
+    let lock = std::path::PathBuf::from(name);
+    let file = match opened {
+        Ok(file) => file,
+        // 다른 사용자(root)로 돌린 명령이 만든 잠금 파일이 서버를 못 뜨게 하지 않는다. DB 파일의 권한은 SQLite 가 본다.
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            tracing::warn!(%error, "cannot open the database lock file; opening the database without the lock");
+            return Ok(None);
+        }
+        Err(source) => return Err(Error::Lock { lock, source }),
+    };
+    let announce = || {
+        tracing::warn!(lock = %lock.display(), "another process is opening the database; waiting for it");
+    };
+    match wait_for_lock(wait, || file.try_lock(), announce) {
+        Ok(Some(true)) => Ok(Some(file)),
+        Ok(Some(false)) => Ok(None),
+        Ok(None) => Err(Error::OpenTimeout { lock }),
+        Err(source) => Err(Error::Lock { lock, source }),
     }
 }
 
@@ -961,17 +981,24 @@ fn lock_for_opening(path: &Path, wait: Duration) -> Result<Option<std::fs::File>
 const ENOLCK: i32 = 37;
 #[cfg(target_os = "macos")]
 const ENOLCK: i32 = 77;
+#[cfg(target_os = "macos")]
+const ENOTSUP: i32 = 45;
 
 /// `Some(true)` 잠갔다, `Some(false)` 이 파일 시스템은 잠그지 못한다, `None` 시간 안에 풀리지 않았다.
 fn wait_for_lock(
     wait: Duration,
     mut try_lock: impl FnMut() -> Result<(), TryLockError>,
-) -> Result<Option<bool>> {
+    announce: impl FnOnce(),
+) -> std::io::Result<Option<bool>> {
+    let mut announce = Some(announce);
     let deadline = Instant::now() + wait;
     loop {
         match try_lock() {
             Ok(()) => return Ok(Some(true)),
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                if let Some(announce) = announce.take() {
+                    announce();
+                }
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(TryLockError::WouldBlock) => return Ok(None),
@@ -980,8 +1007,11 @@ fn wait_for_lock(
                 let no_locks = error.raw_os_error() == Some(ENOLCK);
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 let no_locks = false;
+                // macOS 의 `flock` 이 내는 `ENOTSUP` 은 표준 라이브러리가 `Unsupported` 로 분류하지 않는다.
+                #[cfg(target_os = "macos")]
+                let no_locks = no_locks || error.raw_os_error() == Some(ENOTSUP);
                 if !no_locks && error.kind() != std::io::ErrorKind::Unsupported {
-                    return Err(error.into());
+                    return Err(error);
                 }
                 tracing::warn!(
                     %error,

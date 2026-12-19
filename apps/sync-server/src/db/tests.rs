@@ -827,9 +827,11 @@ fn a_file_system_without_locks_is_opened_unlocked() {
     let wait = std::time::Duration::from_millis(100);
     let refused = |error: std::io::Error| {
         let mut error = Some(error);
-        wait_for_lock(wait, move || {
-            Err(TryLockError::Error(error.take().unwrap()))
-        })
+        wait_for_lock(
+            wait,
+            move || Err(TryLockError::Error(error.take().unwrap())),
+            || {},
+        )
     };
     let unsupported = std::io::Error::from(std::io::ErrorKind::Unsupported);
     assert!(!refused(unsupported).unwrap().unwrap_or(true));
@@ -840,5 +842,68 @@ fn a_file_system_without_locks_is_opened_unlocked() {
             .unwrap_or(true)
     );
     let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    assert!(matches!(refused(denied), Err(Error::Io(_))));
+    assert!(refused(denied).is_err());
+    // macOS 의 `flock` 은 지원하지 않을 때 `ENOTSUP` 을 낸다. 리눅스는 그 값이 `EOPNOTSUPP` 라 `Unsupported` 다.
+    #[cfg(target_os = "macos")]
+    assert!(
+        !refused(std::io::Error::from_raw_os_error(45))
+            .unwrap()
+            .unwrap_or(true)
+    );
+}
+
+/// 다른 사용자가 만든 잠금 파일은 잠금 없이 연다. DB 파일을 못 여는 것은 그대로 실패다. root 로 돌리면 권한이 걸리지
+/// 않아 성립하지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_lock_file_without_permission_does_not_stop_opening() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    drop(Db::open(&path).unwrap());
+    let deny = |file: &str| {
+        let none = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(dir.path().join(file), none).unwrap();
+    };
+    deny("server.db.lock");
+    let wait = std::time::Duration::from_millis(100);
+    assert!(lock_for_opening(&path, wait).unwrap().is_none());
+    Db::open(&path).unwrap().accounts().unwrap();
+    deny(DB_FILE);
+    assert!(matches!(Db::open(&path), Err(Error::Sqlite(_))));
+}
+
+#[test]
+fn waiting_is_announced_once() {
+    let waits = |blocked: u32| {
+        let mut left = blocked;
+        let mut announced = 0;
+        let locked = wait_for_lock(
+            std::time::Duration::from_secs(5),
+            || match left.checked_sub(1) {
+                Some(rest) => {
+                    left = rest;
+                    Err(TryLockError::WouldBlock)
+                }
+                None => Ok(()),
+            },
+            || announced += 1,
+        );
+        assert_eq!(locked.unwrap(), Some(true));
+        announced
+    };
+    assert_eq!(waits(0), 0);
+    assert_eq!(waits(3), 1);
+}
+
+/// 폴더는 있으므로 「데이터 폴더를 만들 수 없다」로 말하지 않는다.
+#[test]
+fn a_lock_file_error_names_the_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("server.db.lock")).unwrap();
+    let error = Db::open_in(dir.path()).err().unwrap();
+    assert!(matches!(error, Error::Lock { .. }), "{error:?}");
+    let message = error.to_string();
+    assert!(message.contains("server.db.lock"), "{message}");
+    assert!(!message.contains("data directory"), "{message}");
 }

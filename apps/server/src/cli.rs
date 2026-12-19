@@ -209,6 +209,10 @@ enum DeviceCommand {
 
 impl Cli {
     pub fn run(self) -> anyhow::Result<()> {
+        // `serve` 는 로그를 따로 켠다.
+        if !matches!(self.command, Command::Serve { .. }) {
+            show_warnings();
+        }
         match self.command {
             Command::Serve {
                 listen,
@@ -265,6 +269,15 @@ impl Cli {
             ),
         }
     }
+}
+
+/// 명령의 경고(잠금 없이 연 DB, 잠금을 기다림)는 표준 오류로 낸다. 표준 출력은 키·링크를 파이프로 받는 쪽의 것이다.
+fn show_warnings() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
 }
 
 fn admin_options(listen: &str, public_url: Option<String>) -> anyhow::Result<AdminOptions> {

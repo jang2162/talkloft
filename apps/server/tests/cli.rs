@@ -233,6 +233,25 @@ async fn device_create_prints_a_link_the_app_can_parse() {
     assert_eq!(response.status(), 200);
 }
 
+/// 명령의 경고는 표준 오류로만 나간다. 표준 출력은 키·링크를 파이프로 받는 쪽의 것이다.
+#[cfg(unix)]
+#[test]
+fn a_command_warns_on_stderr_when_it_opens_without_the_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["admin-key", "create"]);
+    let none = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(dir.path().join("server.db.lock"), none).unwrap();
+    let output = run(dir.path(), &["admin-key", "create"]);
+    assert!(output.status.success(), "{output:?}");
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(out.starts_with("admin key: "), "{out}");
+    let err = String::from_utf8(output.stderr).unwrap();
+    assert!(err.contains("without the lock"), "{err}");
+    assert!(!err.contains(field(&out, "admin key")), "{err}");
+}
+
 #[test]
 fn admin_key_create_prints_the_key_once_and_stores_a_hash() {
     let dir = tempfile::tempdir().unwrap();

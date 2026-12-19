@@ -46,6 +46,8 @@ export type State = {
   failure: Failure | null;
   tests: Record<string, Tested>;
   notice: Notice | null;
+  /** 거절이나 저장 결과가 새로 온 횟수. 화면은 이 값이 바뀔 때만 알림으로 초점을 옮긴다. */
+  announced: number;
 };
 
 export const initial: State = {
@@ -57,6 +59,7 @@ export const initial: State = {
   failure: null,
   tests: {},
   notice: null,
+  announced: 0,
 };
 
 export type Event =
@@ -95,9 +98,9 @@ export function reduceRelay(state: State, event: Event): State {
     case "saving":
       return { ...state, saving: true, failure: null, notice: null };
     case "saved":
-      return { ...fresh(event.view), notice: event.notice };
+      return { ...fresh(event.view), notice: event.notice, announced: state.announced + 1 };
     case "saveFailed":
-      return { ...state, saving: false, failure: event.failure };
+      return { ...state, saving: false, failure: event.failure, announced: state.announced + 1 };
     case "testing":
       return { ...state, tests: { ...state.tests, [event.item.uid]: { item: event.item } } };
     case "tested": {

@@ -9,7 +9,10 @@ import {
   isDirty,
   issuesOf,
   type Item,
+  canKeepSaved,
+  keepSaved,
   keyMustBeReentered,
+  typeKey,
   move,
   newItem,
   setField,
@@ -268,4 +271,40 @@ test("종류를 바꿨다 돌아와도 클라우드 확인은 그 주소에 묶�
   const confirmed = setType(setType(confirmCloud(cloud, true), "anthropic"), "openai_compatible");
   assert.equal(toEntry(undefined, confirmed).allow_cloud, true);
   assert.equal(toEntry(undefined, setType(confirmCloud(cloud, true), "anthropic")).allow_cloud, false);
+});
+
+// 리뷰 수정 2: 새 키를 버린 뒤 저장한 자리로 돌아오면 저장된 키를 고를 수 있다.
+const discardedThenBack = () => {
+  const { v, saved, item } = home();
+  const moved = setField(typeKey(item, "sk-new"), "base_url", "http://10.0.0.2/v1");
+  return { v, saved, moved, back: setField(moved, "base_url", saved.settings.base_url) };
+};
+
+test("저장한 종류·주소로 돌아온 버린 항목만 저장된 키를 고를 수 있고, 저절로 고르지 않는다", () => {
+  const { saved, moved, back } = discardedThenBack();
+  assert.equal(canKeepSaved(saved, moved), false);
+  assert.equal(canKeepSaved(saved, back), true);
+  assert.deepEqual(issuesOf(saved, back), ["reenterKey"]);
+  assert.equal(canKeepSaved(saved, typeKey(back, "sk")), false);
+  assert.equal(canKeepSaved(undefined, back), false);
+  assert.equal(canKeepSaved({ ...saved, key: "none" }, back), false);
+  assert.equal(canKeepSaved(saved, home().item), false);
+  assert.equal(canKeepSaved({ ...saved, key: "server" }, back), true);
+});
+
+test("저장된 키를 고르면 keep 이고 막힘이 풀린다", () => {
+  const { saved, back } = discardedThenBack();
+  const kept = keepSaved({ ...back, dropKey: true });
+  assert.deepEqual(issuesOf(saved, kept), []);
+  assert.deepEqual(toEntry(saved, kept).key, { action: "keep" });
+  assert.equal(canKeepSaved(saved, kept), false);
+});
+
+test("고른 뒤 주소가 바뀌거나 새 키를 치면 선택이 사라진다", () => {
+  const { saved, back } = discardedThenBack();
+  const again = setField(setField(keepSaved(back), "base_url", "http://10.0.0.2/v1"), "base_url", saved.settings.base_url);
+  assert.deepEqual(issuesOf(saved, again), ["reenterKey"]);
+  assert.equal(canKeepSaved(saved, again), true);
+  const erased = typeKey(typeKey(keepSaved(back), "x"), "");
+  assert.deepEqual(issuesOf(saved, erased), ["reenterKey"]);
 });

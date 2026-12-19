@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { errorText } from "./format";
 import { type Key, t } from "./i18n/index.ts";
 import {
+  canKeepSaved,
   confirmCloud,
   DEFAULT_URL,
   endpointOf,
@@ -14,7 +15,9 @@ import {
   issuesOf,
   isUnchanged,
   isUnreadable,
+  issueText,
   type Item,
+  keepSaved,
   keyMustBeReentered,
   kindOf,
   KINDS,
@@ -23,6 +26,7 @@ import {
   savedOf,
   setField,
   setType,
+  typeKey,
 } from "./relayLogic";
 import { testLine } from "./relayRequests";
 import { problemsAt, testOf, type Tested } from "./relayState";
@@ -156,7 +160,7 @@ export function UpstreamRow(props: RowProps) {
         {isCloud(item.settings) && <p className="hint">{t("relayScreen.fee")}</p>}
         {issues.map((issue) => (
           <p className="callout tone-warn" key={issue}>
-            {t(`relayScreen.issue.${issue}`)}
+            {t(issueText(saved, item, issue))}
           </p>
         ))}
         {problemsAt(state, item).map((place) => (
@@ -178,9 +182,11 @@ function Result({ tested }: { tested: Tested }) {
     return (
       <p className="callout tone-error">
         {errorText(failure.code)}{" "}
-        {failure.places.map((place) => (
-          <code key={place.line}>{testLine(place)}</code>
-        ))}
+        {failure.places.map((place) => {
+          // 자리만 있는 거절(`llm[0]`)은 번호를 떼면 남는 글이 없다.
+          const line = testLine(place);
+          return line && <code key={place.line}>{line}</code>;
+        })}
       </p>
     );
   }
@@ -280,7 +286,7 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
           type="password"
           autoComplete="new-password"
           spellCheck={false}
-          onChange={(e) => onChange({ ...item, newKey: e.target.value, dropKey: false })}
+          onChange={(e) => onChange(typeKey(item, e.target.value))}
         />
       </label>
       {saved?.key === "server" && <p className="hint">{t("relayScreen.keyServerNote")}</p>}
@@ -293,10 +299,25 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
             className="secondary"
             onClick={() => {
               if (key.current) key.current.value = "";
-              onChange({ ...item, newKey: "" });
+              onChange(typeKey(item, ""));
             }}
           >
             {t("relayScreen.keyForget")}
+          </button>
+        </p>
+      )}
+      {canKeepSaved(saved, item) && (
+        <p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              // 누른 단추가 사라진다.
+              key.current?.focus();
+              onChange(keepSaved(item));
+            }}
+          >
+            {t("relayScreen.keyKeep")}
           </button>
         </p>
       )}

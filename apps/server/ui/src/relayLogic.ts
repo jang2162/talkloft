@@ -21,6 +21,8 @@ export type Item = {
   dropKey: boolean;
   /** 주소가 바뀌어 넣은 새 키를 버렸다. 새 키나 「쓰지 않음」을 정할 때까지 저장하지 않는다. */
   keyDiscarded: boolean;
+  /** 버린 뒤 사람이 저장된 키를 그대로 쓰기로 골랐다. 주소가 바뀌거나 새 키를 치면 사라진다. */
+  keptSaved: boolean;
   /** 종류를 바꾸며 비운 칸을 종류별로 둔다. 키는 두지 않는다. */
   stash: Record<string, Settings>;
 };
@@ -131,6 +133,7 @@ function fromEntry(entry: RelayEntry): Item {
     newKey: "",
     dropKey: false,
     keyDiscarded: false,
+    keptSaved: false,
     stash: {},
   };
 }
@@ -152,6 +155,7 @@ export function newItem(role: Role, draft: Draft): Item {
     newKey: "",
     dropKey: false,
     keyDiscarded: false,
+    keptSaved: false,
     stash: {},
   };
 }
@@ -164,7 +168,7 @@ export function savedOf(view: RelayView, role: Role, item: Item): RelayEntry | u
 function withSettings(item: Item, settings: Settings): Item {
   if (endpointOf(item.settings) === endpointOf(settings)) return { ...item, settings };
   const keyDiscarded = item.keyDiscarded || item.newKey.trim() !== "";
-  return { ...item, settings, newKey: "", dropKey: false, keyDiscarded };
+  return { ...item, settings, newKey: "", dropKey: false, keyDiscarded, keptSaved: false };
 }
 
 /** `undefined` 와 빈 글은 칸을 지운다. */
@@ -204,10 +208,32 @@ export type Issue = "reenterKey" | "confirmCloud";
 /** 저장하기 전에 사람이 정해야 하는 것. */
 export function issuesOf(saved: RelayEntry | undefined, item: Item): Issue[] {
   const issues: Issue[] = [];
-  const lost = item.keyDiscarded || (saved !== undefined && keyMustBeReentered(saved, item.settings));
+  const lost = (item.keyDiscarded && !item.keptSaved) || (saved !== undefined && keyMustBeReentered(saved, item.settings));
   if (lost && !item.newKey.trim() && !item.dropKey) issues.push("reenterKey");
   if (isCloud(item.settings) && !isConfirmed(item)) issues.push("confirmCloud");
   return issues;
+}
+
+/** 새 키를 버린 항목이 저장된 종류·주소로 돌아왔고 저장된 키가 있다. */
+export function canKeepSaved(saved: RelayEntry | undefined, item: Item): boolean {
+  return (
+    item.keyDiscarded &&
+    !item.keptSaved &&
+    !item.newKey.trim() &&
+    saved !== undefined &&
+    saved.key !== "none" &&
+    !keyMustBeReentered(saved, item.settings)
+  );
+}
+
+export const keepSaved = (item: Item): Item => ({ ...item, keptSaved: true, dropKey: false });
+
+export const typeKey = (item: Item, value: string): Item => ({ ...item, newKey: value, dropKey: false, keptSaved: false });
+
+export function issueText(saved: RelayEntry | undefined, item: Item, issue: Issue) {
+  return issue === "reenterKey" && canKeepSaved(saved, item)
+    ? ("relayScreen.issue.keyDiscarded" as const)
+    : (`relayScreen.issue.${issue}` as const);
 }
 
 function keyOf(saved: RelayEntry | undefined, item: Item): KeyChange {

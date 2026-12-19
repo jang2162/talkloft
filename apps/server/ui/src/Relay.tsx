@@ -9,6 +9,7 @@ import {
   isDirty,
   issuesOf,
   isUnchanged,
+  issueText,
   type Item,
   newItem,
   type Role,
@@ -28,7 +29,7 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const [asking, setAsking] = useState<"reload" | "restore" | null>(null);
   const [once] = useState(oneAtATime);
   const latest = useRef(0);
-  const { view, draft, notice, failure } = state;
+  const { view, draft, announced } = state;
   const dirty = view !== null && draft !== null && isDirty(view, draft);
 
   useEffect(() => {
@@ -59,8 +60,8 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
 
   // 긴 화면 아래에서 누른 뒤에도 결과가 보인다. 창이 닫히며 돌려준 초점 뒤에 옮기고, 창만 닫은 것은 옮기지 않는다.
   useEffect(() => {
-    if (notice || failure) document.getElementById("relay-result")?.focus();
-  }, [notice, failure]);
+    if (announced) document.getElementById("relay-result")?.focus();
+  }, [announced]);
 
   const save = () =>
     void once(async () => {
@@ -281,7 +282,7 @@ export function RelayScreen(props: ScreenProps) {
                 {pending.map(({ role, index, item, issue }) => (
                   <li key={`${item.uid}-${issue}`}>
                     {t("relayScreen.place", { role: t(`relayScreen.${role}`), n: index + 1, id: item.id })}:{" "}
-                    {t(`relayScreen.issue.${issue}`)}{" "}
+                    {t(issueText(savedOf(view!, role, item), item, issue))}{" "}
                     <button type="button" className="secondary" onClick={() => onGoto(item.uid)}>
                       {t("relayScreen.goto")}
                     </button>

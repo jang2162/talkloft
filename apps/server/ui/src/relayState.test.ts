@@ -123,3 +123,25 @@ test("자리에 칸이 없는 「missing field」는 문장에서 칸을 읽는�
   const places = locate(["llm[0]: missing field `model`"], loaded().draft!);
   assert.equal(places[0].field, "model");
 });
+
+test("초점을 옮기는 번호는 거절과 저장 결과에만 오르고 편집·시험에는 그대로다", () => {
+  const reject = (s: State) =>
+    reduceRelay(reduceRelay(s, { type: "saving" }), {
+      type: "saveFailed",
+      failure: { code: "invalid", places: locate(["llm[0].model: x"], s.draft!) },
+    });
+  const first = reject(loaded());
+  assert.ok(first.announced > 0);
+  let s = edit(first, 0, "a");
+  s = edit(s, 0, "ab");
+  s = edit(s, 1, "c");
+  const item = items(s)[1];
+  s = reduceRelay(s, { type: "testing", item });
+  s = reduceRelay(s, { type: "tested", item, reply });
+  assert.equal(s.announced, first.announced);
+  const again = reject(s);
+  assert.ok(again.announced > s.announced);
+  const saved = reduceRelay(again, { type: "saved", view: view(), notice: "saved" });
+  assert.ok(saved.announced > again.announced);
+  assert.equal(edit(saved, 0, "z").announced, saved.announced);
+});

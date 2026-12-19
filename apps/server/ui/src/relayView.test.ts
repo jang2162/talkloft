@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { test } from "node:test";
-import { newItem, setField } from "./relayLogic.ts";
+import { keepSaved, newItem, setField, typeKey } from "./relayLogic.ts";
 import { initial, locate, reduceRelay, type State } from "./relayState.ts";
 import { entry, view } from "./test/relay.ts";
 import type { RelayTestReply, RelayView } from "./types.ts";
@@ -230,4 +230,37 @@ test("저장의 답을 못 받으면 저장됐을 수 있다고 알리고 다시
 test("읽지 못한 키의 목록도 자리와 이름으로 보인다", () => {
   const html = render(loaded({ state: "missing_keys", problems: ["llm[0].api_key: the key cannot be read"] }));
   assert.ok(html.includes("정리 1번 「ollama-home」 · API 키"));
+});
+
+test("저장한 주소로 돌아온 버린 항목: 고르기 단추와 버렸다는 안내가 보이고, 고르면 사라진다", () => {
+  const start = loaded();
+  const item = start.draft!.llm[0];
+  const url = item.settings.base_url;
+  const back = setField(setField(typeKey(item, "sk"), "base_url", "http://10.0.0.2/v1"), "base_url", url);
+  const put = (next: typeof item) =>
+    reduceRelay(start, { type: "edit", draft: { ...start.draft!, llm: [next, start.draft!.llm[1]] } });
+  for (const lang of ["ko", "en"] as const) {
+    const html = render(put(back), back.uid, lang);
+    setLang(lang);
+    assert.ok(button(html, t("relayScreen.keyKeep")), lang);
+    assert.ok(html.includes(t("relayScreen.issue.keyDiscarded")), lang);
+    assert.ok(!html.includes(t("relayScreen.issue.reenterKey")), lang);
+    setLang("ko");
+  }
+  const html = render(put(keepSaved(back)), back.uid);
+  assert.ok(!button(html, t("relayScreen.keyKeep")));
+  assert.ok(!html.includes(t("relayScreen.issue.keyDiscarded")));
+  const moved = render(put(setField(back, "base_url", "http://10.0.0.3/v1")), back.uid);
+  assert.ok(!button(moved, t("relayScreen.keyKeep")));
+  assert.ok(moved.includes(t("relayScreen.issue.reenterKey")));
+});
+
+test("자리만 있는 시험 거절은 빈 code 를 그리지 않는다", () => {
+  for (const code of ["key_required", "missing_key"]) {
+    let s = loaded();
+    const item = s.draft!.llm[1];
+    s = reduceRelay(s, { type: "testing", item });
+    s = reduceRelay(s, { type: "tested", item, failure: { code, places: locate(["llm[0]"], { stt: [item], llm: [item] }) } });
+    assert.ok(!render(s).includes("<code></code>"), code);
+  }
 });

@@ -173,12 +173,12 @@ button {
   cursor: pointer;
 }
 
-button:where(:hover:not([aria-disabled="true"])) {
+button:where(:hover:not(:disabled, [aria-disabled="true"])) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
 
-button:where(:active:not([aria-disabled="true"])) {
+button:where(:active:not(:disabled, [aria-disabled="true"])) {
   background: var(--accent-active);
   border-color: var(--accent-active);
 }
@@ -189,6 +189,7 @@ button.secondary {
   border-color: var(--line-strong);
 }
 
+button:disabled,
 button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;

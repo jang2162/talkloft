@@ -12,6 +12,7 @@ import {
   languageSplit,
   levelPreviewController,
   serialQueue,
+  mediaModeSplit,
   micPreviewWanted,
   modelCard,
   modelCardLine,
@@ -70,6 +71,13 @@ test("녹음 방식은 네 칸 다(기본 hybrid 가 첫 칸), 음성 인식 방
   assert.deepEqual(
     speechModeSplit().map((o) => o.value),
     ["local", "remote_first", "remote_only"],
+  );
+});
+
+test("녹음 중 미디어는 세 칸(기본 keep 이 첫 칸)", () => {
+  assert.deepEqual(
+    mediaModeSplit().map((o) => o.value),
+    ["keep", "pause", "lower_volume"],
   );
 });
 

@@ -161,12 +161,27 @@ impl HotkeysConfig {
 pub struct AudioConfig {
     /// 장치 이름 또는 `default`.
     pub input_device: String,
+    /// 녹음하는 동안 재생 중인 미디어를 어떻게 할지(D-89). macOS 데스크톱 앱만 따른다.
+    pub media_during_recording: MediaDuringRecording,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaDuringRecording {
+    /// 그대로 둔다.
+    #[default]
+    Keep,
+    /// 일시 정지하고, 우리가 멈춘 것만 녹음이 끝나면 다시 튼다.
+    Pause,
+    /// 기본 출력 장치의 볼륨을 낮추고 녹음이 끝나면 되돌린다.
+    LowerVolume,
 }
 
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             input_device: "default".into(),
+            media_during_recording: MediaDuringRecording::Keep,
         }
     }
 }

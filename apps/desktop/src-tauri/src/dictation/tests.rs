@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use talkloft_config::config_file::MediaDuringRecording;
 use talkloft_config::profiles::FocusChange;
 use talkloft_config::{HotkeyAction, Platform};
 use talkloft_core::{
@@ -29,6 +30,8 @@ use crate::events::{
     PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
+use crate::media::RecordingMedia;
+use crate::media::tests::{FakeOs, media as fake_media, settle as settle_media};
 
 // --- 가짜 마이크 ---------------------------------------------------------------------------
 
@@ -127,23 +130,16 @@ struct FakeRecorder {
     cut: AtomicBool,
     replays: Mutex<Vec<Replayed>>,
     fail_replay: AtomicBool,
+    /// 녹음 중 미디어 처리(D-89). 있으면 실제 녹음기처럼 [`crate::media::record`] 로 연다.
+    media: Mutex<Option<(Arc<RecordingMedia>, MediaDuringRecording)>>,
 }
 
 impl Recorder for FakeRecorder {
     fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
-        if self.fail.load(Ordering::SeqCst) {
-            return Err(NotStarted {
-                reason: NotReadyReason::NoMicrophone,
-                detail: "no input device found".into(),
-            });
+        match &*self.media.lock().unwrap() {
+            Some((media, mode)) => crate::media::record(media, *mode, || self.open()),
+            None => self.open(),
         }
-        let n = self.sources.lock().unwrap().len();
-        let source = FakeSource::with(2, Some("Fake Mic".into()), recorded_pcm(n as f32 + 0.25));
-        source
-            .cut
-            .store(self.cut.load(Ordering::SeqCst), Ordering::SeqCst);
-        self.sources.lock().unwrap().push(Arc::clone(&source));
-        Ok(source)
     }
 
     fn replay(
@@ -171,6 +167,22 @@ impl Recorder for FakeRecorder {
 }
 
 impl FakeRecorder {
+    fn open(&self) -> Result<Arc<dyn Recording>, NotStarted> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(NotStarted {
+                reason: NotReadyReason::NoMicrophone,
+                detail: "no input device found".into(),
+            });
+        }
+        let n = self.sources.lock().unwrap().len();
+        let source = FakeSource::with(2, Some("Fake Mic".into()), recorded_pcm(n as f32 + 0.25));
+        source
+            .cut
+            .store(self.cut.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.sources.lock().unwrap().push(Arc::clone(&source));
+        Ok(source)
+    }
+
     fn last(&self) -> Arc<FakeSource> {
         Arc::clone(self.sources.lock().unwrap().last().expect("a recording"))
     }
@@ -6572,4 +6584,110 @@ async fn busy_while_recording_or_previewing_and_idle_after() {
     rig.dictation.preview_submit(false, None).unwrap();
     processing.await.unwrap();
     assert!(!rig.dictation.is_busy());
+}
+
+// --- 녹음 중 미디어 (D-89) ------------------------------------------------------------------------
+
+/// `rig` 의 녹음이 미디어를 일시 정지하게 한다. 돌려준 것으로 OS 가 받은 명령을 본다.
+fn pausing(rig: &Rig) -> (FakeOs, Arc<RecordingMedia>) {
+    let os = FakeOs::default();
+    let media = fake_media(&os, rig.dir.path());
+    *rig.recorder.media.lock().unwrap() = Some((Arc::clone(&media), MediaDuringRecording::Pause));
+    (os, media)
+}
+
+/// 녹음을 시작하면 멈추고, 키를 떼면 처리를 기다리지 않고 되돌린다. 입력이 끊긴 녹음도 같다.
+#[tokio::test]
+async fn media_is_restored_at_the_stop_without_waiting_for_processing() {
+    for cut in [false, true] {
+        let mut stt = FakeSttSource::new(&["안녕"]);
+        stt.delay = Duration::from_secs(3600);
+        let rig = rig(stt, FakeOutput::new(vec![slack()]));
+        rig.recorder.cut.store(cut, Ordering::SeqCst);
+        let (os, media) = pausing(&rig);
+        rig.dictation.handle(&record(CommandKind::Start));
+        settle_media(&media);
+        assert_eq!(os.acts(), ["pause"]);
+        let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+        settle_media(&media);
+        assert_eq!(os.acts(), ["pause", "play"], "cut={cut}");
+        assert!(!processing.is_finished(), "아직 처리 중이다");
+        processing.abort();
+    }
+}
+
+/// 취소도 녹음의 끝이다. 정지가 블로킹 풀에서 돌아 두 번 불려도 되돌리기는 한 번이다.
+#[tokio::test]
+async fn media_is_restored_once_when_the_recording_is_cancelled() {
+    let rig = rig(
+        FakeSttSource::new(&["안녕"]),
+        FakeOutput::new(vec![slack()]),
+    );
+    let (os, media) = pausing(&rig);
+    rig.dictation.handle(&record(CommandKind::Start));
+    settle_media(&media);
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    wait_finished(&rig, 1).await;
+    settle_media(&media);
+    assert_eq!(os.acts(), ["pause", "play"]);
+}
+
+/// 마이크를 열지 못한 녹음과 마이크를 열지 않는 `retry_last` 는 OS 를 부르지 않는다.
+#[tokio::test]
+async fn media_is_untouched_when_the_microphone_does_not_open() {
+    let rig = rig(
+        FakeSttSource::new(&["안녕"]),
+        FakeOutput::new(vec![slack()]),
+    );
+    rig.speak().await.unwrap();
+    let (os, media) = pausing(&rig);
+    rig.dictation
+        .handle(&command(HotkeyAction::RetryLast, CommandKind::Trigger))
+        .expect("다시 처리한다")
+        .await
+        .unwrap();
+    rig.recorder.fail.store(true, Ordering::SeqCst);
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert!(!rig.dictation.is_recording());
+    settle_media(&media);
+    assert_eq!(os.lock().calls, 0);
+}
+
+/// 시작할 수 없는 명령(선택 없음)은 마이크를 열었다가 바로 버린다. 멈췄으면 되돌리고, 멈추기 전이면 건너뛴다.
+#[tokio::test]
+async fn media_is_restored_when_a_command_is_refused() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]));
+    let (os, media) = pausing(&rig);
+    rig.dictation.handle(&edit_selection(CommandKind::Start));
+    assert!(!rig.dictation.is_recording(), "시작하지 않았다");
+    // 버린 녹음의 정지는 블로킹 풀에서 돈다.
+    let source = rig.recorder.last();
+    while !source.stopped.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    while Arc::strong_count(&source) > 2 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    settle_media(&media);
+    assert!(os.lock().playing, "{:?}", os.acts());
+    assert!(matches!(os.acts().len(), 0 | 2), "{:?}", os.acts());
+}
+
+/// 다시 말하기(D-61)도 녹음이라 시작할 때 멈추고 끝날 때 되돌린다.
+#[tokio::test]
+async fn media_is_paused_only_while_respeaking() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let (os, media) = pausing(&rig);
+    rig.dictation.preview_respeak_start().unwrap();
+    settle_media(&media);
+    assert_eq!(os.acts(), ["pause"]);
+    rig.dictation.preview_respeak_stop();
+    settle_media(&media);
+    assert_eq!(os.acts(), ["pause", "play"]);
+    rig.wait_idle().await;
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
 }

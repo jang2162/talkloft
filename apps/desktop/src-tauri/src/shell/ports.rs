@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use talkloft_audio::{AudioError, ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
-use talkloft_config::config_file::{SttDevice, SttMode, SttProviderConfig, VadConfig};
+use talkloft_config::config_file::{
+    MediaDuringRecording, SttDevice, SttMode, SttProviderConfig, VadConfig,
+};
 use talkloft_core::{
     AudioSource, CancelToken, ChainEntry, ProviderError, SttCapabilities, SttChain, SttProvider,
     SttRequest, SttResult, async_trait,
@@ -28,6 +30,7 @@ use crate::events::{
     AudioLevels, DictationFinished, EditSource, NotReadyReason, PillState, PillTranscriptChanged,
     PreviewPanelChanged, route,
 };
+use crate::media::{self, RecordingMedia};
 use crate::model_setup::ModelProblem;
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
@@ -48,20 +51,24 @@ pub struct SystemRecorder {
     /// 플레이그라운드 녹음(D-69). 받아쓰기 녹음이 마이크를 열기 전에 버리고, 이 녹음이 마이크를 쥔 동안 새로 시작하지
     /// 못하게 한다(받아쓰기가 이긴다).
     pub playground_mic: Arc<super::playground_mic::PlaygroundMic>,
+    /// 녹음 중 미디어 처리(D-89).
+    pub media: Arc<RecordingMedia>,
 }
 
 impl Recorder for SystemRecorder {
     fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
         super::preview::close(&self.level_preview);
         super::playground_mic::begin_dictation(&self.playground_mic, || {
-            let capture = self
-                .runtime
-                .open_capture(Some(levels))
-                .map_err(audio_not_started)?;
-            // `RecordingSource` 가 녹음 끝까지 스트림을 쥐고, 멈추면 놓는다. 여기서 쥔 것은 바로 버린다.
-            let (source, _first_audio) =
-                RecordingSource::start(&capture).map_err(audio_not_started)?;
-            Ok(Arc::new(source) as Arc<dyn Recording>)
+            media::record(&self.media, media_mode(&self.runtime), || {
+                let capture = self
+                    .runtime
+                    .open_capture(Some(levels))
+                    .map_err(audio_not_started)?;
+                // `RecordingSource` 가 녹음 끝까지 스트림을 쥐고, 멈추면 놓는다. 여기서 쥔 것은 바로 버린다.
+                let (source, _first_audio) =
+                    RecordingSource::start(&capture).map_err(audio_not_started)?;
+                Ok(Arc::new(source) as Arc<dyn Recording>)
+            })
         })
     }
 
@@ -74,6 +81,20 @@ impl Recorder for SystemRecorder {
         let segmenter = ChunkSegmenter::from_config(vad, self.runtime.vad_resources())
             .map_err(audio_not_started)?;
         Ok(Arc::new(ReplaySource::new(pcm, segmenter, input_device)))
+    }
+}
+
+/// 지금 설정의 녹음 중 미디어 처리. 녹음을 시작할 때 읽는다. 동작하지 않는 OS 에서는 설정과 상관없이 그대로 둔다.
+pub(crate) fn media_mode(runtime: &Runtime) -> MediaDuringRecording {
+    if talkloft_platform::media::SUPPORTED {
+        runtime
+            .assembly()
+            .config()
+            .config
+            .audio
+            .media_during_recording
+    } else {
+        MediaDuringRecording::Keep
     }
 }
 

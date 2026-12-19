@@ -1004,17 +1004,22 @@ pub const RECORD_LIMIT_S: u32 = crate::shell::playground_mic::LIMIT.as_secs() as
 /// 마이크를 열어 녹음 하나를 연다. 조각은 꺼내 버린다(꺼내지 않으면 채널에 쌓인다) — 돌릴 때 녹음 전체를 다시 자른다.
 fn open_recording(
     runtime: &Runtime,
+    media: &crate::media::RecordingMedia,
 ) -> std::result::Result<Arc<dyn crate::dictation::Recording>, crate::dictation::NotStarted> {
     use talkloft_core::AudioSource as _;
-    let capture = runtime
-        .open_capture(None)
-        .map_err(crate::shell::ports::audio_not_started)?;
-    let (source, _) = talkloft_audio::RecordingSource::start(&capture)
-        .map_err(crate::shell::ports::audio_not_started)?;
-    let source = Arc::new(source);
-    let drain = Arc::clone(&source);
-    tauri::async_runtime::spawn(async move { while let Ok(Some(_)) = drain.next_chunk().await {} });
-    Ok(source)
+    crate::media::record(media, crate::shell::ports::media_mode(runtime), || {
+        let capture = runtime
+            .open_capture(None)
+            .map_err(crate::shell::ports::audio_not_started)?;
+        let (source, _) = talkloft_audio::RecordingSource::start(&capture)
+            .map_err(crate::shell::ports::audio_not_started)?;
+        let source = Arc::new(source);
+        let drain = Arc::clone(&source);
+        tauri::async_runtime::spawn(
+            async move { while let Ok(Some(_)) = drain.next_chunk().await {} },
+        );
+        Ok(source)
+    })
 }
 
 /// 「녹음해서 돌리기」: 녹음을 시작한다. 앞 녹음은 버린다. 받아쓰기 녹음 중이면 `DictationBusy`, 마이크를 열지 못하면
@@ -1030,7 +1035,10 @@ pub async fn playground_record_start(
         // 같은 마이크를 둘이 열지 않는다(음량 확인은 다른 화면의 것이다).
         crate::shell::preview::close(&services.preview);
         let runtime = Arc::clone(&services.runtime);
-        match services.playground_mic.start(|| open_recording(&runtime)) {
+        match services
+            .playground_mic
+            .start(|| open_recording(&runtime, &services.media))
+        {
             Ok(id) => {
                 tracing::info!("playground recording started");
                 Ok(id.to_string())

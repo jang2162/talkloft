@@ -35,6 +35,7 @@ use crate::content_debug::{self, ContentDebugStatus};
 use crate::diagnostics::{self, AppFacts};
 use crate::dictation::{ConfiguredLlm, Context, Dictation, Ports};
 use crate::events::{ConfigReloaded, ReadinessChanged, ReloadSource, route};
+use crate::media::RecordingMedia;
 use crate::model_setup::{self, DownloadJob, ModelDownload, ModelProblem};
 use crate::onboarding::OnboardingStore;
 use crate::readiness::{self, ModelState, Readiness, ReadinessInput};
@@ -93,6 +94,8 @@ pub struct Services {
     pub preview: Arc<Mutex<Option<LevelPreview>>>,
     /// 플레이그라운드 녹음(D-69). 받아쓰기 녹음이 시작되면 버린다(`SystemRecorder`).
     pub playground_mic: Arc<playground_mic::PlaygroundMic>,
+    /// 녹음 중 미디어 처리(D-89). 앱이 끝날 때 되돌리기를 마친다(`lib.rs` 의 `RunEvent::Exit`).
+    pub media: Arc<RecordingMedia>,
     pub download: Mutex<Option<DownloadJob>>,
     download_percent: Mutex<Option<u8>>,
     /// 모델 카드 「받기」가 받기를 마친 뒤 쓸 모델(D-86). 받기가 끝나면 `settings_screen::commands::after_download` 가 꺼낸다.
@@ -237,6 +240,10 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         let app = app.clone();
         move |id, end| crate::events::PlaygroundRecordingEnded::of(id, end).send(&app)
     });
+    let media = RecordingMedia::start(
+        Box::new(talkloft_platform::media::SystemMedia),
+        runtime.paths().data_dir.join(crate::media::MARK_FILE),
+    );
     // 받아쓰기와 같은 붙여넣기 백엔드(거래 잠금)를 동기화 연결 코드 복사도 쓴다.
     let output = Arc::new(PlatformOutput::new(app.clone()));
     let dictation = Dictation::new(
@@ -259,6 +266,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
                 runtime: Arc::clone(&runtime),
                 level_preview: Arc::clone(&level_preview),
                 playground_mic: Arc::clone(&playground_mic),
+                media: Arc::clone(&media),
             }),
             stt: Arc::new(Arc::clone(&stt)),
             llm: Arc::new(ConfiguredLlm),
@@ -330,6 +338,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         key_capture: key_capture::KeyCapture::default(),
         preview: level_preview,
         playground_mic,
+        media,
         download: Mutex::new(None),
         download_percent: Mutex::new(None),
         download_pick: Mutex::new(None),

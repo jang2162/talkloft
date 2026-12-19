@@ -1080,6 +1080,14 @@ export type LocalServerProbe = {
 	result: ModelList,
 };
 
+/**  「녹음 중 미디어」(`audio.media_during_recording`, D-89). */
+export type MediaMode = "keep" | "pause" | "lower_volume";
+
+export type MediaSetting = {
+	value: MediaMode,
+	origin: Origin,
+};
+
 export type MissingHideView = {
 	kind: PackItemKindView,
 	key: string,
@@ -2365,6 +2373,8 @@ export type ScreenEdit =
 { kind: "no_hotkey"; action: HotkeyName } | { kind: "set_record_mode"; mode: string } | 
 /**  목록에서 고른 장치 이름. `default` 는 시스템 기본 장치다. */
 { kind: "set_input_device"; name: string } | 
+/**  「녹음 중 미디어」. */
+{ kind: "set_media_during_recording"; mode: MediaMode } | 
 /**  카탈로그 모델. `model_path` 는 지운다. */
 { kind: "set_catalog_model"; id: string } | 
 /**  `ko`·`en`. `None` 이면 「자동 감지」(`null`). */
@@ -2414,7 +2424,7 @@ export type ScreenEdit =
 { kind: "remove_language_pack"; id: string };
 
 /**  「기본값으로」를 누를 수 있는 칸. */
-export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language" | 
+export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "media_during_recording" | "language" | 
 /**  「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`). */
 "api_model" | 
 /**  「통계」의 타이핑 속도(`stats.typing_cpm`). */
@@ -2428,6 +2438,8 @@ export type ScreenView = {
 	record_mode: TextSetting,
 	/**  `audio.input_device`(장치 이름 또는 `default`). */
 	input_device: TextSetting,
+	/**  `audio.media_during_recording`. 동작하지 않는 OS 에서는 `None` 이고 화면이 그 칸을 보이지 않는다(D-89). */
+	media_during_recording: MediaSetting | null,
 	stt: SttView,
 	/**  STT 요청의 실제 언어(생략이면 주 언어 팩의 것, D-76). */
 	language: LanguageSetting,

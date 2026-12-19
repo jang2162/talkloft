@@ -136,6 +136,54 @@ fn changing_one_field_writes_only_that_key() {
     assert!(runtime.settings_changes(10).unwrap().is_empty());
 }
 
+/// 「녹음 중 미디어」(D-89): 고른 값 하나만 쓰고, 「기본값으로」는 키를 지워 `keep` 으로 돌아온다. 동작하지 않는 OS 에서는
+/// 화면 값이 없다(칸을 보이지 않는다).
+#[test]
+fn media_during_recording_is_one_key_and_resets_to_keep() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let shown = |value, origin| {
+        talkloft_platform::media::SUPPORTED.then_some(MediaSetting { value, origin })
+    };
+    assert_eq!(
+        view(&runtime).media_during_recording,
+        shown(MediaMode::Keep, Origin::Default)
+    );
+    for (mode, key, value) in [
+        (MediaMode::Pause, "pause", MediaDuringRecording::Pause),
+        (
+            MediaMode::LowerVolume,
+            "lower_volume",
+            MediaDuringRecording::LowerVolume,
+        ),
+        (MediaMode::Keep, "keep", MediaDuringRecording::Keep),
+    ] {
+        let (view, _) = saved(edit(&runtime, ScreenEdit::SetMediaDuringRecording { mode }));
+        assert_eq!(
+            stored(&runtime),
+            with_key(&before, "audio.media_during_recording", Some(json!(key)))
+        );
+        assert_eq!(view.media_during_recording, shown(mode, Origin::Stored));
+        let config = runtime.assembly();
+        assert_eq!(config.config().config.audio.media_during_recording, value);
+    }
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::MediaDuringRecording,
+        },
+    ));
+    assert_eq!(
+        stored(&runtime),
+        with_key(&before, "audio.media_during_recording", None)
+    );
+    assert_eq!(
+        view.media_during_recording,
+        shown(MediaMode::Keep, Origin::Default)
+    );
+}
+
 /// 칸 옆에 보일 검증 오류는 몫·키 경로·이유로 나뉜다(첫 실행 안내와 같은 타입). 쓰기 전에 거른 것도, 설정 전체 검증이
 /// 거부한 것도 같다. 경고는 거부 이유가 아니라 싣지 않는다.
 #[test]

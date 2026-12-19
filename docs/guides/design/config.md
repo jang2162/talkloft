@@ -42,6 +42,7 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
 
 audio:
   input_device: default    # 장치 이름 또는 default
+  media_during_recording: keep  # keep | pause | lower_volume. 녹음하는 동안 재생 중인 미디어(D-89, macOS 만)
 
 vad:
   backend: silero          # silero | earshot

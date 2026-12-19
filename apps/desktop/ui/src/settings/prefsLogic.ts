@@ -1,4 +1,4 @@
-import type { CatalogChoice, CommandError, HotkeyName, KeysChanged, PillState, Saved, SpeechMode } from "../bindings.ts";
+import type { CatalogChoice, CommandError, HotkeyName, KeysChanged, MediaMode, PillState, Saved, SpeechMode } from "../bindings.ts";
 import { bytes, type Tone } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { languages, savedMessage } from "./screen.ts";
@@ -48,6 +48,16 @@ export function recordModeSplit(): { value: string; label: string }[] {
     { value: "push_to_talk", label: text.push_to_talk },
     { value: "toggle", label: text.toggle },
     { value: "double_tap", label: text.double_tap },
+  ];
+}
+
+/** 「녹음 중 미디어」 세 방식(D-89). 기본인 「그대로 두기」가 첫 칸이다. */
+export function mediaModeSplit(): { value: MediaMode; label: string }[] {
+  const text = t().prefs.input.mediaModes;
+  return [
+    { value: "keep", label: text.keep },
+    { value: "pause", label: text.pause },
+    { value: "lower_volume", label: text.lower_volume },
   ];
 }
 

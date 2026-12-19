@@ -5724,6 +5724,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "flate2",
+ "jiff",
  "reqwest",
  "rusqlite",
  "secrecy",

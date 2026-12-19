@@ -9,7 +9,7 @@ use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, Token
 /// 데이터 폴더 안의 릴레이 폴더. API 키 파일이 함께 드는 자리라 0700 이다.
 pub const RELAY_DIR: &str = "relay";
 
-const CONFIG_FILE: &str = "relay.yaml";
+pub(crate) const CONFIG_FILE: &str = "relay.yaml";
 
 /// `relay.yaml` 의 지금 상태. 까닭의 줄에는 자리·종류와 키 참조만 있고 주소·비밀은 없어 로그에 남긴다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +122,7 @@ impl RelayStore {
 }
 
 /// 폴더를 만들고 0700 으로 둔다. 이미 0700 이면 `chmod` 를 부르지 않는다(남의 폴더나 읽기 전용 마운트에서 거절된다).
-fn prepare_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn prepare_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {

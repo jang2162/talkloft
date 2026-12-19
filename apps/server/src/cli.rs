@@ -1,14 +1,23 @@
-//! 명령 줄: `serve` 와 `health`.
+//! 명령 줄: `serve`·`health` 와 관리 명령(D-91). 관리 명령은 서버가 도는 동안에도 같은 DB 파일을 연다(WAL). 링크·토큰·
+//! 관리자 키는 표준 출력에 만든 때 한 번만 찍고 로그에 남기지 않는다.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
-use talkloft_server::{DEFAULT_LISTEN, RelayStore, Roles, Server, ServerOptions};
+use clap::{Args, Parser, Subcommand};
+use talkloft_relay::{RelayConfig, Upstreams};
+use talkloft_relay_proto::ConnectUri;
+use talkloft_server::migrate::{MigrateSources, migrate};
+use talkloft_server::relay_store::RELAY_DIR;
+use talkloft_server::{DEFAULT_LISTEN, RelayStore, Roles, Server, ServerOptions, open_db};
 use talkloft_sync_proto::path;
+use talkloft_sync_server::db::{Access, NewInvite};
+use talkloft_sync_server::{Db, now_ms};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Parser)]
 #[command(
@@ -47,6 +56,148 @@ enum Command {
         #[arg(long, env = "TALKLOFT_LISTEN", default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
     },
+    /// `relay/relay.yaml` 을 읽고 검증만 한다(키 참조도 읽어 본다). 서버를 띄우지 않는다.
+    CheckConfig,
+    /// 관리자 콘솔의 키.
+    AdminKey {
+        #[command(subcommand)]
+        command: AdminKeyCommand,
+    },
+    /// 초대(새 계정 하나, 또는 `--recover` 로 기존 계정의 복구 초대).
+    Invite {
+        #[command(subcommand)]
+        command: InviteCommand,
+    },
+    /// 계정.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
+    /// 기기.
+    Device {
+        #[command(subcommand)]
+        command: DeviceCommand,
+    },
+    /// 옛 동기화 서버와 릴레이의 데이터를 빈 데이터 폴더로 옮긴다. 원본은 고치지 않는다.
+    Migrate {
+        /// 옛 동기화 서버의 데이터 폴더(`sync.db`).
+        #[arg(long, value_name = "DIR")]
+        sync_data: Option<PathBuf>,
+        /// 옛 릴레이의 데이터 폴더(`relay.db`).
+        #[arg(long, value_name = "DIR")]
+        relay_data: Option<PathBuf>,
+        /// 옛 릴레이의 `relay.yaml`.
+        #[arg(long, value_name = "FILE")]
+        relay_config: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum AdminKeyCommand {
+    /// 새 관리자 키를 만든다. 이때 한 번만 보이고, 앞 키와 열린 로그인은 무효가 된다.
+    Create,
+}
+
+#[derive(Args)]
+struct PublicUrl {
+    /// 기기가 이 서버에 닿는 주소(예: `https://talk.example.ts.net`). 링크의 앞부분이 된다.
+    #[arg(long, env = "TALKLOFT_PUBLIC_URL")]
+    public_url: Option<String>,
+}
+
+impl PublicUrl {
+    /// compose 가 빈 값으로 넘길 수 있다. 빈 주소는 「주소 없음」이다.
+    fn get(&self) -> Option<&str> {
+        let url = self.public_url.as_deref()?.trim().trim_end_matches('/');
+        (!url.is_empty()).then_some(url)
+    }
+}
+
+#[derive(Subcommand)]
+enum InviteCommand {
+    /// 초대 링크를 만든다. 링크는 이때 한 번만 보인다.
+    Create {
+        #[command(flatten)]
+        url: PublicUrl,
+        /// 생길 계정의 이름. 없으면 메모.
+        #[arg(long)]
+        name: Option<String>,
+        /// 관리자가 알아볼 메모(누구에게 줬는지). 서버에만 남는다.
+        #[arg(long, default_value = "")]
+        note: String,
+        /// 생길 계정의 기기가 릴레이를 쓰지 못하게 한다.
+        #[arg(long)]
+        no_relay: bool,
+        /// 며칠 뒤에 지나는지.
+        #[arg(long, default_value_t = 7)]
+        expires_in_days: u32,
+        /// 새 계정 대신 이 기존 계정의 복구 초대를 만든다(모든 기기를 잃었을 때). 새 기기는 이 링크와 복구
+        /// 암호문구로 동기화 키를 되찾는다. 그 계정에 복구본이 없으면 링크는 붙을 때 거절된다.
+        #[arg(long, value_name = "ACCOUNT_ID", conflicts_with_all = ["name", "no_relay"])]
+        recover: Option<String>,
+    },
+    /// 초대 목록.
+    List,
+    /// 초대를 지운다(쓰지 않은 링크는 더 쓰지 못한다).
+    Delete { id: String },
+}
+
+#[derive(Subcommand)]
+enum AccountCommand {
+    /// 계정 목록.
+    List,
+    /// 초대 없이 계정을 만든다(동기화 없이 릴레이만 쓰는 계정).
+    Create {
+        #[arg(long)]
+        name: String,
+        /// 릴레이를 쓰지 못하게 한다.
+        #[arg(long)]
+        no_relay: bool,
+    },
+    /// 계정 이름을 바꾼다.
+    Rename { id: String, name: String },
+    /// 계정의 릴레이 사용을 켜거나 끈다.
+    Relay { id: String, state: Switch },
+    /// 계정과 그 기기·봉투·복구본을 지운다. 되돌릴 수 없다.
+    Delete {
+        id: String,
+        /// 지우는 것을 확인한다.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum DeviceCommand {
+    /// 기기 목록(해제한 기기 포함).
+    List {
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// 릴레이만 쓰는 기기를 만든다. 토큰·연결 링크·QR 은 이때 한 번만 보인다.
+    Create {
+        #[arg(long, value_name = "ACCOUNT_ID")]
+        account: String,
+        #[arg(long)]
+        name: String,
+        #[command(flatten)]
+        url: PublicUrl,
+    },
+    /// 릴레이 기기를 다른 계정으로 옮긴다. 토큰은 그대로다.
+    Move {
+        account: String,
+        device: String,
+        #[arg(long, value_name = "ACCOUNT_ID")]
+        to: String,
+    },
+    /// 기기를 해제한다. 그 기기는 다음 요청부터 401 이다.
+    Revoke { account: String, device: String },
 }
 
 impl Cli {
@@ -76,6 +227,30 @@ impl Cli {
                 )
             }
             Command::Health { listen } => health(listen),
+            Command::CheckConfig => check_config(&self.data_dir),
+            Command::AdminKey {
+                command: AdminKeyCommand::Create,
+            } => {
+                let key = open_db(&self.data_dir)?.set_admin_key(now_ms())?;
+                println!("admin key: {key}");
+                println!("It is shown only now. Any earlier key no longer works.");
+                Ok(())
+            }
+            Command::Invite { command } => invite(&open_db(&self.data_dir)?, command),
+            Command::Account { command } => account(&open_db(&self.data_dir)?, command),
+            Command::Device { command } => device(&open_db(&self.data_dir)?, command),
+            Command::Migrate {
+                sync_data,
+                relay_data,
+                relay_config,
+            } => move_old(
+                &self.data_dir,
+                &MigrateSources {
+                    sync_data,
+                    relay_data,
+                    relay_config,
+                },
+            ),
         }
     }
 }
@@ -95,6 +270,8 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("listen on {listen}"))?;
         let roles = server.options.roles;
+        // 포트 0 으로 열었으면 실제 포트를 남긴다.
+        let listen = listener.local_addr()?;
         tracing::info!(
             %listen,
             data_dir = %server.options.data_dir.display(),
@@ -176,4 +353,255 @@ fn health(listen: SocketAddr) -> anyhow::Result<()> {
             reply.lines().next().unwrap_or("")
         )
     }
+}
+
+fn check_config(data_dir: &Path) -> anyhow::Result<()> {
+    let config = RelayConfig::load(&data_dir.join(RELAY_DIR).join("relay.yaml"))?;
+    let missing = config.missing_keys();
+    if !missing.is_empty() {
+        bail!("unreadable API keys:\n{}", missing.join("\n"));
+    }
+    let upstreams = Upstreams::build(&config)?;
+    if config == RelayConfig::empty() {
+        println!("relay.yaml is missing or lists no upstream");
+    }
+    for row in upstreams.info() {
+        println!(
+            "{:?}\t{}\t{}\t{:?}",
+            row.role, row.id, row.host, row.destination
+        );
+    }
+    println!("ok");
+    Ok(())
+}
+
+fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
+    match command {
+        InviteCommand::Create {
+            url,
+            name,
+            note,
+            no_relay,
+            expires_in_days,
+            recover,
+        } => {
+            let ttl_ms = i64::from(expires_in_days) * DAY_MS;
+            let (info, code, prefix) = match &recover {
+                None => {
+                    let new = NewInvite {
+                        account_name: name.as_deref().unwrap_or(""),
+                        note: &note,
+                        relay_enabled: !no_relay,
+                        ttl_ms,
+                    };
+                    let (info, code) = db.create_invite(now_ms(), &new)?;
+                    (info, code, path::INVITE_LINK_PREFIX)
+                }
+                Some(account) => {
+                    let (info, code) = db
+                        .create_recovery_invite(account, now_ms(), ttl_ms, &note)
+                        .with_context(|| {
+                            format!("create a recovery invite for account {account}")
+                        })?;
+                    if !db
+                        .accounts()?
+                        .iter()
+                        .any(|a| a.id == *account && a.has_recovery_key)
+                    {
+                        eprintln!(
+                            "warning: account {account} has no recovery key; the device will be refused when it connects"
+                        );
+                    }
+                    (info, code, path::RECOVER_LINK_PREFIX)
+                }
+            };
+            println!("invite: {}", info.id);
+            println!("expires: {}", time(info.expires_at));
+            match url.get() {
+                Some(url) => println!("link: {url}{prefix}{code}"),
+                None => {
+                    println!("code: {code}");
+                    eprintln!(
+                        "note: pass --public-url (or TALKLOFT_PUBLIC_URL) to print the full invite link: \
+                         <server url>{prefix}<code>"
+                    );
+                }
+            }
+            println!("The link is shown only now. It works once.");
+        }
+        InviteCommand::List => {
+            println!("id\tcreated\texpires\tused\taccount\trecovers\tname\trelay\tnote");
+            for i in db.invites()? {
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    i.id,
+                    time(i.created_at),
+                    time(i.expires_at),
+                    i.used_at.map_or("-".to_owned(), time),
+                    i.account_id.as_deref().unwrap_or("-"),
+                    i.recover_account_id.as_deref().unwrap_or("-"),
+                    i.account_name,
+                    on_off(i.relay_enabled),
+                    i.note
+                );
+            }
+        }
+        InviteCommand::Delete { id } => {
+            db.delete_invite(&id)
+                .with_context(|| format!("delete invite {id}"))?;
+            println!("deleted invite {id}");
+        }
+    }
+    Ok(())
+}
+
+fn account(db: &Db, command: AccountCommand) -> anyhow::Result<()> {
+    match command {
+        AccountCommand::List => {
+            println!(
+                "id\tname\tcreated\tdevices\trelay\tlast_seen\trows\tlast_seq\tkey_version\trecovery_key"
+            );
+            for a in db.accounts()? {
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    a.id,
+                    a.name,
+                    time(a.created_at),
+                    a.devices,
+                    on_off(a.relay_enabled),
+                    a.last_seen_at.map_or("-".to_owned(), time),
+                    a.rows,
+                    a.last_seq,
+                    a.key_version,
+                    if a.has_recovery_key { "yes" } else { "no" }
+                );
+            }
+        }
+        AccountCommand::Create { name, no_relay } => {
+            let id = db.create_account(&name, !no_relay, now_ms())?;
+            println!("account: {id}");
+        }
+        AccountCommand::Rename { id, name } => {
+            db.rename_account(&id, &name)
+                .with_context(|| format!("rename account {id}"))?;
+            println!("renamed account {id}");
+        }
+        AccountCommand::Relay { id, state } => {
+            let enabled = matches!(state, Switch::On);
+            db.set_relay_enabled(&id, enabled)
+                .with_context(|| format!("change account {id}"))?;
+            println!("relay {} for account {id}", on_off(enabled));
+        }
+        AccountCommand::Delete { id, yes } => {
+            if !yes {
+                bail!(
+                    "deleting account {id} removes its devices and all its encrypted rows; pass --yes to confirm"
+                );
+            }
+            db.delete_account(&id)
+                .with_context(|| format!("delete account {id}"))?;
+            println!("deleted account {id}");
+        }
+    }
+    Ok(())
+}
+
+fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
+    match command {
+        DeviceCommand::List { account } => {
+            println!("account\tdevice\tname\tkind\tconnected\tlast_seen\trevoked");
+            for d in db.all_devices(account.as_deref())? {
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    d.account_id,
+                    d.id,
+                    d.name,
+                    match d.access {
+                        Access::Full => "full",
+                        Access::Relay => "relay",
+                    },
+                    time(d.connected_at),
+                    time(d.last_seen_at),
+                    d.revoked_at.map_or("-".to_owned(), time)
+                );
+            }
+        }
+        DeviceCommand::Create { account, name, url } => {
+            // 기기가 읽지 못할 주소면 기기를 만들기 전에 거절한다 — 만든 뒤에 실패하면 토큰을 볼 길이 없다.
+            if let Some(url) = url.get() {
+                let probe = ConnectUri {
+                    base_url: url.to_owned(),
+                    token: "x".repeat(43),
+                };
+                ConnectUri::parse(&probe.to_uri())
+                    .context("--public-url is not an http(s) address")?;
+            }
+            let (id, token) = db
+                .create_relay_device(&account, &name, now_ms())
+                .with_context(|| format!("create a device in account {account}"))?;
+            println!("device: {id}");
+            println!("token: {token}");
+            match url.get() {
+                Some(url) => {
+                    let uri = ConnectUri {
+                        base_url: url.to_owned(),
+                        token,
+                    }
+                    .to_uri();
+                    println!();
+                    println!("connection link (paste on the desktop, or scan on Android):");
+                    println!("{uri}");
+                    println!();
+                    print!("{}", talkloft_relay::qr::render(&uri)?);
+                }
+                None => println!(
+                    "no --public-url (TALKLOFT_PUBLIC_URL); the device takes the server address and this token separately"
+                ),
+            }
+            println!("The token is shown only now.");
+        }
+        DeviceCommand::Move {
+            account,
+            device,
+            to,
+        } => {
+            db.move_relay_device(&account, &device, &to)
+                .with_context(|| format!("move device {device}"))?;
+            println!("moved device {device} to account {to}");
+        }
+        DeviceCommand::Revoke { account, device } => {
+            db.revoke(&account, &device, now_ms())
+                .with_context(|| format!("revoke device {device}"))?;
+            println!("revoked device {device}");
+        }
+    }
+    Ok(())
+}
+
+fn move_old(data_dir: &Path, sources: &MigrateSources) -> anyhow::Result<()> {
+    println!("Stop the old servers before moving, or the newest changes are left behind.");
+    let report = migrate(data_dir, sources, now_ms())?;
+    println!("moved into {}", data_dir.display());
+    println!("accounts: {}", report.accounts);
+    println!("relay devices: {}", report.relay_devices);
+    if !report.unreadable_keys.is_empty() {
+        println!(
+            "API keys that cannot be read here (give the new server the same variables and files):"
+        );
+        for key in &report.unreadable_keys {
+            println!("  {key}");
+        }
+    }
+    println!(
+        "After the new server has been used, do not go back to the old servers: devices would miss changes."
+    );
+    Ok(())
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+fn time(ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(ms).map_or_else(|_| ms.to_string(), |t| t.to_string())
 }

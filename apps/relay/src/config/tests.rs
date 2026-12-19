@@ -266,3 +266,53 @@ fn reasons_name_the_place_but_never_the_value() {
         assert!(!lower.contains("canary"), "{text}\n→ {shown}");
     }
 }
+
+/// 고르는 칸이 여럿이라 틀린 칸을 가리켜야 한다. 적은 값은 싣지 않는다.
+#[test]
+fn a_wrong_choice_names_the_wrong_field() {
+    let entry = |kind: &str, rest: &str| {
+        format!(
+            "llm:\n  - id: c\n    type: {kind}\n    base_url: http://127.0.0.1/v1\n    model: m\n{rest}"
+        )
+    };
+    let stt = "stt:\n  - id: s\n    type: openai_compatible\n    base_url: http://127.0.0.1/v1\n    model: m\n    device: http://HOSTCANARY\n".to_owned();
+    let cases = [
+        (stt, "stt[0].device"),
+        (
+            entry("openai_compatible", "    reasoning_effort: CANARY\n"),
+            "llm[0].reasoning_effort",
+        ),
+        (entry("anthropic", "    effort: CANARY\n"), "llm[0].effort"),
+        (entry("CANARY", ""), "llm[0].type"),
+    ];
+    for (text, place) in cases {
+        let shown = errors(&text);
+        assert!(shown.contains(place), "{text}\n→ {shown}");
+        assert!(!shown.to_ascii_lowercase().contains("canary"), "{shown}");
+    }
+}
+
+/// 칸 이름 자리에 주소나 키를 붙여 넣으면 이름을 싣지 않고 자리만 알린다.
+#[test]
+fn a_pasted_secret_in_a_key_place_is_not_repeated() {
+    const KEY: &str = "sk-ant-api03-CANARYCANARYCANARY";
+    let llm = "llm:\n  - id: c\n    type: openai_compatible\n    base_url: http://127.0.0.1/v1\n    model: m\n";
+    let cases = [
+        (format!("{llm}    http://HOSTCANARY/v1: 1\n"), "llm[0]"),
+        (format!("{llm}    {KEY}: 1\n"), "llm[0]"),
+        (
+            format!("{llm}    http://HOSTCANARY/v1: 1\n    http://HOSTCANARY/v1: 2\n"),
+            "relay.yaml",
+        ),
+        ("http://HOSTCANARY/v1: 1\n".to_owned(), "relay.yaml"),
+        (format!("{KEY}: 1\n"), "relay.yaml"),
+    ];
+    for (text, place) in cases {
+        let shown = errors(&text);
+        assert!(shown.contains(place), "{text}\n→ {shown}");
+        assert!(
+            !shown.to_ascii_lowercase().contains("canary"),
+            "{text}\n→ {shown}"
+        );
+    }
+}

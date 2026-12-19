@@ -2,6 +2,7 @@
 //! 이 크레이트뿐이다. 동기화는 암호문만, 릴레이는 평문을 메모리에서만 다루는 규칙은 각 라이브러리가 지킨다.
 
 pub mod device;
+pub mod migrate;
 pub mod relay_store;
 
 use std::net::SocketAddr;
@@ -21,7 +22,7 @@ pub use relay_store::{RelayState, RelayStore};
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 
 /// 옛 릴레이의 토큰 DB 파일 이름.
-const LEGACY_RELAY_DB_FILE: &str = "relay.db";
+pub(crate) const LEGACY_RELAY_DB_FILE: &str = "relay.db";
 
 /// 켜는 쪽(`TALKLOFT_ROLES`). 꺼진 쪽의 주소는 404 다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,10 +72,7 @@ impl Server {
     /// 데이터 폴더를 열고 릴레이 설정을 읽는다. 릴레이의 작업을 띄우므로 tokio 런타임 안에서 부른다.
     pub fn open(options: ServerOptions) -> anyhow::Result<Self> {
         let dir = &options.data_dir;
-        refuse_legacy_folder(dir)?;
-        let db = Arc::new(
-            Db::open_in(dir).with_context(|| format!("open the database in {}", dir.display()))?,
-        );
+        let db = Arc::new(open_db(dir)?);
         let relay = if options.roles.relay {
             Some(Arc::new(RelayStore::open(
                 &dir.join(relay_store::RELAY_DIR),
@@ -97,6 +95,12 @@ impl Server {
             .then(|| talkloft_sync_server::http::router(self.db.clone()));
         device::router(sync, self.relay.clone())
     }
+}
+
+/// 데이터 폴더의 계정 DB 를 연다. 서버와 관리 명령이 함께 쓴다.
+pub fn open_db(dir: &Path) -> anyhow::Result<Db> {
+    refuse_legacy_folder(dir)?;
+    Db::open_in(dir).with_context(|| format!("open the database in {}", dir.display()))
 }
 
 /// 옛 서버의 데이터만 있는 폴더를 그냥 열면 빈 서버로 떠서 기기가 모두 401 이 된다. `server.db` 를 만들기 전에

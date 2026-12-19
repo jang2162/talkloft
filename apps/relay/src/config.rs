@@ -30,8 +30,10 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 use talkloft_config::config_file::{
-    LlmProviderConfig, LlmProviderType, RAW_PROVIDER, SttProviderConfig, SttProviderType,
+    AnthropicEffort, LlmProviderConfig, LlmProviderType, RAW_PROVIDER, ReasoningEffort, SttDevice,
+    SttProviderConfig, SttProviderType,
 };
+use talkloft_config::{Diagnostic, KeyPath, Segment};
 use talkloft_relay_proto::{Destination, Retention};
 
 use crate::keys::KeyRef;
@@ -139,7 +141,7 @@ impl RelayConfig {
 
     pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
         let raw: RawFile = talkloft_config::read_yaml_typed(path, text)
-            .map_err(|d| ConfigError(d.iter().map(ToString::to_string).collect()))?;
+            .map_err(|d| ConfigError(d.into_iter().map(shown).collect()))?;
         let mut errors = Vec::new();
         let mut ids = BTreeSet::new();
         let stt = raw
@@ -168,6 +170,35 @@ impl RelayConfig {
             ))
         }
     }
+}
+
+/// 칸 이름으로 볼 수 있는 글자인가. 칸 자리에 붙여 넣은 주소(`:`·`/`·`.`)나 API 키(길다)는 로그로 나가지 않게 거른다.
+fn is_setting_name(name: &str) -> bool {
+    (1..=24).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// 앱과 함께 쓰는 진단을 그대로 보이되, 칸 이름이 아닌 것이 경로에 있으면 그 앞까지의 자리만 남긴다(문구도 그 이름을
+/// 되읊을 수 있어 바꾼다).
+fn shown(diagnostic: Diagnostic) -> String {
+    let mut path = KeyPath::root();
+    for segment in diagnostic.path.segments() {
+        match segment {
+            Segment::Key(name) if is_setting_name(name) => path = path.key(name.clone()),
+            Segment::Index(index) => path = path.index(*index),
+            Segment::Key(_) => {
+                return Diagnostic {
+                    path,
+                    message: "unknown key".to_owned(),
+                    ..diagnostic
+                }
+                .to_string();
+            }
+        }
+    }
+    diagnostic.to_string()
 }
 
 /// 항목 맵에서 릴레이 몫(`id`·`allow_cloud`·`api_key`)을 떼고, 나머지를 앱의 제공자 타입으로 읽는다.
@@ -246,19 +277,47 @@ fn common(
     })
 }
 
+/// 고르는 칸 하나: 이름과, 그 값을 받는지.
+type Choice = (&'static str, fn(&Value) -> bool);
+
+fn reads<T: serde::de::DeserializeOwned>(value: &Value) -> bool {
+    value.is_null() || T::deserialize(value).is_ok()
+}
+
+const STT_CHOICES: &[Choice] = &[
+    ("type", reads::<SttProviderType>),
+    ("device", reads::<SttDevice>),
+];
+const LLM_CHOICES: &[Choice] = &[
+    ("type", reads::<LlmProviderType>),
+    ("effort", reads::<AnthropicEffort>),
+    ("reasoning_effort", reads::<ReasoningEffort>),
+];
+
 /// 앱의 타입으로 읽는다. 모르는 키는 오류다(실험 파일과 같이 오타가 조용히 무시되지 않게). serde 의 문구는 받은 값을
 /// 되읊을 수 있어(주소) 자리와 종류만 싣는다.
 fn typed<T: serde::de::DeserializeOwned>(
     at: &str,
     rest: Value,
+    choices: &[Choice],
     errors: &mut Vec<String>,
 ) -> Option<T> {
+    // serde 는 고르는 칸의 어느 것이 틀렸는지 알려 주지 않는다.
+    let wrong: Vec<&str> = choices
+        .iter()
+        .filter(|(name, reads)| rest.get(name).is_some_and(|v| !reads(v)))
+        .map(|(name, _)| *name)
+        .collect();
     let mut unknown = Vec::new();
     match serde_ignored::deserialize(rest, |path| unknown.push(path.to_string())) {
         Ok(value) if unknown.is_empty() => Some(value),
         Ok(_) => {
             for key in unknown {
-                errors.push(format!("{at}.{key}: unknown key"));
+                if is_setting_name(&key) {
+                    errors.push(format!("{at}.{key}: unknown key"));
+                } else {
+                    errors.push(format!("{at}: unknown key"));
+                }
             }
             None
         }
@@ -268,10 +327,10 @@ fn typed<T: serde::de::DeserializeOwned>(
             // 값 없이 남길 수 있는 문구(빠진 칸)만 그대로 싣는다. `unknown variant` 는 적은 값을 되읊는다.
             if shown.starts_with("missing field") {
                 errors.push(format!("{at}: {shown}"));
-            } else if shown.starts_with("unknown variant") {
-                errors.push(format!(
-                    "{at}: unknown value for a fixed choice; check `type`"
-                ));
+            } else if !wrong.is_empty() {
+                for name in wrong {
+                    errors.push(format!("{at}.{name}: unknown value for a fixed choice"));
+                }
             } else {
                 errors.push(format!("{at}: invalid entry ({:?})", e.classify()));
             }
@@ -287,7 +346,7 @@ fn stt_entry(
     errors: &mut Vec<String>,
 ) -> Option<SttUpstreamConfig> {
     let common = common(at, value, ids, errors)?;
-    let provider: SttProviderConfig = typed(at, common.rest, errors)?;
+    let provider: SttProviderConfig = typed(at, common.rest, STT_CHOICES, errors)?;
     if !provider.kind.is_remote() {
         errors.push(format!(
             "{at}.type: the relay runs no models; use openai_compatible, deepgram or elevenlabs"
@@ -337,7 +396,7 @@ fn llm_entry(
     errors: &mut Vec<String>,
 ) -> Option<LlmUpstreamConfig> {
     let common = common(at, value, ids, errors)?;
-    let provider: LlmProviderConfig = typed(at, common.rest, errors)?;
+    let provider: LlmProviderConfig = typed(at, common.rest, LLM_CHOICES, errors)?;
     let base_url = match (provider.base_url.as_deref(), provider.kind) {
         (Some(url), _) => url.to_owned(),
         (None, LlmProviderType::Anthropic) => {

@@ -28,6 +28,8 @@ pub enum PillState {
         warming: bool,
         /// 이번 발화의 입력 방식. 알약의 「미리보기」 단추가 이것을 보인다. 패널의 다시 말하기는 입력할 글이 아니라 `None`.
         output: Option<PillOutput>,
+        /// 앞 발화의 미리보기 패널이 이 녹음이 끝나기를 기다린다. 알약이 「앞 글이 확인을 기다려요」를 보인다.
+        preview_waiting: bool,
         /// 단추 옆에 보일 단축키.
         keys: PillKeys,
     },
@@ -476,6 +478,7 @@ mod tests {
             selection: None,
             warming: false,
             output: Some(PillOutput::Auto),
+            preview_waiting: false,
             keys: PillKeys::default(),
         };
         assert!(recording.accepts_clicks());

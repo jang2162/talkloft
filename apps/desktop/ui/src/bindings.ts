@@ -1531,6 +1531,8 @@ selection: PillSelection | null;
 warming: boolean; 
 /**  이번 발화의 입력 방식. 알약의 「미리보기」 단추가 이것을 보인다. 패널의 다시 말하기는 입력할 글이 아니라 `None`. */
 output: PillOutput | null; 
+/**  앞 발화의 미리보기 패널이 이 녹음이 끝나기를 기다린다. 알약이 「앞 글이 확인을 기다려요」를 보인다. */
+preview_waiting: boolean; 
 /**  단추 옆에 보일 단축키. */
 keys: PillKeys } | { state: "processing"; profile: PillProfile | null; 
 /**  지금 처리 단계. 단계가 바뀔 때마다(받아쓰기 꼬리 → 정리, 정리 중 체인이 다음 칸으로 넘어감) 다시 온다. */

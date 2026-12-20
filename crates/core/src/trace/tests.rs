@@ -1203,6 +1203,15 @@ async fn preview_cancel_keeps_the_shown_result_and_the_preview_columns() {
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
     assert_eq!(row.fields.final_text, None);
     assert_eq!(row.fields.preview_ms, None);
+
+    // 결과가 나온 뒤 차례를 기다리다 취소된 발화는 패널이 없었어도 결과를 남긴다.
+    trace.kept_when_cancelled = true;
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
+    assert_eq!(row.fields.final_text.unwrap().expose(), "React 고쳤어.");
+    assert_eq!(row.fields.preview_ms, None);
+    // 취소가 아닌 실패에는 뜻이 없다.
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Failed);
+    assert_eq!(row.fields.final_text, None);
 }
 
 /// D-20: 맥락 방식 발화의 선택 텍스트 열. `store_context: false` 면 본문 없이 길이·해시만.

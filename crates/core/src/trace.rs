@@ -52,6 +52,8 @@ pub struct Trace {
     pub output_mode: Option<OutputMode>,
     /// 미리보기를 띄웠으면 그 결과.
     pub preview: Option<PreviewRecord>,
+    /// 결과가 나와 보이거나 입력할 차례를 기다리다 취소됐다. 취소여도 결과를 `final_text` 에 남긴다.
+    pub kept_when_cancelled: bool,
     /// 맥락 방식으로 쓴 선택 텍스트의 기록 열(D-20). 맥락이 없으면 `None`.
     pub selection: Option<SelectionRecord>,
     /// 최근 오디오 보관(D-17)이 이 녹음을 남긴 자리(데이터 폴더 기준 상대 경로). 보관하지 않았으면 `None`.
@@ -152,6 +154,7 @@ impl Trace {
             latency_ms: None,
             output_mode: None,
             preview: None,
+            kept_when_cancelled: false,
             selection: None,
             audio_path: None,
             integrated_prompt: None,
@@ -376,10 +379,11 @@ impl Trace {
             f.preview_edit_count = Some(i64::from(preview.edit_count));
         }
 
-        // 미리보기에서 `Esc` 로 취소한 발화는 패널에 띄운 결과를 남긴다(D-52). `paste_last` 가 그것을 붙인다.
-        let kept_by_preview =
-            status == UtteranceStatus::Cancelled && self.preview.is_some_and(|p| p.cancelled);
-        let keeps_text = kept_by_preview
+        // 미리보기에서 `Esc` 로 취소한 발화는 패널에 띄운 결과를 남긴다(D-52). `paste_last` 가 그것을 붙인다. 차례를
+        // 기다리다 취소된 발화도 같다.
+        let kept_when_cancelled = status == UtteranceStatus::Cancelled
+            && (self.kept_when_cancelled || self.preview.is_some_and(|p| p.cancelled));
+        let keeps_text = kept_when_cancelled
             || matches!(
                 status,
                 UtteranceStatus::Inserted

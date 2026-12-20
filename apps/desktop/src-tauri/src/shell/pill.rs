@@ -22,21 +22,23 @@
 //!
 //! 위치: 숨김에서 보이게 될 때 한 번 캐럿(텍스트 커서)을 읽어 그 아래(넘치면 위)에 놓고, 숨길 때까지 그 자리에 둔다.
 //! 캐럿을 못 읽거나 [`CARET_BUDGET`] 안에 못 읽으면 대체 위치인 「활성 화면(마우스 커서가 있는 화면) 아래쪽 가운데」.
-//! 캐럿 읽기는 마이크를 켠 뒤라 녹음 시작을 늦추지 않고, 알약이 뜨는 것만 그만큼 늦는다. 읽은 위치는 로그에 남기지
-//! 않는다(구현 안내 규칙 3).
+//! 정한 기준은 녹음 중인 발화에 적어 두어 그 발화의 미리보기 패널이 같은 자리에 열린다([`super::anchor`]). 캐럿 읽기는
+//! 마이크를 켠 뒤라 녹음 시작을 늦추지 않고, 알약이 뜨는 것만 그만큼 늦는다. 읽은 위치는 로그에 남기지 않는다(구현 안내
+//! 규칙 3).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use talkloft_platform::{Caret, CaretProbe, Screen, ScreenRect, SystemCaret, place_near_caret};
+use talkloft_platform::{Caret, CaretProbe, Screen, ScreenRect, SystemCaret};
 use tauri::{
     AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_specta::Event;
 
+use super::anchor::{self, Anchor, Anchors, Seat};
 #[cfg(target_os = "macos")]
 use super::nonactivating;
 use crate::events::{Notice, PillState};
@@ -46,14 +48,10 @@ pub const LABEL: &str = "pill";
 /// 시간, 그리고 조각 텍스트)이 들어가는 만큼이다.
 const WIDTH: f64 = 440.0;
 const HEIGHT: f64 = 60.0;
-/// 화면 아래 끝에서 띄울 거리(논리 픽셀).
-const BOTTOM_MARGIN: f64 = 72.0;
-/// 캐럿 아래(또는 위)로 띄울 거리(논리 픽셀).
-const CARET_GAP: f64 = 8.0;
 /// 캐럿 읽기 전체 상한. 그 안에 못 읽으면 대체 위치로 띄운다. 알약이 뜨는 것이 이만큼까지 늦을 수 있다 — 길게
 /// 잡으면 녹음이 시작된 줄 모르고, 짧게 잡으면 느린 앱에서 늘 대체 위치가 된다. macOS 는 요청마다 0.1초 상한이 따로
 /// 있다(`talkloft_platform::caret` macOS 구현).
-pub(super) const CARET_BUDGET: Duration = Duration::from_millis(150);
+const CARET_BUDGET: Duration = Duration::from_millis(150);
 /// 캐럿 좌표의 단위. macOS 접근성 좌표는 전역 포인트, Windows 는 물리 픽셀이다(`talkloft_platform::ScreenRect`).
 const CARET_IN_POINTS: bool = cfg!(target_os = "macos");
 /// 알림을 보인 뒤 닫기까지.
@@ -68,14 +66,6 @@ pub struct Rect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-}
-
-/// 작업 영역(메뉴 막대·작업 표시줄 제외) 아래쪽 가운데. 결과는 창 왼쪽 위 모서리(물리 픽셀).
-pub fn bottom_center(work_area: Rect, scale: f64) -> (f64, f64) {
-    let (width, height) = (WIDTH * scale, HEIGHT * scale);
-    let x = work_area.x + (work_area.width - width) / 2.0;
-    let y = work_area.y + work_area.height - height - BOTTOM_MARGIN * scale;
-    (x.round(), y.max(work_area.y).round())
 }
 
 /// 이 상태를 보고 바꾸는 쪽은 둘이다 — `set`, 그리고 메인 스레드에서 도는 위치 잡기 마무리.
@@ -136,12 +126,17 @@ pub struct Pill {
     /// 세대를 확인한 뒤 숨기기 전에 새 녹음이 끼어들면, 새 녹음 알약을 숨겨 버리기 때문이다.
     queued: Mutex<VecDeque<PillState>>,
     showing: Mutex<Showing>,
+    /// 지금(또는 마지막으로) 떠 있는 자리. 새로 띄울 때마다 바꾼다 — 자리를 정하는 작업은 자기 것을 쥐므로, 그 사이 숨겼다
+    /// 다시 띄워도 앞 녹음의 기준이 다음 자리에 섞이지 않는다.
+    seat: Mutex<Arc<Mutex<Seat>>>,
+    /// 발화마다의 기준. 미리보기 패널이 꺼내 쓴다.
+    anchors: Arc<Mutex<Anchors>>,
     caret: Arc<dyn CaretProbe + Send + Sync>,
 }
 
 impl Pill {
     /// 숨긴 창을 미리 만든다. 첫 녹음 때 웹뷰를 띄우는 시간을 아낀다.
-    pub fn create(app: &AppHandle) -> tauri::Result<Arc<Self>> {
+    pub fn create(app: &AppHandle, anchors: Arc<Mutex<Anchors>>) -> tauri::Result<Arc<Self>> {
         let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
             .title("talkloft")
             .inner_size(WIDTH, HEIGHT)
@@ -163,6 +158,8 @@ impl Pill {
             last: Mutex::new(PillState::Hidden),
             queued: Mutex::new(VecDeque::new()),
             showing: Mutex::new(Showing::Hidden),
+            seat: Mutex::default(),
+            anchors,
             caret: Arc::new(SystemCaret),
         }))
     }
@@ -204,6 +201,16 @@ impl Pill {
             *showing = next;
             step
         };
+        let seat = {
+            let mut seat = lock(&self.seat);
+            if step == Step::Place {
+                *seat = Arc::default();
+            }
+            Arc::clone(&seat)
+        };
+        if let PillState::Recording { utterance_id, .. } = &state {
+            lock(&seat).recording(utterance_id, &mut lock(&self.anchors));
+        }
         match step {
             Step::Hide => {
                 let this = Arc::clone(self);
@@ -221,7 +228,7 @@ impl Pill {
             Step::Place => {
                 let this = Arc::clone(self);
                 tauri::async_runtime::spawn(async move {
-                    this.place_and_show(window, generation).await;
+                    this.place_and_show(window, seat, generation).await;
                 });
             }
             Step::Keep => {}
@@ -259,17 +266,27 @@ impl Pill {
         }
     }
 
-    /// 캐럿을 읽어 위치를 정하고 띄운다.
+    /// 캐럿을 읽어 위치를 정하고 띄운다. 그 사이 숨겼어도 정한 기준은 적는다 — 그 녹음의 패널이 쓴다.
     ///
     /// ⚠ 띄우기는 메인 스레드에서 `showing` 을 다시 보고 한다. 그 사이 `set(Hidden)` 이 왔는데 띄우면 숨김 상태인데
     /// 알약이 남는다. 잠금을 쥔 채 다른 스레드에서 창을 다루면 안 된다 — `ns_window()`·`hwnd()` 같은 조회는 메인
     /// 스레드 응답을 기다리므로, 메인 스레드가 `set` 에서 같은 잠금을 기다리면 서로 멈춘다.
-    async fn place_and_show(self: Arc<Self>, window: WebviewWindow, token: u64) {
+    async fn place_and_show(
+        self: Arc<Self>,
+        window: WebviewWindow,
+        seat: Arc<Mutex<Seat>>,
+        token: u64,
+    ) {
         let caret = caret_within(Arc::clone(&self.caret), CARET_BUDGET).await;
         // 모니터 조회는 메인 스레드를 기다리므로 마무리 밖에서 한다.
-        let position = caret
-            .and_then(|caret| near_caret(&self.app, &caret, WIDTH, HEIGHT))
+        let screens = screens(&self.app);
+        let anchor = caret
+            .and_then(|caret| Anchor::near(caret, &screens))
             .or_else(|| fallback(&self.app));
+        if let Some(anchor) = anchor {
+            lock(&seat).settle(anchor, &mut lock(&self.anchors));
+        }
+        let position = anchor.and_then(|anchor| position(&anchor, &screens, WIDTH, HEIGHT));
         let this = Arc::clone(&self);
         let target = window.clone();
         let result = window.run_on_main_thread(move || {
@@ -297,28 +314,32 @@ impl Pill {
 }
 
 /// `budget` 안에 읽은 캐럿. 넘으면 기다리지 않고 `None` — 읽는 스레드는 OS 요청 상한까지 혼자 돌다 끝난다.
-pub(super) async fn caret_within(
-    probe: Arc<dyn CaretProbe + Send + Sync>,
-    budget: Duration,
-) -> Option<Caret> {
+async fn caret_within(probe: Arc<dyn CaretProbe + Send + Sync>, budget: Duration) -> Option<Caret> {
     let read = tokio::task::spawn_blocking(move || probe.caret());
     tokio::time::timeout(budget, read).await.ok()?.ok()?
 }
 
-/// 캐럿 아래(넘치면 위)에 `width`×`height`(논리 픽셀) 창을 놓을 자리. 미리보기 패널도 쓴다.
-pub(super) fn near_caret(
-    app: &AppHandle,
-    caret: &Caret,
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 지금 화면 목록. 캐럿과 같은 단위다. 메인 스레드를 기다린다.
+pub(super) fn screens(app: &AppHandle) -> Vec<Screen> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| monitor_screen(m, CARET_IN_POINTS))
+        .collect()
+}
+
+/// `anchor` 에 `width`×`height`(논리 픽셀) 창을 놓을 자리([`anchor::place`]). 미리보기 패널도 쓴다.
+pub(super) fn position(
+    anchor: &Anchor,
+    screens: &[Screen],
     width: f64,
     height: f64,
 ) -> Option<Position> {
-    let screens: Vec<Screen> = app
-        .available_monitors()
-        .ok()?
-        .iter()
-        .map(|m| monitor_screen(m, CARET_IN_POINTS))
-        .collect();
-    let (x, y) = place_near_caret(caret, &screens, width, height, CARET_GAP)?;
+    let (x, y) = anchor::place(anchor, screens, width, height)?;
     Some(if CARET_IN_POINTS {
         LogicalPosition::new(x, y).into()
     } else {
@@ -367,26 +388,17 @@ fn to_screen(bounds: Rect, work_area: Rect, scale: f64, in_points: bool) -> Scre
 }
 
 /// 마우스 커서가 있는 화면(없으면 주 화면).
-pub(super) fn active_monitor(app: &AppHandle) -> Option<Monitor> {
+fn active_monitor(app: &AppHandle) -> Option<Monitor> {
     app.cursor_position()
         .ok()
         .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten())
 }
 
-fn fallback(app: &AppHandle) -> Option<Position> {
-    let monitor = active_monitor(app)?;
-    let area = monitor.work_area();
-    let (x, y) = bottom_center(
-        Rect {
-            x: f64::from(area.position.x),
-            y: f64::from(area.position.y),
-            width: f64::from(area.size.width),
-            height: f64::from(area.size.height),
-        },
-        monitor.scale_factor(),
-    );
-    Some(PhysicalPosition::new(x, y).into())
+/// 대체 위치: 활성 화면의 아래쪽 가운데.
+pub(super) fn fallback(app: &AppHandle) -> Option<Anchor> {
+    let screen = monitor_screen(&active_monitor(app)?, CARET_IN_POINTS);
+    Some(Anchor::BottomCenter { screen })
 }
 
 /// 메인 스레드에서 부른다. 이 호출이 끝났을 때 창이 이미 그 자리에 있어야 바로 뒤의 띄우기가 새 자리에서 뜬다.
@@ -614,31 +626,6 @@ fn hide(window: &WebviewWindow) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn pill_sits_at_the_bottom_center_of_the_work_area() {
-        let area = Rect {
-            x: 0.0,
-            y: 50.0,
-            width: 2000.0,
-            height: 1000.0,
-        };
-        let (x, y) = bottom_center(area, 2.0);
-        assert_eq!(x, (2000.0 - WIDTH * 2.0) / 2.0);
-        assert_eq!(y, 50.0 + 1000.0 - HEIGHT * 2.0 - BOTTOM_MARGIN * 2.0);
-    }
-
-    #[test]
-    fn second_monitor_offsets_are_kept() {
-        let area = Rect {
-            x: -1440.0,
-            y: 0.0,
-            width: 1440.0,
-            height: 900.0,
-        };
-        let (x, _) = bottom_center(area, 1.0);
-        assert_eq!(x, -1440.0 + (1440.0 - WIDTH) / 2.0);
-    }
-
     fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
         Rect {
             x,
@@ -819,17 +806,5 @@ mod tests {
         ] {
             assert!(methods.iter().all(|method| method.name() != hook));
         }
-    }
-
-    #[test]
-    fn tiny_work_area_keeps_the_pill_on_screen() {
-        let area = Rect {
-            x: 0.0,
-            y: 100.0,
-            width: 300.0,
-            height: 60.0,
-        };
-        let (_, y) = bottom_center(area, 1.0);
-        assert_eq!(y, 100.0);
     }
 }

@@ -15,8 +15,8 @@
 //! 키 알림: 패널이 키를 얻고 잃을 때(`becomeKeyWindow`·`resignKeyWindow`) [`on_key_change`] 로 건 함수를 부른다 —
 //! 받아쓰기가 전역 `cancel` 을 키를 잃은 동안에만 등록한다(D-59).
 //!
-//! 위치: 띄울 때 캐럿을 한 번 읽어 그 아래(넘치면 위)에 놓는다. 못 읽으면 마우스 커서가 있는 화면 가운데. 사용자가
-//! 옮긴 위치를 앱별로 기억하지 않는다(D-51).
+//! 위치: 그 발화를 녹음할 때 알약이 정한 기준에 놓는다([`super::anchor`]). 캐럿과 마우스 화면을 다시 읽지 않는다. 기준이
+//! 없거나(`retry_last`) 그 화면이 없어졌으면 활성 화면의 아래쪽 가운데다. 사용자가 옮긴 위치를 앱별로 기억하지 않는다(D-51).
 //!
 //! Windows 는 Windows 지원 단계(D-40)에서 만든다. 지금은 컴파일만 되고 Tauri `show`/`hide` 로 띄운다(포커스를 가져간다 —
 //! floating-ui.md 의 Windows 방식인 대상 창 되돌리기는 아직 없다).
@@ -24,13 +24,11 @@
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use talkloft_platform::SystemCaret;
 use talkloft_store::UtteranceId;
-use tauri::{
-    AppHandle, Manager, PhysicalPosition, Position, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_specta::Event;
 
+use super::anchor::Anchors;
 #[cfg(target_os = "macos")]
 use super::nonactivating;
 use super::pill;
@@ -44,6 +42,8 @@ const HEIGHT: f64 = 360.0;
 pub struct PreviewPanel {
     app: AppHandle,
     last: Mutex<PreviewPanelState>,
+    /// 알약이 적어 둔 발화마다의 기준.
+    anchors: Arc<Mutex<Anchors>>,
     /// 띄우기·닫기가 엇갈려 늦게 끝난 띄우기가 닫힌 패널을 다시 띄우지 않게 센다.
     generation: AtomicU64,
     /// 띄운 패널의 창 번호(`NSWindow.windowNumber`). 띄운 적이 없으면 0. 닫은 뒤 윈도 서버의 화면에서 내려갔는지 볼 때
@@ -53,7 +53,7 @@ pub struct PreviewPanel {
 
 impl PreviewPanel {
     /// 숨긴 창을 미리 만든다.
-    pub fn create(app: &AppHandle) -> tauri::Result<Arc<Self>> {
+    pub fn create(app: &AppHandle, anchors: Arc<Mutex<Anchors>>) -> tauri::Result<Arc<Self>> {
         let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
             .title("talkloft")
             .inner_size(WIDTH, HEIGHT)
@@ -69,6 +69,7 @@ impl PreviewPanel {
         Ok(Arc::new(Self {
             app: app.clone(),
             last: Mutex::new(PreviewPanelState::Hidden),
+            anchors,
             generation: AtomicU64::new(0),
             window_number: AtomicIsize::new(0),
         }))
@@ -97,20 +98,25 @@ impl PreviewPanel {
                     tracing::warn!(%error, "preview not hidden");
                 }
             }
-            PreviewPanelState::Open { .. } => {
+            PreviewPanelState::Open { utterance_id } => {
                 let this = Arc::clone(self);
                 tauri::async_runtime::spawn(async move {
-                    this.place_and_show(window, generation).await;
+                    this.place_and_show(window, &utterance_id, generation);
                 });
             }
         }
     }
 
-    async fn place_and_show(self: Arc<Self>, window: WebviewWindow, generation: u64) {
-        let caret = pill::caret_within(Arc::new(SystemCaret), pill::CARET_BUDGET).await;
-        let position = caret
-            .and_then(|caret| pill::near_caret(&self.app, &caret, WIDTH, HEIGHT))
-            .or_else(|| screen_center(&self.app));
+    fn place_and_show(self: Arc<Self>, window: WebviewWindow, utterance_id: &str, generation: u64) {
+        let anchor = self
+            .anchors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(utterance_id);
+        let screens = pill::screens(&self.app);
+        let position = anchor
+            .and_then(|anchor| pill::position(&anchor, &screens, WIDTH, HEIGHT))
+            .or_else(|| pill::position(&pill::fallback(&self.app)?, &screens, WIDTH, HEIGHT));
         let target = window.clone();
         let result = window.run_on_main_thread(move || {
             if self.generation.load(Ordering::SeqCst) != generation {
@@ -148,17 +154,6 @@ impl PreviewPanel {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
-}
-
-/// 마우스 커서가 있는 화면의 작업 영역 가운데.
-fn screen_center(app: &AppHandle) -> Option<Position> {
-    let monitor = pill::active_monitor(app)?;
-    let area = monitor.work_area();
-    let scale = monitor.scale_factor();
-    let (width, height) = (WIDTH * scale, HEIGHT * scale);
-    let x = f64::from(area.position.x) + (f64::from(area.size.width) - width) / 2.0;
-    let y = f64::from(area.position.y) + (f64::from(area.size.height) - height) / 2.0;
-    Some(PhysicalPosition::new(x.round(), y.round()).into())
 }
 
 /// 창을 활성화되지 않는 키 패널로 바꾼다. 창을 만든 직후 한 번 부른다.

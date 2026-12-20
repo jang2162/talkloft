@@ -128,6 +128,8 @@ struct FakeRecorder {
     fail: AtomicBool,
     /// 새 녹음은 조각 둘을 낸 뒤 끊긴다.
     cut: AtomicBool,
+    /// 마이크를 여는 동안 한 번 돈다(부른 스레드를 막는다).
+    while_opening: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     replays: Mutex<Vec<Replayed>>,
     fail_replay: AtomicBool,
     /// 녹음 중 미디어 처리(D-89). 있으면 실제 녹음기처럼 [`crate::media::record`] 로 연다.
@@ -168,6 +170,9 @@ impl Recorder for FakeRecorder {
 
 impl FakeRecorder {
     fn open(&self) -> Result<Arc<dyn Recording>, NotStarted> {
+        if let Some(opening) = self.while_opening.lock().unwrap().take() {
+            opening();
+        }
         if self.fail.load(Ordering::SeqCst) {
             return Err(NotStarted {
                 reason: NotReadyReason::NoMicrophone,
@@ -5170,29 +5175,20 @@ async fn the_global_cancel_cancels_only_the_panel_while_another_utterance_waits(
     global_cancel_with_another_utterance(Duration::from_millis(800)).await;
 }
 
-/// 앞 발화가 정리되는 동안 뒤 발화를 녹음하기 시작했고 그 녹음 중에 앞 패널이 뜨면, 녹음 중인 발화도 패널 뒤에 기다리는
-/// 받아쓰기로 센다 — 떼면 그대로 처리로 넘어가 패널을 기다리고, 화면은 패널이 뜰 때 수를 읽는다.
+/// 앞 패널을 미루게 한 녹음은 끝나자마자 패널 뒤에 기다리는 받아쓰기로 센다. 화면은 패널이 뜰 때 수를 읽는다.
 #[tokio::test]
 async fn a_recording_in_progress_counts_as_waiting_behind_the_panel() {
     let rig = preview_rig("auto", vec![slack()]);
-    rig.llm.set(FakeLlm::new(
-        "anthropic-fast",
-        vec![
-            LlmStep {
-                delay: Duration::from_millis(300),
-                result: Ok(CLEANED),
-            },
-            llm_ok(CLEANED),
-        ],
-    ));
     let first = rig.speak_with_tab();
-    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    // 녹음 자리가 빈 순간 이미 처리 중이다. 그 뒤로 미루면 그 틈에 열린 패널이 이 발화를 세지 못한다.
+    let ended = rig.dictation.end_recording(|_| true).expect("recording");
+    let ended_id = ended.job.id;
+    assert!(rig.dictation.lock().processing.contains_key(&ended_id));
+    let second = rig.dictation.finish(ended, Instant::now());
     let view = rig.wait_preview().await;
     assert_eq!(view.waiting, 1);
-    let second = rig
-        .dictation
-        .handle(&record(CommandKind::Stop))
-        .expect("stop starts processing");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(rig.output.pasted_texts().is_empty());
     assert!(!second.is_finished());
@@ -5249,6 +5245,324 @@ async fn quitting_with_the_panel_open_keeps_the_result() {
     rig.dictation
         .close_preview_on_exit(Duration::from_secs(5))
         .await;
+}
+
+// --- 녹음이 끝날 때까지 미루는 패널 -------------------------------------------------------------
+
+impl Rig {
+    /// `waiting` 을 기다리는 처리 중 발화 수.
+    fn waiting(&self, waiting: Waiting) -> usize {
+        let state = self.dictation.lock();
+        let all = state.processing.values();
+        all.filter(|p| p.waiting == Some(waiting)).count()
+    }
+
+    async fn wait_panels_waiting(&self, count: usize) {
+        until("the results wait for their panels", || {
+            self.waiting(Waiting::Panel) == count
+        })
+        .await;
+    }
+
+    /// 지금까지 연 패널의 발화(차례대로).
+    fn opened(&self) -> Vec<UtteranceId> {
+        let previews = self.ui.previews.lock().unwrap();
+        previews.iter().filter_map(|open| *open).collect()
+    }
+
+    /// 녹음 알약이 온 차례대로의 「앞 글이 확인을 기다려요」.
+    fn pill_waiting(&self) -> Vec<bool> {
+        let pills = self.ui.pills.lock().unwrap();
+        pills
+            .iter()
+            .filter_map(|pill| match pill {
+                PillState::Recording {
+                    preview_waiting, ..
+                } => Some(*preview_waiting),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 뜬 패널을 입력하고 그 발화가 끝나기를 기다린다.
+    async fn submit_next(&self, processing: JoinHandle<Processed>) -> UtteranceId {
+        let view = self.wait_preview().await;
+        self.dictation.preview_submit(false, None).unwrap();
+        let done = finished(processing).await;
+        assert_eq!(done.id.to_string(), view.utterance_id);
+        assert_eq!(done.status, UtteranceStatus::Inserted);
+        done.id
+    }
+}
+
+fn slow_llm(steps: &[u64]) -> Arc<FakeLlm> {
+    let step = |ms: &u64| LlmStep {
+        delay: Duration::from_millis(*ms),
+        result: Ok(CLEANED),
+    };
+    FakeLlm::new("anthropic-fast", steps.iter().map(step).collect())
+}
+
+#[tokio::test]
+async fn panel_waits_for_the_running_recording() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let first = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(rig.opened().is_empty(), "the recording still runs");
+    assert!(rig.dictation.is_recording());
+
+    let second = rig.press(HotkeyAction::Finish).expect("processing");
+    let first = rig.submit_next(first).await;
+    let second = rig.submit_next(second).await;
+    assert_eq!(rig.opened(), [first, second]);
+}
+
+/// 기다리는 동안 녹음을 거듭해도 앞 글이 모두 발화 순서대로 열린다. 첫 발화는 정리가 늦어 둘째보다 뒤에 온다.
+#[tokio::test]
+async fn waiting_panels_open_in_order() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(slow_llm(&[250, 5]));
+    let first = rig.speak();
+    let second = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    assert!(!first.is_finished());
+    rig.wait_panels_waiting(2).await;
+    // 끝내자마자 다시 녹음한다. 그 사이에는 패널이 열릴 틈이 없다.
+    let third = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.start_recording();
+    rig.wait_panels_waiting(3).await;
+    assert!(rig.opened().is_empty());
+    let fourth = rig.press(HotkeyAction::Finish).expect("processing");
+
+    let mut ids = Vec::new();
+    for processing in [first, second, third, fourth] {
+        ids.push(rig.submit_next(processing).await);
+    }
+    assert_eq!(rig.opened(), ids);
+    assert_eq!(rig.output.pasted_texts().len(), 4);
+}
+
+/// 녹음 중 `Esc` 는 그 녹음만 버린다. 결과가 나와 기다리는 글은 둘 이상이어도 모두 차례로 열린다.
+#[tokio::test]
+async fn cancelled_recording_releases_the_waiting_panel() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let first = rig.speak();
+    let second = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(2).await;
+    rig.press(HotkeyAction::Cancel);
+    assert!(!rig.dictation.is_recording());
+
+    let first = rig.submit_next(first).await;
+    let second = rig.submit_next(second).await;
+    assert_eq!(rig.opened(), [first, second]);
+    until("the cancelled recording settles", || {
+        !rig.dictation.is_busy()
+    })
+    .await;
+    assert_eq!(rig.output.pasted_texts().len(), 2);
+}
+
+/// 같은 때에 아직 정리 중인 발화는 녹음과 함께 취소하고, 앞 패널을 기다리는 바로 입력 발화는 살린다 — 취소하면 되찾을 수
+/// 없다.
+#[tokio::test]
+async fn cancel_while_recording_spares_only_the_results_that_wait() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.llm.set(slow_llm(&[5, 5, 2000]));
+    let panel = rig.speak_with_tab();
+    let input = rig.speak();
+    let cleaning = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    until("the second result waits behind the panel", || {
+        rig.waiting(Waiting::Input) == 1
+    })
+    .await;
+    rig.press(HotkeyAction::Cancel);
+
+    let cleaning = finished(cleaning).await;
+    assert_eq!(cleaning.status, UtteranceStatus::Cancelled);
+    assert_eq!(final_text(&rig.row(&cleaning.id)), None);
+    rig.submit_next(panel).await;
+    assert_eq!(finished(input).await.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED, CLEANED]);
+}
+
+/// 녹음이 없을 때의 취소는 기다리는 글도 취소하지만 결과는 남아 `paste_last` 로 붙는다. `Esc` 를 잇달아 누르면 첫 번째가
+/// 녹음을 버리고, 패널이 열리기 전에 온 두 번째가 기다리던 글을 취소한다.
+#[tokio::test]
+async fn cancel_while_waiting_keeps_the_result_in_history() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let first = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    rig.press(HotkeyAction::Cancel);
+    rig.press(HotkeyAction::Cancel);
+
+    let first = finished(first).await;
+    assert_eq!(first.status, UtteranceStatus::Cancelled);
+    assert!(rig.opened().is_empty());
+    let row = rig.row(&first.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Cancelled);
+    assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
+    assert_eq!(row.fields.preview_ms, None, "the panel never opened");
+
+    until("everything settles", || !rig.dictation.is_busy()).await;
+    let pasted = rig.press(HotkeyAction::PasteLast).expect("paste");
+    assert_eq!(finished(pasted).await.id, first.id);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+/// 마이크를 여는 동안 결과가 나온 앞 발화도 기다리고, 녹음을 시작하지 못하면 바로 열린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recording_that_fails_to_start_releases_the_waiting_panel() {
+    let rig = Arc::new(preview_rig("preview", vec![slack()]));
+    rig.llm.set(slow_llm(&[50]));
+    let first = rig.speak();
+    let opened_early = Arc::new(AtomicBool::new(false));
+    {
+        let (rig_in, early) = (Arc::downgrade(&rig), Arc::clone(&opened_early));
+        *rig.recorder.while_opening.lock().unwrap() = Some(Box::new(move || {
+            let rig = rig_in.upgrade().expect("the rig outlives the recording");
+            let started = std::time::Instant::now();
+            while rig.waiting(Waiting::Panel) == 0 && started.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            early.store(!rig.opened().is_empty(), Ordering::SeqCst);
+        }));
+    }
+    rig.recorder.fail.store(true, Ordering::SeqCst);
+    {
+        let rig = Arc::clone(&rig);
+        tokio::task::spawn_blocking(move || {
+            assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+        })
+        .await
+        .unwrap();
+    }
+    assert!(!rig.dictation.is_recording());
+    assert!(
+        !opened_early.load(Ordering::SeqCst),
+        "the panel opened while the microphone was opening"
+    );
+    rig.submit_next(first).await;
+}
+
+#[tokio::test]
+async fn waiting_time_is_not_in_latency() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let first = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    rig.press(HotkeyAction::Cancel);
+    let id = rig.submit_next(first).await;
+    let latency = rig.row(&id).fields.latency_ms.unwrap();
+    assert!(latency < 500, "{latency}");
+}
+
+#[tokio::test]
+async fn pill_says_a_text_is_waiting() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let first = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    // 첫 값은 첫 발화 자신의 녹음이다.
+    assert_eq!(rig.pill_waiting(), [false, false, true]);
+    // 기다리는 동안 시작한 녹음은 처음부터 보인다.
+    let second = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.start_recording();
+    assert_eq!(rig.pill_waiting(), [false, false, true, true]);
+    rig.wait_panels_waiting(2).await;
+    assert_eq!(rig.pill_waiting().len(), 4, "nothing changed on the pill");
+    rig.press(HotkeyAction::Cancel);
+
+    // 패널의 다시 말하기 뒤에서 기다리는 것은 앞 글이 아니다.
+    rig.wait_preview().await;
+    rig.wait_panels_waiting(1).await;
+    rig.start_recording();
+    assert_eq!(rig.pill_waiting().last(), Some(&false));
+    rig.press(HotkeyAction::Cancel);
+    rig.wait_idle().await;
+    rig.submit_next(first).await;
+    rig.submit_next(second).await;
+}
+
+/// 기다리는 글이 있으면 `paste_last` 는 패널이 열렸을 때처럼 거절한다. 쌓아 두면 그 사이 바뀐 자리에 늦게 붙는다.
+#[tokio::test]
+async fn paste_last_is_refused_while_a_text_waits_for_its_panel() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.dictate().await;
+    let waiting = rig.speak_with_tab();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    assert!(rig.press(HotkeyAction::PasteLast).is_none());
+    rig.press(HotkeyAction::Cancel);
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    finished(waiting).await;
+    until("everything settles", || !rig.dictation.is_busy()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED], "only the first");
+}
+
+/// 앱이 끝날 때 녹음 뒤에서 기다리던 글도 기록에 남는다. 패널을 기다리는 글과 그 뒤에서 입력을 기다리는 글 모두.
+#[tokio::test]
+async fn quitting_keeps_the_texts_that_wait() {
+    let rig = preview_rig("auto", vec![slack()]);
+    let panel = rig.speak_with_tab();
+    let input = rig.speak();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    until("the second result waits behind the panel", || {
+        rig.waiting(Waiting::Input) == 1
+    })
+    .await;
+    let ids: Vec<UtteranceId> = rig.dictation.lock().processing.keys().copied().collect();
+    let started = std::time::Instant::now();
+    rig.dictation
+        .close_preview_on_exit(Duration::from_secs(5))
+        .await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // 처리 작업을 기다리지 않아도 기록이 이미 있다.
+    assert_eq!(ids.len(), 2);
+    for id in &ids {
+        let row = rig.row(id);
+        assert_eq!(row.fields.status, UtteranceStatus::Cancelled);
+        assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
+    }
+    assert!(rig.opened().is_empty());
+    assert!(rig.output.pasted_texts().is_empty());
+    for processing in [panel, input] {
+        assert_eq!(
+            finished(processing).await.status,
+            UtteranceStatus::Cancelled
+        );
+    }
+}
+
+/// 열린 패널과 그 뒤에서 기다리는 패널이 함께 있을 때 끝내도 둘 다 남는다.
+#[tokio::test]
+async fn quitting_with_a_panel_open_keeps_the_one_behind_it() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let first = rig.speak();
+    let second = rig.speak();
+    rig.wait_preview().await;
+    rig.wait_panels_waiting(1).await;
+    rig.dictation
+        .close_preview_on_exit(Duration::from_secs(5))
+        .await;
+    assert!(!rig.dictation.is_busy(), "both are recorded");
+    assert_eq!(rig.opened().len(), 1);
+    for processing in [first, second] {
+        let done = finished(processing).await;
+        assert_eq!(done.status, UtteranceStatus::Cancelled);
+        assert_eq!(final_text(&rig.row(&done.id)).as_deref(), Some(CLEANED));
+    }
 }
 
 // --- 런타임 밖 스레드의 진입점 (판단 기록 「앱 확인 결함 1」) ---------------------------------

@@ -8,7 +8,7 @@ register("../test/tsx-hooks.mjs", import.meta.url);
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { setLang } = await import("../i18n/index.ts");
-const { PillActions } = await import("./Pill.tsx");
+const { PillActions, PillWaiting } = await import("./Pill.tsx");
 
 const actions = (over = {}) =>
   createElement(PillActions, {
@@ -53,4 +53,9 @@ test("알약 단추: 키가 없으면 키캡이 없고 단추는 그대로 있�
   const html = render("ko", actions({ preview: { kind: "toggle", on: false, keys: null }, finishKeys: null }));
   assert.doesNotMatch(html, /<kbd/);
   assert.equal(html.match(/<button/g)?.length, 2);
+});
+
+test("기다리는 앞 글을 두 언어로 알린다", () => {
+  assert.match(render("ko", createElement(PillWaiting)), />앞 글이 확인을 기다려요</);
+  assert.match(render("en", createElement(PillWaiting)), />Earlier text is waiting</);
 });

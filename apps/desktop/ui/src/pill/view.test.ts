@@ -34,6 +34,7 @@ const recordingState = (over = {}) => ({
   selection: null,
   warming: false,
   output: "auto",
+  preview_waiting: false,
   keys: { preview: "tab", finish: "enter" },
   ...over,
 });
@@ -370,4 +371,11 @@ test("녹음: 단추 옆 키는 설정의 키이고 없으면 비운다. 수정 
 test("녹음: 단추가 명령에 실을 발화 ID 를 그대로 넘긴다", () => {
   const view = pillView(recordingState(), "dark", true);
   assert.equal(view.kind === "recording" && view.utteranceId, "01JTEST");
+});
+
+test("기다리는 앞 글: 녹음 중에만 알리고, 기다리는 글이 없으면 보이지 않는다", () => {
+  const waiting = pillView(recordingState({ preview_waiting: true }), "light", true);
+  assert.equal(waiting.kind === "recording" && waiting.previewWaiting, true);
+  const none = pillView(recordingState(), "light", true);
+  assert.equal(none.kind === "recording" && none.previewWaiting, false);
 });

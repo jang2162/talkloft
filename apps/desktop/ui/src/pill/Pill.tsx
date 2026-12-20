@@ -147,6 +147,7 @@ export function Pill() {
             {tailText(partial) || view.selection?.notice || (view.warming ? text.stage.loadingModel : text.listening)}
           </span>
         </div>
+        {view.previewWaiting && <PillWaiting />}
         {view.selection && (
           <span className="pill-selection" title={view.selection.label} aria-label={view.selection.label}>
             <Icon name={view.selection.icon} />
@@ -156,6 +157,11 @@ export function Pill() {
       </div>
     </div>
   );
+}
+
+/** 조각 텍스트 곁에 따로 두어 말하는 동안에도 남는다. */
+export function PillWaiting() {
+  return <span className="pill-waiting">{useT().pill.previewWaiting}</span>;
 }
 
 /** 녹음 중 단추. 켜진 모양은 누른 순간이 아니라 다시 온 알약 상태를 따른다 — 단축키로 바꿔도 같다. */

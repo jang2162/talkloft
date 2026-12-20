@@ -12,7 +12,8 @@ const { setLang, t } = await import("../i18n/index.ts");
 const { Sidebar } = await import("./Settings.tsx");
 const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
-const { MediaGroup } = await import("./Preferences.tsx");
+const { HotkeyRow, MediaGroup } = await import("./Preferences.tsx");
+const { KeycapRow } = await import("./HotkeyRecorder.tsx");
 const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
 const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
@@ -74,6 +75,58 @@ test("녹음 중 미디어: 세 방식 가운데 저장된 값이 골라져 있�
   const buttons = (html: string) => html.split("<button").length - 1;
   assert.equal(buttons(render("ko", row("keep", "default"))), 3);
   assert.equal(buttons(ko), 4);
+});
+
+const hotkeyRow = (field: Record<string, unknown>, note: (...args: unknown[]) => unknown = () => null) =>
+  createElement(HotkeyRow, {
+    field: { origin: "default", yields_to: null, ...field },
+    profiles: [{ id: "work", name: "업무", name_is_default: false }],
+    store: async () => null,
+    results: { saved: () => null, note, set: () => {} },
+  } as never);
+
+test("단축키 줄: 키가 있으면 제거 단추가 있고, 녹음 단축키와 키가 없는 줄에는 없다", () => {
+  const ko = render("ko", hotkeyRow({ action: "finish_recording", keys: "enter" }));
+  assert.match(ko, /<button type="button" class="icon-button" aria-label="녹음 끝내고 제출 단축키 제거"/);
+  const en = render("en", hotkeyRow({ action: "preview_once", keys: "tab" }));
+  assert.ok(en.includes('aria-label="Remove the shortcut for Preview this one"'), en);
+  assert.doesNotMatch(en, /\p{Script=Hangul}/u);
+  assert.ok(!render("ko", hotkeyRow({ action: "record", keys: "right_option" })).includes("제거"));
+  const removed = render("ko", hotkeyRow({ action: "finish_recording", keys: null, origin: "stored" }));
+  assert.ok(!removed.includes("제거"));
+  assert.ok(removed.includes(">없음</button>"), removed);
+  assert.ok(removed.includes("녹음 끝내고 제출 기본값으로 되돌리기"));
+});
+
+test("단축키 줄: 다른 단축키에 진 줄은 키를 보이고 까닭을 적는다", () => {
+  const by = (yields_to: unknown) => hotkeyRow({ action: "preview_once", keys: "tab", yields_to });
+  const ko = render("ko", by({ kind: "hotkey", name: "cancel" }));
+  assert.ok(ko.includes("<kbd>Tab</kbd>"));
+  assert.ok(ko.includes("녹음·처리 취소와 같은 키라서 지금은 쓰지 않아요"));
+  assert.ok(render("ko", by({ kind: "profile", id: "work" })).includes("업무 프로필과 같은 키라서"));
+  assert.ok(!render("ko", by(null)).includes("지금은 쓰지 않아요"));
+});
+
+test("단축키 줄: 저장 거절의 까닭이 프로필이면 이름을 찾도록 목록을 넘긴다", () => {
+  const asked: unknown[][] = [];
+  render("ko", hotkeyRow({ action: "preview_once", keys: "tab" }, (...args) => (asked.push(args), null)));
+  assert.deepEqual(asked, [["preview_once", [{ id: "work", name: "업무", name_is_default: false }]]]);
+});
+
+test("첫 실행 안내처럼 제거를 주지 않은 키캡에는 제거 단추가 없다", () => {
+  const row = { label: "단축키", shown: "F5", spoken: "F5", empty: null, note: null, onKeys: async () => {} };
+  assert.ok(!render("ko", createElement(KeycapRow, row as never)).includes("icon-button"));
+  const removable = { ...row, removeLabel: "업무 전용 단축키 제거", onRemove: async () => {} };
+  assert.ok(render("ko", createElement(KeycapRow, removable as never)).includes('aria-label="업무 전용 단축키 제거"'));
+});
+
+test("기록 중 문구에 Delete 안내가 없다", () => {
+  for (const lang of ["ko", "en"] as const) {
+    setLang(lang);
+    const texts = Object.values(t().common.hotkey).filter((v) => typeof v === "string");
+    setLang("ko");
+    assert.ok(texts.every((text) => !text.includes("Delete")), lang);
+  }
 });
 
 const cleanupLlm = {

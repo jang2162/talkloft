@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use handy_keys::Hotkey;
 use talkloft_config::{HotkeyAction, HotkeyMode, Platform, RegisteredHotkey};
 
-use crate::hotkey::{parse_keys, HotkeyBusy, KeyEdge};
+use crate::hotkey::{parse_keys, HotkeyBusy, KeyEdge, HELD_KEY_LIMIT};
 
 /// How often the monitor thread polls.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -167,6 +167,15 @@ impl FallbackReport {
     }
 }
 
+/// talkloft: a shadow whose press arrived through the Carbon path and whose release has not.
+struct HeldShadow {
+    shadow: ShadowBinding,
+    /// Presses without a release (see [`SecureInputFallback::held`]).
+    presses: u32,
+    /// Set once the shadow is no longer wanted: when to drop it even without a release.
+    drop_at: Option<Instant>,
+}
+
 /// Keeps shadow registrations in sync with the bindings, secure-input state and recording.
 pub struct SecureInputFallback<R: FallbackRegistrar> {
     registrar: R,
@@ -186,7 +195,10 @@ pub struct SecureInputFallback<R: FallbackRegistrar> {
     /// Counted per press: the app notes a press at once but a release only after the callback, so
     /// pressing the key again in between must not let the first release drop the registration.
     /// (Carbon hot keys do not auto-repeat, so a held key is one press.)
-    held: Vec<(ShadowBinding, u32)>,
+    /// Busy-only bindings wait at most [`HELD_KEY_LIMIT`]: if the release is lost, a plain key such
+    /// as `Enter` would stay blocked in every app. Recording hotkeys have no limit, holding them
+    /// for long is how push-to-talk is used.
+    held: Vec<HeldShadow>,
     report: FallbackReport,
 }
 
@@ -217,51 +229,72 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
     }
 
     /// The bindings to protect (`ConfigSet::hotkeys()`).
-    pub fn set_bindings(&mut self, bindings: Vec<RegisteredHotkey>) {
+    pub fn set_bindings(&mut self, bindings: Vec<RegisteredHotkey>, at: Instant) {
         self.bindings = bindings;
-        self.reconcile();
+        self.reconcile(at);
     }
 
     /// Secure input became sustained (or ended). See [`SustainTracker`].
-    pub fn set_sustained(&mut self, sustained: bool) {
+    pub fn set_sustained(&mut self, sustained: bool, at: Instant) {
         self.sustained = sustained;
-        self.reconcile();
+        self.reconcile(at);
     }
 
     /// Shadow the Cancel binding only while a recording and sustained Secure Input overlap,
-    /// mirroring when the cancel hotkey itself is registered. talkloft: the preview `Tab`
-    /// ([`HotkeyAction::only_while_busy`]) follows the same rule, and while only the preview panel is
-    /// open ([`HotkeyBusy::CancelOnly`], D-59) only Cancel is shadowed.
-    pub fn set_busy(&mut self, busy: HotkeyBusy) {
+    /// mirroring when the cancel hotkey itself is registered. talkloft: the other busy-only
+    /// bindings ([`HotkeyAction::only_while_busy`]) follow [`HotkeyBusy::allows`], so only Cancel is
+    /// shadowed while processing or while only the preview panel is open (D-59).
+    pub fn set_busy(&mut self, busy: HotkeyBusy, at: Instant) {
         self.busy = busy;
         if self.sustained {
-            self.reconcile();
+            self.reconcile(at);
         }
     }
 
     /// talkloft: a press or release arrived through the registration of `shadow`. A release of a
     /// shadow that is no longer wanted unregisters it.
-    pub fn note_edge(&mut self, shadow: &ShadowBinding, edge: KeyEdge) {
+    pub fn note_edge(&mut self, shadow: &ShadowBinding, edge: KeyEdge, at: Instant) {
         match edge {
             KeyEdge::Pressed => {
                 if !self.registered.contains(shadow) {
                     return;
                 }
-                match self.held.iter_mut().find(|(s, _)| s == shadow) {
-                    Some((_, presses)) => *presses += 1,
-                    None => self.held.push((shadow.clone(), 1)),
+                match self.held.iter_mut().find(|h| h.shadow == *shadow) {
+                    Some(held) => held.presses += 1,
+                    None => self.held.push(HeldShadow {
+                        shadow: shadow.clone(),
+                        presses: 1,
+                        drop_at: None,
+                    }),
                 }
             }
             KeyEdge::Released => {
-                let Some(i) = self.held.iter().position(|(s, _)| s == shadow) else {
+                let Some(i) = self.held.iter().position(|h| h.shadow == *shadow) else {
                     return;
                 };
-                self.held[i].1 -= 1;
-                if self.held[i].1 == 0 {
+                self.held[i].presses -= 1;
+                if self.held[i].presses == 0 {
                     self.held.remove(i);
-                    self.reconcile();
+                    self.reconcile(at);
                 }
             }
+        }
+    }
+
+    /// talkloft: when [`sweep`](Self::sweep) next has something to drop. The caller must arrange
+    /// that call itself: no event may arrive before then, and Secure Input may already be off.
+    pub fn sweep_due(&self) -> Option<Instant> {
+        self.held.iter().filter_map(|h| h.drop_at).min()
+    }
+
+    /// talkloft: drops the unwanted busy-only shadows whose release did not arrive within
+    /// [`HELD_KEY_LIMIT`].
+    pub fn sweep(&mut self, now: Instant) {
+        let before = self.held.len();
+        self.held
+            .retain(|h| h.drop_at.is_none_or(|drop_at| now < drop_at));
+        if self.held.len() != before {
+            self.reconcile(now);
         }
     }
 
@@ -269,7 +302,7 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
     ///
     /// Carbon sends a release only to the registration that received the press.
     /// Replacing a held push-to-talk registration loses its release. See #1999.
-    pub fn reconcile(&mut self) {
+    pub fn reconcile(&mut self, at: Instant) {
         let previous = std::mem::take(&mut self.registered);
 
         let mut next = FallbackReport::default();
@@ -296,7 +329,14 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
         // no longer protecting anything, only finishing a press.
         let (lingering, stale): (Vec<ShadowBinding>, Vec<ShadowBinding>) = stale
             .into_iter()
-            .partition(|prev| self.held.iter().any(|(s, _)| s == prev));
+            .partition(|prev| self.held.iter().any(|h| h.shadow == *prev));
+        for held in &mut self.held {
+            if !lingering.contains(&held.shadow) {
+                held.drop_at = None;
+            } else if held.shadow.action.only_while_busy() {
+                held.drop_at.get_or_insert(at + HELD_KEY_LIMIT);
+            }
+        }
         registered.extend(lingering);
         for shadow in stale {
             if let Err(e) = self.registrar.unregister(&shadow) {
@@ -970,7 +1010,7 @@ mod tests {
     #[test]
     fn nothing_is_shadowed_until_sustained() {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(bindings());
+        fallback.set_bindings(bindings(), Instant::now());
         assert!(fallback.registrar().live.is_empty());
         assert!(!fallback.fallback_active());
         assert!(!fallback.report().warning_active());
@@ -979,8 +1019,8 @@ mod tests {
     #[test]
     fn sustained_secure_input_shadows_keyed_bindings_but_not_cancel_while_idle() {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(bindings());
-        fallback.set_sustained(true);
+        fallback.set_bindings(bindings(), Instant::now());
+        fallback.set_sustained(true, Instant::now());
         assert_eq!(
             actions(&fallback.registrar().live),
             [HotkeyAction::PasteLast, HotkeyAction::Profile("en".into())]
@@ -995,11 +1035,11 @@ mod tests {
     #[test]
     fn cancel_is_shadowed_only_while_requested() {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(bindings());
-        fallback.set_sustained(true);
-        fallback.set_busy(HotkeyBusy::All);
+        fallback.set_bindings(bindings(), Instant::now());
+        fallback.set_sustained(true, Instant::now());
+        fallback.set_busy(HotkeyBusy::Recording, Instant::now());
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
-        fallback.set_busy(HotkeyBusy::Idle);
+        fallback.set_busy(HotkeyBusy::Idle, Instant::now());
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
     }
 
@@ -1008,11 +1048,16 @@ mod tests {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
         let mut list = bindings();
         list.push(binding(HotkeyAction::Preview, "tab"));
-        fallback.set_bindings(list);
-        fallback.set_sustained(true);
+        fallback.set_bindings(list, Instant::now());
+        fallback.set_sustained(true, Instant::now());
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
-        fallback.set_busy(HotkeyBusy::All);
+        fallback.set_busy(HotkeyBusy::Recording, Instant::now());
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
+        // 처리 중에는 `cancel` 만 남는다.
+        fallback.set_busy(HotkeyBusy::CancelOnly, Instant::now());
+        let live = actions(&fallback.registrar().live);
+        assert!(live.contains(&HotkeyAction::Cancel));
+        assert!(!live.contains(&HotkeyAction::Preview));
     }
 
     /// talkloft D-59: while only the preview panel is open, Cancel is shadowed but `Tab` is not.
@@ -1021,9 +1066,9 @@ mod tests {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
         let mut list = bindings();
         list.push(binding(HotkeyAction::Preview, "tab"));
-        fallback.set_bindings(list);
-        fallback.set_sustained(true);
-        fallback.set_busy(HotkeyBusy::CancelOnly);
+        fallback.set_bindings(list, Instant::now());
+        fallback.set_sustained(true, Instant::now());
+        fallback.set_busy(HotkeyBusy::CancelOnly, Instant::now());
         let live = actions(&fallback.registrar().live);
         assert!(live.contains(&HotkeyAction::Cancel));
         assert!(!live.contains(&HotkeyAction::Preview));
@@ -1033,25 +1078,25 @@ mod tests {
     fn reconcile_keeps_unchanged_shadows_registered() {
         // Carbon은 누름을 받은 등록에만 뗌을 보낸다. 눌린 채로 다시 등록하면 뗌을 잃는다(Handy #1999).
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(bindings());
-        fallback.set_sustained(true);
+        fallback.set_bindings(bindings(), Instant::now());
+        fallback.set_sustained(true, Instant::now());
         let before = fallback.registrar().registrations;
-        fallback.set_busy(HotkeyBusy::All);
+        fallback.set_busy(HotkeyBusy::Recording, Instant::now());
         assert_eq!(
             fallback.registrar().registrations,
             before + 1,
             "cancel만 새로 등록"
         );
-        fallback.reconcile();
+        fallback.reconcile(Instant::now());
         assert_eq!(fallback.registrar().registrations, before + 1);
     }
 
     #[test]
     fn sustain_end_unregisters_everything() {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(bindings());
-        fallback.set_sustained(true);
-        fallback.set_sustained(false);
+        fallback.set_bindings(bindings(), Instant::now());
+        fallback.set_sustained(true, Instant::now());
+        fallback.set_sustained(false, Instant::now());
         assert!(fallback.registrar().live.is_empty());
         assert_eq!(*fallback.report(), FallbackReport::default());
     }
@@ -1074,12 +1119,15 @@ mod tests {
         // handy-keys는 자기가 본 누름에만 뗌을 보낸다. 대체 경로로 누른 채 Secure Input이 꺼질 때 대체 등록을
         // 내리면 뗌이 어디에도 오지 않아 push-to-talk 녹음이 끝나지 않는다.
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")]);
-        fallback.set_sustained(true);
+        fallback.set_bindings(
+            vec![binding(HotkeyAction::Record, "ctrl+alt+space")],
+            Instant::now(),
+        );
+        fallback.set_sustained(true, Instant::now());
         let shadow = shadow_of(&fallback, HotkeyAction::Record);
-        fallback.note_edge(&shadow, KeyEdge::Pressed);
+        fallback.note_edge(&shadow, KeyEdge::Pressed, Instant::now());
 
-        fallback.set_sustained(false);
+        fallback.set_sustained(false, Instant::now());
         assert_eq!(
             actions(&fallback.registrar().live),
             [HotkeyAction::Record],
@@ -1091,7 +1139,7 @@ mod tests {
             "남긴 등록은 경고에 넣지 않는다"
         );
 
-        fallback.note_edge(&shadow, KeyEdge::Released);
+        fallback.note_edge(&shadow, KeyEdge::Released, Instant::now());
         assert!(fallback.registrar().live.is_empty(), "떼면 내린다");
         assert!(!fallback.fallback_active());
     }
@@ -1101,42 +1149,48 @@ mod tests {
         // 앱은 누름을 바로 적고 뗌은 콜백이 끝난 뒤에 적는다. 그 사이 같은 키를 다시 누르면 첫 뗌이 늦게 적힐 때
         // 등록을 내려, 두 번째 누름의 뗌이 어디에도 오지 않는다.
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")]);
-        fallback.set_sustained(true);
+        fallback.set_bindings(
+            vec![binding(HotkeyAction::Record, "ctrl+alt+space")],
+            Instant::now(),
+        );
+        fallback.set_sustained(true, Instant::now());
         let shadow = shadow_of(&fallback, HotkeyAction::Record);
-        fallback.note_edge(&shadow, KeyEdge::Pressed);
-        fallback.set_sustained(false);
+        fallback.note_edge(&shadow, KeyEdge::Pressed, Instant::now());
+        fallback.set_sustained(false, Instant::now());
 
         // 첫 뗌(아직 적히지 않음) 뒤 다시 누름이 먼저 적히고, 그다음 첫 뗌이 적힌다.
-        fallback.note_edge(&shadow, KeyEdge::Pressed);
-        fallback.note_edge(&shadow, KeyEdge::Released);
+        fallback.note_edge(&shadow, KeyEdge::Pressed, Instant::now());
+        fallback.note_edge(&shadow, KeyEdge::Released, Instant::now());
         assert_eq!(
             actions(&fallback.registrar().live),
             [HotkeyAction::Record],
             "두 번째 누름의 뗌을 기다린다"
         );
 
-        fallback.note_edge(&shadow, KeyEdge::Released);
+        fallback.note_edge(&shadow, KeyEdge::Released, Instant::now());
         assert!(fallback.registrar().live.is_empty(), "마지막 뗌에 내린다");
     }
 
     #[test]
     fn a_held_shadow_is_not_registered_twice_when_secure_input_returns() {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")]);
-        fallback.set_sustained(true);
+        fallback.set_bindings(
+            vec![binding(HotkeyAction::Record, "ctrl+alt+space")],
+            Instant::now(),
+        );
+        fallback.set_sustained(true, Instant::now());
         let shadow = shadow_of(&fallback, HotkeyAction::Record);
-        fallback.note_edge(&shadow, KeyEdge::Pressed);
-        fallback.set_sustained(false);
+        fallback.note_edge(&shadow, KeyEdge::Pressed, Instant::now());
+        fallback.set_sustained(false, Instant::now());
         let before = fallback.registrar().registrations;
 
-        fallback.set_sustained(true);
+        fallback.set_sustained(true, Instant::now());
         assert_eq!(
             fallback.registrar().registrations,
             before,
             "다시 등록하지 않는다"
         );
-        fallback.note_edge(&shadow, KeyEdge::Released);
+        fallback.note_edge(&shadow, KeyEdge::Released, Instant::now());
         assert_eq!(
             actions(&fallback.registrar().live),
             [HotkeyAction::Record],
@@ -1148,13 +1202,113 @@ mod tests {
     #[test]
     fn a_released_shadow_is_dropped_at_once_after_secure_input_ends() {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
-        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")]);
-        fallback.set_sustained(true);
+        fallback.set_bindings(
+            vec![binding(HotkeyAction::Record, "ctrl+alt+space")],
+            Instant::now(),
+        );
+        fallback.set_sustained(true, Instant::now());
         let shadow = shadow_of(&fallback, HotkeyAction::Record);
-        fallback.note_edge(&shadow, KeyEdge::Pressed);
-        fallback.note_edge(&shadow, KeyEdge::Released);
-        fallback.set_sustained(false);
+        fallback.note_edge(&shadow, KeyEdge::Pressed, Instant::now());
+        fallback.note_edge(&shadow, KeyEdge::Released, Instant::now());
+        fallback.set_sustained(false, Instant::now());
         assert!(fallback.registrar().live.is_empty());
+    }
+
+    /// Secure Input 중에 녹음하며 `Enter`(`Finish`)를 누른 채인 대체 등록.
+    fn holding_enter(t0: Instant) -> (SecureInputFallback<FakeCarbon>, ShadowBinding) {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        let mut list = bindings();
+        list.push(binding(HotkeyAction::Finish, "enter"));
+        fallback.set_bindings(list, t0);
+        fallback.set_sustained(true, t0);
+        fallback.set_busy(HotkeyBusy::Recording, t0);
+        let enter = shadow_of(&fallback, HotkeyAction::Finish);
+        fallback.note_edge(&enter, KeyEdge::Pressed, t0);
+        assert_eq!(fallback.sweep_due(), None, "녹음 중에는 쓰는 키다");
+        (fallback, enter)
+    }
+
+    fn enter_is_live(fallback: &SecureInputFallback<FakeCarbon>) -> bool {
+        actions(&fallback.registrar().live).contains(&HotkeyAction::Finish)
+    }
+
+    /// 뗌 알림을 잃어도 `Enter` 가 모든 앱에서 막힌 채 남지 않는다.
+    #[test]
+    fn a_held_busy_shadow_is_dropped_after_two_seconds() {
+        let t0 = Instant::now();
+        let (mut fallback, enter) = holding_enter(t0);
+        // 누른 지 오래여도 2초는 필요 없어진 때부터 센다.
+        let at = t0 + Duration::from_secs(5);
+        fallback.set_busy(HotkeyBusy::CancelOnly, at);
+        assert!(enter_is_live(&fallback), "눌린 동안은 남긴다");
+        assert_eq!(fallback.sweep_due(), Some(at + HELD_KEY_LIMIT));
+
+        fallback.sweep(at + Duration::from_millis(1900));
+        assert!(enter_is_live(&fallback));
+        fallback.sweep(at + Duration::from_secs(2));
+        assert!(!enter_is_live(&fallback));
+        assert_eq!(fallback.sweep_due(), None);
+        // 늦게 온 뗌은 아무 일도 하지 않고, 다음 녹음은 새로 등록한다.
+        fallback.note_edge(&enter, KeyEdge::Released, at + Duration::from_secs(3));
+        fallback.set_busy(HotkeyBusy::Recording, at + Duration::from_secs(4));
+        assert!(enter_is_live(&fallback));
+    }
+
+    /// Secure Input 이 풀려 남은 것도 같고, 그 뒤의 다른 변화가 2초를 늘리지 않는다.
+    #[test]
+    fn the_limit_also_holds_after_secure_input_ends() {
+        let t0 = Instant::now();
+        let (mut fallback, _) = holding_enter(t0);
+        fallback.set_sustained(false, t0);
+        fallback.set_busy(HotkeyBusy::Idle, t0 + Duration::from_millis(500));
+        fallback.set_bindings(bindings(), t0 + Duration::from_millis(1500));
+        assert!(enter_is_live(&fallback));
+        assert_eq!(fallback.sweep_due(), Some(t0 + HELD_KEY_LIMIT));
+        fallback.sweep(t0 + HELD_KEY_LIMIT);
+        assert!(fallback.registrar().live.is_empty());
+    }
+
+    #[test]
+    fn a_held_busy_shadow_is_dropped_on_release_before_the_limit() {
+        let t0 = Instant::now();
+        let (mut fallback, enter) = holding_enter(t0);
+        fallback.set_busy(HotkeyBusy::Idle, t0);
+        fallback.note_edge(&enter, KeyEdge::Released, t0 + Duration::from_millis(100));
+        assert!(!enter_is_live(&fallback));
+        assert_eq!(fallback.sweep_due(), None);
+    }
+
+    /// 남아 있는 동안 다음 녹음이 다시 쓰면 한도를 거두고, 다음에 필요 없어질 때 새로 센다.
+    #[test]
+    fn a_lingering_busy_shadow_is_reused_by_the_next_recording() {
+        let t0 = Instant::now();
+        let (mut fallback, _) = holding_enter(t0);
+        let registrations = fallback.registrar().registrations;
+        fallback.set_busy(HotkeyBusy::CancelOnly, t0);
+        fallback.set_busy(HotkeyBusy::Recording, t0 + Duration::from_secs(1));
+        assert_eq!(fallback.sweep_due(), None);
+        fallback.sweep(t0 + Duration::from_secs(10));
+        assert!(enter_is_live(&fallback));
+        assert_eq!(fallback.registrar().registrations, registrations);
+
+        let again = t0 + Duration::from_secs(20);
+        fallback.set_busy(HotkeyBusy::CancelOnly, again);
+        assert_eq!(fallback.sweep_due(), Some(again + HELD_KEY_LIMIT));
+    }
+
+    /// 녹음 단축키는 오래 누르는 것이 정상이라 한도가 없다.
+    #[test]
+    fn a_held_record_shadow_has_no_limit() {
+        let t0 = Instant::now();
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")], t0);
+        fallback.set_sustained(true, t0);
+        let shadow = shadow_of(&fallback, HotkeyAction::Record);
+        fallback.note_edge(&shadow, KeyEdge::Pressed, t0);
+        fallback.set_sustained(false, t0);
+        assert_eq!(fallback.sweep_due(), None);
+        fallback.sweep(t0 + Duration::from_secs(60));
+        assert_eq!(actions(&fallback.registrar().live), [HotkeyAction::Record]);
     }
 
     #[test]
@@ -1166,8 +1320,8 @@ mod tests {
             ..FakeCarbon::default()
         };
         let mut fallback = SecureInputFallback::new(carbon, Platform::MacOs);
-        fallback.set_bindings(bindings());
-        fallback.set_sustained(true);
+        fallback.set_bindings(bindings(), Instant::now());
+        fallback.set_sustained(true, Instant::now());
         assert!(fallback
             .report()
             .uncovered

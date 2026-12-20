@@ -901,7 +901,8 @@ function TargetTab({
             )
           }
           onKeys={(keys) => save("hotkey", { kind: "set_hotkey", id, keys }).then(() => undefined)}
-          onNone={() => save("hotkey", { kind: "no_hotkey", id }).then(() => undefined)}
+          onRemove={() => save("hotkey", { kind: "no_hotkey", id }).then(() => undefined)}
+          removeLabel={px().target.removeHotkey(profileName(profile))}
         />
         <Row
           label={px().target.mode}

@@ -4,6 +4,7 @@ import { fromResult, type Load } from "./logic";
 import { rowFeedback } from "./prefsLogic";
 import { savedMessage } from "./screen";
 import { t } from "../i18n/index.ts";
+import type { NamedProfile } from "../i18n/profileName.ts";
 import { Badge } from "./shared";
 
 export type SaveResult = Saved | { status: "error"; error: CommandError };
@@ -72,9 +73,10 @@ export function useRowResults() {
       const hit = of(field);
       return hit && rowFeedback(hit.result).saved ? hit.n : null;
     },
-    note: (field: string) => {
+    /** `profiles` 는 거절의 까닭이 프로필일 때 이름을 찾는 데 쓴다. */
+    note: (field: string, profiles?: readonly NamedProfile[]) => {
       const hit = of(field);
-      return hit ? rowFeedback(hit.result).note : null;
+      return hit ? rowFeedback(hit.result, profiles).note : null;
     },
   };
 }

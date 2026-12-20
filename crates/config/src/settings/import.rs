@@ -16,7 +16,7 @@ use super::preview::{Preview, preview};
 use super::{Change, DictionaryValue, Document, Entry, Part, PartValue, ProfilesValue, Settings};
 use crate::config_file::Config;
 use crate::de::{FileContext, ParsedFile, read_typed};
-use crate::diagnostic::{Diagnostic, Diagnostics, KeyPath, Segment, Severity};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, Diagnostics, KeyPath, Segment, Severity};
 use crate::dictionary::Dictionary;
 use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
@@ -106,6 +106,7 @@ pub struct Imported {
 fn error(file: &Path, message: impl Into<String>) -> Diagnostic {
     Diagnostic {
         severity: Severity::Error,
+        kind: DiagnosticKind::General,
         file: file.to_path_buf(),
         location: None,
         path: KeyPath::root(),

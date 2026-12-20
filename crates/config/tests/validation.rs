@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use talkloft_config::defaults::default_text;
+use talkloft_config::profiles::OutputMode;
 use talkloft_config::{
     ConfigSet, Diagnostic, Diagnostics, FileKind, KeyPath, Loaded, Platform, Severity, Sources,
 };
@@ -655,6 +656,18 @@ fn content_debug_until_must_be_rfc3339_or_warns() {
     );
     let ok = "version: 1\nlogging:\n  content_debug_until: '2026-10-14T15:00:00+09:00'\n";
     assert_eq!(warnings(&sources(ok, MINIMAL)), []);
+}
+
+/// 옛 입력 방식 `preview_on_change` 는 진단 없이 `preview` 로 읽는다.
+#[test]
+fn preview_on_change_reads_as_preview() {
+    let body = "  - id: a\n    output: { mode: preview_on_change }\n";
+    let loaded = load(&sources(MINIMAL, &profiles(body))).unwrap();
+    assert_eq!(loaded.warnings, []);
+    assert_eq!(
+        loaded.value.profiles.get("a").unwrap().output.mode,
+        OutputMode::Preview
+    );
 }
 
 #[test]

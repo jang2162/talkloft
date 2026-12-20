@@ -311,8 +311,8 @@ string_enum!(
 );
 
 string_enum!(
-    /// `utterance.output_mode` (D-19). 프로필 설정이 `preview_on_change` 여도 이 열에는
-    /// 이번 발화가 실제로 간 쪽(`auto` 또는 `preview`)을 남긴다.
+    /// `utterance.output_mode` (D-19). 프로필 설정이 `auto` 여도 이번만 미리보기로 바꾼 발화는 `preview` 다: 이 열에는
+    /// 이번 발화가 실제로 간 쪽을 남긴다.
     OutputMode {
         Auto => "auto",
         Preview => "preview",

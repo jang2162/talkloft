@@ -11,20 +11,21 @@ import {
 } from "../bindings";
 import { commandErrorText, modeLabel } from "../format";
 import { t } from "../i18n/index.ts";
+import type { NamedProfile } from "../i18n/profileName.ts";
 import { CleanupTab } from "./Cleanup";
 import { DictationLanguage } from "./DictationLanguage";
 import { KeycapRow } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
 import {
   dictationRecording,
-  hotkeyAllowsNone,
+  hotkeyRemovable,
   levelPreviewController,
   mediaModeSplit,
   micPreviewWanted,
   recordModeSplit,
   LEVEL_PREVIEW_QUEUE,
 } from "./prefsLogic";
-import { deviceOptions, hotkeyText, hotkeyTitles } from "./screen";
+import { deviceOptions, hotkeyText, hotkeyTitles, yieldsToText } from "./screen";
 import { ErrorState, Header, isMac, Loading } from "./shared";
 import { SpeechTab } from "./SpeechInput";
 import { Group, Icon, Row, Split, TabPanel, Tabs } from "./ui";
@@ -102,7 +103,7 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
     <>
       <Group title={text.hotkeys}>
         {view.hotkeys.map((field) => (
-          <HotkeyRow key={field.action} field={field} store={store} results={results} />
+          <HotkeyRow key={field.action} field={field} profiles={view.profiles.profiles} store={store} results={results} />
         ))}
         <Row
           label={text.recordMode}
@@ -132,10 +133,20 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
 }
 
 /**
- * 단축키 칸(`KeycapRow`). 기록 중 Delete 는 「없음」이다(녹음 단축키 칸에서는 아무것도 하지 않는다, D-68). 저장은 쓰기 경로
- * (`set_hotkey`·`no_hotkey`)라 표기·입력 키 거부·겹침 오류가 칸 아래에 보인다.
+ * 단축키 칸(`KeycapRow`). 저장은 쓰기 경로(`set_hotkey`·`no_hotkey`)라 표기·입력 키 거부·겹침 오류가 칸 아래에 보인다. 이미
+ * 저장된 다른 키와 겹쳐 쓰지 않는 키면 그 까닭도 칸 아래에 둔다. `profiles` 는 겹친 상대가 프로필일 때 이름을 찾는 데 쓴다.
  */
-function HotkeyRow({ field, store, results }: { field: HotkeyField; store: Store<ScreenEdit>; results: RowResults }) {
+export function HotkeyRow({
+  field,
+  profiles,
+  store,
+  results,
+}: {
+  field: HotkeyField;
+  profiles: readonly NamedProfile[];
+  store: Store<ScreenEdit>;
+  results: RowResults;
+}) {
   const action = field.action;
   const title = hotkeyTitles()[action];
   const text = t();
@@ -156,10 +167,13 @@ function HotkeyRow({ field, store, results }: { field: HotkeyField; store: Store
         )
       }
       saved={results.saved(action)}
-      note={results.note(action)}
+      note={results.note(action, profiles)}
+      below={
+        field.yields_to && <div className="row-error tone-text tone-warn">{yieldsToText(field.yields_to, profiles)}</div>
+      }
       changed={{ origin: field.origin, onReset: () => void store(action, { kind: "reset", field: { hotkey: action } }), field: title }}
       onKeys={(keys) => store(action, { kind: "set_hotkey", action, keys }).then(() => undefined)}
-      onNone={hotkeyAllowsNone(action) ? () => store(action, { kind: "no_hotkey", action }).then(() => undefined) : undefined}
+      onRemove={hotkeyRemovable(action) ? () => store(action, { kind: "no_hotkey", action }).then(() => undefined) : undefined}
     />
   );
 }

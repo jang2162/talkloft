@@ -4,6 +4,8 @@
 pub mod hotkeys;
 pub mod idle;
 pub mod key_capture;
+#[cfg(target_os = "macos")]
+pub mod nonactivating;
 pub mod pill;
 pub mod playground_mic;
 pub mod playground_slot;
@@ -301,8 +303,10 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
     let updater = crate::updater::UpdaterCore::new(crate::updater::CoreParts {
         current_version: env!("CARGO_PKG_VERSION").to_owned(),
         configured: crate::updater::configured_pubkey(app),
-        installable: std::env::current_exe()
-            .is_ok_and(|exe| crate::updater::runs_from_app_bundle(&exe)),
+        installable: crate::updater::installable(),
+        read_only: Box::new(|| {
+            std::env::current_exe().is_ok_and(|exe| crate::updater::on_read_only_volume(&exe))
+        }),
         data_dir: runtime.paths().data_dir.clone(),
         make: crate::updater::make_updater(app.clone()),
         // 녹음·처리·미리보기 패널·플레이그라운드 녹음 중에는 재시작을 묻지 않는다.

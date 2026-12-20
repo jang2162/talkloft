@@ -35,6 +35,8 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
     keys: right_option     # Windows 기본값은 ctrl+alt+space. 좌우는 앞에 쓴다(right_option)
     mode: hybrid           # hybrid | push_to_talk | toggle | double_tap
   cancel: escape           # 녹음·처리 중이거나 미리보기 패널이 열려 있을 때만 가로챔
+  preview_once: tab        # 녹음 중에만 가로챔. 이번 발화만 미리보기로 바꾼다. 다른 단축키와 겹치면 쓰지 않음
+  finish_recording: enter  # 녹음 중에만 가로챔. 녹음을 끝내고 제출한다. 다른 단축키와 겹치면 쓰지 않음
   paste_last: null
   retry_last: null
   fix_last: null
@@ -173,8 +175,8 @@ stats:                     # 통계 대시보드 (D-18)
 - 모르는 키라도 이름이 API 키 자리로 보이고(`key`, `*_key`, `*-key`, 이름에 `apikey`·`api_key`·`api-key`·`token`·`secret`·`password`가 든 것) 값이 참조가 아니면 오류다.
 - 체인이나 프로필에서 정의되지 않은 제공자 이름을 쓰면 오류다. 정의만 하고 쓰지 않는 제공자는 허용한다.
 - `raw`는 예약된 이름이다. 제공자 ID로 쓰거나 체인에 적으면 오류다. 같은 제공자가 체인에 두 번 나오면 경고하고 두 번째는 시도하지 않는다.
-- 단축키가 서로 겹치면(전역 단축키끼리, 프로필 전용 단축키 포함) 오류다. 수정 키만 쓴 단축키가 다른 단축키를 누르는 도중에 먼저 눌리면 경고한다. 등록이 읽지 못할 것이 확실한 표기(키가 둘, 좌우를 붙인 `fn`, `plus`)는 오류다. 겹침을 판단하는 표기 정규화는 [단축키와 프로필](hotkeys-profiles.md#녹음-단축키-동작-방식)에 있다.
-- `cancel` 밖의 늘 등록되는 단축키와 프로필 단축키(꺼진 프로필 포함)에 수정 키 없는 입력 키·Shift만 붙인 입력 키를 쓰면 오류다(D-36, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」).
+- 단축키가 서로 겹치면(전역 단축키끼리, 프로필 전용 단축키 포함) 오류다. `preview_once`·`finish_recording`이 다른 단축키나 고정 키 `backspace`와 겹친 것은 경고이고 그 두 키를 쓰지 않는다([D-92](../../adr/d-92-preview-editor-voice-edits.md)). 수정 키만 쓴 단축키가 다른 단축키를 누르는 도중에 먼저 눌리면 경고한다. 등록이 읽지 못할 것이 확실한 표기(키가 둘, 좌우를 붙인 `fn`, `plus`)는 오류다. 겹침을 판단하는 표기 정규화는 [단축키와 프로필](hotkeys-profiles.md#녹음-단축키-동작-방식)에 있다.
+- 늘 등록되는 단축키(`cancel`·`preview_once`·`finish_recording` 밖의 전역 단축키)와 프로필 단축키(꺼진 프로필 포함)에 수정 키 없는 입력 키·Shift만 붙인 입력 키를 쓰면 오류다(D-36, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」).
 - `stats.prices`에 정의되지 않은 LLM 제공자가 있으면 경고한다.
 - `stats.typing_cpm`은 1 이상이어야 한다(절약 시간 식이 이 값으로 나눈다). `stats.prices`의 `input_per_mtok`·`output_per_mtok`는 0 이상의 수여야 한다. 어기면 오류다([통계](stats-dashboard.md) 「설정」).
 - `vad.pause_ms`와 `vad.max_chunk_ms`는 1 이상이어야 한다. 0이면 설정 검증이 오류로 거부한다(녹음을 열 때 `talkloft-audio`도 거부한다). 쉼은 VAD 프레임(Silero 30 ms, Earshot 16 ms) 단위로 재므로 실제로 자르는 쉼은 `pause_ms`보다 한 프레임까지 길 수 있다. `max_chunk_ms`에 닿으면 조각 뒤쪽 절반에서 가장 조용한 30 ms 지점을 자른다. 자른 조각 중 가장 큰 30 ms RMS가 -60 dBFS 미만인 약한 조각은 STT에 보내지 않는다([D-67](../../adr/d-67-drop-weak-chunks.md)). 이 기준값은 설정 키가 아니라 앱 내장값이다(D-29처럼 기준값은 내장값만 둔다).
@@ -216,7 +218,7 @@ profiles:
       selection_fallback_copy: true
       max_chars: 4000
     output:                # 동작은 text-insertion.md, floating-ui.md 참고
-      mode: preview_on_change      # auto | preview | preview_on_change (D-19)
+      mode: preview                # auto | preview (D-19)
       press_enter: false
       on_focus_change: clipboard   # clipboard | paste
       paste_keys: null             # null이면 Cmd+V / Ctrl+V
@@ -254,6 +256,7 @@ profiles:
 - `match.window_title` 정규식을 컴파일할 수 없으면 오류다(사전 정규식과 달리 건너뛸 규칙 단위가 없다).
 - `llm.style`은 내장 스타일이나 `prompts/styles.yaml`에 정의한 이름이어야 한다. 없는 이름이면 오류다.
 - Android 는 출력 설정 가운데 `output.mode`·`output.press_enter` 만 읽고, 붙여넣기 쪽(`paste_keys`·`restore`·`on_focus_change`)은 읽지 않는다(입력이 `commitText` 라 클립보드를 쓰지 않는다, [D-75](../../adr/d-75-android-ime-app.md)).
+- `output.mode`의 옛 값 `preview_on_change`는 오류 없이 `preview`로 읽는다([D-92](../../adr/d-92-preview-editor-voice-edits.md)). 저장된 값은 앱이 먼저 고치지 않고, 사용자가 그 프로필을 저장하거나 내보낼 때 `preview`로 쓴다. 가져오기·되돌리기·동기화로 받은 값은 그대로 저장된다. 옛 판 앱이 이 값을 동기화로 보낼 수 있으므로 해석을 지우지 않는다.
 - `output.paste_keys`는 글자·숫자·`space` 하나와 `fn` 밖의 수정 키 조합만 쓴다. Windows는 `insert`도 쓸 수 있다. 그 밖의 키는 설정 검증이 오류로 거부한다. 설정 검증은 OS를 가리지 않고 `insert`를 받으므로, macOS의 `insert`는 `talkloft-platform`이 붙여넣기 설정을 만들 때 거부한다.
 - 2단계 동기화 때 전용 단축키는 기기마다 다를 수 있으므로, 기기별 덮어쓰기를 `config.yaml`의 `hotkeys.profiles.<id>`로 허용한다. 값이 `null`이면 이 기기에서 그 프로필 전용 단축키를 끈다. `profiles.yaml`에 없는 `id`면 경고하고 쓰지 않는다(동기화로 나중에 올 수 있다).
 
@@ -486,7 +489,7 @@ flowchart LR
 
 | 화면·탭 | 항목 | 쓰는 키 |
 | --- | --- | --- |
-| 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `paste_last`, `retry_last`, `fix_last`), 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-68) | `hotkeys.*` |
+| 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `preview_once`, `finish_recording`, `paste_last`, `retry_last`, `fix_last`), 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-68) | `hotkeys.*` |
 | 기본 설정 · 입력 | 입력 장치(목록에서 고르기, 기본 장치)와 음량 막대 | `audio.input_device` |
 | 기본 설정 · 입력 | 녹음 중 미디어(그대로 두기·일시 정지·볼륨 낮추기) — [단축키와 프로필](hotkeys-profiles.md) 「녹음 중 미디어」. macOS 가 아니면 보이지 않는다(D-89) | `audio.media_during_recording` |
 | 기본 설정 · 입력 | 받아쓰기 언어(주 언어 팩), 섞어 쓰는 언어, 언어 자동 감지 — [언어 팩](language-packs.md) 「설정 창」 | 사전 몫 `language.primary`·`language.mixed`, `stt.language`(자동 감지 `null`, 끄면 지움) |
@@ -498,7 +501,11 @@ flowchart LR
 
 - 칸을 바꾸면 그 값 하나를 쓰기 경로로 저장한다. 검증 오류면 칸 옆에 보이고 저장하지 않는다.
 - 칸 옆 오류는 몫·키 경로·이유로 나뉜 한 타입(`FieldError`)이고 첫 실행 안내도 같이 쓴다. 저장하지 않은 까닭인 오류만 싣고 경고는 싣지 않는다. 화면은 「키 경로: 이유」 한 줄로 보이고, 기기 설정이 아닌 몫(가져오기·되돌리기 확인에서 온 오류)이면 앞에 몫 이름을 붙인다.
-- 단축키 칸의 누른 키 기록은 첫 실행 안내와 같은 기록기다([첫 실행 안내](onboarding.md) 「단축키 연습」). 화면에 칸이 있는 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`)는 수정 키 없는 입력 키와 Shift만 붙인 입력 키를 저장하기 전에 거른다(판정은 `talkloft_config::hotkey::typing_key_refusal`이고 화면은 `talkloft_platform::hotkey::record_key_refusal`로 부른다, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」, D-36). 프로필 단축키는 프로필 화면 「대상」 탭의 칸이 같은 판정으로 거르고, 가져오기 등 화면 밖에서 온 값은 쓰기 경로의 설정 검증이 같은 판정으로 거부한다. `edit_selection` 칸은 키만 고르고 동작 방식은 저장된 값(없으면 hybrid)을 그대로 둔다(아래 「쓰기 경로」의 `Change::SetHotkeyBinding`). 단축키 칸은 키캡을 누르면 기록을 시작하고, 기록 중에 수정 키 없이 `Delete` 를 누르면 「없음」(`null`)이다(D-68). `Delete` 는 그 OS 에서 Delete 라고 적힌 키다: macOS 는 delete 키와 확장 자판의 앞으로 지우기 키, Windows 는 Delete 키다. Windows 의 Backspace 는 「없음」이 아니라 키로 기록된다(늘 등록되는 칸은 입력 키로 거부하고, `cancel` 은 받는다). 그래서 `Delete` 단독은 단축키로 기록되지 않는다. 녹음 단축키에는 「없음」을 두지 않는다(받아쓰기를 못 하게 된다. 필요하면 가져오기로 넣는다). 녹음 단축키를 기록하는 중의 `Delete` 는 아무것도 하지 않는다.
+- 단축키 칸의 누른 키 기록은 첫 실행 안내와 같은 기록기다([첫 실행 안내](onboarding.md) 「단축키 연습」). 화면에 칸이 있는 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`)는 수정 키 없는 입력 키와 Shift만 붙인 입력 키를 저장하기 전에 거른다(판정은 `talkloft_config::hotkey::typing_key_refusal`이고 화면은 `talkloft_platform::hotkey::record_key_refusal`로 부른다, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」, D-36). 프로필 단축키는 프로필 화면 「대상」 탭의 칸이 같은 판정으로 거르고, 가져오기 등 화면 밖에서 온 값은 쓰기 경로의 설정 검증이 같은 판정으로 거부한다. `edit_selection` 칸은 키만 고르고 동작 방식은 저장된 값(없으면 hybrid)을 그대로 둔다(아래 「쓰기 경로」의 `Change::SetHotkeyBinding`). 단축키 칸은 키캡을 누르면 기록을 시작한다.
+    - 키가 있으면 키캡 오른쪽에 제거 단추(✕)를 둔다([D-92](../../adr/d-92-preview-editor-voice-edits.md)). 누르면 바로 「없음」(`null`)을 저장하고 포커스를 키캡으로 옮긴다. 단추의 이름에 어느 단축키인지 넣는다(「<줄 이름> 단축키 제거」, 프로필은 「<프로필 이름> 전용 단축키 제거」). 기록 중에는 숨긴다. 녹음 단축키에는 두지 않는다(받아쓰기를 못 하게 된다. 필요하면 가져오기로 넣는다).
+    - 수정 키 없는 `Delete` 도 다른 키처럼 기록한다. 쓸 수 없는 칸이면 저장할 때 거부한다.
+    - 기록 중에 온 키와 누르고 있는 키의 반복은 키캡 단추를 누르지 않는다. 그래서 `Enter`·`Space` 를 기록해도 「그만두기」가 눌리지 않고, 키보드로는 `Esc` 로 그만둔다.
+    - `cancel`·`preview_once`·`finish_recording` 칸은 단독 입력 키를 받는다. 이번 저장으로 `preview_once`·`finish_recording` 과 새로 겹치면 어느 쪽을 저장하든 「<상대 이름>에서 이미 쓰는 키예요」로 거부하고 아무것도 쓰지 않는다. 이미 겹쳐 쓰지 않는 두 키의 줄은 키를 그대로 보이고 아래에 「…와 같은 키라서 지금은 쓰지 않아요」를 적는다([단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」).
 - 녹음 방식은 네 가지(`hybrid`·`push_to_talk`·`toggle`·`double_tap`, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」) 모두 고른다. 꼴은 D-68 이 남긴 둘(4칸 분할 버튼, 2칸 + 「자세히」) 중 4칸 분할 버튼이다. 2칸 + 「자세히」는 기본값 hybrid 를 「자세히」 뒤에 숨기는데, D-68 이 넷을 남긴 까닭이 「두 칸이면 기본값을 화면에서 고를 수 없다」였다. 고른 방식의 설명은 라벨 아래 한 줄이다.
 - 입력 장치의 「시스템 기본 장치」는 `audio.input_device: default`를 쓴다(첫 실행 안내 3단계도 같다). 「기본값으로」는 키를 지운다.
 - 음량 막대는 고른 장치가 실제로 들리는지 보인다. 마이크는 입력 탭이 보이고 설정 창에 포커스가 있는 동안만 열고, 녹음을 시작하면 닫는다. 첫 실행 안내 3단계의 음량 확인과 같은 명령(`start_level_preview`·`stop_level_preview`)이다(D-68).
@@ -578,10 +585,10 @@ flowchart LR
 | --- | --- | --- |
 | 목록 | 「새로」(빈 프로필), 끌어서 순서 바꾸기(키보드 `⌥↑`·`⌥↓`, 놓을 때 한 번 쓰고 바뀐 순서를 화면 읽기 프로그램에 알린다) | `profiles` 목록 |
 | 머리 | 색, 이름, 켜기 스위치, `⋯` 메뉴(복제, 기본 프로필로, 아이콘, 지우기) | `display.color`, `name`, `enabled`, `default`, `display.icon` |
-| 대상 탭 | 앱(설치된 앱 목록에서 고르기, 번들 ID 직접 입력, 빼기), 창 제목 정규식, 전용 녹음 단축키(누른 키 기록, 「없음」)와 동작 방식 | `match.macos_bundle`, `match.window_title`, `hotkey` |
+| 대상 탭 | 앱(설치된 앱 목록에서 고르기, 번들 ID 직접 입력, 빼기), 창 제목 정규식, 전용 녹음 단축키(누른 키 기록, 제거 단추)와 동작 방식 | `match.macos_bundle`, `match.window_title`, `hotkey` |
 | 받아쓰기 탭 | 처리 방식(「기본 따름」·단계별·통합 처리, D-74), STT 방식(「기본 방식 따름」·이 기기만·원격 먼저·원격만, D-55), 원격 서버(「기본 따름」 또는 원격 종류 제공자, D-73), STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `pipeline.mode`, `stt.mode`, `stt.remote`, `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
 | 정리 탭 | 정리 방식, 스타일, 추가 지시문, LLM 건너뛸 단어 수 | `llm.enabled`·`chain`·`style`·`instructions`, `skip_llm_max_words` |
-| 입력 탭 | 입력 방식(바로 입력·항상 미리보기·바뀌었을 때만, D-51), 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(붙여넣은 것을 확인한 뒤·고정 지연. 설정 값은 `receipt`·`fixed_delay`) | `output.mode`·`press_enter`·`on_focus_change`·`paste_keys`·`restore` |
+| 입력 탭 | 입력 방식(바로 입력·미리보기, D-92), 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(붙여넣은 것을 확인한 뒤·고정 지연. 설정 값은 `receipt`·`fixed_delay`) | `output.mode`·`press_enter`·`on_focus_change`·`paste_keys`·`restore` |
 
 - 목록 행은 색 점·이름·대상 앱 이름·전용 단축키 요약이고, 기본 프로필은 「기본 프로필」, 꺼진 프로필은 「꺼짐」이다(둘 다면 「꺼짐」). 앱이 셋을 넘으면 둘과 「외 N」, 창 제목 정규식이 있으면 「창 제목」을 붙이고, 전용 단축키는 이 기기 덮어쓰기를 따른다(작성자 판단). 목록 위에 「우선순위 순」을 적는다(순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다).
 - 머리 아래에 한 줄 요약을 보인다: 대상 앱과 전용 단축키로 「<앱>·<앱> 에서 말하거나 <단축키> 를 누르면 이 프로필로 받아써요」. 대상도 단축키도 없으면 그렇다고 적는다.
@@ -598,7 +605,7 @@ flowchart LR
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.
 - 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`·`android_package`는 보이기만 한다(D-75).
 - 이미 있는 대상을 다시 더하면 저장하지 않고 칸 옆에 알린다. 번들 ID는 대소문자를 가리지 않고 같은 것으로 보고(쓰기 경로의 더하기도 같다. 화면을 연 사이 CLI가 대소문자만 다른 ID를 넣어도 둘이 되지 않는다), 창 제목 정규식은 같은 문자열만 같은 것으로 본다(대소문자가 정규식의 뜻을 바꾼다).
-- 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이고(기록 중 `Delete` 가 「없음」), 동작 방식도 네 가지 모두 고른다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
+- 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이고(없애는 것은 키캡 옆 제거 단추), 동작 방식도 네 가지 모두 고른다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
 - 붙여넣기 키는 「기본(Cmd+V)」과 직접 입력이다. 검증은 `output.paste_keys` 규칙(위 「profiles.yaml」)을 쓰기 경로가 한다.
 - 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`, `match.android_package`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 받아쓰기 탭의 「원격 서버」 칸에서 고른다(프로필 `stt.remote`, 생략하면 기기 `stt.remote`, [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 

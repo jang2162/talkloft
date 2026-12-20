@@ -1,7 +1,7 @@
 # 단축키와 프로필 (D-16)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-16](../../adr/d-16-hotkeys-profiles.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-31](../../adr/d-31-hotkeys-paste-behavior.md), [D-36](../../adr/d-36-settings-recovery-export-typing-keys.md), [D-09 설정](config.md)
+- 관련 결정: [D-16](../../adr/d-16-hotkeys-profiles.md), [D-92](../../adr/d-92-preview-editor-voice-edits.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-31](../../adr/d-31-hotkeys-paste-behavior.md), [D-36](../../adr/d-36-settings-recovery-export-typing-keys.md), [D-09 설정](config.md)
 - 참고: VoiceInk `RecordingShortcutManager`, `ModeConfig` (2026-10-01 main)
 
 VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 하나를 고르고, 프로필(VoiceInk의 Mode)마다 자기 단축키와 대상 앱, STT·LLM 설정을 따로 가진다.
@@ -22,17 +22,22 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 - 설정 표기는 좌우를 앞에 쓴다(`right_option`). handy-keys 표기(`option_right`)로는 `talkloft-platform`이 옮겨 넘긴다. Windows에서 `right_cmd`는 오른쪽 Windows 키다. `+` 키 자체는 `shift+equal`로, 숫자패드 `+`는 `keypadplus`로 쓴다(`ctrl++`은 오류).
 - 겹침 검사(설정 검증)는 표기를 정규화한 뒤 한 번의 누름에 함께 맞을 수 있는지로 판단한다. 대소문자와 `+` 순서를 무시하고, handy-keys 0.3.4가 같은 키로 읽는 별칭을 하나로 본다: `option`·`opt`=`alt`, `command`·`win`·`windows`·`super`·`meta`=`cmd`, `control`=`ctrl`, `function`=`fn`, `altgr`=`right_alt`, `esc`=`escape`, `return`=`enter`, `backspace`=`delete`(앞으로 지우기는 `del`=`forwarddelete`), `=`·`equals`=`equal`, `num1`=`1` 등. 좌우는 설정 표기의 접두(`right_option`)와 handy-keys 표기의 접미(`option_right`, `optionright`, `ropt`)를 모두 읽고 유지한다(`right_option`=`right_alt`). 한 표기에 왼쪽과 오른쪽이 함께 있으면 handy-keys처럼 좌우 없는 것으로 본다. 별칭 목록은 `talkloft_config::hotkey`가 정본이고 platform의 `config_aliases_agree_with_handy_keys` 시험이 handy-keys와 대조한다. 꺼진 프로필은 빼고 기기별 덮어쓰기(`hotkeys.profiles.<id>`)는 반영한다.
     - 함께 눌리면 오류다. 같은 조합 말고도 좌우를 쓰지 않은 수정 키는 왼쪽·오른쪽 키에 모두 맞으므로 `alt+space`와 `right_alt+space`도 겹친다. 왼쪽과 오른쪽을 동시에 누르는 것은 치지 않아 `left_alt+space`와 `right_alt+space`는 겹치지 않는다.
+    - 예외는 `preview_once` 와 `finish_recording` 이다([D-92](../../adr/d-92-preview-editor-voice-edits.md)). 다른 단축키나 선택 텍스트를 빼는 고정 키 `backspace` 와 겹치면 오류가 아니라 경고이고, 쓰던 키가 이긴다. 진 키는 등록하지 않는다. 둘끼리 겹치면 `finish_recording` 이 진다. 진 키는 다른 키를 이기지 않는다. 두 키에는 기본값이 있어, 오류로 하면 이미 `cancel: tab` 을 쓰던 설정을 읽지 못하게 된다.
+    - 설정 화면과 첫 실행 안내는 사용자가 키를 저장할 때, 그 저장으로 두 키와 새로 생기는 겹침만 거부한다. 이미 있던 겹침은 다른 저장을 막지 않는다. 꺼진 프로필 켜기, 이 기기 덮어쓰기 지우기, 기본값으로 되돌리기, 가져오기, 동기화로 생긴 겹침은 거부하지 않고 진 단축키의 줄에 까닭을 보인다. 그 줄이 알리므로 화면의 저장 결과에는 진 단축키의 경고를 싣지 않는다. 가져오기 미리보기와 CLI 에는 나온다.
+    - 알려진 한계: 취소를 `backspace` 로 정하면 선택 텍스트를 빼는 고정 키와 겹쳐도 저장된다. 고정 키와의 겹침은 두 키에만 본다.
     - 수정 키만 쓴 단축키는 수정 키를 누르는 순간 눌리므로, 그 수정 키가 다른 단축키에 들어 있으면(`right_option`과 `right_option+1`, `ctrl`과 `ctrl+shift`) 다른 단축키를 누르는 도중에 먼저 눌린다. 이것은 경고다. 수정 키만 쓴 쪽이 좌우를 정했고 다른 쪽이 좌우를 쓰지 않았으면(macOS 기본 `right_option`과 `ctrl+alt+e`) 반대쪽 키로 누르면 되므로 알리지 않는다.
     - 등록(handy-keys)이 읽지 못할 것이 확실한 표기는 설정 검증이 오류로 거부한다: 수정 키 밖의 키가 둘 이상(`a+b`), 좌우를 붙인 `fn`(`right_fn`), `plus`(숫자 자판의 +는 `keypadplus`, 본 자판의 +는 `shift+equal`). 그 밖에 handy-keys가 모르는 이름은 등록이 알린다.
 - 기본 단축키는 macOS `right_option` + `hybrid`, Windows `ctrl+alt+space` + `hybrid`다(D-31). macOS는 수정 키 단독이라 다른 앱 단축키와 잘 겹치지 않는다. Windows는 한국어 키보드에서 오른쪽 Alt·오른쪽 Ctrl이 한/영(VK_HANGUL)·한자(VK_HANJA)로 들어올 수 있고 handy-keys의 Windows 키 표에 두 키가 없어, 수정 키 단독이 아닌 일반 조합을 임시 기본으로 둔다. Ctrl+Windows 키처럼 수정 키끼리의 조합은 Windows 시스템 단축키(가상 데스크톱 전환 등)의 앞부분이라 기본으로 쓰지 않는다. AltGr를 쓰는 배열(독일어 등)에서는 Ctrl+Alt가 AltGr로 읽혀 이 키가 AltGr+Space가 될 수 있다. 한국어 배열은 AltGr를 쓰지 않는다. 한국어 키보드에서 `right_alt`가 눌리는지 확인하고, 막히면 handy-keys 상류에 두 키 지원을 제안한다. 지원이 들어오면 Windows 기본 키를 다시 정한다.
 - 등록된 단축키는 모두 다른 앱으로 전달되지 않게 가로챈다(handy-keys 차단 모드). 그래서 `cancel` 밖의 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last` 등)는 수정 키 없는 입력 키와 Shift만 붙인 입력 키를 받지 않는다(D-36). 글자·숫자·`space`·`enter`·`tab`·`backspace`와 그 Shift 조합을 쓰면 어느 앱에서도 그 글자·키를 칠 수 없기 때문이다.
     - 받는 것: 일반 조합(Shift 밖의 수정 키가 있는 것), 수정 키 단독, 수정 키 없는 F 키, 마우스 가운데·옆 단추. 마우스 왼쪽·오른쪽 단추는 Shift 밖의 수정 키 없이 쓰지 않는다.
-    - `cancel`은 녹음·처리 중에만 등록되므로 예외다(`escape`·`end`).
+    - `cancel`은 녹음·처리 중에만, `preview_once`·`finish_recording`은 녹음 중에만 등록되므로 예외다(`escape`·`tab`·`enter` 같은 단독 키를 받는다).
     - 판정은 `talkloft_config::hotkey::typing_key_refusal` 한 곳이 한다. 설정 검증(가져오기·쓰기 경로·설정 DB 읽기)이 이것으로 `cancel` 밖의 늘 등록되는 단축키(`edit_selection` 포함)와 프로필 단축키(`profiles[].hotkey`, `hotkeys.profiles.<id>`)를 거부한다. 꺼진 프로필의 단축키도 거부한다(켜는 순간 등록된다). 겹침 검사와 따로 보므로 겹치면서 입력 키이면 오류가 둘이다. 설정 화면과 첫 실행 안내는 저장하기 전에 `talkloft_platform::hotkey::record_key_refusal`(누른 키를 설정 표기로 옮겨 같은 판정을 부른다)로 거부한다. 거부 이유는 칸과 상관없이 같은 문구(「늘 등록되는 단축키」)다.
     - 수정 키·마우스 단추 별칭은 handy-keys가 읽는 이름을 따르고, 모르는 이름은 입력 키로 본다(틀려도 거부 쪽이다). 표기가 틀린 것(빈 칸, 키가 둘)은 판정하지 않고 표기 검사와 등록이 알린다. handy-keys를 올리면 config의 별칭 목록과 platform의 대조 시험(`record_key_refusal_agrees_with_handy_keys_aliases`)을 새 판의 별칭에 맞춘다.
     - 설정 DB를 읽을 때도 같은 검증을 지나므로, 입력 키가 저장된 설정 DB는 시작할 때 「읽지 못함(내용 오류)」이다([설정](config.md) 「시작할 때 설정 DB를 읽지 못하면」). 앱이 그 값을 고치지 않는다(D-27).
 
 설정을 다시 읽어 단축키 목록이 같으면 다시 등록하지 않는다. 녹음·처리 중에 바뀐 목록은 그 녹음·처리가 끝난 뒤 등록한다. 단축키 칸을 기록하는 동안(설정 화면·첫 실행 안내)에는 전역 단축키를 모두 풀어 두고 그동안 바뀐 목록은 등록하지 않는다. 기록이 끝나면 그때 설정의 목록 하나만 등록한다(그때 녹음·처리 중이면 그것이 끝난 뒤). 등록을 바꿀 때 동작·키·방식이 같은 단축키는 내리지 않고 누름 상태를 이어 간다.
+
+바쁠 때만 등록하는 키(`cancel`·`preview_once`·`finish_recording`·선택 텍스트를 빼는 `backspace`)를 누른 채 필요 없어지면 바로 내리지 않는다. 뗄 때까지, 길어도 2초(`HELD_KEY_LIMIT`) 동안 등록만 남기고 명령은 내지 않는다. 바로 내리면 누르고 있는 키의 반복이 대상 앱에 들어간다. 한도를 두는 것은 뗌 알림을 놓쳤을 때 그 키가 모든 앱에서 막힌 채 남지 않게 하려는 것이다. 2초를 넘겨 누르면 그 뒤의 반복은 대상 앱에 간다. 남은 등록을 다음 녹음이나 새 단축키가 쓰면 이어받고, 누르고 있던 누름은 새 명령이 되지 않는다.
 
 단축키 명령은 눌림·뗌을 받은 순간의 시각을 가진다. `hybrid` 0.5초 판정과 키를 뗀 시각(LLM 예산·`latency_ms`)은 이 시각으로 잰다.
 
@@ -71,6 +76,8 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 | --- | --- | --- |
 | `record` | macOS `right_option` / Windows `ctrl+alt+space`, `hybrid` | 포커스 앱으로 프로필을 자동 선택해 녹음 |
 | `cancel` | `escape` | 녹음·처리 중이거나 미리보기 패널이 열려 있고 키를 잃었을 때만 가로챔. 대기 중인 작업을 버리고 아무것도 입력하지 않음(패널은 보기 모드의 `Esc`와 같게 닫음) |
+| `preview_once` | `tab` | 녹음 중에만 가로챔. 이번 발화의 미리보기를 켜고 끈다(알약의 「미리보기」 단추와 같다, [플로팅 UI](floating-ui.md) 「입력 방식」) |
+| `finish_recording` | `enter` | 녹음 중에만 가로챔. 녹음을 끝내고 이번 발화의 입력 방식대로 제출한다(알약의 「완료」와 같다). 가로챈 키는 대상 앱에 가지 않는다 |
 | `paste_last` | 없음 | 마지막 결과를 다시 붙여넣기 |
 | `retry_last` | 없음 | 마지막 발화를 현재 설정으로 다시 처리 (오디오는 메모리에 있는 동안만) |
 | `fix_last` | 없음 | 마지막 발화의 결과 편집 창 열기. 저장하면 수정 로그(D-10)에 남음 |
@@ -82,7 +89,9 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 녹음 중에 취소한 녹음은 남기지 않는다(취소는 녹음을 버리는 것이다). 처리 중에 취소한 발화의 오디오는 남아 다시 처리할 수 있다. 다시 처리할 오디오가 없으면(앱을 다시 켰거나 녹음 중에 취소했으면) 알약에 알린다. 녹음 중에 누르면 알리지 않고 무시한다. `retry_last`로 다시 처리하는 중에 또 누르면 무시한다(오디오 복사본도 만들지 않는다, D-31). 보통 받아쓰기를 처리하는 중에 누른 `retry_last`는 막지 않는다. 연달아 누르면 같은 텍스트가 여러 번 붙기 때문이다.
 
 - 단축키 값은 `escape`처럼 키 표기만 쓰거나 `{ keys, mode }`로 쓴다. `null`이나 `keys: null`은 단축키 없음이다.
-- `cancel`은 녹음·처리 중이거나 미리보기 패널이 열려 있고 패널이 키를 잃었을 때만 등록한다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)). 늘 등록하면 모든 앱에서 Esc가 막힌다. 패널이 키를 가진 동안 등록하면 패널의 모드별 `Esc`와 한글 조합 `Esc`를 삼킨다. 녹음 중 `Tab`(이번만 미리보기)은 녹음·처리 중에만 등록하고 패널만 열렸을 때는 등록하지 않는다(platform `HotkeyBusy`).
+- `cancel`은 녹음·처리 중이거나 미리보기 패널이 열려 있고 패널이 키를 잃었을 때만 등록한다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)). 늘 등록하면 모든 앱에서 Esc가 막힌다. 패널이 키를 가진 동안 등록하면 패널의 모드별 `Esc`와 한글 조합 `Esc`를 삼킨다. `preview_once`·`finish_recording`은 녹음 중에만 등록한다. 처리만 남았거나 패널만 열렸을 때는 `cancel`만 등록한다(platform `HotkeyBusy`). 처리 중에는 두 키가 할 일이 없고 다른 앱과 패널이 쓴다.
+- 수정 키를 누르고 있는 동안의 `Tab`·`Enter`는 다른 조합이라 두 키로 보지 않는다. `right_option`을 누른 채 말하는 동안에는 알약의 단추를 쓰거나, 키를 떼어 끝낸다.
+- `finish_recording`이나 알약의 「완료」로 끝내면 녹음 단축키의 상태도 되돌린다. 되돌리지 않으면 녹음 단축키의 다음 누름이 새 녹음 대신 종료가 된다.
 - handy-keys는 막기 모드라 등록된 단축키는 다른 창·패널에 가지 않는다. 등록 범위를 넓힐 때는 그 키를 앱의 창이 다른 뜻으로 쓰는지 본다.
 - 녹음이 아닌 동작(`paste_last`, `retry_last`, `fix_last`)은 누를 때 한 번 실행한다.
 - 미리보기 패널이 열린 동안 `paste_last`·`retry_last`는 거절하고 알약에 알리고, 녹음 단축키(전용 단축키 포함)는 고른 조각의 다시 말하기가 된다([D-61](../../adr/d-61-preview-reclean-and-respeak.md), 패널이 키를 잃어도 같다). `cancel`은 패널을 취소하고 다른 녹음·처리는 끊지 않는다 — 패널 안의 다시 말하기·다시 정리 중이면 그 작업만 멈춘다(D-61)([플로팅 UI](floating-ui.md) 「포커스 처리」, [D-52](../../adr/d-52-preview-cancel-keeps-result.md)). 패널이 키를 잃어도 `cancel`로 닫을 수 있고, 패널이 키를 가진 동안은 패널의 `Esc`가 모드대로 동작한다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)).
@@ -102,7 +111,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 | `stt` | STT 제공자 ID, 언어 | `config.yaml`의 기본값 |
 | `llm` | LLM 체인(제공자 ID 순서), 사용 여부, 스타일, 추가 지시문 | 사용(켜짐), 체인은 `config.yaml`의 기본값, 스타일은 `minimal` |
 | `skip_llm_max_words` | 이 단어 수 이하면 LLM을 건너뜀 | 기본값 4 |
-| `output` | 입력 방식(`auto`/`preview`/`preview_on_change`, [D-19](floating-ui.md)), 붙여넣은 뒤 Enter 누르기, 포커스가 바뀌었을 때 동작, 붙여넣기 키, 클립보드 복원 방식([텍스트 입력](text-insertion.md)) | 바로 입력, Enter 안 누름, 포커스가 바뀌면 클립보드에만 남김 |
+| `output` | 입력 방식(`auto`/`preview`, [D-19](floating-ui.md)), 붙여넣은 뒤 Enter 누르기, 포커스가 바뀌었을 때 동작, 붙여넣기 키, 클립보드 복원 방식([텍스트 입력](text-insertion.md)) | 바로 입력, Enter 안 누름, 포커스가 바뀌면 클립보드에만 남김 |
 | `display` | 플로팅 UI에 보일 색과 아이콘([D-19](floating-ui.md)). 이름은 프로필 `name` | 기본 색, 아이콘 없음 |
 | `context` | 선택 텍스트 맥락 사용 여부와 한도([D-20](selection-context.md)) | 사용, 4000자 |
 | `enabled` | 끄면 자동 선택, 전용 단축키, `default` 모두에서 빠진다 | 켜짐 |
@@ -123,7 +132,7 @@ flowchart TD
 - `default`가 없거나 꺼졌으면 프로필 없이 기본값(STT `stt.default`·`stt.language`, LLM `llm.chain`·스타일 `minimal`, 출력은 바로 입력·Enter 안 누름·포커스가 바뀌면 클립보드에만)으로 녹음한다. 목록의 다른 프로필을 대신 쓰지 않는다(D-28). 목록 순서를 바꿨다고 아무 앱에서의 출력 설정이 조용히 바뀌면 안 되기 때문이다.
 
 - 프로필은 녹음을 시작할 때 정하고, 녹음 도중 포커스 앱이 바뀌어도 바꾸지 않는다. 결과는 녹음을 시작할 때의 앱에 붙여 넣는다.
-- 녹음은 한 번에 하나다. 녹음 중에는 다른 녹음 단축키를 무시하고, 시작한 단축키나 `cancel`로만 끝낸다. 다른 단축키로 끝내게 하면 프로필이 섞인다.
+- 녹음은 한 번에 하나다. 녹음 중에는 다른 녹음 단축키를 무시하고, 시작한 단축키, `finish_recording`, 알약의 「완료」, `cancel`로만 끝낸다. 다른 녹음 단축키로 끝내게 하면 프로필이 섞인다.
 - 녹음 표시 창에 선택된 프로필 이름을 보여 준다.
 - Android 에는 전용 단축키 대신 키보드의 프로필 칩이 있고, 칩으로 고른 프로필은 그 입력 칸에서만 쓴다. 앱 매칭은 입력 대상 패키지(`EditorInfo.packageName`)를 `match.android_package` 와 비교한다([D-75](../../adr/d-75-android-ime-app.md)).
 

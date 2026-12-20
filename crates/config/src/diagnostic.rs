@@ -99,6 +99,14 @@ pub enum Severity {
     Warning,
 }
 
+/// 부르는 쪽이 골라서 다루는 진단의 종류. 문구를 비교해 가르지 않게 한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticKind {
+    General,
+    /// `preview_once`·`finish_recording` 이 다른 단축키에 져서 쓰이지 않는다([`crate::ConfigSet::yielded_hotkeys`]).
+    YieldedHotkey,
+}
+
 /// 1부터 세는 줄과 열.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
@@ -109,6 +117,7 @@ pub struct Location {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub severity: Severity,
+    pub kind: DiagnosticKind,
     pub file: PathBuf,
     /// 파일을 읽지 못했거나 위치를 모르면 없다.
     pub location: Option<Location>,
@@ -202,6 +211,7 @@ mod tests {
     fn diagnostic_display_has_file_line_column_and_path() {
         let diagnostic = Diagnostic {
             severity: Severity::Error,
+            kind: DiagnosticKind::General,
             file: PathBuf::from("profiles.yaml"),
             location: Some(Location { line: 7, column: 5 }),
             path: KeyPath::parse("profiles[2].match"),

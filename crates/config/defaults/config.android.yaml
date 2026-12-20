@@ -24,6 +24,8 @@ version: 1
 hotkeys:                   # Android 에는 전역 단축키가 없다(D-72). 녹음은 키보드의 마이크 단추(D-75)
   record: null
   cancel: null
+  preview_once: null
+  finish_recording: null
   paste_last: null
   retry_last: null
   fix_last: null

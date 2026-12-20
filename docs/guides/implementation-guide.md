@@ -1,7 +1,8 @@
 # 구현 안내
 
 - 대상: talkloft를 구현하는 사람(또는 에이전트)
-- 기준일: 2026-11-26. 설계는 결정 69개가 모두 확정됐다(D-03은 D-46으로, D-05는 D-44로 대체됨). 1단계는 마감했다([마감 기록](../superpowers/reports/2026-11-01-phase1-close.md)). 2단계로 넘긴 것은 그 기록 「2단계로 넘기는 것」에 있다. 진행 순서는 [D-47](../adr/d-47-feature-first-roadmap.md)(기능 작업 먼저)이고, 기능 작업(순서 1~6)은 모두 병합했다. 순서 3~6은 [D-53](../adr/d-53-two-track-roadmap.md)의 두 트랙으로 나눠 했다: 음성 트랙은 미리보기 편집([D-51](../adr/d-51-preview-editing-scope.md), [D-61](../adr/d-61-preview-reclean-and-respeak.md))과 선택 텍스트(맥락 방식 [판단 기록](../superpowers/reports/2026-11-13-selection-a.md), 명령 방식 [판단 기록](../superpowers/reports/2026-11-17-selection-b.md), [D-62](../adr/d-62-selection-copy-fallback-fixes.md)~[D-66](../adr/d-66-command-mode-without-a-rewrite.md)), 무음 트랙은 이월 정리·원격 연결([D-55](../adr/d-55-remote-stt-and-stt-chain.md))·플레이그라운드([D-56](../adr/d-56-playground-scope.md))·통계([D-57](../adr/d-57-stats-computation.md))다. [D-68](../adr/d-68-desktop-ui-redesign.md) 데스크톱 UI 재설계(설정 창·녹음 알약·미리보기 패널)와 [D-69](../adr/d-69-desktop-playground.md) 플레이그라운드 화면(A·B·C)은 병합했고, 순서 7(정확도 작업)은 보류다. 말소리 앞 가짜 첫 조각은 원인을 찾아([진단 기록](../superpowers/reports/2026-11-17-context-term-dump.md) 「첫 조각 원인 조사」) [D-67](../adr/d-67-drop-weak-chunks.md)로 막았다. 실제 앱 확인에 스피커·마이크가 필요한 작업과 그렇지 않은 작업을 함께 돌릴 때는 D-53 「두 트랙이 부딪히지 않게」를 지킨다. 전체 시험은 `paste::macos` 를 빼지 않고 돈다([D-58](../adr/d-58-paste-macos-tests-run-with-the-rest.md)).
+- 지금 상태: 1단계와 기능 작업([D-47](../adr/d-47-feature-first-roadmap.md) 순서 1~6)을 마쳤고 macOS 판을 공개했다([배포](design/distribution.md)). 순서 7(정확도 작업)은 보류이고, 다시 여는 때는 사용자가 정한다.
+- 설계는 [결정 로그](../adr/readme.md)가 정한다. 실제 앱 확인에 스피커·마이크가 필요한 작업과 그렇지 않은 작업을 함께 돌릴 때는 [D-53](../adr/d-53-two-track-roadmap.md) 「두 트랙이 부딪히지 않게」를 지킨다. 전체 시험은 `paste::macos` 를 빼지 않고 돈다([D-58](../adr/d-58-paste-macos-tests-run-with-the-rest.md)).
 
 이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
 
@@ -28,7 +29,7 @@
 | 2 | 의존은 위에서 아래로만. `talkloft-platform`은 core에 의존하지 않는다 | [D-21](../adr/d-21-workspace.md) |
 | 3 | 받아쓴 텍스트·선택 텍스트·프롬프트·LLM 응답은 `Sensitive<String>`으로 다루고, 로그에는 ID와 수치만 남긴다. 창 제목·클립보드·API 키·오디오는 어떤 로그에도 남기지 않는다 | [D-24](../adr/d-24-logging.md) |
 | 4 | 오디오는 디스크에 쓰지 않는다. 예외는 `keep_audio`(디버그)와 사용자가 켠 최근 오디오 보관뿐. 통합 처리(D-74)의 조각 PCM 은 세션 동안 메모리에만 두고, 릴레이도 받은 오디오를 디스크에 쓰지 않는다 | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md), [D-74](../adr/d-74-model-relay-and-integrated-pipeline.md) |
-| 5 | API 키는 OS 보안 저장소에만 둔다. 설정(설정 DB와 가져오는 YAML)에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다. Android(2단계)는 Keystore AES 키로 감싼 앱 전용 파일(`noBackupFilesDir`)이 보안 저장소다 | [D-09](../adr/d-09-config-schema.md), [D-27](../adr/d-27-settings-store.md), [D-72](../adr/d-72-android-ffi-boundary.md) |
+| 5 | API 키는 OS 보안 저장소에만 둔다. 설정(설정 DB와 가져오는 YAML)에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다. Android(2단계)는 Keystore AES 키로 감싼 앱 전용 파일(`noBackupFilesDir`)이 보안 저장소다. 예외는 서버의 릴레이 설정이다: OS 보안 저장소가 없으므로 `relay.yaml` 은 `env:`·`file:` 참조만 받고, 관리자 콘솔에서 넣은 키는 데이터 폴더의 키 파일(0600)에 둔다 | [D-09](../adr/d-09-config-schema.md), [D-27](../adr/d-27-settings-store.md), [D-72](../adr/d-72-android-ffi-boundary.md), [D-91](../adr/d-91-unified-server-admin-console.md) |
 | 6 | 설정의 원본은 앱의 설정 DB다. 사용자가 설정 화면·첫 실행 안내·YAML 가져오기·에이전트 제안 확인·플레이그라운드 저장으로 바꾼 것과, 사용자가 켠 동기화로 받은 다른 기기의 변경만 저장한다. 앱이 사용자 모르게 설정 값을 바꾸지 않는다(스키마 판 올리기는 값의 뜻을 바꾸지 않는다) | [D-27](../adr/d-27-settings-store.md), [D-17](../adr/d-17-playground.md), [D-69](../adr/d-69-desktop-playground.md), [D-71](../adr/d-71-self-hosted-sync.md) |
 | 7 | 받아쓴 텍스트는 녹음을 시작한 앱이 아직 앞에 있을 때만 붙여넣는다. 클립보드는 읽기 영수증을 받은 뒤, 아직 우리가 갖고 있을 때만 복원한다 | [D-11](../adr/d-11-text-insertion.md) |
 | 8 | 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다 | [D-20](../adr/d-20-selection-context.md) |
@@ -47,7 +48,7 @@
 
 | # | 작업 | 완료 조건 | 설계 |
 | --- | --- | --- | --- |
-| 1 | 워크스페이스 뼈대 | 크레이트 10개와 실행 파일 2개가 빈 채로 빌드됨. `rust-toolchain.toml`, `THIRD_PARTY_NOTICES.md`. CI(macOS: fmt·clippy·test, Windows: 링크하지 않는 fmt·clippy([D-40](../adr/d-40-defer-windows-support.md)), Linux: OS 비의존 크레이트)가 통과. macOS 개발 빌드를 고정 자체 서명 인증서로 서명하는 스크립트(`TALKLOFT_SIGNING_IDENTITY`) | [workspace](design/workspace.md), [distribution](design/distribution.md#지금-권한이-풀리지-않게-하기) |
+| 1 | 워크스페이스 뼈대 | 크레이트 10개와 실행 파일 2개가 빈 채로 빌드됨. `rust-toolchain.toml`, `THIRD_PARTY_NOTICES.md`. CI(macOS: fmt·clippy·test, Windows: 링크하지 않는 fmt·clippy([D-40](../adr/d-40-defer-windows-support.md)), Linux: OS 비의존 크레이트)가 통과. macOS 개발 빌드를 고정 자체 서명 인증서로 서명하는 스크립트(`TALKLOFT_SIGNING_IDENTITY`) | [workspace](design/workspace.md), [distribution](design/distribution.md#개발-빌드-권한이-풀리지-않게-하기) |
 | 2 | `config` | 세 설정 파일 타입, 검증(오류에 파일·줄·키 경로), `version`, 평문 키 거부, 단축키 충돌 검사, 기본 파일 생성, JSON Schema 출력. 설계 문서의 예시 YAML이 그대로 읽힘 | [config](design/config.md) |
 | 3 | `store` | 마이그레이션으로 `device`·`utterance`·`correction`·`prompt_version`·`prompt_proposal` 생성. 후속 단계 열도 NULL 허용으로 미리 둠. WAL, ULID, 톰스톤. 왕복 시험 | [storage](design/storage.md), [playground](design/playground.md#저장소-변경-d-10-확장) |
 | 4 | `core` 골격 | trait(`SttProvider`, `LlmProvider`, `AudioSource`), `SttChain`·`LlmChain`(제공자별 타임아웃 + 발화 예산 + `raw`), 사전 치환(조사 허용, 긴 것 먼저, 정규식), `Sensitive<String>`, 녹음 세션과 조각 전사, 트레이스 기록, 말투 등급 분류. 가짜 제공자로 폴백·타임아웃·취소 시험 | [providers](design/providers.md), [config](design/config.md#dictionaryyaml) |
@@ -159,4 +160,4 @@ cargo run -p talkloft-platform --example paste_probe -- --switch                
 | 서명·설치 파일·업데이트 | [distribution](design/distribution.md) |
 | 2단계(모바일·동기화) | [phase2](plan/phase2.md) |
 
-공개 배포 전 할 일(Apple Developer 가입, 서명 키, 업데이트 확인 단계 등)은 [배포 설계](design/distribution.md#공개-배포-전-할-일)의 목록을 따른다.
+배포에 남은 일은 [배포 설계](design/distribution.md#남은-일)의 목록을 따른다.

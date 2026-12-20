@@ -98,7 +98,7 @@ impl HotkeyService {
         rx.recv().map_err(|_| HotkeyError::Stopped)
     }
 
-    /// 녹음·처리 중인지(어느 단계인지) 알린다. 바쁜 동안만 `cancel`(과 미리보기 `Tab`)을 가로챈다([`HotkeyBusy`]).
+    /// 녹음·처리 중인지(어느 단계인지) 알린다. 그 단계에서 쓰는 키만 가로챈다([`HotkeyBusy`]).
     pub fn set_busy(&self, busy: HotkeyBusy) -> Result<Vec<RegistrationReport>, HotkeyError> {
         let (tx, rx) = mpsc::channel();
         self.send(Request::SetBusy(busy, tx))?;
@@ -154,10 +154,33 @@ fn run(
             return;
         }
     };
-    let mut router = HotkeyRouter::new(HandyKeysRegistrar(manager), platform);
+    let router = HotkeyRouter::new(HandyKeysRegistrar(manager), platform);
     let _ = ready.send(Ok(()));
     tracing::info!("단축키 감시 시작");
 
+    serve(router, requests, commands, |registrar| {
+        registrar.0.try_recv().map(|event| {
+            let edge = match event.state {
+                HotkeyState::Pressed => KeyEdge::Pressed,
+                HotkeyState::Released => KeyEdge::Released,
+            };
+            (event.id, edge)
+        })
+    });
+    tracing::info!("단축키 감시 끝");
+}
+
+/// 감시 스레드의 한 바퀴: 요청을 길어도 [`POLL_INTERVAL`] 기다리고, 쌓인 눌림·뗌(`next_edge`)을 모두 처리한 뒤 요청을
+/// 처리한다.
+///
+/// 요청보다 눌림·뗌이 먼저여야 한다. 기다리는 사이에 누른 키를 모른 채 단계를 내리면 눌린 키를 붙잡지 못해
+/// ([`HotkeyRouter::set_busy`]) 키 반복이 대상 앱에 들어간다. `sweep` 은 요청이 없어도 한 바퀴마다 부른다.
+fn serve<R: KeyRegistrar>(
+    mut router: HotkeyRouter<R>,
+    requests: Receiver<Request>,
+    commands: Sender<HotkeyCommand>,
+    next_edge: impl Fn(&R) -> Option<(R::Id, KeyEdge)>,
+) {
     let emit = |command: Option<HotkeyCommand>| {
         if let Some(command) = command {
             tracing::debug!(action = ?command.action, kind = ?command.kind, "단축키 명령");
@@ -166,22 +189,19 @@ fn run(
         }
     };
     loop {
-        while let Some(event) = router.registrar().0.try_recv() {
-            let at = Instant::now();
-            let edge = match event.state {
-                HotkeyState::Pressed => KeyEdge::Pressed,
-                HotkeyState::Released => KeyEdge::Released,
-            };
-            emit(router.on_key(event.id, edge, at));
+        let request = requests.recv_timeout(POLL_INTERVAL);
+        while let Some((id, edge)) = next_edge(router.registrar()) {
+            emit(router.on_key(id, edge, Instant::now()));
         }
-        match requests.recv_timeout(POLL_INTERVAL) {
+        router.sweep(Instant::now());
+        match request {
             Ok(Request::SetBindings(bindings, reply)) => {
-                let reports = router.set_bindings(bindings);
+                let reports = router.set_bindings(bindings, Instant::now());
                 log_reports(&reports);
                 let _ = reply.send(reports);
             }
             Ok(Request::SetBusy(busy, reply)) => {
-                let reports = router.set_busy(busy);
+                let reports = router.set_busy(busy, Instant::now());
                 log_reports(&reports);
                 let _ = reply.send(reports);
             }
@@ -191,7 +211,6 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
-    tracing::info!("단축키 감시 끝");
 }
 
 fn log_reports(reports: &[RegistrationReport]) {
@@ -209,7 +228,105 @@ fn log_reports(reports: &[RegistrationReport]) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    use talkloft_config::{FileKind, HotkeyMode, HotkeyOrigin, KeyPath};
+
+    use super::super::router::{CommandKind, HELD_KEY_LIMIT};
     use super::*;
+
+    /// 시험이 밖에서 들여다보고 누르는 등록기. ID 는 등록한 차례다.
+    #[derive(Clone, Default)]
+    struct SharedRegistrar(Arc<Mutex<SharedKeys>>);
+
+    #[derive(Default)]
+    struct SharedKeys {
+        next: usize,
+        live: Vec<(usize, Hotkey)>,
+        edges: VecDeque<(usize, KeyEdge)>,
+    }
+
+    impl KeyRegistrar for SharedRegistrar {
+        type Id = usize;
+
+        fn register(&mut self, hotkey: Hotkey) -> Result<usize, String> {
+            let mut keys = self.0.lock().unwrap();
+            keys.next += 1;
+            let id = keys.next;
+            keys.live.push((id, hotkey));
+            Ok(id)
+        }
+
+        fn unregister(&mut self, id: usize) {
+            self.0.lock().unwrap().live.retain(|(live, _)| *live != id);
+        }
+    }
+
+    impl SharedRegistrar {
+        fn is_live(&self) -> bool {
+            !self.0.lock().unwrap().live.is_empty()
+        }
+
+        fn edge(&self, edge: KeyEdge) {
+            let mut keys = self.0.lock().unwrap();
+            let id = keys.live[0].0;
+            keys.edges.push_back((id, edge));
+        }
+    }
+
+    /// `Tab` 만 등록한 감시 루프를 가짜 등록기로 돌린다. 지금 단계는 `Recording` 이다.
+    fn serve_tab() -> (HotkeyService, SharedRegistrar, Receiver<HotkeyCommand>) {
+        let registrar = SharedRegistrar::default();
+        let (requests, request_rx) = mpsc::channel();
+        let (commands, received) = mpsc::channel();
+        let router = HotkeyRouter::new(registrar.clone(), Platform::MacOs);
+        let thread = thread::spawn(move || {
+            serve(router, request_rx, commands, |r| {
+                r.0.lock().unwrap().edges.pop_front()
+            })
+        });
+        let service = HotkeyService {
+            requests,
+            thread: Some(thread),
+        };
+        service
+            .set_bindings(vec![RegisteredHotkey {
+                action: HotkeyAction::Preview,
+                keys: "tab".into(),
+                mode: HotkeyMode::Hybrid,
+                origin: HotkeyOrigin {
+                    file: FileKind::Config,
+                    path: KeyPath::root().key("hotkeys"),
+                },
+            }])
+            .unwrap();
+        service.set_busy(HotkeyBusy::Recording).unwrap();
+        assert!(registrar.is_live());
+        (service, registrar, received)
+    }
+
+    /// 단계를 내리기 직전에 누른 키도 놓치지 않는다. 뗌이 오지 않고 다른 요청이 없어도 2초 뒤에는 내린다.
+    #[test]
+    fn a_key_pressed_just_before_the_level_drops_is_held_for_at_most_two_seconds() {
+        let (service, registrar, received) = serve_tab();
+        registrar.edge(KeyEdge::Pressed);
+        let before = Instant::now();
+        service.set_busy(HotkeyBusy::Idle).unwrap();
+        assert!(registrar.is_live());
+        let command = received.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            (command.action, command.kind),
+            (HotkeyAction::Preview, CommandKind::Trigger)
+        );
+
+        let deadline = before + HELD_KEY_LIMIT + Duration::from_secs(3);
+        while registrar.is_live() {
+            assert!(Instant::now() < deadline, "붙잡아 둔 키가 남았다");
+            thread::sleep(POLL_INTERVAL);
+        }
+        assert!(before.elapsed() >= HELD_KEY_LIMIT);
+    }
 
     /// 실제 전역 단축키를 등록한다. 사람의 키보드 입력을 가로채므로 손으로만 돌린다.
     ///
@@ -228,14 +345,12 @@ mod tests {
         let service = HotkeyService::start(platform, commands).unwrap();
         let reports = service
             .set_bindings(vec![RegisteredHotkey {
-                action: talkloft_config::HotkeyAction::Record,
+                action: HotkeyAction::Record,
                 keys: platform.default_record_keys().into(),
-                mode: talkloft_config::HotkeyMode::Hybrid,
-                origin: talkloft_config::HotkeyOrigin {
-                    file: talkloft_config::FileKind::Config,
-                    path: talkloft_config::KeyPath::root()
-                        .key("hotkeys")
-                        .key("record"),
+                mode: HotkeyMode::Hybrid,
+                origin: HotkeyOrigin {
+                    file: FileKind::Config,
+                    path: KeyPath::root().key("hotkeys").key("record"),
                 },
             }])
             .unwrap();

@@ -1,8 +1,8 @@
 import type { Messages } from "../ko/index.ts";
 import { count } from "./plural.ts";
 
-// 칩 글자(`…Mark`)는 숫자만이다 — 아이콘(연필·복사)이 뜻을 나누고, 영어 「Edit 12 chars」는 320px 알약에서 프로필 이름 자리를
-// 20~40px 로 줄였다(D-70 작업 C 리뷰). 풀어 쓴 말은 `…Label`(마우스·화면 읽기)에 있다.
+// 칩 글자(`…Mark`)는 숫자만이다 — 아이콘(연필·복사)이 뜻을 나누고, 「Edit 12 chars」는 같은 줄의 조각 텍스트 자리를 줄인다.
+// 풀어 쓴 말은 `…Label`(마우스·화면 읽기)에 있다.
 const chars = (n: number) => count(n, "character");
 
 export const pill = {
@@ -11,6 +11,9 @@ export const pill = {
   elapsed: "Recording time",
   partial: "Transcribed so far",
   listening: "Listening",
+  preview: "Preview",
+  done: "Done",
+  opensInPreview: "Opens in preview",
   stage: {
     transcribing: "Transcribing",
     cleaning: "Cleaning up",

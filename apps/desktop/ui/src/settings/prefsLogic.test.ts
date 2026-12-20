@@ -1,11 +1,12 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CatalogChoice, KeysChanged, PillState } from "../bindings.ts";
+import type { CatalogChoice, HotkeyName, KeysChanged, PillState } from "../bindings.ts";
+import { hotkeyTitles } from "./screen.ts";
 import {
   commitText,
   dictationRecording,
-  hotkeyAllowsNone,
+  hotkeyRemovable,
   keysChangedNote,
   LANGUAGE_AUTO,
   languageFromSplit,
@@ -56,11 +57,17 @@ test("글칸: 앞뒤 공백을 떼고, 비었거나 저장된 값과 같으면 �
   assert.equal(commitText("x", null), "x");
 });
 
-test("단축키 칸의 「없음」: 녹음 단축키만 없다(기록 중 Delete 가 아무것도 하지 않는다)", () => {
-  assert.equal(hotkeyAllowsNone("record"), false);
-  for (const action of ["cancel", "paste_last", "retry_last", "fix_last", "edit_selection"] as const) {
-    assert.equal(hotkeyAllowsNone(action), true, action);
-  }
+test("단축키 칸의 제거 단추: 녹음 단축키에만 없다", () => {
+  const removable = (Object.keys(hotkeyTitles()) as HotkeyName[]).filter(hotkeyRemovable);
+  assert.deepEqual(removable, [
+    "cancel",
+    "preview_once",
+    "finish_recording",
+    "paste_last",
+    "retry_last",
+    "fix_last",
+    "edit_selection",
+  ]);
 });
 
 test("녹음 방식은 네 칸 다(기본 hybrid 가 첫 칸), 음성 인식 방식은 세 칸", () => {

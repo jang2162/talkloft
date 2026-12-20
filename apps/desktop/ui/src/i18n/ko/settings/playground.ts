@@ -23,7 +23,7 @@ export const playground = {
   },
   stages: { 1: "입력", 2: "음성 인식", 3: "사전 치환", 4: "LLM 정리", 5: "검사·결과" },
   scope: { common: "공통", device: "기기" },
-  outputModes: { auto: "바로 입력", preview: "미리보기", preview_on_change: "바뀌면 미리보기" },
+  outputModes: { auto: "바로 입력", preview: "미리보기" },
   /** 위 줄. */
   startProfile: "시작 프로필",
   noProfile: "프로필 없음 (기본값)",

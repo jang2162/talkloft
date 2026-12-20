@@ -1,5 +1,5 @@
-//! 미리보기 패널의 활성화 방지가 켜지는지 앱 없이 보는 프로브(macOS). 판단 기록
-//! `docs/superpowers/reports/2026-11-02-preview-a.md` 「실제 앱 확인 1회차에서 찾은 것 (2026-11-11)」.
+//! 미리보기 패널의 활성화 방지가 켜지는지 앱 없이 보는 프로브(macOS). AppKit 은 창을 만들 때의 스타일로
+//! 활성화 방지를 정하고, 만든 뒤 `NonactivatingPanel` 을 더하면 켜지 않는다.
 //!
 //! ```sh
 //! # 화면에 아무것도 띄우지 않는다. 창을 만들기만 하고 AppKit 의 활성화 방지 값(`_preventsActivation`)을 비교한다.
@@ -8,8 +8,7 @@
 //!
 //! `convert_to_key_panel` 의 `_setPreventsActivation:` 호출이 빠져도 `cargo test` 는 통과한다(메인 스레드 창이 필요해
 //! 시험으로 두지 않았다). 그것을 잡는 것은 이 프로브의 `converted: prevents_activation=Some(true)` 와 앱 로그
-//! `preview panel converted … prevents_activation=Some(true)` 뿐이다. 실제 키보드를 넣어 보던 `keys-*` 는 6회차에
-//! 걷었다(판단 기록 「6회차」).
+//! `preview panel converted … prevents_activation=Some(true)` 뿐이다.
 //!
 //! ```sh
 //! # 화면 왼쪽 아래에 빈 창 두 개를 번갈아 다섯 번씩 띄우고 내린다(키 윈도로 만들지 않는다). D-64.
@@ -47,7 +46,8 @@ mod probe {
         NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSPanel, NSWindow,
         NSWindowStyleMask,
     };
-    use talkloft_app::shell::preview_panel::{convert_to_key_panel, prevents_activation};
+    use talkloft_app::shell::nonactivating::prevents_activation;
+    use talkloft_app::shell::preview_panel::convert_to_key_panel;
 
     pub fn main() {
         let mode = std::env::args().nth(1).unwrap_or_else(|| "flags".into());
@@ -133,8 +133,7 @@ mod probe {
         panel
     }
 
-    /// 패널을 열고 닫을 때 윈도 서버가 보는 알파와 화면 목록을 잰다(D-64). 판단 기록
-    /// `docs/superpowers/reports/2026-11-14-preview-hide-race.md` 「D-64」.
+    /// 패널을 열고 닫을 때 윈도 서버가 보는 알파와 화면 목록을 잰다(D-64).
     ///
     /// 두 창을 번갈아 띄우고 내린다. `converted` 는 앱 코드 `convert_to_key_panel` 로 바꾼 그대로이고, `default` 는 바꾼 뒤
     /// `animationBehavior` 만 기본값으로 되돌린 것이다(고치기 전 패널). 런 루프를 1ms 씩 돌리며 본다 — 실제 앱에서

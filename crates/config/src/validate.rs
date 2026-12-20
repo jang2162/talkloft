@@ -9,10 +9,11 @@ use crate::config_file::{
     Config, LlmProviderType, RAW_PROVIDER, SttConfig, SttMode, SttProviderType,
 };
 use crate::de::FileContext;
-use crate::diagnostic::{Diagnostic, KeyPath, Severity};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::hotkey::{
-    Chord, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, typing_key_refusal,
+    Chord, DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, YieldedTo,
+    split_yielded, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
 use crate::packs::{self, LanguagePack, MAX_MIXED};
@@ -319,12 +320,14 @@ fn global_hotkeys(sink: &mut Sink<'_>, config: &Config) {
         );
     }
     let mut seen = Vec::new();
-    for hotkey in config.hotkeys.registered() {
+    // 진 단축키는 등록하지 않으므로 겹침을 보지 않는다. 경고는 프로필 단축키까지 아는 `yielded_hotkeys` 가 낸다.
+    let (registered, _) = split_yielded(config.hotkeys.registered());
+    for hotkey in registered {
         match Chord::parse(&hotkey.keys) {
             Err(error) => sink.error(hotkey.origin.path, error.to_string()),
             Ok(chord) => {
-                // `cancel`은 녹음·처리 중에만 등록되므로 단독 키(`escape`)를 받는다(D-36).
-                if hotkey.action != HotkeyAction::Cancel
+                // 녹음·처리 중에만 등록되는 것(`cancel` 등)은 단독 키(`escape`)를 받는다(D-36).
+                if !hotkey.action.only_while_busy()
                     && let Some(reason) = typing_key_refusal(&hotkey.keys)
                 {
                     sink.error(hotkey.origin.path.clone(), reason);
@@ -538,6 +541,37 @@ fn hotkey_collisions(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnos
                 out.push(context.at_value(severity, path, message));
             },
         );
+    }
+}
+
+/// 다른 단축키와 겹쳐 등록하지 않는 `preview_once`·`finish_recording` 을 알린다. 이미 저장된 설정이 새 기본 키와 겹쳐도
+/// 읽을 수 있어야 하므로 오류가 아니라 경고다.
+fn yielded_hotkeys(set: &ConfigSet, context: &FileContext, out: &mut Vec<Diagnostic>) {
+    for hotkey in set.yielded_hotkeys() {
+        let name = match hotkey.action {
+            HotkeyAction::Preview => "preview_once",
+            HotkeyAction::Finish => "finish_recording",
+            _ => continue,
+        };
+        let winner = match &hotkey.to {
+            YieldedTo::Hotkey(origin) => {
+                format!("{}의 `{}`", origin.file.file_name(), origin.path)
+            }
+            YieldedTo::DropSelection => {
+                format!("녹음 중 선택 텍스트를 빼는 고정 키 `{DROP_SELECTION_KEYS}`")
+            }
+        };
+        out.push(Diagnostic {
+            kind: DiagnosticKind::YieldedHotkey,
+            ..context.at_value(
+                Severity::Warning,
+                root().key("hotkeys").key(name),
+                format!(
+                    "`{}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않는다",
+                    hotkey.keys
+                ),
+            )
+        });
     }
 }
 
@@ -1023,5 +1057,6 @@ pub(crate) fn cross(
 
     if platform.has_global_hotkeys() {
         hotkey_collisions(set, contexts, sink.out);
+        yielded_hotkeys(set, &contexts.config, sink.out);
     }
 }

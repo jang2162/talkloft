@@ -7,6 +7,7 @@ use std::fmt::{self, Write as _};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::edit::normalize_profile;
 use super::emit::{self, Order};
 use super::fill::{built_in_config, items};
 use super::{Document, Part, Settings};
@@ -188,10 +189,11 @@ fn stored_tree(settings: &Settings, part: Part) -> Document {
         Part::Config => settings.config.clone(),
         Part::Profiles => {
             let mut tree = settings.profiles.document.clone();
-            tree.insert(
-                "profiles".into(),
-                items(&settings.profiles.items, "id").into(),
-            );
+            let mut profiles = items(&settings.profiles.items, "id");
+            for profile in profiles.iter_mut().filter_map(Value::as_object_mut) {
+                normalize_profile(profile);
+            }
+            tree.insert("profiles".into(), profiles.into());
             tree
         }
         Part::Dictionary => {
@@ -293,6 +295,8 @@ fn config_order() -> Order {
     for slot in [
         &mut hotkeys.record,
         &mut hotkeys.cancel,
+        &mut hotkeys.preview_once,
+        &mut hotkeys.finish_recording,
         &mut hotkeys.paste_last,
         &mut hotkeys.retry_last,
         &mut hotkeys.fix_last,

@@ -18,6 +18,11 @@ export function objectParticle(word: string): "을" | "를" {
   return /(?:[bklmnp]|ng)$/i.test(token) ? "을" : "를";
 }
 
+/** 공동격 조사(과/와). 끝 글자가 한글일 때만 받침으로 고르고, 그 밖은 「와」다. 한국어 낱말로 끝나는 이름 뒤에만 쓴다. */
+export function withParticle(word: string): "과" | "와" {
+  return subjectParticle(word) === "이" ? "과" : "와";
+}
+
 /** 주격 조사(이/가). 끝 글자가 한글일 때만 받침으로 고르고, 그 밖은 「가」다. 전송 표시처럼 한국어 낱말로 끝나는 말 뒤에만 쓴다. */
 export function subjectParticle(word: string): "이" | "가" {
   const last = word.at(-1);

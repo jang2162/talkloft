@@ -14,7 +14,9 @@ use talkloft_runtime::settings::Edit;
 use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
 
 use super::*;
-use crate::settings_screen::{FieldError, Saved, ScreenView, save, screen_view};
+use crate::settings_screen::{
+    FieldError, HotkeyName, Saved, ScreenView, YieldView, save, screen_view,
+};
 
 fn start(root: &Path) -> Runtime {
     let options = RuntimeOptions {
@@ -626,10 +628,10 @@ fn each_field_writes_one_key_of_one_profile() {
         (
             ProfileEdit::SetOutputMode {
                 id: id(),
-                value: "preview_on_change".into(),
+                value: "preview".into(),
             },
             "output.mode",
-            Some(json!("preview_on_change")),
+            Some(json!("preview")),
         ),
         (
             ProfileEdit::SetPressEnter { id: id(), on: true },
@@ -712,7 +714,7 @@ fn each_field_writes_one_key_of_one_profile() {
         (v.on_focus_change.as_str(), v.restore.as_str()),
         ("paste", "fixed_delay")
     );
-    assert_eq!(v.output_mode, "preview_on_change");
+    assert_eq!(v.output_mode, "preview");
     assert_eq!(v.icon.as_deref(), Some("💬"));
 }
 
@@ -888,6 +890,87 @@ fn profile_hotkey_uses_the_recorder_rules() {
     saved(edit(&runtime, ProfileEdit::NoHotkey { id: id() }));
     assert!(!body(&stored(&runtime), "ai_coding").contains_key("hotkey"));
     assert_eq!(get("ai_coding", &view(&runtime)).hotkey, None);
+}
+
+fn set_config(runtime: &Runtime, path: &str, value: Value) {
+    runtime
+        .write_settings(Edit::Import(Change::SetKey {
+            path: KeyPath::parse(path),
+            value,
+        }))
+        .unwrap();
+}
+
+/// 전용 단축키를 녹음 중 두 키와 같은 키로 새로 저장하면 거부한다(기본 설정의 단축키 줄과 같은 규칙).
+#[test]
+fn a_profile_hotkey_that_takes_a_recording_key_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    set_config(&runtime, "hotkeys.finish_recording", json!("f5"));
+    let before = stored(&runtime);
+    let f5 = |id: &str| ProfileEdit::SetHotkey {
+        id: id.into(),
+        keys: "f5".into(),
+    };
+    assert_eq!(
+        rejected(edit(&runtime, f5("messenger"))),
+        [FieldError::coded(
+            PART,
+            "hotkey.keys",
+            FieldErrorCode::HotkeyTaken {
+                by: YieldView::Hotkey {
+                    name: HotkeyName::FinishRecording
+                }
+            }
+        )]
+    );
+    assert!(stored(&runtime) == before);
+
+    // 이 기기 덮어쓰기가 있으면 저장한 키를 이 기기에서 쓰지 않으므로 겹치지 않는다.
+    set_config(&runtime, "hotkeys.profiles.messenger", json!("ctrl+alt+m"));
+    let view = saved(edit(&runtime, f5("messenger")));
+    assert!(view.hotkeys.iter().all(|h| h.yields_to.is_none()));
+}
+
+/// 키를 저장하지 않는 바꾸기(프로필 켜기, 이 기기 덮어쓰기 지우기)는 막지 않고, 진 줄에 그 프로필을 까닭으로 보인다.
+#[test]
+fn turning_on_a_profile_whose_hotkey_takes_a_recording_key_is_saved_with_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    set_config(&runtime, "hotkeys.finish_recording", json!("f5"));
+    let by_messenger = Some(YieldView::Profile {
+        id: "messenger".into(),
+    });
+    let reason = |view: &ScreenView| {
+        view.hotkeys
+            .iter()
+            .find(|h| h.action == HotkeyName::FinishRecording)
+            .unwrap()
+            .yields_to
+            .clone()
+    };
+    let enabled = |enabled| ProfileEdit::SetEnabled {
+        id: "messenger".into(),
+        enabled,
+    };
+    saved(edit(&runtime, enabled(false)));
+    saved(edit(
+        &runtime,
+        ProfileEdit::SetHotkey {
+            id: "messenger".into(),
+            keys: "f5".into(),
+        },
+    ));
+    assert_eq!(reason(&saved(edit(&runtime, enabled(true)))), by_messenger);
+
+    set_config(&runtime, "hotkeys.profiles.messenger", Value::Null);
+    let cleared = edit(
+        &runtime,
+        ProfileEdit::ClearHotkeyOverride {
+            id: "messenger".into(),
+        },
+    );
+    assert_eq!(reason(&saved(cleared)), by_messenger);
 }
 
 /// 대상 앱: 더하기(대소문자 무시 중복 거부)·빼기, 비면 키를 지운다. `windows_exe` 는 그대로다.

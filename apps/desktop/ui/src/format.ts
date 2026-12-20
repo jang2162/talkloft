@@ -180,9 +180,12 @@ export function todoText(item: TodoItem): string {
   }
 }
 
-/** 등록 실패에 보일 단축키 이름. 미리보기 `Tab` 은 설정 칸이 없는 고정 키라(D-51) 동작 이름 대신 이것으로 보인다. */
+/** 등록 실패에 보일 단축키 이름. 녹음 중에만 쓰는 두 키는 설정 줄과 같은 이름으로, 나머지는 셸이 준 동작 이름 그대로 보인다. */
 function hotkeyActionText(action: string): string {
-  return action === "preview" ? t().errors.todo.previewTab : action;
+  const titles = t().prefs.hotkeyTitles;
+  if (action === "preview") return titles.preview_once;
+  if (action === "finish_recording") return titles.finish_recording;
+  return action;
 }
 
 /** 기록 한 줄의 상태 표시. `hint` 는 사용자가 할 수 있는 일이 있을 때만 있다. */

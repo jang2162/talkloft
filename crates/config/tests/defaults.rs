@@ -3,6 +3,7 @@
 
 use talkloft_config::config_file::SttMode;
 use talkloft_config::defaults::{DEFAULT_FILES, default_text};
+use talkloft_config::profiles::OutputMode;
 use talkloft_config::{
     Config, ConfigSet, FileKind, HotkeyBinding, HotkeyMode, Platform, Sources, parse_config,
 };
@@ -33,6 +34,19 @@ fn default_config_file_equals_the_built_in_defaults() {
     for platform in PLATFORMS {
         let parsed = load_defaults(platform).value.config;
         assert_eq!(parsed, Config::for_platform(platform), "{platform:?}");
+    }
+}
+
+#[test]
+fn only_the_coding_profile_previews_by_default() {
+    for platform in PLATFORMS {
+        for profile in load_defaults(platform).value.profiles.profiles {
+            let expected = match profile.id.as_str() {
+                "ai_coding" => OutputMode::Preview,
+                _ => OutputMode::Auto,
+            };
+            assert_eq!(profile.output.mode, expected, "{platform:?} {}", profile.id);
+        }
     }
 }
 

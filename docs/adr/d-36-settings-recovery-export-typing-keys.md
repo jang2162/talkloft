@@ -1,6 +1,6 @@
 # D-36 복구한 설정 DB의 안내 모드, 읽지 못함 알림, 설정 내보내기 덮어쓰기, 입력 키 단축키
 
-- 상태: 확정 (2026-10-17). [D-27](d-27-settings-store.md)·[D-23](d-23-onboarding.md)·[D-16](d-16-hotkeys-profiles.md)을 보완한다. 설정 내보내기의 덮어쓰기는 [D-33](d-33-diagnostics-overwrite.md)의 방식을 폴더에 옮긴 것이다.
+- 상태: 확정 (2026-10-17). [D-27](d-27-settings-store.md)·[D-23](d-23-onboarding.md)·[D-16](d-16-hotkeys-profiles.md)을 보완한다. 설정 내보내기의 덮어쓰기는 [D-33](d-33-diagnostics-overwrite.md)의 방식을 폴더에 옮긴 것이다. [D-92](d-92-preview-editor-voice-edits.md)에서 보완(단독 입력 키를 받는 예외에 `preview_once`·`finish_recording` 을 더함).
 - 설계: [docs/guides/design/config.md](../guides/design/config.md) 「시작할 때 설정 DB를 읽지 못하면」·「내보내기」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md) 「준비 상태와 다시 실행」, [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md) 「녹음 단축키 동작 방식」
 
 ## 결정

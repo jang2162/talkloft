@@ -119,7 +119,7 @@ items:
 | LLM 지연 | LLM 체인에 걸린 시간, p50·p90. 체인을 부른 발화만 | 최종 | 기록만 |
 | 출력 검사에 걸린 발화 | 출력 검사에 걸린 응답이 하나라도 있었던 발화 / 응답이 출력 검사까지 간 발화. 출력 검사 오탐을 사람이 셀 때의 모수. 제공자가 검사 전에 낸 `invalid_output`(빈 응답·잘림·거절·형식 오류 등)은 응답이 검사까지 가지 않았으므로 분자·분모 어디에도 들지 않는다. 그런 시도는 폴백 비율과 시도 목록의 `detail`로 본다 | 최종 | 기록만 |
 
-언어 팩([D-76](../../adr/d-76-language-packs.md), 작업 D, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-d.md)):
+언어 팩([D-76](../../adr/d-76-language-packs.md)):
 
 - `talkloft eval --pack <팩> [--mixed <코드,…>]` 가 그 실행에만 쓸 주 언어 팩을 준다. 팩 자리는 `prompt show --pack` 과 같다(내장 팩 `id`, `pack.yaml`, 팩 디렉터리). 설정 DB 에 쓰지 않고 가져오지도 않는다. **모든 프로필이 그 팩·혼용 언어로 돈다**(프로필의 `language` 고르기는 보지 않는다). 사전은 앱과 같은 합치기(사용자 사전 > 팩, `pack_dictionary`·`hide`)이고, STT 언어는 앱처럼 사용자의 `stt.language`(프로필 → 기기)가 팩보다 앞선다 — 팩과 다른 언어로 받아쓰는 프로필이 있으면 돌리기 전에 경고하고, `summary.md` 머리의 「STT 언어(프로필별)」 줄에 남는다. `--mixed` 를 생략하면 설정(사전 몫)의 혼용 언어 중 그 팩에 있는 것이고, `--mixed ""` 는 혼용 없음이다. `--pipeline` 과는 함께 쓰지 않는다(릴레이는 설정 묶음의 언어 층을 쓴다).
 - 팩 `id`·`revision`·출처(`bundled`·`file`)·원문 sha256·혼용 언어·붙는 꼴·말투 방식을 `summary.md` 머리(「언어 팩」 줄)와 `config.snapshot.yaml` 끝의 `language_pack:` 줄에 남긴다. `--json` 의 `run.language` 도 같다. `eval score --pack <팩>` 은 지표 범위와 머리의 팩 판만 정한다(혼용·STT 언어는 그 출력을 낸 실행의 것).

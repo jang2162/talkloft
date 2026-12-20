@@ -13,7 +13,8 @@ import {
   downloadView,
   fromResult,
   capturedHotkey,
-  hotkeyRecordingText,
+  keycapKeyBlocked,
+  removeHotkey,
   captureSession,
   commandGate,
   deviceChoices,
@@ -374,14 +375,16 @@ test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구�
   });
 });
 
-test("단축키 기록의 「없음」: 기록 중 Delete 는 「없음」 저장으로, 기록 중 문구는 「없음」이 있는 칸에만 Delete 를 알린다", () => {
-  assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "none" } }), { none: true });
-  assert.match(hotkeyRecordingText(true), /Delete/);
-  assert.doesNotMatch(hotkeyRecordingText(false), /Delete/);
-  assert.equal(
-    hotkeyRecordingText(false),
-    "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.",
-  );
+test("단축키 제거: 사라질 단추 대신 키캡에 포커스를 두고 저장한다", async () => {
+  const calls: string[] = [];
+  await removeHotkey({ focus: () => calls.push("focus") }, async () => void calls.push("remove"));
+  assert.deepEqual(calls, ["focus", "remove"]);
+});
+
+test("키캡: 기록 중에 누른 키와 제거 단추에서 넘어온 키 반복은 키캡을 누르지 않는다", () => {
+  assert.equal(keycapKeyBlocked(true, false), true, "기록하는 Enter·Space 가 그만두기를 누르면 안 된다");
+  assert.equal(keycapKeyBlocked(false, true), true, "누르고 있는 Enter 가 기록을 시작하면 안 된다");
+  assert.equal(keycapKeyBlocked(false, false), false);
 });
 
 test("단축키 기록: 화면을 떠나면 멈추고 늦게 온 결과를 버린다", async () => {

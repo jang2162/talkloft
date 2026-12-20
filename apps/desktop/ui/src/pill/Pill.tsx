@@ -4,14 +4,15 @@ import { elapsed } from "../format";
 import { Icon } from "../Icon";
 import { useT } from "../i18n/react";
 import { useTheme } from "../theme";
-import { levelBars, pillView, tailText, type PillHead } from "./view";
+import { levelBars, pillView, tailText, type PillHead, type PillPreview } from "./view";
 
 const BARS = 14;
 const MAC = navigator.platform.toLowerCase().includes("mac");
 
 /**
  * 녹음 알약. 상태는 `pill-state`, 음량은 `audio-levels` 이벤트로 온다. 조각 텍스트는 이벤트에 싣지 않으므로
- * `pill-transcript-changed` 를 받으면 `pill_transcript` 명령으로 읽는다. 키 입력은 받지 않는다(포커스를 갖지 않는 창).
+ * `pill-transcript-changed` 를 받으면 `pill_transcript` 명령으로 읽는다. 키 입력은 받지 않고(포커스를 갖지 않는 창), 클릭은
+ * 녹음 중에만 온다(src-tauri `shell::pill`).
  */
 export function Pill() {
   const [state, setState] = useState<PillState>({ state: "hidden" });
@@ -23,6 +24,7 @@ export function Pill() {
   const text = useT().pill;
   // 상태가 바뀐 뒤 도착한 앞 상태의 읽기 결과는 버린다(앞 녹음의 조각이 새 녹음에 남지 않게).
   const generation = useRef(0);
+  const recordingId = useRef<string | null>(null);
   // 조각 텍스트가 한 줄을 넘쳤는지. 넘치면 앞을 잘라 끝을 보이고, 아니면 왼쪽부터 보인다.
   const partialBox = useRef<HTMLDivElement>(null);
   const partialLine = useRef<HTMLSpanElement>(null);
@@ -43,16 +45,21 @@ export function Pill() {
     const offState = events.pillState.listen((e) => {
       generation.current += 1;
       setState(e.payload);
-      // 새 녹음이면 앞 녹음의 조각을 지우고, 이벤트보다 먼저 붙은 조각이 있으면 읽는다.
-      setPartial("");
-      if (e.payload.state === "recording") readPartial();
+      // 새 녹음이면 앞 녹음의 조각을 지우고, 이벤트보다 먼저 붙은 조각이 있으면 읽는다. 같은 녹음의 상태가 다시 온
+      // 것이면(「미리보기」를 누름, 선택 텍스트가 붙음) 두어 깜박이지 않게 한다.
+      const id = e.payload.state === "recording" ? e.payload.utterance_id : null;
+      if (id === null || id !== recordingId.current) setPartial("");
+      recordingId.current = id;
+      if (id !== null) readPartial();
     });
     const offLevels = events.audioLevels.listen((e) => setLevels(e.payload.map((v) => v ?? 0)));
     const offPartial = events.pillTranscriptChanged.listen(readPartial);
     void commands.pillState().then((r) => {
       if (r.status !== "ok") return;
       setState(r.data);
-      if (r.data.state === "recording") readPartial();
+      if (r.data.state !== "recording") return;
+      recordingId.current = r.data.utterance_id;
+      readPartial();
     });
     return () => {
       void offState.then((off) => off());
@@ -107,7 +114,15 @@ export function Pill() {
     );
   }
   return (
-    <div className="pill pill-recording" style={{ "--profile": view.head.accent } as CSSProperties} role="status">
+    // `key`: 앞 녹음의 단추에서 누르기 시작한 클릭이 다음 녹음의 단추에서 끝나지 않게 녹음마다 새로 그린다. 오른쪽 클릭의
+    // 웹뷰 메뉴(다시 읽기 등)는 띄우지 않는다.
+    <div
+      key={view.utteranceId}
+      className="pill pill-recording"
+      style={{ "--profile": view.head.accent } as CSSProperties}
+      role="status"
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <div className="pill-row">
         <span className="pill-rec" role="img" aria-label={text.recording} />
         <Head head={view.head} />
@@ -116,22 +131,58 @@ export function Pill() {
             <i key={i} className={h > 40 ? "loud" : undefined} style={{ height: `${h}%` }} />
           ))}
         </span>
+        <span className="pill-time" aria-label={text.elapsed}>
+          {elapsed(now - (view.startedAt ?? now))}
+        </span>
+        <PillActions
+          preview={view.preview}
+          finishKeys={view.finishKeys}
+          onTogglePreview={() => void commands.pillTogglePreview(view.utteranceId)}
+          onFinish={() => void commands.pillFinish(view.utteranceId)}
+        />
+      </div>
+      <div className="pill-row">
+        <div ref={partialBox} className={overflowing ? "pill-partial overflowing" : "pill-partial"} aria-label={text.partial}>
+          <span ref={partialLine}>
+            {tailText(partial) || view.selection?.notice || (view.warming ? text.stage.loadingModel : text.listening)}
+          </span>
+        </div>
         {view.selection && (
           <span className="pill-selection" title={view.selection.label} aria-label={view.selection.label}>
             <Icon name={view.selection.icon} />
             {view.selection.mark}
           </span>
         )}
-        <span className="pill-time" aria-label={text.elapsed}>
-          {elapsed(now - (view.startedAt ?? now))}
-        </span>
-      </div>
-      <div ref={partialBox} className={overflowing ? "pill-partial overflowing" : "pill-partial"} aria-label={text.partial}>
-        <span ref={partialLine}>
-          {tailText(partial) || view.selection?.notice || (view.warming ? text.stage.loadingModel : text.listening)}
-        </span>
       </div>
     </div>
+  );
+}
+
+/** 녹음 중 단추. 켜진 모양은 누른 순간이 아니라 다시 온 알약 상태를 따른다 — 단축키로 바꿔도 같다. */
+export function PillActions({
+  preview,
+  finishKeys,
+  onTogglePreview,
+  onFinish,
+}: {
+  preview: PillPreview | null;
+  finishKeys: string | null;
+  onTogglePreview: () => void;
+  onFinish: () => void;
+}) {
+  const text = useT().pill;
+  return (
+    <span className="pill-actions">
+      {preview?.kind === "always" && <span className="pill-always">{text.opensInPreview}</span>}
+      {preview?.kind === "toggle" && (
+        <button type="button" className="pill-button" aria-pressed={preview.on} onClick={onTogglePreview}>
+          {text.preview} {preview.keys && <kbd>{preview.keys}</kbd>}
+        </button>
+      )}
+      <button type="button" className="pill-button" onClick={onFinish}>
+        {text.done} {finishKeys && <kbd>{finishKeys}</kbd>}
+      </button>
+    </span>
   );
 }
 

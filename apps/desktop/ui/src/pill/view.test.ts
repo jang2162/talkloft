@@ -26,8 +26,20 @@ const profile = (over = {}) => ({
   ...over,
 });
 
+const recordingState = (over = {}) => ({
+  state: "recording",
+  utterance_id: "01JTEST",
+  profile: null,
+  started_at_ms: 1,
+  selection: null,
+  warming: false,
+  output: "auto",
+  keys: { preview: "tab", finish: "enter" },
+  ...over,
+});
+
 test("녹음: 프로필 이름·색과 고른 방식. 프로필 아이콘은 쓰지 않는다(D-68)", () => {
-  const view = pillView({ state: "recording", profile: profile(), started_at_ms: 1000 }, "dark", true);
+  const view = pillView(recordingState({ profile: profile(), started_at_ms: 1000 }), "dark", true);
   assert.equal(view.kind, "recording");
   assert.equal(view.startedAt, 1000);
   assert.equal(view.head.name, "AI 코딩");
@@ -195,7 +207,7 @@ test("음량 막대는 개수만큼, 바닥과 천장 안에서", () => {
 
 test("녹음: 선택 텍스트를 넣었으면 글자 수를, 뺐거나 없으면 아무것도", () => {
   const view = pillView(
-    { state: "recording", profile: null, started_at_ms: 1, selection: { chars: 1200, shared_with: null } },
+    recordingState({ selection: { chars: 1200, shared_with: null } }),
     "dark",
     true,
   );
@@ -206,7 +218,7 @@ test("녹음: 선택 텍스트를 넣었으면 글자 수를, 뺐거나 없으�
     label: "선택 텍스트 1,200자 포함 — Backspace 로 이번 발화에서 빼요",
     notice: null,
   });
-  const none = pillView({ state: "recording", profile: null, started_at_ms: 1, selection: null }, "dark", true);
+  const none = pillView(recordingState(), "dark", true);
   assert.equal(none.kind === "recording" && none.selection, null);
 });
 
@@ -276,7 +288,7 @@ test("영어 화면: 단계·고른 방식·선택 칩·알림과 힌트", () =>
 
 test("통합 처리(D-74): 녹음 중 warming, 릴레이 단계와 그 준비 운전, 진행선은 첫째", () => {
   const recording = pillView(
-    { state: "recording", profile: profile(), started_at_ms: 1000, selection: null, warming: true },
+    recordingState({ profile: profile(), warming: true }),
     "dark",
     true,
   );
@@ -330,4 +342,32 @@ test("통합 처리 녹음의 첫 공유 안내: 정리 때가 아니라 받아�
       "Sends the selection to the relay (home) as you speak · Backspace drops it from the result",
     );
   });
+});
+
+test("녹음: 「미리보기」는 바로 입력이면 꺼진 단추, 이번만이면 켜진 단추, 늘 미리보기면 글, 다시 말하기면 없다", () => {
+  const preview = (output) => {
+    const view = pillView(recordingState({ output }), "dark", true);
+    return view.kind === "recording" && view.preview;
+  };
+  assert.deepEqual(preview("auto"), { kind: "toggle", on: false, keys: "Tab" });
+  assert.deepEqual(preview("this_time"), { kind: "toggle", on: true, keys: "Tab" });
+  assert.deepEqual(preview("always"), { kind: "always" });
+  assert.equal(preview(null), null);
+});
+
+test("녹음: 단추 옆 키는 설정의 키이고 없으면 비운다. 수정 키 없는 Enter 만 ↵ 로 줄인다", () => {
+  const keys = (preview, finish, mac = true) => {
+    const view = pillView(recordingState({ keys: { preview, finish } }), "dark", mac);
+    if (view.kind !== "recording" || view.preview?.kind !== "toggle") throw new Error("no toggle");
+    return [view.preview.keys, view.finishKeys];
+  };
+  assert.deepEqual(keys("tab", "enter"), ["Tab", "↵"]);
+  assert.deepEqual(keys("tab", "enter", false), ["Tab", "↵"]);
+  assert.deepEqual(keys("f5", "cmd+enter"), ["f5", "⌘ Command + Return"]);
+  assert.deepEqual(keys(null, null), [null, null]);
+});
+
+test("녹음: 단추가 명령에 실을 발화 ID 를 그대로 넘긴다", () => {
+  const view = pillView(recordingState(), "dark", true);
+  assert.equal(view.kind === "recording" && view.utteranceId, "01JTEST");
 });

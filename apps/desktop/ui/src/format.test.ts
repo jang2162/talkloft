@@ -130,11 +130,13 @@ test("할 일의 모델·단축키 문제는 까닭 코드로 문구를 고른�
     "단축키 escape (cancel)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
   );
   assertPolite(todoText({ kind: "hotkey_failed", action: "record", keys: "x", reason: "invalid_keys" }), "invalid");
-  // 미리보기 Tab 은 설정에 없는 고정 키라 동작 이름 대신 알아볼 이름으로 보인다.
+  // 녹음 중 두 키는 설정 줄과 같은 이름으로 보인다. 키는 사용자가 바꿀 수 있어 이름에 넣지 않는다.
+  const failed = (action: string, keys: string) => todoText({ kind: "hotkey_failed", action, keys, reason: "refused" });
   assert.equal(
-    todoText({ kind: "hotkey_failed", action: "preview", keys: "tab", reason: "refused" }),
-    "단축키 tab (미리보기 Tab)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
+    failed("preview", "f5"),
+    "단축키 f5 (이번만 미리보기)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
   );
+  assert.match(failed("finish_recording", "enter"), /^단축키 enter \(녹음 끝내고 제출\)를 등록하지 못했어요/);
 });
 
 test("모델 받기 실패는 까닭 코드로 문구를 고른다", () => {

@@ -1,6 +1,6 @@
 # 로컬 저장소 스키마 (D-10)
 
-- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15). 설정 DB 2판(`updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙)은 D-71 (2026-11-26). 설정 DB 3판(`language_pack`·`settings_upgrade` 표, 문서 행 `language`)은 D-76 작업 B (2026-11-26)
+- 상태: 확정. 기록 DB 는 D-10, 설정 DB 는 D-27 이 정하고, 설정 DB 의 동기화 열과 표는 D-71, 언어 팩 표는 D-76 이 더한다.
 - 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md)(기록 화면), [D-78](../../adr/d-78-insert-failed-status.md)(`status` 의 `insert_failed`), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 같은 폴더의 다른 파일인 설정 DB에 둔다(아래 「설정 DB」). 기록 DB는 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
@@ -80,7 +80,7 @@ erDiagram
 | `input_device` | TEXT | 녹음에 실제로 쓴 입력 장치 이름. 설정의 장치가 없어 기본 장치로 녹음했으면 그 장치 이름. 마이크별 품질 비교용 |
 | `mode` | TEXT | `dictate`, `dictate_with_context`, `command` (D-20) |
 | `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source`, `selection_editable` | TEXT, INTEGER | 선택 텍스트 맥락과, 선택이 있던 곳이 편집 가능했는지 (D-20) |
-| `output_mode` | TEXT | `auto`, `preview` (D-19). 프로필이 `preview_on_change`여도 이번 발화가 실제로 간 쪽을 남긴다 |
+| `output_mode` | TEXT | `auto`, `preview` (D-19). 프로필 값이 아니라 이번 발화가 실제로 간 쪽을 남긴다(녹음 중에 이번만 미리보기로 바꾼 것도 `preview`) |
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |

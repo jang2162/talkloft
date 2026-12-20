@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use talkloft_config::config_file::{LlmConfig, LlmProviderType};
+use talkloft_core::CancelToken;
 use talkloft_core::{LlmProvider, SttProvider};
 use talkloft_relay_proto::{UpstreamInfo, UpstreamRole, UpstreamStatus};
 use tokio::task::JoinHandle;
@@ -92,6 +93,8 @@ pub struct LlmUpstream {
     pub health: Arc<Health>,
     /// 준비 운전 대상인가(D-54): 키 없는 `openai_compatible`.
     pub warmable: bool,
+    /// 돌고 있는 준비 운전. 묶음이 바뀌면 함께 버려져, 새 설정의 발화가 앞 서버를 기다리지 않는다.
+    pub warming: Mutex<Option<CancelToken>>,
 }
 
 /// 설정 한 판으로 만든 업스트림 묶음. 설정을 다시 읽으면 새 묶음으로 바뀌고, 이미 열린 세션은 연 때의 묶음을
@@ -161,6 +164,7 @@ impl Upstreams {
                     health: Arc::default(),
                     warmable: entry.provider.kind == LlmProviderType::OpenaiCompatible
                         && entry.api_key.is_none(),
+                    warming: Mutex::default(),
                 }),
                 Err(e) => errors.push(format!("llm[{i}]: {e}")),
             }

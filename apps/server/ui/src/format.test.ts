@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { errorText, relaySummary, routeOf } from "./format.ts";
 import { setLang, t } from "./i18n/index.ts";
@@ -55,6 +56,22 @@ test("오류 코드의 문구", () => {
   assert.equal(errorText("bad_key"), t("error.bad_key"));
   assert.equal(errorText("network"), t("error.network"));
   assert.equal(errorText("bad_host"), t("error.bad_host"));
-  assert.equal(errorText("too_large"), t("error.other", { code: "too_large" }));
+  assert.equal(errorText("no_such_code"), t("error.other", { code: "no_such_code" }));
   assert.equal(errorText("toString"), t("error.other", { code: "toString" }));
+});
+
+test("서버가 내는 오류 코드에는 모두 문구가 있다", () => {
+  const admin = new URL("../../src/admin/", import.meta.url);
+  const codes = new Set(
+    readdirSync(admin)
+      .filter((name) => name.endsWith(".rs"))
+      .flatMap((name) => {
+        const source = readFileSync(new URL(name, admin), "utf8");
+        return [...source.matchAll(/StatusCode::[A-Z_]+,\s*"([a-z_]+)"/g)].map((m) => m[1]);
+      }),
+  );
+  // 로그인 화면으로 가는 401 은 문구가 없다.
+  codes.delete("not_logged_in");
+  assert.ok(codes.size > 20, `${codes.size}`);
+  for (const code of codes) assert.notEqual(errorText(code), t("error.other", { code }), code);
 });

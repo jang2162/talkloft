@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use talkloft_sync_proto::{Envelope, LINK_TOKEN_TTL_MS, PushRow, WrappedKey};
 
 use super::*;
@@ -907,4 +909,22 @@ fn a_lock_file_error_names_the_lock_file() {
     let message = error.to_string();
     assert!(message.contains("server.db.lock"), "{message}");
     assert!(!message.contains("data directory"), "{message}");
+}
+
+/// 볼륨이 차는 때처럼 읽기는 되고 `last_seen_at` 쓰기만 실패해도 인증은 지난다.
+#[test]
+fn a_failed_last_seen_write_does_not_fail_authentication() {
+    let (db, _dir) = db();
+    let (who, token) = account(&db, "D1");
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER no_write BEFORE UPDATE ON device BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+    let later = T0 + LAST_SEEN_GRANULARITY_MS;
+    assert_eq!(db.authenticate(&token, later).unwrap(), Some(who.clone()));
+    assert_eq!(db.authenticate_relay(&token, later).unwrap(), Some(who));
+    // 실패가 이어져도 경고는 분마다 한 번이다.
+    db.authenticate(&token, later + 1).unwrap();
+    assert_eq!(db.seen_warned_at.load(Ordering::Relaxed), later);
 }

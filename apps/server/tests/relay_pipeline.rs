@@ -3,12 +3,14 @@
 
 mod support;
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::json;
 use support::relay::*;
 use talkloft_relay::SessionSettings;
+use talkloft_relay::{RelayConfig, Upstreams};
 use talkloft_relay_proto::{Empty, PROTOCOL_VERSION, UpstreamStatus, path};
 
 #[tokio::test]
@@ -322,6 +324,50 @@ async fn the_relay_warms_the_first_keyless_llm_and_cleaning_waits_for_it() {
         .post_json(&path::cancel(&other), &Empty::default())
         .await;
     assert_eq!(cancelled.status, 200);
+}
+
+/// 앞 설정의 준비 운전이 끝나지 않은 채 정리 업스트림을 같은 ID 로 바꾼다. 새 발화는 그것을 기다리지 않는다.
+#[tokio::test]
+async fn a_changed_upstream_does_not_wait_for_the_old_warm_up() {
+    for change_address in [true, false] {
+        let stt = FakeUpstream::start();
+        stt.say(&["설정을 바꾼 뒤에도 정리가 바로 되어야 한다 이번에는 조금 길게"]);
+        let old = FakeUpstream::start();
+        old.state.hold_warm_up.store(true, Ordering::SeqCst);
+        let new = change_address.then(FakeUpstream::start);
+        let relay = TestRelay::start(&yaml(&[("whisper", &stt)], &[("ollama", &old)]));
+        let client = relay.client(&relay.token("laptop"));
+        let first = client.open(&open_request(&bundle())).await;
+        assert_eq!(first.body["warming"], json!(true));
+        for _ in 0..200 {
+            if old.state.warm_ups.load(Ordering::SeqCst) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // 이미 걸린 준비 운전은 둔 채, 뒤의 요청만 바로 답한다.
+        old.state.hold_warm_up.store(false, Ordering::SeqCst);
+
+        let llm = new.as_ref().unwrap_or(&old);
+        let mut changed = yaml(&[("whisper", &stt)], &[("ollama", llm)]);
+        if !change_address {
+            changed = changed.replace("fake-llm", "other-llm");
+        }
+        let config = RelayConfig::parse(Path::new("relay.yaml"), &changed).unwrap();
+        relay
+            .state
+            .replace_upstreams(Upstreams::build(&config).unwrap());
+
+        let session = client.open_ok(&bundle()).await;
+        client.chunk(&session, 0, opus_chunk(0.5)).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(8), client.finish(&session, 1))
+            .await
+            .unwrap_or_else(|_| panic!("waited for the old warm-up ({change_address})"));
+        assert_eq!(outcome.body["status"], "ok", "{outcome:?}");
+        let warm_ups = if change_address { 1 } else { 2 };
+        assert_eq!(llm.state.warm_ups.load(Ordering::SeqCst), warm_ups);
+        assert_eq!(llm.state.llm_calls.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]

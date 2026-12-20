@@ -215,15 +215,16 @@ fn missing_keys_are_listed_by_their_place() {
     let file = dir.path().join("key");
     std::fs::write(&file, "value\n").unwrap();
     let text = format!(
-        "llm:\n{}{}",
+        "stt:\n  - id: s\n    type: deepgram\n    allow_cloud: true\n    api_key: env:TALKLOFT_RELAY_SURELY_UNSET_STT\nllm:\n{}{}",
         entry("a", &format!("file:{}", file.display())),
         entry("b", "env:TALKLOFT_RELAY_SURELY_UNSET_KEY")
     );
     let missing = parse(&text).unwrap().missing_keys();
-    assert_eq!(missing.len(), 1, "{missing:?}");
-    assert!(missing[0].starts_with("llm[1].api_key: "), "{missing:?}");
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(missing[0].starts_with("stt[0].api_key: "), "{missing:?}");
+    assert!(missing[1].starts_with("llm[1].api_key: "), "{missing:?}");
     assert!(
-        missing[0].contains("TALKLOFT_RELAY_SURELY_UNSET_KEY"),
+        missing[1].contains("TALKLOFT_RELAY_SURELY_UNSET_KEY"),
         "{missing:?}"
     );
 }

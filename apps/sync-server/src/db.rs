@@ -3,6 +3,7 @@
 
 use std::fs::TryLockError;
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -168,6 +169,8 @@ pub struct DeviceRow {
 /// 트랜잭션 하나 안에서 끝난다.
 pub struct Db {
     conn: Mutex<Connection>,
+    /// `last_seen_at` 쓰기 실패를 마지막으로 경고한 때. 실패가 이어지면 요청마다 다시 쓰게 되므로 경고를 솎는다.
+    seen_warned_at: AtomicI64,
 }
 
 impl Db {
@@ -188,6 +191,7 @@ impl Db {
         MIGRATIONS.to_latest(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            seen_warned_at: AtomicI64::new(0),
         })
     }
 
@@ -467,11 +471,16 @@ impl Db {
         let Some((account_id, device_id, last_seen)) = found else {
             return Ok(None);
         };
-        if now - last_seen >= LAST_SEEN_GRANULARITY_MS {
-            conn.execute(
+        // 디스크가 차는 때처럼 쓰기만 안 되어도 받아쓰기와 동기화는 이어져야 한다.
+        if now - last_seen >= LAST_SEEN_GRANULARITY_MS
+            && let Err(e) = conn.execute(
                 "UPDATE device SET last_seen_at = ?1 WHERE account_id = ?2 AND id = ?3",
                 params![now, account_id, device_id],
-            )?;
+            )
+            && now - self.seen_warned_at.load(Ordering::Relaxed) >= LAST_SEEN_GRANULARITY_MS
+        {
+            self.seen_warned_at.store(now, Ordering::Relaxed);
+            tracing::warn!(error = %e, "cannot record when a device was last seen");
         }
         Ok(Some(Authed {
             account_id,

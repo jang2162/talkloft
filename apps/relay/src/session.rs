@@ -86,8 +86,6 @@ impl Default for SessionSettings {
 #[derive(Default)]
 pub struct Sessions {
     map: Mutex<HashMap<String, Arc<Session>>>,
-    /// LLM 업스트림 ID → 돌고 있는 준비 운전(끝나면 켜지는 토큰). 같은 업스트림에 겹쳐 보내지 않는다(D-54).
-    warming: Arc<Mutex<HashMap<String, CancelToken>>>,
 }
 
 pub struct Session {
@@ -406,14 +404,17 @@ impl Sessions {
     /// 준비 운전(D-54): 같은 업스트림의 준비 운전이 돌고 있으면 그것을, 아니면 새로 띄운다. 시간 제한이 없고(D-60) 세션과
     /// 상관없이 끝까지 둔다 — 올라간 모델은 다음 발화에도 쓰인다. 받아쓴 내용을 담지 않는 고정 요청이다.
     fn warm(&self, upstream: &LlmUpstream) -> CancelToken {
-        let mut warming = self.warming.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(done) = warming.get(&upstream.id)
+        let mut warming = upstream
+            .warming
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(done) = warming.as_ref()
             && !done.is_cancelled()
         {
             return done.clone();
         }
         let done = CancelToken::new();
-        warming.insert(upstream.id.clone(), done.clone());
+        *warming = Some(done.clone());
         let provider = Arc::clone(&upstream.provider);
         let id = upstream.id.clone();
         let finished = done.clone();

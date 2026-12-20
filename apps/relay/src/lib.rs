@@ -19,8 +19,6 @@ pub mod test_support;
 pub mod upstream;
 mod wav;
 
-use std::net::SocketAddr;
-
 pub use auth::{AuthError, Caller, TokenAuth};
 pub use config::{RelayConfig, RelayDocument};
 pub use http::AppState;
@@ -47,9 +45,4 @@ pub async fn serve(
         .await;
     sweeper.abort();
     result
-}
-
-/// 시험·관리용: 주소에 붙어 듣는다.
-pub async fn bind(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
-    tokio::net::TcpListener::bind(addr).await
 }

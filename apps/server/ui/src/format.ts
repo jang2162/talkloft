@@ -54,6 +54,9 @@ const ERRORS: Record<string, Key> = {
   cloud_not_confirmed: "error.cloud_not_confirmed",
   invalid: "error.invalid",
   missing_key: "error.missing_key",
+  too_large: "error.too_large",
+  not_json: "error.not_json",
+  method_not_allowed: "error.method_not_allowed",
 };
 
 export function errorText(code: string): string {

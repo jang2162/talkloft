@@ -350,7 +350,7 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	syncRelayOffer: () => typedError<SyncRelayOfferView, CommandError>(__TAURI_INVOKE("sync_relay_offer")),
 	/**  「이 서버의 릴레이도 쓰기」: 기기 토큰을 릴레이 토큰으로 복사해 잇는다. `pipeline.mode` 는 바꾸지 않는다(규칙 6). */
 	syncUseRelay: () => typedError<RelayConnected, CommandError>(__TAURI_INVOKE("sync_use_relay")),
-	/**  동기화를 끊으면 함께 끊기는 릴레이 ID. 서버에 묻지 않는다. */
+	/**  동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자. 서버에 묻지 않는다. */
 	syncSharedRelays: () => typedError<SharedRelaysView, CommandError>(__TAURI_INVOKE("sync_shared_relays")),
 	/**  이 서버의 릴레이를 지금 쓰는 중인가. 「릴레이」 화면이 「동기화 서버의 릴레이 쓰기」를 숨길지 정한다. 네트워크를 쓰지 않는다. */
 	syncRelayInUse: () => typedError<boolean, CommandError>(__TAURI_INVOKE("sync_relay_in_use")),

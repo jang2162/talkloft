@@ -717,7 +717,7 @@ pub async fn sync_use_relay(shell: State<'_, Shell>) -> Result<RelayConnected> {
     .await?
 }
 
-/// 동기화를 끊으면 함께 끊기는 릴레이 ID. 서버에 묻지 않는다.
+/// 동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자. 서버에 묻지 않는다.
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_shared_relays(shell: State<'_, Shell>) -> Result<SharedRelaysView> {

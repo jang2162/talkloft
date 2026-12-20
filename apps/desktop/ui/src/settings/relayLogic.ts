@@ -179,6 +179,31 @@ export function showSyncRelayButton(view: RelayScreenView, inUse: boolean | null
   return view.sync_connected && inUse === false;
 }
 
+/**
+ * 함께 끊기는 릴레이를 묻고, 그 답(실패 포함)이 온 뒤에 쓰는 중인지 묻는다 — 두 명령이 같은 키체인 항목을 읽어 나란히
+ * 부르면 허용 창이 겹친다. 돌려주는 함수를 부르면 더 묻지 않고 늦은 답을 버린다.
+ */
+export function askSyncRelay(
+  ask: {
+    shared: () => Promise<{ status: "ok"; data: SharedRelaysView } | { status: "error" }>;
+    inUse: () => Promise<{ status: "ok"; data: boolean } | { status: "error" }>;
+  },
+  on: { shared: (ids: string[] | null) => void; inUse: (inUse: boolean) => void },
+): () => void {
+  let live = true;
+  const failed = () => ({ status: "error" as const });
+  void (async () => {
+    const shared = await ask.shared().catch(failed);
+    if (!live) return;
+    on.shared(sharedFromResult(shared));
+    const inUse = await ask.inUse().catch(failed);
+    if (live) on.inUse(inUse.status === "ok" ? inUse.data : false);
+  })();
+  return () => {
+    live = false;
+  };
+}
+
 /** 동기화를 끊으면 함께 끊기는 릴레이. 없으면 `null`. */
 export function sharedRelayLine({ relays, keyless_providers }: SharedRelaysView): string | null {
   const lines = relays.length > 0 ? [t().sync.disconnect.shared(relays.join(", "))] : [];

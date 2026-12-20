@@ -11,6 +11,7 @@ import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import {
+  askSyncRelay,
   checkLine,
   connectInputOk,
   disclosureLines,
@@ -21,7 +22,6 @@ import {
   linkFailureLines,
   offerNoneText,
   relayConnectedLines,
-  sharedFromResult,
   showSyncRelayButton,
 } from "./relayLogic";
 import { ErrorState, Header, Loading } from "./shared";
@@ -56,8 +56,15 @@ export function Relay() {
   const data = load.state === "ready" ? load.data : null;
   useEffect(() => {
     if (!data) return;
-    void commands.syncSharedRelays().then((r) => setShared(sharedFromResult(r)));
-    void commands.syncRelayInUse().then((r) => setInUse(r.status === "ok" ? r.data : false));
+    if (!data.sync_connected) {
+      setShared(null);
+      setInUse(null);
+      return;
+    }
+    return askSyncRelay(
+      { shared: commands.syncSharedRelays, inUse: commands.syncRelayInUse },
+      { shared: setShared, inUse: setInUse },
+    );
   }, [data]);
   if (load.state === "loading") return <Loading />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;

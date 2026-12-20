@@ -5,6 +5,7 @@ import type { PipelineDisclosureView, RelayScreenView,
   SyncView, } from "../bindings.ts";
 import { setLang } from "../i18n/index.ts";
 import {
+  askSyncRelay,
   checkLine,
   connectInputOk,
   disclosureLines,
@@ -295,4 +296,59 @@ test("끊기는 어느 결과든 상태를 다시 읽는다. 막힘·못 끊음�
   assert.match(settled[3]!.text, /키체인/);
   const unread = await settleDisconnect(results[0]!, false, async () => ({ status: "error" as const }));
   assert.equal(unread.view, null);
+});
+
+const tick = () => new Promise((done) => setImmediate(done));
+
+/** `askSyncRelay` 를 손으로 답하는 두 명령으로 돌린다. */
+function asking() {
+  const calls: string[] = [];
+  const got: unknown[] = [];
+  let answer!: (result: { status: "ok"; data: { relays: string[]; keyless_providers: string[] } }) => void;
+  let fail!: (error: Error) => void;
+  const cancel = askSyncRelay(
+    {
+      shared: () => {
+        calls.push("shared");
+        return new Promise((resolve, reject) => {
+          answer = resolve;
+          fail = reject;
+        });
+      },
+      inUse: async () => {
+        calls.push("inUse");
+        return { status: "ok" as const, data: true };
+      },
+    },
+    { shared: (ids) => got.push(ids), inUse: (value) => got.push(value) },
+  );
+  const ok = () => answer({ status: "ok", data: { relays: ["home"], keyless_providers: [] } });
+  return { calls, got, cancel, ok, fail: () => fail(new Error("keychain")) };
+}
+
+test("동기화 릴레이 묻기: 첫 명령이 끝난 뒤에 둘째를 부른다", async () => {
+  const a = asking();
+  await tick();
+  assert.deepEqual(a.calls, ["shared"]);
+  a.ok();
+  await tick();
+  assert.deepEqual(a.calls, ["shared", "inUse"]);
+  assert.deepEqual(a.got, [["home"], true]);
+});
+
+test("동기화 릴레이 묻기: 첫째가 실패해도 둘째를 부른다", async () => {
+  const a = asking();
+  a.fail();
+  await tick();
+  assert.deepEqual(a.calls, ["shared", "inUse"]);
+  assert.deepEqual(a.got, [null, true]);
+});
+
+test("동기화 릴레이 묻기: 그만둔 뒤의 늦은 답은 버린다", async () => {
+  const a = asking();
+  a.cancel();
+  a.ok();
+  await tick();
+  assert.deepEqual(a.calls, ["shared"]);
+  assert.deepEqual(a.got, []);
 });

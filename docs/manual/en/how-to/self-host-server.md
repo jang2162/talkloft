@@ -222,10 +222,18 @@ Sync keeps using the address you connected with, and the app cannot edit it. Kee
 2. On one Mac, make sure you know the recovery passphrase. If you are not sure, set a new one under **Change recovery passphrase** on the **Sync** screen.
 3. On that Mac, press **Disconnect** on the **Sync** screen. A relay that uses the same device token is disconnected too.
 4. Create a [recovery invite](#if-you-lose-every-device) for the same account and use it on that Mac. If Talkloft asks how to combine the values, choose **Merge**.
-5. On each other Mac, press **Disconnect**, then [connect it with a link code](#connect-another-mac) from the first Mac.
+5. On each other Mac, press **Disconnect**, then [connect it with a link code](#connect-another-mac) from the first Mac. Choose **Merge**: **Replace with the server's values** would drop edits that Mac never uploaded from its current values.
 6. [Use the relay](#use-the-relay-later) again.
 
 A **new** invite would create a new, empty account, so use the recovery invite.
+
+If the old address is already dead **and** you do not know the passphrase, start over with a new account:
+
+1. Set `TALKLOFT_PUBLIC_URL` to the new address, run `docker compose up -d`, and [create a new invite](#invite-yourself-and-connect-your-mac).
+2. On one Mac, press **Disconnect**, connect with the invite, and set a recovery passphrase.
+3. On each other Mac, press **Disconnect**, then [connect it with a link code](#connect-another-mac) and choose **Merge**.
+
+Each Mac keeps its own values, so those are merged. You **lose** anything that is only on the server and on none of your Macs, and the record of deletions: something you deleted can come back from a Mac that still had it. The old account stays on the server until you delete it.
 
 ## If you lose a device
 
@@ -340,7 +348,13 @@ The old relay commands are replaced: `token create` by `device create`, `token l
 - **The command refuses because the new data folder is already in use**: if an earlier `migrate` succeeded, or any device has used this server, **do nothing**. The data is already there. Moving again from the old volumes would roll the server back: devices miss changes, and revoked devices return.
 
   Only if you have never completed a move and no device has used this server (you started it before you moved), run `docker compose down`, then `docker volume rm server_data`, and move again. This also deletes API keys entered in the console, `relay.yaml`, the admin key, and invites. Check the name with `docker volume ls`; do not remove the `sync-server_` volumes.
-- **The server does not start, and `docker compose logs server` says `did not finish or is still running`**: an earlier move was interrupted. Do not empty the volume. Make sure no other move is running, delete the leftover folder, and move again:
+- **The server does not start, and `docker compose logs server` says `did not finish or is still running`**: an earlier move was interrupted. Do not empty the volume. Make sure no other move is running. Stop the server first: it keeps restarting, and once the leftover is gone it would create an empty `server.db`, so the move would be refused.
+
+  ```bash
+  docker compose stop
+  ```
+
+  Delete the leftover folder, and move again:
 
   ```bash
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /data/.migrate-*'
@@ -350,6 +364,21 @@ The old relay commands are replaced: `token create` by `device create`, `token l
 
   ```bash
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm /data/relay/relay.yaml'
+  ```
+
+  When the move succeeds, run `docker compose up -d`.
+
+  If the move says ``already has `server.db` `` because the server restarted while you cleaned up, delete the empty database **only if you never created a device or an account on this server**. Check with the server stopped:
+
+  ```bash
+  docker compose stop
+  docker compose run --rm --no-deps server account list
+  ```
+
+  If it lists any account, **do not delete anything**. If it lists none, delete the database and move again:
+
+  ```bash
+  docker compose run --rm --no-deps --entrypoint sh server -c 'rm -f /data/server.db /data/server.db-wal /data/server.db-shm'
   ```
 
 ## Back up the server
@@ -366,12 +395,22 @@ The folder must not exist yet. The copy holds the account database and the API k
 
 Use it to get back `relay.yaml` and the API keys (the `relay` folder), not to roll sync back. It does **not** include `.env` or `compose.override.yaml`; keep copies of those separately.
 
+To get the `relay` folder back, stop the server, copy it in with the owner the server uses, and start again. This **replaces your current inference settings**:
+
+```bash
+docker compose stop
+docker compose run --rm --no-deps --user root --entrypoint sh \
+  -v "$HOME/talkloft-backup/relay:/backup:ro" server -c 'mkdir -p /data/relay && cp -a /backup/. /data/relay/ && chown -R talkloft /data/relay'
+docker compose up -d
+```
+
 > [!WARNING]
 > **Do not restore `server.db` from a backup or snapshot**, including volume, VM, and NAS snapshots. Devices expect the server's sequence numbers to only go up, so a rolled-back server makes them miss changes. It also brings back devices you revoked. If you lost or rolled back the server data, delete the account with `docker compose exec server talkloft-server account delete <ACCOUNT_ID> --yes` and connect again with a new invite. Each device still has its own values.
 
 ### Move to another machine
 
-1. On the old machine, stop the server, copy the data to a **new** folder, and remove the container so that it does not start again:
+1. If devices will reach the new machine at another address, first make sure you know the recovery passphrase, while the old server still runs (see [Move sync to a new address](#move-sync-to-a-new-address), step 2).
+2. On the old machine, stop the server, copy the data to a **new** folder, and remove the container so that it does not start again:
 
    ```bash
    docker compose stop
@@ -379,14 +418,14 @@ Use it to get back `relay.yaml` and the API keys (the `relay` folder), not to ro
    docker compose down
    ```
 
-2. Copy the folder to the new machine. `talkloft-move` must not exist there yet:
+3. Copy the folder to the new machine. `talkloft-move` must not exist there yet:
 
    ```bash
    scp -rp "$HOME/talkloft-move" <user>@<new-server>:
    ```
 
-3. On the new machine, clone the repository and copy your `.env`, your `compose.override.yaml`, and any secret files they point to. Change IP addresses in `.env` to those of the new machine.
-4. Before the server has ever started there, load the data and start it:
+4. On the new machine, clone the repository and copy your `.env`, your `compose.override.yaml`, and any secret files they point to. Change IP addresses in `.env` to those of the new machine.
+5. Before the server has ever started there, load the data and start it:
 
    ```bash
    docker compose run --rm --build --no-deps --user root --entrypoint sh \

@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Removed
 
 - The `talkloft-sync-server` and `talkloft-relay` images and programs, and the `.env` variables `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL`, `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND`, and `TALKLOFT_RELAY_CONFIG_FILE`.
-- **If you run a server from an earlier version, move your data before you update it.** Stop the old containers without `-v`, run `talkloft-server migrate`, and turn the relay on for the moved accounts, and keep the old addresses working. Do not go back to the old servers afterwards. See [Move from the two old servers](docs/manual/en/how-to/self-host-server.md#move-from-the-two-old-servers).
+- **If you run a server from an earlier version, move your data before you update it.** Stop the old containers without `-v`, run `talkloft-server migrate`, turn the relay on for the moved accounts, and keep the old addresses working. Do not go back to the old servers afterwards. See [Move from the two old servers](docs/manual/en/how-to/self-host-server.md#move-from-the-two-old-servers).
 
 ### Security
 

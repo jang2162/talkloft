@@ -223,10 +223,18 @@ Talkloft 가 **이 주소는 토큰을 받은 서버가 아니에요. 릴레이�
 2. Mac 하나에서 복구 암호문구를 확실히 알고 있는지 확인합니다. 확실하지 않으면 **동기화** 화면의 **복구 암호문구 바꾸기** 에서 새로 정합니다.
 3. 그 Mac 의 **동기화** 화면에서 **연결 끊기** 를 누릅니다. 같은 기기 토큰을 쓰는 릴레이도 함께 끊깁니다.
 4. 같은 계정의 [복구 초대](#모든-기기를-잃었을-때)를 만들어 그 Mac 에서 씁니다. 값을 어떻게 합칠지 물으면 **합치기** 를 고릅니다.
-5. 다른 Mac 은 저마다 **연결 끊기** 를 누른 뒤, 첫 Mac 의 [연결 코드로 연결](#다른-mac-연결)합니다.
+5. 다른 Mac 은 저마다 **연결 끊기** 를 누른 뒤, 첫 Mac 의 [연결 코드로 연결](#다른-mac-연결)합니다. **합치기** 를 고르세요. **서버 값으로 바꾸기** 를 고르면 그 Mac 이 올리지 못한 편집이 지금 값에서 빠집니다.
 6. [릴레이를 다시 씁니다](#나중에-릴레이-쓰기).
 
 **새** 초대를 쓰면 빈 새 계정이 생기므로 복구 초대를 쓰세요.
+
+옛 주소가 이미 죽었고 암호문구**도** 모르면, 새 계정으로 다시 시작합니다.
+
+1. `TALKLOFT_PUBLIC_URL` 에 새 주소를 넣고 `docker compose up -d` 를 실행한 뒤 [새 초대를 만듭니다](#초대를-만들고-mac-연결하기).
+2. Mac 하나에서 **연결 끊기** 를 누르고, 그 초대로 연결한 뒤 복구 암호문구를 정합니다.
+3. 다른 Mac 은 저마다 **연결 끊기** 를 누른 뒤 [연결 코드로 연결](#다른-mac-연결)하고 **합치기** 를 고릅니다.
+
+Mac 마다 자기 값이 남아 있으므로 그 값들이 합쳐집니다. 서버에만 있고 어느 Mac 에도 없는 것과 **삭제한 기록**은 **잃습니다**. 지웠던 것이 아직 갖고 있던 Mac 에서 되살아날 수 있습니다. 옛 계정은 지울 때까지 서버에 남습니다.
 
 ## 기기를 잃었을 때
 
@@ -341,7 +349,13 @@ Talkloft 0.2.0 이하도 새 서버와 계속 동작합니다. 앱과 서버 사
 - **새 데이터 폴더가 이미 쓰이고 있다며 거절**: 앞선 `migrate` 가 성공했거나 어떤 기기든 이 서버를 쓴 적이 있으면 **아무것도 하지 마세요**. 데이터는 이미 옮겨져 있습니다. 옛 볼륨에서 다시 옮기면 서버가 되돌아가, 기기는 변경을 놓치고 해제한 기기가 되살아납니다.
 
   옮기기를 한 번도 마친 적이 없고 어떤 기기도 이 서버를 쓰지 않았을 때만(옮기기 전에 새 서버를 띄운 경우) `docker compose down` 뒤 `docker volume rm server_data` 를 실행하고 다시 옮깁니다. 콘솔에서 넣은 API 키, `relay.yaml`, 관리자 키, 초대도 함께 지워집니다. 이름은 `docker volume ls` 로 확인하고, `sync-server_` 볼륨은 지우지 마세요.
-- **서버가 뜨지 않고 `docker compose logs server` 에 `did not finish or is still running` 이 보임**: 앞선 옮기기가 중간에 멈췄습니다. 볼륨을 비우지 마세요. 다른 옮기기가 돌고 있지 않은지 확인하고, 남은 폴더를 지운 뒤 다시 옮깁니다.
+- **서버가 뜨지 않고 `docker compose logs server` 에 `did not finish or is still running` 이 보임**: 앞선 옮기기가 중간에 멈췄습니다. 볼륨을 비우지 마세요. 다른 옮기기가 돌고 있지 않은지 확인합니다. 먼저 서버를 멈추세요. 서버가 계속 다시 뜨고 있어, 남은 것이 지워지면 빈 `server.db` 를 만들고 옮기기가 거절됩니다.
+
+  ```bash
+  docker compose stop
+  ```
+
+  남은 폴더를 지운 뒤 다시 옮깁니다.
 
   ```bash
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /data/.migrate-*'
@@ -351,6 +365,21 @@ Talkloft 0.2.0 이하도 새 서버와 계속 동작합니다. 앱과 서버 사
 
   ```bash
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm /data/relay/relay.yaml'
+  ```
+
+  옮기기가 성공하면 `docker compose up -d` 를 실행합니다.
+
+  치우는 사이에 서버가 다시 떠서 옮기기가 ``already has `server.db` `` 라고 하면, **이 서버에 기기나 계정을 한 번도 만든 적이 없을 때만** 빈 DB 를 지워도 됩니다. 서버를 멈춘 채 확인합니다.
+
+  ```bash
+  docker compose stop
+  docker compose run --rm --no-deps server account list
+  ```
+
+  계정이 하나라도 보이면 **아무것도 지우지 마세요**. 하나도 없으면 DB 를 지우고 다시 옮깁니다.
+
+  ```bash
+  docker compose run --rm --no-deps --entrypoint sh server -c 'rm -f /data/server.db /data/server.db-wal /data/server.db-shm'
   ```
 
 ## 서버 백업하기
@@ -367,12 +396,22 @@ docker compose start
 
 백업은 `relay.yaml` 과 API 키(`relay` 폴더)를 되찾을 때 쓰며, 동기화를 되돌리는 데 쓰지 않습니다. `.env` 와 `compose.override.yaml` 은 **들어 있지 않으니** 따로 보관하세요.
 
+`relay` 폴더를 되찾으려면 서버를 멈추고, 서버가 쓰는 소유자로 복사해 넣은 뒤 다시 띄웁니다. **지금의 추론 서버 설정은 덮어써집니다.**
+
+```bash
+docker compose stop
+docker compose run --rm --no-deps --user root --entrypoint sh \
+  -v "$HOME/talkloft-backup/relay:/backup:ro" server -c 'mkdir -p /data/relay && cp -a /backup/. /data/relay/ && chown -R talkloft /data/relay'
+docker compose up -d
+```
+
 > [!WARNING]
 > **`server.db` 를 백업이나 스냅숏에서 되돌리지 마세요.** 볼륨, VM, NAS 스냅숏도 같습니다. 기기는 서버의 순번이 늘기만 한다고 믿으므로, 되돌린 서버에서는 변경을 놓칩니다. 해제한 기기도 되살아납니다. 서버 데이터를 잃었거나 되돌렸으면 `docker compose exec server talkloft-server account delete <ACCOUNT_ID> --yes` 로 계정을 지우고 새 초대로 다시 연결하세요. 각 기기에는 자기 값이 그대로 있습니다.
 
 ### 다른 기계로 옮기기
 
-1. 옛 기계에서 서버를 멈추고, 데이터를 **새** 폴더로 복사한 뒤, 다시 뜨지 않게 컨테이너를 지웁니다.
+1. 기기가 새 기계에 다른 주소로 닿게 되면, 옛 서버가 도는 동안 복구 암호문구를 알고 있는지 먼저 확인합니다([동기화를 새 주소로 옮기기](#동기화를-새-주소로-옮기기) 2단계).
+2. 옛 기계에서 서버를 멈추고, 데이터를 **새** 폴더로 복사한 뒤, 다시 뜨지 않게 컨테이너를 지웁니다.
 
    ```bash
    docker compose stop
@@ -380,14 +419,14 @@ docker compose start
    docker compose down
    ```
 
-2. 폴더를 새 기계로 복사합니다. 새 기계에는 `talkloft-move` 가 아직 없어야 합니다.
+3. 폴더를 새 기계로 복사합니다. 새 기계에는 `talkloft-move` 가 아직 없어야 합니다.
 
    ```bash
    scp -rp "$HOME/talkloft-move" <user>@<new-server>:
    ```
 
-3. 새 기계에서 저장소를 클론하고 `.env`, `compose.override.yaml`, 그 둘이 가리키는 시크릿 파일을 옮깁니다. `.env` 의 IP 주소는 새 기계의 것으로 바꿉니다.
-4. 거기서 서버를 한 번도 띄우기 전에 데이터를 넣고 띄웁니다.
+4. 새 기계에서 저장소를 클론하고 `.env`, `compose.override.yaml`, 그 둘이 가리키는 시크릿 파일을 옮깁니다. `.env` 의 IP 주소는 새 기계의 것으로 바꿉니다.
+5. 거기서 서버를 한 번도 띄우기 전에 데이터를 넣고 띄웁니다.
 
    ```bash
    docker compose run --rm --build --no-deps --user root --entrypoint sh \

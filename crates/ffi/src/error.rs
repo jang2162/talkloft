@@ -174,6 +174,7 @@ impl From<SecretError> for TalkloftError {
         let mapped = match &error {
             SecretError::EmptyName => Self::config("empty_key_name", ""),
             SecretError::EmptyKey => Self::config("empty_key", ""),
+            SecretError::OtherServer { .. } => Self::config("token_other_server", ""),
             SecretError::MissingKeychain { name } | SecretError::Store { name, .. } => Self::Auth {
                 reference: format!("keychain:{name}"),
             },

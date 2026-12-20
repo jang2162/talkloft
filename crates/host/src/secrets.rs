@@ -12,7 +12,29 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use secrecy::{ExposeSecret, SecretString};
+use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType, SttProviderConfig};
 use talkloft_config::{ConfigSet, SecretRef};
+
+mod binding;
+pub(crate) use binding::origin;
+pub use binding::same_origin;
+
+/// `llm.providers.<id>` 가 실제로 요청을 보내는 주소. 알 수 없으면 빈 글이다.
+pub(crate) fn llm_destination(provider: &LlmProviderConfig) -> &str {
+    provider.base_url.as_deref().unwrap_or(match provider.kind {
+        LlmProviderType::Anthropic => talkloft_llm::AnthropicLlm::DEFAULT_BASE_URL,
+        LlmProviderType::OpenaiCompatible => "",
+    })
+}
+
+/// `stt.providers.<id>` 가 실제로 요청을 보내는 주소. 알 수 없으면 빈 글이다.
+pub(crate) fn stt_destination(provider: &SttProviderConfig) -> &str {
+    provider
+        .base_url
+        .as_deref()
+        .or_else(|| provider.kind.default_base_url())
+        .unwrap_or_default()
+}
 
 /// 키 하나를 이름으로 읽고 쓰는 저장소.
 pub trait SecretStore: Send + Sync {
@@ -102,16 +124,24 @@ impl Secrets {
 
     /// 빈 값은 없는 것으로 본다. 빈 키를 보내면 제공자가 401 을 받을 뿐이라, 어디가 비었는지 여기서
     /// 알리는 편이 낫다.
-    pub fn resolve(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
+    ///
+    /// `destination` 은 이 키를 실은 요청을 보낼 주소다. 릴레이 토큰은 받은 서버의 origin 이 아니면 주지 않는다(D-93).
+    pub fn resolve(
+        &self,
+        reference: &SecretRef,
+        destination: &str,
+    ) -> Result<SecretString, SecretError> {
         match reference {
             SecretRef::Keychain(name) => {
                 let value = self.store.get(name).map_err(|source| SecretError::Store {
                     name: name.clone(),
                     source,
                 })?;
-                value
+                let value = value
                     .filter(|v| !v.expose_secret().is_empty())
-                    .ok_or_else(|| SecretError::MissingKeychain { name: name.clone() })
+                    .ok_or_else(|| SecretError::MissingKeychain { name: name.clone() })?;
+                binding::check(self.store.as_ref(), name, &value, destination)?;
+                Ok(value)
             }
             SecretRef::Env(name) => {
                 let value = (self.env)(name)
@@ -140,6 +170,24 @@ impl Secrets {
                 name: name.to_owned(),
                 source,
             })
+    }
+
+    /// `keychain:<name>` 의 `token` 이 `destination` 에서 받은 것이라고 적는다(릴레이 토큰, D-93).
+    pub(crate) fn bind_token(
+        &self,
+        name: &str,
+        token: &SecretString,
+        destination: &str,
+    ) -> Result<(), SecretError> {
+        binding::write(self.store.as_ref(), name, token, destination)
+    }
+
+    /// [`Secrets::bind_token`] 의 기록을 지운다. 토큰을 지운 **뒤에** 부른다. 지우지 못하면 경고만 남긴다 — 남은 기록은
+    /// 지문이 다른 토큰에는 아무것도 하지 않는다.
+    pub(crate) fn forget_binding(&self, name: &str) {
+        if let Err(error) = binding::delete(self.store.as_ref(), name) {
+            tracing::warn!(%error, "relay token origin record not removed");
+        }
     }
 
     /// 보안 저장소 자체. API 키 밖의 비밀(동기화 키·기기 토큰, [`crate::sync`])을 이 저장소에 둘 때 쓴다.
@@ -177,6 +225,11 @@ pub enum SecretError {
     MissingEnv { name: String },
     #[error("환경 변수 `{name}` 의 값이 UTF-8 이 아니다 (`env:{name}`)")]
     EnvNotUnicode { name: String },
+    /// 릴레이 토큰을 받은 origin 과 보낼 주소의 origin 이 다르다(D-93). 주소와 토큰은 싣지 않는다.
+    #[error(
+        "`keychain:{name}` 의 토큰은 다른 서버에서 받은 것이라 보내지 않는다 — 릴레이에 다시 연결한다"
+    )]
+    OtherServer { name: String },
     #[error("키 이름이 비어 있다")]
     EmptyName,
     #[error("빈 키는 저장하지 않는다")]
@@ -199,6 +252,8 @@ pub struct ApiKeyStatus {
     pub reference: SecretRef,
     /// 이 키를 쓰는 제공자 ID(LLM 제공자 먼저, 그다음 원격 STT, 각각 ID 순).
     pub providers: Vec<String>,
+    /// 그 가운데 토큰을 받은 서버가 아닌 곳을 가리키는 제공자(D-93). 비어 있지 않으면 `state` 는 [`SecretError::OtherServer`] 다.
+    pub other_server: Vec<String>,
     /// 읽어 본 결과. 없음과 읽지 못함은 [`SecretError::is_missing`] 으로 가른다.
     pub state: Result<(), SecretError>,
 }
@@ -213,7 +268,7 @@ pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyStatus> {
         .llm
         .providers
         .iter()
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r, llm_destination(p))));
     let mut remotes = set.stt_remotes_in_use();
     remotes.extend(config.stt.remote.clone());
     let remote = config
@@ -221,18 +276,29 @@ pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyStatus> {
         .providers
         .iter()
         .filter(|(id, _)| remotes.contains(*id))
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r, stt_destination(p))));
     let mut keys: Vec<ApiKeyStatus> = Vec::new();
-    for (id, reference) in llm.chain(remote) {
-        if let Some(status) = keys.iter_mut().find(|k| &k.reference == reference) {
-            status.providers.push(id.clone());
-            continue;
+    for (id, reference, destination) in llm.chain(remote) {
+        let state = secrets.resolve(reference, destination).map(drop);
+        let elsewhere = matches!(state, Err(SecretError::OtherServer { .. }));
+        let index = keys.iter().position(|k| &k.reference == reference);
+        let status = match index {
+            Some(index) => &mut keys[index],
+            None => {
+                keys.push(ApiKeyStatus {
+                    reference: reference.clone(),
+                    providers: Vec::new(),
+                    other_server: Vec::new(),
+                    state: state.clone(),
+                });
+                keys.last_mut().expect("just pushed")
+            }
+        };
+        status.providers.push(id.clone());
+        if elsewhere {
+            status.other_server.push(id.clone());
+            status.state = state;
         }
-        keys.push(ApiKeyStatus {
-            reference: reference.clone(),
-            providers: vec![id.clone()],
-            state: secrets.resolve(reference).map(drop),
-        });
     }
     keys
 }
@@ -260,7 +326,7 @@ mod tests {
         let secrets = secrets_with(store);
 
         let key = secrets
-            .resolve(&SecretRef::Keychain("anthropic".into()))
+            .resolve(&SecretRef::Keychain("anthropic".into()), "")
             .unwrap();
 
         assert_eq!(key.expose_secret(), CANARY);
@@ -271,7 +337,7 @@ mod tests {
         let secrets = secrets_with(Arc::new(MemorySecretStore::new()));
 
         let key = secrets
-            .resolve(&SecretRef::Env("TALKLOFT_TEST_KEY".into()))
+            .resolve(&SecretRef::Env("TALKLOFT_TEST_KEY".into()), "")
             .unwrap();
 
         assert_eq!(key.expose_secret(), CANARY);
@@ -287,7 +353,7 @@ mod tests {
 
         assert_eq!(
             secrets
-                .resolve(&SecretRef::Keychain("openai".into()))
+                .resolve(&SecretRef::Keychain("openai".into()), "")
                 .unwrap_err(),
             SecretError::MissingKeychain {
                 name: "openai".into()
@@ -295,7 +361,7 @@ mod tests {
         );
         assert_eq!(
             secrets
-                .resolve(&SecretRef::Keychain("blank".into()))
+                .resolve(&SecretRef::Keychain("blank".into()), "")
                 .unwrap_err(),
             SecretError::MissingKeychain {
                 name: "blank".into()
@@ -303,14 +369,14 @@ mod tests {
         );
         assert_eq!(
             secrets
-                .resolve(&SecretRef::Env("TALKLOFT_EMPTY".into()))
+                .resolve(&SecretRef::Env("TALKLOFT_EMPTY".into()), "")
                 .unwrap_err(),
             SecretError::MissingEnv {
                 name: "TALKLOFT_EMPTY".into()
             }
         );
         let error = secrets
-            .resolve(&SecretRef::Env("NOT_SET".into()))
+            .resolve(&SecretRef::Env("NOT_SET".into()), "")
             .unwrap_err();
         assert!(error.to_string().contains("NOT_SET"), "{error}");
     }
@@ -379,7 +445,7 @@ mod tests {
             .unwrap();
         let secrets = secrets_with(Arc::clone(&store));
         let key = secrets
-            .resolve(&SecretRef::Keychain("anthropic".into()))
+            .resolve(&SecretRef::Keychain("anthropic".into()), "")
             .unwrap();
 
         let rendered = format!(

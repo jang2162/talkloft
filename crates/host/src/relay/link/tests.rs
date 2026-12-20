@@ -26,6 +26,17 @@ struct Recording {
     locked: Mutex<Option<String>>,
     /// 이 이름의 `delete` 는 실패한다.
     undeletable: Mutex<Option<String>>,
+    /// 지금까지의 `get`·`set`·`delete` 와 그 가운데 실패시킬 것.
+    calls: Mutex<Vec<String>>,
+    fault: Mutex<Option<Fault>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    /// 이 번째(0부터) 호출 하나만 실패한다.
+    Only(usize),
+    /// 이 번째부터 모두 실패한다(거기서 멈춘 것과 같다).
+    From(usize),
 }
 
 impl Recording {
@@ -36,10 +47,32 @@ impl Recording {
     fn lock(&self, name: Option<&str>) {
         *self.locked.lock().unwrap() = name.map(str::to_owned);
     }
+
+    /// 이제부터의 호출을 새로 세고 `fault` 를 건다.
+    fn fail(&self, fault: Option<Fault>) {
+        self.calls.lock().unwrap().clear();
+        *self.fault.lock().unwrap() = fault;
+    }
+
+    fn call(&self, op: &str, name: &str) -> Result<(), StoreError> {
+        let mut calls = self.calls.lock().unwrap();
+        let at = calls.len();
+        calls.push(format!("{op} {name}"));
+        let failed = match *self.fault.lock().unwrap() {
+            Some(Fault::Only(n)) => at == n,
+            Some(Fault::From(n)) => at >= n,
+            None => false,
+        };
+        if failed {
+            return Err(StoreError::new("injected"));
+        }
+        Ok(())
+    }
 }
 
 impl SecretStore for Recording {
     fn get(&self, name: &str) -> Result<Option<SecretString>, StoreError> {
+        self.call("get", name)?;
         if self.locked.lock().unwrap().as_deref() == Some(name) {
             return Err(StoreError::new("locked"));
         }
@@ -47,6 +80,7 @@ impl SecretStore for Recording {
     }
     fn set(&self, name: &str, value: &SecretString) -> Result<(), StoreError> {
         use secrecy::ExposeSecret;
+        self.call("set", name)?;
         if self.refused.lock().unwrap().as_deref() == Some(value.expose_secret()) {
             return Err(StoreError::new("refused"));
         }
@@ -54,6 +88,7 @@ impl SecretStore for Recording {
         self.inner.set(name, value)
     }
     fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        self.call("delete", name)?;
         if self.undeletable.lock().unwrap().as_deref() == Some(name) {
             return Err(StoreError::new("undeletable"));
         }
@@ -511,9 +546,9 @@ fn only_the_same_scheme_host_and_port_keeps_a_key() {
         "https://b.ts.net\\x",
         "https://b.ts.net:x",
     ] {
-        assert_eq!(origin(unreadable), None, "{unreadable}");
+        assert_eq!(crate::secrets::origin(unreadable), None, "{unreadable}");
     }
-    assert_eq!(origin("HTTP://[::1]:80/a"), origin("http://[::1]"));
+    assert!(same_origin("HTTP://[::1]:80/a", "http://[::1]"));
 }
 
 /// 키를 남기는 제공자와 지울 제공자가 함께면, 새 토큰을 넣은 뒤 한 번 더 써서 앱이 남은 제공자를 키 있게 다시 만든다.
@@ -885,4 +920,323 @@ fn a_half_done_release_reports_only_what_it_removed() {
     assert!(matches!(failed.error, RelayLinkError::Write(_)));
     assert_eq!(failed.released, ["home"]);
     assert_eq!(release_synced(&opened.host).unwrap(), ["office"]);
+}
+
+// ---- 토큰을 받은 서버에 묶기(D-93) ----
+
+const A: &str = "https://a.ts.net";
+const B: &str = "https://b.ts.net";
+
+fn key(opened: &Opened, name: &str, destination: &str) -> Result<String, SecretError> {
+    use secrecy::ExposeSecret;
+    opened
+        .host
+        .secrets()
+        .resolve(
+            &talkloft_config::SecretRef::Keychain(name.to_owned()),
+            destination,
+        )
+        .map(|k| k.expose_secret().to_owned())
+}
+
+fn connect_to(
+    target: &impl RelaySettings,
+    url: &str,
+    token: &str,
+) -> Result<Connected, RelayLinkError> {
+    connect_token(target, "home", url, SecretString::from(token))
+}
+
+fn record(opened: &Opened, name: &str) -> Option<String> {
+    use secrecy::ExposeSecret;
+    opened
+        .store
+        .inner
+        .get(name)
+        .unwrap()
+        .map(|v| v.expose_secret().to_owned())
+}
+
+#[test]
+fn a_connected_token_goes_only_to_the_server_it_came_from() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    assert_eq!(
+        key(&opened, "relay-home", "https://A.ts.net.:443/v1").unwrap(),
+        TOKEN
+    );
+    for elsewhere in [
+        B,
+        "http://a.ts.net",
+        "https://a.ts.net:8443",
+        "",
+        "a.ts.net",
+    ] {
+        let error = key(&opened, "relay-home", elsewhere).unwrap_err();
+        assert!(
+            matches!(error, SecretError::OtherServer { .. }),
+            "{elsewhere} {error:?}"
+        );
+        assert!(!error.is_missing());
+        let text = format!("{error} {error:?}");
+        assert!(!text.contains(TOKEN) && !text.contains("ts.net"), "{text}");
+    }
+    // 기록에는 토큰 값이 없다.
+    assert!(
+        !record(&opened, "relay_origin.home")
+            .unwrap()
+            .contains(TOKEN)
+    );
+    // 순서는 기록 → 토큰이다.
+    assert_eq!(opened.sets(), ["relay_origin.home", "relay-home"]);
+}
+
+/// 기록이 없는 토큰(앞 판, API 키 화면)과, 토큰만 바뀌어 지문이 다른 토큰은 지금처럼 준다.
+#[test]
+fn a_token_without_a_matching_record_is_an_old_token() {
+    let opened = open();
+    put_named(&opened, "relay-home", OLD_TOKEN);
+    assert_eq!(key(&opened, "relay-home", B).unwrap(), OLD_TOKEN);
+
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    put_named(&opened, "relay-home", OLD_TOKEN);
+    assert_eq!(key(&opened, "relay-home", B).unwrap(), OLD_TOKEN);
+}
+
+#[test]
+fn a_record_that_cannot_be_read_gives_no_token() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    for unknown in ["", "not json", "{\"v\":2}", "{\"v\":1,\"origin\":\"x\"}"] {
+        put_named(&opened, "relay_origin.home", unknown);
+        let error = key(&opened, "relay-home", A).unwrap_err();
+        assert!(
+            matches!(error, SecretError::Store { .. }),
+            "{unknown} {error:?}"
+        );
+        assert!(!error.is_missing());
+        assert!(!format!("{error} {error:?}").contains(TOKEN));
+    }
+    opened.store.lock(Some("relay_origin.home"));
+    assert!(matches!(
+        key(&opened, "relay-home", A),
+        Err(SecretError::Store { .. })
+    ));
+}
+
+#[test]
+fn a_failed_reconnect_keeps_the_previous_token_bound_to_the_previous_server() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    fail_settings_writes(&opened);
+    connect_to(&opened.host, B, OLD_TOKEN).unwrap_err();
+    assert_eq!(key(&opened, "relay-home", A).unwrap(), TOKEN);
+    assert!(matches!(
+        key(&opened, "relay-home", B),
+        Err(SecretError::OtherServer { .. })
+    ));
+}
+
+#[test]
+fn reconnecting_moves_the_binding() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    connect_to(&opened.host, B, TOKEN).unwrap();
+    assert_eq!(key(&opened, "relay-home", B).unwrap(), TOKEN);
+    assert!(matches!(
+        key(&opened, "relay-home", A),
+        Err(SecretError::OtherServer { .. })
+    ));
+}
+
+/// 연결의 저장소 호출을 하나씩 실패시키고, 거기서 멈춘 것처럼 뒤를 모두 실패시켜도, 동기화 토큰이 기록 없이 남지 않는다.
+#[test]
+fn no_store_failure_leaves_the_sync_token_unbound() {
+    let mut stops = std::collections::BTreeSet::new();
+    for connected_before in [false, true] {
+        for from in [false, true] {
+            for at in 0.. {
+                let opened = open();
+                gateway(&opened, B);
+                if connected_before {
+                    connect_to(&opened.host, A, OLD_TOKEN).unwrap();
+                    gateway(&opened, B);
+                }
+                let fault = if from {
+                    Fault::From(at)
+                } else {
+                    Fault::Only(at)
+                };
+                opened.store.fail(Some(fault));
+                let result = connect_to(&opened.host, B, TOKEN);
+                let calls = opened.store.calls.lock().unwrap().clone();
+                opened.store.fail(None);
+                let Some(call) = calls.get(at) else { break };
+
+                let stored = opened.token("relay-home");
+                if stored.as_deref() == Some(TOKEN) {
+                    assert!(
+                        matches!(
+                            key(&opened, "relay-home", A),
+                            Err(SecretError::OtherServer { .. })
+                        ),
+                        "{connected_before} {from} {at} {call}"
+                    );
+                }
+                stops.insert(format!(
+                    "{connected_before} {from} {at:02} {call}: ok={} token={}",
+                    result.is_ok(),
+                    match stored.as_deref() {
+                        Some(TOKEN) => "new",
+                        Some(_) => "old",
+                        None => "none",
+                    }
+                ));
+            }
+        }
+    }
+    println!("{}", stops.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn disconnecting_removes_the_record_and_only_warns_when_it_cannot() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    disconnect(&opened.host, "home").unwrap();
+    assert_eq!(record(&opened, "relay_origin.home"), None);
+
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    *opened.store.undeletable.lock().unwrap() = Some("relay_origin.home".to_owned());
+    let done = disconnect(&opened.host, "home").unwrap();
+    assert!(done.token_deleted);
+    assert_eq!(opened.token("relay-home"), None);
+    assert!(opened.pipeline()["relays"].get("home").is_none());
+}
+
+/// 설정 쓰기에 실패한 끊기는 토큰도 기록도 남긴다.
+#[test]
+fn a_failed_disconnect_keeps_the_binding() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    fail_settings_writes(&opened);
+    disconnect(&opened.host, "home").unwrap_err();
+    assert_eq!(key(&opened, "relay-home", A).unwrap(), TOKEN);
+    assert!(matches!(
+        key(&opened, "relay-home", B),
+        Err(SecretError::OtherServer { .. })
+    ));
+}
+
+/// 설정에 없는 릴레이의 사본(제공자나 다른 릴레이 칸이 가리키는 것, `home`)도 동기화를 끊을 때 지운다(D-93 결정 5).
+#[test]
+fn disconnecting_sync_also_removes_copies_the_settings_no_longer_list() {
+    let opened = open();
+    put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+    opened.write(
+        "stt.providers.remote",
+        json!({ "type": "openai_compatible", "base_url": A, "model": "m", "api_key": "keychain:relay-Gone.x" }),
+    );
+    opened.write(
+        "pipeline.relays.work",
+        json!({ "base_url": A, "token": "keychain:relay-old" }),
+    );
+    for name in ["relay-Gone.x", "relay-old", "relay-home", "relay-unrelated"] {
+        put_named(&opened, name, TOKEN);
+    }
+    put_named(&opened, "relay_origin.home", "{}");
+    // 화면의 목록에는 설정에 있는 릴레이만 나온다.
+    assert!(synced_relays(&opened.host).unwrap().is_empty());
+
+    let watching = Watching::new(&opened);
+    assert!(disconnect_synced(&watching).unwrap().is_empty());
+    assert_eq!(*watching.writes.lock().unwrap(), 0);
+    for name in ["relay-Gone.x", "relay-old", "relay-home"] {
+        assert_eq!(opened.token(name), None, "{name}");
+    }
+    assert_eq!(record(&opened, "relay_origin.home"), None);
+    assert!(opened.token("relay-unrelated").is_some());
+}
+
+/// 설정에 없는 사본을 읽거나 지우지 못해도 끊기는 막히지 않는다.
+#[test]
+fn a_leftover_copy_that_cannot_be_removed_does_not_block_disconnecting() {
+    let opened = open();
+    put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+    put_named(&opened, "relay-home", TOKEN);
+    opened.store.lock(Some("relay-home"));
+    disconnect_synced(&opened.host).unwrap();
+    opened.store.lock(None);
+    *opened.store.undeletable.lock().unwrap() = Some("relay-home".to_owned());
+    disconnect_synced(&opened.host).unwrap();
+}
+
+#[test]
+fn the_key_list_shows_which_provider_points_away_from_the_token_server() {
+    let opened = open();
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    gateway(&opened, A);
+    opened.write("llm.providers.gate.base_url", json!(B));
+    opened.write("llm.chain", json!(["gate"]));
+    opened.write("stt.remote", json!("remote"));
+    let set = opened.host.stored_settings().unwrap().set;
+    let listed = crate::secrets::api_key_status(&set, opened.host.secrets());
+    let status: Vec<_> = listed
+        .iter()
+        .filter(|k| k.reference == talkloft_config::SecretRef::Keychain("relay-home".into()))
+        .collect();
+    assert_eq!(status.len(), 1, "{listed:?}");
+    assert!(
+        matches!(status[0].state, Err(SecretError::OtherServer { .. })),
+        "{status:?}"
+    );
+    assert_eq!(status[0].providers, ["gate", "remote"]);
+    assert_eq!(status[0].other_server, ["gate"]);
+}
+
+/// 기록·지문·주소·토큰은 로그에 나가지 않는다.
+#[test]
+fn the_binding_never_reaches_the_log() {
+    talkloft_core::test_support::run_log_child(
+        "relay::link::tests::the_binding_never_reaches_the_log_child",
+    );
+}
+
+#[test]
+#[ignore = "자식 프로세스 전용: the_binding_never_reaches_the_log 가 띄운다"]
+fn the_binding_never_reaches_the_log_child() {
+    let Some(logs) = talkloft_core::test_support::capture_logs() else {
+        return;
+    };
+    let opened = open();
+    connect_to(&opened.host, "https://CANARY-host.ts.net", TOKEN).unwrap();
+    gateway(&opened, "https://CANARY-other.ts.net");
+    opened.write("llm.chain", json!(["gate"]));
+    opened.write("stt.remote", json!("remote"));
+    let set = opened.host.stored_settings().unwrap().set;
+    crate::secrets::api_key_status(&set, opened.host.secrets());
+    let fingerprint: Value =
+        serde_json::from_str(&record(&opened, "relay_origin.home").unwrap()).unwrap();
+    let fingerprint = fingerprint["token_sha256"].as_str().unwrap().to_owned();
+    *opened.store.undeletable.lock().unwrap() = Some("relay_origin.home".to_owned());
+    disconnect(&opened.host, "home").unwrap();
+
+    let lines = logs.take();
+    assert!(
+        lines.iter().any(|l| l.contains("relay disconnected")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("has no API key")),
+        "{lines:?}"
+    );
+    for secret in [
+        TOKEN,
+        fingerprint.as_str(),
+        "CANARY-host",
+        "canary-host",
+        "canary-other",
+        "CANARY-other",
+    ] {
+        assert!(lines.iter().all(|l| !l.contains(secret)), "{secret}");
+    }
 }

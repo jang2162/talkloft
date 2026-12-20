@@ -245,9 +245,15 @@ pub(crate) async fn check_stt(
         });
     };
     let check = runtime.spawn(request.send()).await?;
-    Ok(SttCheckView {
-        code: talkloft_host::stt_check_code(&check).to_owned(),
-        status: talkloft_host::stt_check_status(&check),
+    Ok(match check {
+        Ok(check) => SttCheckView {
+            code: talkloft_host::stt_check_code(&check).to_owned(),
+            status: talkloft_host::stt_check_status(&check),
+        },
+        Err(talkloft_host::TokenOtherServer) => SttCheckView {
+            code: "token_other_server".to_owned(),
+            status: None,
+        },
     })
 }
 

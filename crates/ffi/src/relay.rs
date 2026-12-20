@@ -10,11 +10,12 @@ use secrecy::SecretString;
 use talkloft_config::pipeline::{RELAY_SECRET_PREFIX, RelayConfig};
 use talkloft_config::{ConfigSet, SecretRef};
 use talkloft_host::Host;
+use talkloft_host::SecretError;
 use talkloft_host::relay::relay_proto::{
     Destination, RelayInfo, Retention, UpstreamInfo, UpstreamRole, UpstreamStatus,
 };
 use talkloft_host::relay::{
-    self as host_relay, PipelineDisclosure, RelayCheckFailure, RelayLinkError,
+    self as host_relay, DEFAULT_RELAY_ID, PipelineDisclosure, RelayCheckFailure, RelayLinkError,
 };
 use talkloft_host::sync::RelayOffer;
 
@@ -60,9 +61,6 @@ pub struct SyncRelayOfferView {
     /// 지금 쓰는 릴레이가 이미 이 서버의 것이다. 화면은 제안하지 않는다.
     pub already_used: bool,
 }
-
-/// 새로 잇는 릴레이의 ID 가 없을 때의 이름.
-const DEFAULT_RELAY_ID: &str = "home";
 
 /// 연결 확인 결과(`/v1/info`, 릴레이의 자기 신고).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -422,6 +420,10 @@ fn check_error(relay_id: &str, failure: &RelayCheckFailure) -> TalkloftError {
     tracing::warn!(relay = relay_id, error = %failure, code = failure.code(), "relay check failed");
     match failure {
         RelayCheckFailure::UnknownRelay(_) => config_error("unknown_relay", "pipeline.relays"),
+        RelayCheckFailure::Token(SecretError::OtherServer { .. }) => config_error(
+            "token_other_server",
+            format!("pipeline.relays.{relay_id}.base_url"),
+        ),
         RelayCheckFailure::Token(_) => TalkloftError::Auth {
             reference: format!("keychain:{RELAY_SECRET_PREFIX}{relay_id}"),
         },

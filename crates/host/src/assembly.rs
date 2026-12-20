@@ -18,7 +18,7 @@ use talkloft_core::{
 };
 use talkloft_llm::BuildError;
 
-use crate::secrets::{SecretError, Secrets};
+use crate::secrets::{SecretError, Secrets, llm_destination, stt_destination};
 
 /// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-28 에서 Qwen3-ASR-1.7B(D-44 기본) 지연 측정으로 다시 정한다.
 ///
@@ -630,7 +630,11 @@ fn build_remote_stt(
         .get(name)
         .filter(|p| p.kind.is_remote())
         .ok_or_else(|| AssemblyError::UnknownRemoteStt(name.to_owned()))?;
-    let (key, problem) = match provider.api_key.as_ref().map(|r| secrets.resolve(r)) {
+    let (key, problem) = match provider
+        .api_key
+        .as_ref()
+        .map(|r| secrets.resolve(r, stt_destination(provider)))
+    {
         None => (None, None),
         Some(Ok(key)) => (Some(key), None),
         Some(Err(error)) => {
@@ -677,7 +681,11 @@ fn build_llm_provider(
         .providers
         .get(name)
         .ok_or_else(|| AssemblyError::UnknownLlmProvider(name.to_owned()))?;
-    let (key, problem) = match provider.api_key.as_ref().map(|r| secrets.resolve(r)) {
+    let (key, problem) = match provider
+        .api_key
+        .as_ref()
+        .map(|r| secrets.resolve(r, llm_destination(provider)))
+    {
         None => (None, None),
         Some(Ok(key)) => (Some(key), None),
         Some(Err(error)) => {

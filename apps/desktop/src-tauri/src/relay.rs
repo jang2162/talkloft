@@ -39,7 +39,7 @@ use crate::shell::{Services, Shell};
 
 /// 데스크톱이 연결하는 릴레이의 ID. 화면은 릴레이 하나를 다룬다 — 이미 있으면 그 ID 로 다시 연결한다(주소·토큰만 바뀜).
 /// URI 에는 ID 가 없다(relay-proto). 설계 문서의 예와 같은 이름이다.
-pub const DESKTOP_RELAY_ID: &str = "home";
+pub const DESKTOP_RELAY_ID: &str = host_relay::DEFAULT_RELAY_ID;
 
 /// 게이트웨이(OpenAI 호환 주소)의 모델 이름. 릴레이는 요청의 `model` 을 보지 않는다(relay.md 「게이트웨이」) — 새 제공자를
 /// 만들 때만 쓴다(`openai_compatible` 은 모델이 필수다).

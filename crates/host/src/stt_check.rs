@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use crate::secrets::{SecretError, stt_destination};
 use talkloft_config::ConfigSet;
 use talkloft_config::config_file::SttProviderConfig;
 use talkloft_llm::{SecretString, SttCheck};
@@ -30,7 +31,16 @@ pub struct SttCheckRequest {
     provider: SttProviderConfig,
     language: Option<String>,
     key: Option<SecretString>,
+    /// 키를 다른 서버에서 받아 주지 않았다(D-93). 보내지 않는다.
+    other_server: bool,
 }
+
+/// 제공자의 키(릴레이 토큰)를 그 주소에서 받지 않아 확인 요청을 보내지 않았다(D-93).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenOtherServer;
+
+/// 연결 확인의 결과.
+pub type SttCheckResult = Result<SttCheck, TokenOtherServer>;
 
 // 주소(userinfo)·키를 찍지 않는다.
 impl fmt::Debug for SttCheckRequest {
@@ -53,6 +63,7 @@ impl SttCheckRequest {
             provider: provider.clone(),
             language,
             key,
+            other_server: false,
         })
     }
 
@@ -63,12 +74,18 @@ impl SttCheckRequest {
         let key = provider
             .api_key
             .as_ref()
-            .and_then(|reference| secrets.resolve(reference).ok());
-        Self::new(set, remote, key)
+            .map(|reference| secrets.resolve(reference, stt_destination(provider)));
+        let other_server = matches!(key, Some(Err(SecretError::OtherServer { .. })));
+        let mut request = Self::new(set, remote, key.and_then(Result::ok))?;
+        request.other_server = other_server;
+        Some(request)
     }
 
     /// 요청을 보낸다. 로그에는 분류와 상태 코드만 남긴다.
-    pub async fn send(self) -> SttCheck {
+    pub async fn send(self) -> SttCheckResult {
+        if self.other_server {
+            return Err(TokenOtherServer);
+        }
         let check =
             talkloft_llm::check_connection(&self.provider, self.language.as_deref(), self.key)
                 .await;
@@ -77,7 +94,7 @@ impl SttCheckRequest {
             status = stt_check_status(&check),
             "remote stt connection checked"
         );
-        check
+        Ok(check)
     }
 }
 
@@ -168,12 +185,12 @@ mod tests {
         let secrets = Secrets::new(Arc::clone(&store) as Arc<dyn SecretStore>, |_| None);
 
         let request = SttCheckRequest::resolving(&s, &secrets, Some("keyed")).unwrap();
-        assert!(matches!(request.send().await, SttCheck::Connected(_)));
+        assert!(matches!(request.send().await, Ok(SttCheck::Connected(_))));
 
         // 키 참조가 있는데 키가 없으면 보내지 않고 「키가 없음」이다.
         let empty = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
         let request = SttCheckRequest::resolving(&s, &empty, Some("keyed")).unwrap();
-        assert_eq!(request.send().await, SttCheck::MissingKey);
+        assert_eq!(request.send().await, Ok(SttCheck::MissingKey));
     }
 
     /// 저장된 `stt.language` 가 요청에 실린다(E 리뷰 이월). 언어를 버리면 Deepgram 은 `detect_language=true` 로 가서
@@ -206,7 +223,7 @@ mod tests {
         let key = Some(SecretString::from("dg-key".to_owned()));
         let request = SttCheckRequest::new(&s, None, key).unwrap();
         assert!(
-            matches!(request.send().await, SttCheck::Connected(_)),
+            matches!(request.send().await, Ok(SttCheck::Connected(_))),
             "언어 ko 가 실려야 가짜 서버가 받는다"
         );
     }

@@ -621,6 +621,8 @@ pub enum RemoteCheck {
     InvalidAddress,
     /// 원격 서버를 저장하지 않았다.
     NotConfigured,
+    /// 주소가 릴레이 토큰을 받은 서버가 아니라 보내지 않았다(D-93).
+    TokenOtherServer,
 }
 
 impl From<SttCheck> for RemoteCheck {
@@ -655,7 +657,10 @@ pub fn check_request(
 /// 명령의 뒤 절반: 보내고 화면 분류로 옮긴다. 요청이 없으면 「원격 서버를 먼저 저장한다」다. 누를 때만 부른다(규칙 11).
 pub async fn send_check(request: Option<SttCheckRequest>) -> RemoteCheck {
     match request {
-        Some(request) => RemoteCheck::from(request.send().await),
+        Some(request) => request
+            .send()
+            .await
+            .map_or(RemoteCheck::TokenOtherServer, RemoteCheck::from),
         None => RemoteCheck::NotConfigured,
     }
 }

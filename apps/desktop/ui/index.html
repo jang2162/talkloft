@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      비워 둔다. Tauri 는 출시 빌드의 style 요소에 nonce 를 넣고 CSP 의 style-src 에 같은 값을 더한다. 미리보기 에디터가
+      만드는 style 요소가 그 nonce 를 쓴다(preview/editor/TextEditor.tsx 의 styleNonce).
+    -->
+    <style id="style-nonce"></style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>talkloft</title>
   </head>

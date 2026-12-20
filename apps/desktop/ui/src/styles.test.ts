@@ -14,7 +14,7 @@ const THEMES = { light, dark: { ...light, ...dark } };
 const SURFACES = ["bg", "side", "panel", "pill-bg"];
 /** [글자나 선, 바탕들, 모자라면 안 되는 대비] */
 const RULES: [string, string[], number][] = [
-  ["fg", [...SURFACES, "accent-soft", "ins", "del"], 4.5],
+  ["fg", [...SURFACES, "accent-soft", "ins", "del", "sel", "sel-idle"], 4.5],
   ["muted", SURFACES, 4.5],
   ["accent", [...SURFACES, "accent-soft"], 4.5],
   ["accent-fg", ["accent", "accent-hover", "accent-active"], 4.5],

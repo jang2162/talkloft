@@ -40,6 +40,9 @@
   /* 미리보기의 문장 안 차이: 넣은 말 바탕, 지운 말 바탕(글자는 --fg 그대로라 대비는 바탕 위 글자와 같다). */
   --ins: #dff3e7;
   --del: #fde4e1;
+  /* 에디터의 선택 바탕(포커스가 있을 때, 없을 때). */
+  --sel: #b5dbe5;
+  --sel-idle: #d3dde1;
   /* 통계 차트 계열색(프로필·선). 바탕 위 막대·선으로 3:1 이상 */
   --chart-1: #0083a3;
   --chart-2: #c2410c;
@@ -85,6 +88,8 @@
     --rec: #ff6b63;
     --ins: #173a27;
     --del: #45201d;
+    --sel: #1f5563;
+    --sel-idle: #36444a;
     --chart-1: #2dc2e0;
     --chart-2: #fb923c;
     --chart-3: #b9a5ff;
@@ -2037,6 +2042,58 @@ textarea.practice {
 
 .preview-editor-all {
   min-height: 160px;
+}
+
+/*
+ * 미리보기의 글 칸(preview/editor/TextEditor.tsx). CodeMirror 의 기본 모양을 이 앱의 토큰으로 덮는다. 기본 모양의 선택자가
+ * 길어(`.cm-editor.cm-focused > .cm-scroller > …`) 같은 길이에 `.text-editor` 를 더해야 이긴다.
+ */
+.text-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+.text-editor .cm-editor {
+  height: 100%;
+}
+
+.text-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.text-editor .cm-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.6;
+}
+
+/* 패널 창은 글을 고르지 못하게 해 두었다(`body.preview-window`). */
+.text-editor .cm-editor .cm-content {
+  padding: 10px 0;
+  cursor: text;
+  user-select: text;
+  word-break: keep-all;
+}
+
+.text-editor .cm-editor .cm-line {
+  padding: 0 12px;
+}
+
+.text-editor .cm-editor .cm-cursor {
+  border-left: 1.5px solid var(--fg);
+}
+
+.text-editor .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--sel-idle);
+}
+
+.text-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--sel);
+}
+
+/* 음성 수정이 바꾼 부분. 선택 바탕은 글자 뒤에 깔리므로 여기에 불투명한 바탕을 칠하면 고른 자리가 보이지 않는다. */
+.text-editor .text-editor-changed {
+  text-decoration: underline 2px var(--ok);
+  text-underline-offset: 4px;
 }
 
 .preview-ask {

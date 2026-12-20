@@ -100,6 +100,9 @@ export const preview = {
   },
   /** 화면의 이름표(`aria-label`)·글자. */
   ui: {
+    editor: "입력할 글",
+    /** 음성 수정을 하는 동안 글이 잠긴 까닭(화면 낭독기가 읽는다). */
+    editorLocked: "음성 수정이 끝날 때까지 고칠 수 없어요",
     editAll: "전체 편집",
     editSegment: (n: number) => `${n}번 문장 고치기`,
     deleted: "지운 말 ",

@@ -87,6 +87,8 @@ export const preview = {
     segment_gone: "Couldn't find the sentence you said again",
   },
   ui: {
+    editor: "Text to insert",
+    editorLocked: "You can't edit until the voice edit finishes",
     editAll: "Edit all",
     editSegment: (n: number) => `Edit sentence ${n}`,
     deleted: "removed ",

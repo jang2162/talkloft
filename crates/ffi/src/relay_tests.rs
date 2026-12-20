@@ -803,3 +803,79 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
         config_error("relay_id", "pipeline.relays")
     );
 }
+
+/// 연결한 뒤 주소가 바뀌면 키 상태·릴레이 연결 확인·원격 STT 연결 확인이 「키 없음」이 아닌 「다른 서버」를 낸다(D-93).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_address_reports_another_server_not_a_missing_key() {
+    let opened = open().await;
+    let link = "talkloft-relay:1:DeviceTokenDeviceToken01:http://127.0.0.1:1";
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(link.into()))
+        .await
+        .unwrap();
+    for (key_path, value) in [
+        ("pipeline.relays.home.base_url", "http://127.0.0.1:2"),
+        ("stt.providers.gw.type", "openai_compatible"),
+    ] {
+        if key_path.ends_with(".type") {
+            let entry = |key: &str, value: &str| SettingEntry {
+                key: key.into(),
+                value: SettingValue::Text {
+                    value: value.into(),
+                },
+            };
+            opened
+                .core
+                .set_setting(
+                    "stt.providers.gw".into(),
+                    SettingValue::Map {
+                        entries: vec![
+                            entry("type", value),
+                            entry("base_url", "http://127.0.0.1:2/v1"),
+                            entry("model", "m"),
+                            entry("api_key", "keychain:relay-home"),
+                        ],
+                    },
+                )
+                .await
+                .unwrap();
+        } else {
+            opened
+                .core
+                .set_setting(
+                    key_path.into(),
+                    SettingValue::Text {
+                        value: value.into(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    }
+    opened
+        .core
+        .set_setting(
+            "stt.remote".into(),
+            SettingValue::Text { value: "gw".into() },
+        )
+        .await
+        .unwrap();
+
+    match opened.core.check_relay(RELAY_ID.into()).await {
+        Err(TalkloftError::Config { code, .. }) => assert_eq!(code, "token_other_server"),
+        other => panic!("{other:?}"),
+    }
+    let check = opened.core.check_stt(None).await.unwrap();
+    assert_eq!(check.code, "token_other_server");
+    let key = opened
+        .core
+        .api_keys()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|k| k.name == "relay-home")
+        .unwrap();
+    assert_eq!(key.state, KeyState::OtherServer);
+    assert_eq!(key.other_server_providers, ["gw"]);
+}

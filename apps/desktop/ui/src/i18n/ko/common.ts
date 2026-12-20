@@ -10,6 +10,8 @@ export const common = {
   inUse: "쓰는 중",
   readinessChecking: "준비 상태를 확인하는 중이에요",
   readyToDictate: "받아쓸 준비가 됐어요.",
+  /** 릴레이 토큰을 받은 서버가 아닌 주소(D-93). 키 상태·연결 확인이 같이 쓴다. */
+  tokenOtherServer: "이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요.",
   keysChecking: "키를 확인하는 중이에요",
   keyStateMissing: "키 상태를 찾지 못했어요. 「API 키」 화면에서 확인해 주세요.",
   /** 내비 배지의 읽는 글자(「주의 필요 3개」). */

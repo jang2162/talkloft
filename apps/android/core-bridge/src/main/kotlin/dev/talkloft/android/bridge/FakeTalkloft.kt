@@ -235,7 +235,13 @@ class FakeTalkloft(
         return (referencedKeys.keys + stt.keys).map { name ->
             val state = if (name in keys) KeyState.PRESENT else KeyState.MISSING
             val providers = referencedKeys[name].orEmpty() + stt[name].orEmpty()
-            ApiKeyView(name = name, source = KeySource.KEYCHAIN, providers = providers, state = state)
+            ApiKeyView(
+                name = name,
+                source = KeySource.KEYCHAIN,
+                providers = providers,
+                otherServerProviders = emptyList(),
+                state = state,
+            )
         }
     }
 

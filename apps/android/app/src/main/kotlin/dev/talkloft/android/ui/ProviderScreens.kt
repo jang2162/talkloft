@@ -46,6 +46,7 @@ fun KeyStateLine(keys: List<ApiKeyView>, name: String?) {
             when (state) {
                 KeyState.PRESENT -> R.string.key_present
                 KeyState.UNREADABLE -> R.string.key_unreadable
+                KeyState.OTHER_SERVER -> R.string.err_token_other_server
                 else -> R.string.key_missing
             },
         ),
@@ -126,7 +127,10 @@ fun SttProviderEditor(talkloft: Talkloft, onSaved: () -> Unit = {}) {
         ActionButton(stringResource(R.string.action_save), tag = "stt_save") {
             scope.launch {
                 failed = false
-                val present = keys.any { it.name == current?.keyName && it.state == KeyState.PRESENT }
+                // 다른 서버의 토큰도 저장소에는 있다. 키를 넣으라고 막지 않는다(D-93).
+                val present = keys.any {
+                    it.name == current?.keyName && (it.state == KeyState.PRESENT || it.state == KeyState.OTHER_SERVER)
+                }
                 val result = sttPlan(settings, form, present).mapCatching { plan ->
                     talkloft.apply(plan.writes)
                     plan.keyName?.let { talkloft.setApiKey(it, key) }

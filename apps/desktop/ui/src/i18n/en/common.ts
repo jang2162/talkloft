@@ -8,6 +8,7 @@ export const common = {
   inUse: "In use",
   readinessChecking: "Checking readiness…",
   readyToDictate: "Ready to dictate.",
+  tokenOtherServer: "This address isn't the server that issued the token. Reconnect to the relay.",
   keysChecking: "Checking keys…",
   keyStateMissing: "Couldn't find this key's status. Check it on the API Keys screen.",
   navCount: (label: string, count: number) => `${label}: ${count}`,

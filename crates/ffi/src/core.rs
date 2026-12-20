@@ -456,7 +456,7 @@ impl TalkloftCore {
     }
 
     /// 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
-    /// `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+    /// `Config { unknown_relay }`, `Config { token_other_server }`(토큰을 받은 서버가 아님, D-93), `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
     /// `connect`·`timeout`·`status`·`protocol`·`malformed`).
     pub async fn check_relay(&self, relay_id: String) -> Result<RelayCheckView, TalkloftError> {
         let runtime = self.runtime.handle().clone();

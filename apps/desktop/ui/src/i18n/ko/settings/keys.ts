@@ -23,6 +23,8 @@ export const keys = {
     present: "넣어 둠",
     missing: "아직 없음",
     unreadable: "읽지 못함",
+    otherServer: "다른 서버",
+    otherServerProviders: (names: string) => `(해당 제공자: ${names})`,
     envPresent: (name: string) => `환경 변수 ${name} 에서 읽어요`,
     envMissing: (name: string) => `환경 변수 ${name} 가 없어요`,
     envUnreadable: (name: string) => `환경 변수 ${name} 를 읽지 못함`,

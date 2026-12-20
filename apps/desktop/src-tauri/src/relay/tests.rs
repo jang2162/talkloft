@@ -18,6 +18,7 @@ use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::settings_screen::stt;
 
 fn start(root: &Path) -> Runtime {
     Runtime::start(RuntimeOptions {
@@ -728,4 +729,49 @@ fn the_screen_result_carries_the_replaced_relay_and_the_removed_keys() {
             other => panic!("{other:?}"),
         }
     }
+}
+
+/// 연결한 뒤 주소가 바뀌면 화면 세 곳(릴레이 연결 확인, 원격 STT 연결 확인, API 키 상태)이 「키 없음」이 아닌
+/// 「다른 서버」를 낸다(D-93 결정 4). 어느 요청도 나가지 않는다.
+#[tokio::test]
+async fn a_changed_address_is_shown_as_another_server_not_a_missing_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let connected = connected(connect_flow(
+        runtime.host(),
+        &SecretString::from("talkloft-relay:1:DeviceTokenDeviceToken01:http://127.0.0.1:1"),
+    ));
+    assert!(!connected.reconnected);
+    let at = KeyPath::root()
+        .key("pipeline")
+        .key("relays")
+        .key(DESKTOP_RELAY_ID);
+    for (path, value) in [
+        (at.key("base_url"), json!("http://127.0.0.1:2")),
+        (
+            KeyPath::parse("stt.providers.gw"),
+            json!({ "type": "openai_compatible", "base_url": "http://127.0.0.1:2/v1", "model": "m", "api_key": "keychain:relay-home" }),
+        ),
+        (KeyPath::parse("stt.remote"), json!("gw")),
+    ] {
+        write(&runtime, Change::SetKey { path, value });
+    }
+    let set = set(&runtime);
+    assert_eq!(
+        check_flow(&set, runtime.secrets()).await,
+        RelayCheckView::Failed {
+            code: "token_other_server".to_owned()
+        }
+    );
+    let request = stt::check_request(&set, runtime.secrets(), None);
+    assert_eq!(
+        stt::send_check(request).await,
+        stt::RemoteCheck::TokenOtherServer
+    );
+    let key = crate::settings_screen::api_key_status(&set, runtime.secrets())
+        .into_iter()
+        .find(|k| k.name == "relay-home")
+        .unwrap();
+    assert_eq!(key.state, crate::settings_screen::KeyState::OtherServer);
+    assert_eq!(key.other_server, ["gw"]);
 }

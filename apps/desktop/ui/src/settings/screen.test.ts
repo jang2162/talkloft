@@ -312,6 +312,16 @@ test("API 키 상태: 있음·없음·읽지 못함을 나눠 보이고, 읽지 
   assert.deepEqual(env, { label: "환경 변수 MY_KEY 를 읽지 못함", tone: "error", reason: "UTF-8 이 아니다" });
 });
 
+test("API 키 상태: 다른 서버에서 받은 토큰은 「아직 없음」이 아니라 다시 연결하라고 알린다(D-93)", () => {
+  const key = { name: "relay-home", source: "keychain" as const, providers: ["gate", "gw"], other_server: ["gate"], state: { kind: "other_server" as const } };
+  assert.deepEqual(apiKeyText(key), {
+    label: "다른 서버",
+    tone: "error",
+    reason: "이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요. (해당 제공자: gate)",
+  });
+  assert.equal(remoteCheckText({ kind: "token_other_server" }).text, "이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요.");
+});
+
 const debug = (over = {}) => ({ active: false, until: null, until_local: null, unavailable: false, key: "logging.content_debug_until", ...over });
 
 test("내용 디버그: 켜져 있으면 끝 시각과 끄기, 꺼져 있으면 1시간·24시간 켜기", () => {

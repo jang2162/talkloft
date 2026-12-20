@@ -130,7 +130,7 @@ interface Talkloft : AutoCloseable {
     /**
      * 원격 STT 연결 확인(누를 때만): [remote](없으면 기기 `stt.remote`)의 키만 읽어 무음 요청 하나. 결과 `code` 는
      * `connected`·`auth_failed`·`not_found`·`server_error`·`connect_failed`·`timed_out`·`malformed_response`·
-     * `missing_key`·`invalid_address`·`not_configured`.
+     * `missing_key`·`invalid_address`·`token_other_server`·`not_configured`.
      */
     suspend fun checkStt(remote: String?): SttCheckView
 

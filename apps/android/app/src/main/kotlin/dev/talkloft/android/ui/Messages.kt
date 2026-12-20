@@ -25,6 +25,7 @@ fun errorMessage(error: Throwable): Message = when (error) {
         "relay_uri_newer" -> Message(R.string.err_relay_uri_newer)
         "relay_id" -> Message(R.string.err_relay_id)
         "unknown_relay" -> Message(R.string.err_unknown_relay)
+        "token_other_server" -> Message(R.string.err_token_other_server)
         "empty_key" -> Message(R.string.err_empty_key)
         "empty_key_name" -> Message(R.string.err_empty_key)
         "empty_text" -> Message(R.string.err_empty_text)
@@ -103,6 +104,7 @@ fun sttCheckMessage(code: String, status: Int?): Message = when (code) {
     "timed_out" -> Message(R.string.check_timed_out)
     "malformed_response" -> Message(R.string.check_malformed)
     "missing_key" -> Message(R.string.check_missing_key)
+    "token_other_server" -> Message(R.string.err_token_other_server)
     "invalid_address" -> Message(R.string.err_invalid_address)
     "not_configured" -> Message(R.string.check_not_configured)
     else -> Message(R.string.err_unknown)
@@ -115,6 +117,7 @@ fun readinessText(item: ReadinessItem): Int = when (item) {
     ReadinessItem.NO_STT -> R.string.ready_no_stt
     ReadinessItem.STT_KEY_MISSING -> R.string.ready_stt_key
     ReadinessItem.KEY_UNREADABLE -> R.string.ready_key_unreadable
+    ReadinessItem.KEY_OTHER_SERVER -> R.string.err_token_other_server
     ReadinessItem.RELAY_UNREACHABLE -> R.string.ready_relay_unreachable
     ReadinessItem.SYNC_ATTENTION -> R.string.ready_sync_attention
     ReadinessItem.SYNC_HELD -> R.string.ready_sync_held

@@ -1,5 +1,7 @@
 package dev.talkloft.android.ui
 
+import dev.talkloft.ffi.TalkloftException
+import dev.talkloft.android.R
 import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
 import dev.talkloft.ffi.KeySource
@@ -56,13 +58,31 @@ class LogicTest {
     fun keyStatesBecomeReadinessItems() {
         val dg = SttProviderView("dg", "deepgram", null, null, "stt-dg", false, false)
         val keys = listOf(
-            ApiKeyView("stt-dg", KeySource.KEYCHAIN, listOf("dg"), KeyState.MISSING),
-            ApiKeyView("anthropic", KeySource.KEYCHAIN, listOf("anthropic-fast"), KeyState.UNREADABLE),
+            ApiKeyView("stt-dg", KeySource.KEYCHAIN, listOf("dg"), emptyList(), KeyState.MISSING),
+            ApiKeyView("anthropic", KeySource.KEYCHAIN, listOf("anthropic-fast"), emptyList(), KeyState.UNREADABLE),
         )
         assertEquals(
             listOf(ReadinessItem.STT_KEY_MISSING, ReadinessItem.KEY_UNREADABLE),
             readiness(ReadinessInput(true, true, settings("dg", listOf(dg)), steps, keys, null)),
         )
+    }
+
+    /** D-93: 다른 서버에서 받은 토큰은 「키 없음」·「닿지 않음」이 아니라 다시 연결로 알린다. */
+    @Test
+    fun aTokenFromAnotherServerAsksToReconnectInsteadOfForAKey() {
+        val dg = SttProviderView("dg", "deepgram", null, null, "relay-home", false, false)
+        val keys = listOf(ApiKeyView("relay-home", KeySource.KEYCHAIN, listOf("dg"), listOf("dg"), KeyState.OTHER_SERVER))
+        for (input in listOf(
+            ReadinessInput(true, true, settings("dg", listOf(dg)), steps, keys, null),
+            ReadinessInput(true, true, settings("dg", listOf(dg)), steps, emptyList(), null, relayOtherServer = true),
+        )) {
+            assertEquals(listOf(ReadinessItem.KEY_OTHER_SERVER), readiness(input))
+        }
+        assertEquals(Dest.Relay, ReadinessItem.KEY_OTHER_SERVER.target)
+        val expected = R.string.err_token_other_server
+        assertEquals(expected, readinessText(ReadinessItem.KEY_OTHER_SERVER))
+        assertEquals(expected, errorMessage(TalkloftException.Config("token_other_server", "")).resId)
+        assertEquals(expected, sttCheckMessage("token_other_server", null).resId)
     }
 
     // --- 첫 실행 ---

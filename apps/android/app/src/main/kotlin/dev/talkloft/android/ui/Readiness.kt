@@ -17,6 +17,9 @@ enum class ReadinessItem(val target: Dest) {
     NO_STT(Dest.Stt),
     STT_KEY_MISSING(Dest.Stt),
     KEY_UNREADABLE(Dest.Stt),
+
+    /** 릴레이 토큰을 받은 서버가 아닌 주소를 쓴다(D-93). 키를 넣는 것이 아니라 다시 연결한다. */
+    KEY_OTHER_SERVER(Dest.Relay),
     RELAY_UNREACHABLE(Dest.Relay),
 
     /** 동기화에 할 일(해제된 기기, 판이 다름, 키가 없거나 다른 기기가 바꿈, 하루 넘게 실패 — host `needs_attention`). */
@@ -40,6 +43,8 @@ class ReadinessInput(
     val relayReachable: Boolean?,
     /** 동기화 상태(설정 DB 만 읽은 것). 읽지 못했으면 `null` — 동기화 줄을 보이지 않는다. */
     val sync: SyncStatusView? = null,
+    /** 통합 처리 릴레이의 연결 확인이 `token_other_server` 였는가. */
+    val relayOtherServer: Boolean = false,
 )
 
 /** 받아쓸 수 있는 STT 가 이 기기 설정에 있는가: 기기 `stt.remote` 의 원격 제공자, 또는 통합 처리 릴레이. */
@@ -56,6 +61,7 @@ fun readiness(input: ReadinessInput): List<ReadinessItem> = buildList {
     val sttKey = input.settings.sttProviders.firstOrNull { it.id == input.settings.sttRemote }?.keyName
     if (sttKey != null && input.keys.any { it.name == sttKey && it.state == KeyState.MISSING }) add(ReadinessItem.STT_KEY_MISSING)
     if (input.keys.any { it.state == KeyState.UNREADABLE }) add(ReadinessItem.KEY_UNREADABLE)
+    if (input.relayOtherServer || input.keys.any { it.state == KeyState.OTHER_SERVER }) add(ReadinessItem.KEY_OTHER_SERVER)
     if (input.relayReachable == false) add(ReadinessItem.RELAY_UNREACHABLE)
     val sync = input.sync?.takeIf { it.connection != null } ?: return@buildList
     if (sync.needsAttention) add(ReadinessItem.SYNC_ATTENTION)

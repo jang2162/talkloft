@@ -423,6 +423,8 @@ export type ApiKeyView = {
 	source: KeySource,
 	/**  이 키를 쓰는 제공자 ID(LLM 제공자와 `stt.remote`). */
 	providers: string[],
+	/**  `state` 가 `other_server` 일 때 다른 서버를 가리키는 제공자(D-93). */
+	other_server: string[],
 	state: KeyState,
 };
 
@@ -1019,7 +1021,9 @@ export type KeyState = { kind: "present" } |
  *  저장소가 잠겼거나 접근을 거부하는 등 읽지 못했다. 이유는 참조 이름과 OS 가 준 사유뿐이다(`SecretError`). 「없음」
  *  으로 보이면 사용자가 이미 넣은 키를 다시 넣으려 하므로 따로 둔다.
  */
-{ kind: "unreadable"; reason: string };
+{ kind: "unreadable"; reason: string } | 
+/**  릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다. */
+{ kind: "other_server" };
 
 /**
  *  키를 넣거나 지운 결과: 다시 읽은 키 상태와, 키를 다시 읽어 구성을 다시 만든 결과(`Runtime::reload`). 창 안에서 한
@@ -2367,7 +2371,9 @@ export type RemoteCheck =
 /**  주소가 `http(s)` 주소가 아니다. */
 { kind: "invalid_address" } | 
 /**  원격 서버를 저장하지 않았다. */
-{ kind: "not_configured" };
+{ kind: "not_configured" } | 
+/**  주소가 릴레이 토큰을 받은 서버가 아니라 보내지 않았다(D-93). */
+{ kind: "token_other_server" };
 
 /**  원격 종류 제공자 하나(프로필 「원격 서버」 목록, ID 순). */
 export type RemoteChoiceView = {

@@ -75,7 +75,8 @@ export function KeyRow({
   const text = t().keys;
   const status = apiKeyText(apiKey);
   const labels = apiKeyLabels(apiKey);
-  const present = apiKey.state.kind === "present";
+  // 다른 서버의 토큰도 저장소에는 있다. 「붙여 넣기」로 새 키를 권하지 않는다(D-93).
+  const present = apiKey.state.kind === "present" || apiKey.state.kind === "other_server";
   const run = (action: () => ReturnType<typeof commands.deleteApiKey>) => {
     setBusy(true);
     setError(null);

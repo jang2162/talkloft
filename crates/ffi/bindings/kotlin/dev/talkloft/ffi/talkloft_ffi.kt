@@ -1361,7 +1361,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys() and 0xFFFF) != 3014) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay() and 0xFFFF) != 26772) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay() and 0xFFFF) != 34025) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_stt() and 0xFFFF) != 17685) {
@@ -3197,7 +3197,7 @@ public interface TalkloftCoreInterface {
     
     /**
      * 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
-     * `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+     * `Config { unknown_relay }`, `Config { token_other_server }`(토큰을 받은 서버가 아님, D-93), `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
      * `connect`·`timeout`·`status`·`protocol`·`malformed`).
      */
     suspend fun `checkRelay`(`relayId`: kotlin.String): RelayCheckView
@@ -3700,7 +3700,7 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     
     /**
      * 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
-     * `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+     * `Config { unknown_relay }`, `Config { token_other_server }`(토큰을 받은 서버가 아님, D-93), `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
      * `connect`·`timeout`·`status`·`protocol`·`malformed`).
      */
     @Throws(TalkloftException::class)
@@ -5095,6 +5095,11 @@ data class ApiKeyView (
      */
     var `providers`: List<kotlin.String>
     , 
+    /**
+     * `state` 가 `OtherServer` 일 때 다른 서버를 가리키는 제공자(D-93).
+     */
+    var `otherServerProviders`: List<kotlin.String>
+    , 
     var `state`: KeyState
     
 ){
@@ -5115,6 +5120,7 @@ public object FfiConverterTypeApiKeyView: FfiConverterRustBuffer<ApiKeyView> {
             FfiConverterString.read(buf),
             FfiConverterTypeKeySource.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterTypeKeyState.read(buf),
         )
     }
@@ -5123,6 +5129,7 @@ public object FfiConverterTypeApiKeyView: FfiConverterRustBuffer<ApiKeyView> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeKeySource.allocationSize(value.`source`) +
             FfiConverterSequenceString.allocationSize(value.`providers`) +
+            FfiConverterSequenceString.allocationSize(value.`otherServerProviders`) +
             FfiConverterTypeKeyState.allocationSize(value.`state`)
     )
 
@@ -5130,6 +5137,7 @@ public object FfiConverterTypeApiKeyView: FfiConverterRustBuffer<ApiKeyView> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterTypeKeySource.write(value.`source`, buf)
             FfiConverterSequenceString.write(value.`providers`, buf)
+            FfiConverterSequenceString.write(value.`otherServerProviders`, buf)
             FfiConverterTypeKeyState.write(value.`state`, buf)
     }
 }
@@ -6929,7 +6937,8 @@ public object FfiConverterTypeStartupView: FfiConverterRustBuffer<StartupView> {
 
 /**
  * 원격 STT 연결 확인(누를 때만, 규칙 11). `code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·
- * `server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)이거나, 확인할 원격이
+ * `server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)·
+ * `token_other_server`(토큰을 받은 서버가 아니라 보내지 않음, D-93)이거나, 확인할 원격이
  * 없으면 `not_configured` 다. 문구는 Kotlin 이 이 코드로 고른다.
  */
 data class SttCheckView (
@@ -7993,7 +8002,11 @@ enum class KeyState {
      * 저장소가 잠겼거나 Keystore 키를 잃는 등 읽지 못했다. 「없음」과 갈라 둔다 — 사용자가 이미 넣은 키를 다시
      * 넣으려 하지 않게.
      */
-    UNREADABLE;
+    UNREADABLE,
+    /**
+     * 릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다.
+     */
+    OTHER_SERVER;
 
     
 

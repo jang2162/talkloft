@@ -126,6 +126,7 @@
     <string name="check_connect_failed">Couldn\'t reach the server.</string>
     <string name="check_timed_out">The server took too long to answer.</string>
     <string name="check_malformed">Couldn\'t read the server\'s answer.</string>
+    <string name="err_token_other_server">This address isn\'t the server that issued the token. Reconnect to the relay.</string>
     <string name="check_missing_key">No key. Save the key first.</string>
     <string name="check_not_configured">Save a server first.</string>
     <string name="disclosure_title">Where it goes</string>

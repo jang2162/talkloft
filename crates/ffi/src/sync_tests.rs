@@ -850,7 +850,7 @@ async fn disconnecting_sync_names_the_providers_that_lost_a_leftover_copy() {
     device
         .core
         .set_setting(
-            "stt.providers.gw".into(),
+            "llm.providers.gw".into(),
             crate::views::SettingValue::Map {
                 entries: vec![
                     entry("type", "openai_compatible"),
@@ -858,6 +858,16 @@ async fn disconnecting_sync_names_the_providers_that_lost_a_leftover_copy() {
                     entry("model", "m"),
                     entry("api_key", "keychain:relay-home"),
                 ],
+            },
+        )
+        .await
+        .unwrap();
+    device
+        .core
+        .set_setting(
+            "llm.chain".into(),
+            crate::views::SettingValue::TextList {
+                values: vec!["gw".into()],
             },
         )
         .await
@@ -881,4 +891,8 @@ async fn disconnecting_sync_names_the_providers_that_lost_a_leftover_copy() {
         }
     );
     assert!(device.secrets.value("relay-home").is_none());
+    // 설정은 쓰지 않고 토큰만 지웠으므로, 구성을 다시 만들어야 그 제공자가 키 없음이 된다.
+    let host = device.core.host();
+    let problems = host.assembly();
+    assert!(problems.key_problems().iter().any(|p| p.provider == "gw"));
 }

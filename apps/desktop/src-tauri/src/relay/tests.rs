@@ -859,3 +859,23 @@ async fn reserved_names_and_unreadable_tokens_are_their_own_states() {
         [crate::settings_screen::KeyState::TokenUnreadable]
     );
 }
+
+/// 릴레이를 끊었거나 사본을 지웠거나 끊다가 실패했으면 키를 다시 읽는다.
+#[test]
+fn keys_are_reread_only_when_the_release_may_have_removed_one() {
+    let done = |relays: Vec<String>, removed_copies| {
+        Ok(SyncReleased {
+            relays,
+            removed_copies,
+            keyless_providers: Vec::new(),
+        })
+    };
+    assert!(!release_changed_keys(&done(Vec::new(), false)));
+    assert!(release_changed_keys(&done(vec!["home".to_owned()], false)));
+    assert!(release_changed_keys(&done(Vec::new(), true)));
+    assert!(release_changed_keys(&Err(RelayBlocked {
+        error: CommandError::Keychain,
+        errors: Vec::new(),
+        released: Vec::new(),
+    })));
+}

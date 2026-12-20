@@ -47,8 +47,8 @@ pub struct LlmProviderView {
 
 /// 원격 STT 연결 확인(누를 때만, 규칙 11). `code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·
 /// `server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)·
-/// `token_other_server`(토큰을 받은 서버가 아니라 보내지 않음, D-93)이거나, 확인할 원격이
-/// 없으면 `not_configured` 다. 문구는 Kotlin 이 이 코드로 고른다.
+/// `token_other_server`(토큰을 받은 서버가 아니라 보내지 않음, D-93)·`token_unreadable`(릴레이 토큰이나 그 기록을 읽지
+/// 못함)·`secret_name_reserved`(앱이 쓰는 키 이름, D-94)이거나, 확인할 원격이 없으면 `not_configured` 다. 문구는 Kotlin 이 이 코드로 고른다.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SttCheckView {
     pub code: String,

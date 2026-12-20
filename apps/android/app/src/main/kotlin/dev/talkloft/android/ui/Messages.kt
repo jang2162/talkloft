@@ -144,7 +144,10 @@ fun readinessText(item: ReadinessItem): Int = when (item) {
     ReadinessItem.KEY_UNREADABLE -> R.string.ready_key_unreadable
     ReadinessItem.KEY_OTHER_SERVER -> R.string.err_token_other_server
     ReadinessItem.KEY_TOKEN_UNREADABLE -> R.string.err_token_unreadable
-    ReadinessItem.KEY_NAME_RESERVED -> R.string.err_secret_name_reserved
+    ReadinessItem.KEY_NAME_RESERVED,
+    ReadinessItem.KEY_NAME_RESERVED_LLM,
+    ReadinessItem.KEY_NAME_RESERVED_RELAY,
+    -> R.string.err_secret_name_reserved
     ReadinessItem.RELAY_UNREACHABLE -> R.string.ready_relay_unreachable
     ReadinessItem.SYNC_ATTENTION -> R.string.ready_sync_attention
     ReadinessItem.SYNC_HELD -> R.string.ready_sync_held

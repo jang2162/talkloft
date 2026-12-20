@@ -122,6 +122,25 @@ class LogicTest {
         assertFalse(failed.any { it.resId == R.string.sync_disconnect_sync_failed })
     }
 
+    /** 예약 이름 줄은 그 이름을 쓰는 화면으로 간다(D-94). */
+    @Test
+    fun aReservedNameLineOpensTheScreenThatUsesTheName() {
+        val dg = SttProviderView("dg", "deepgram", null, null, "stt-dg", false, false)
+        val llm = LlmProviderView("gate", "openai_compatible", null, "m", "talkloft-sync-key", null)
+        val keys = listOf(ApiKeyView("talkloft-sync-key", KeySource.KEYCHAIN, listOf("gate"), emptyList(), KeyState.RESERVED))
+        val base = settings("dg", listOf(dg))
+        val withLlm = base.copy(llmProviders = listOf(llm))
+        assertEquals(
+            listOf(Dest.Llm),
+            readiness(ReadinessInput(true, true, withLlm, steps, keys, null)).map { it.target },
+        )
+        assertEquals(
+            listOf(Dest.Relay),
+            readiness(ReadinessInput(true, true, base, steps, emptyList(), null, relayKeyCode = "secret_name_reserved"))
+                .map { it.target },
+        )
+    }
+
     // --- 첫 실행 ---
 
     @Test

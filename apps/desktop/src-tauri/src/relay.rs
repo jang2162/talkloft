@@ -823,6 +823,13 @@ pub fn release_synced_relays(
     })
 }
 
+/// 동기화 끊기 앞의 릴레이 정리 뒤에 키를 다시 읽어야 하는가. 일부만 끊고 실패했을 수도 있어 실패도 읽는다.
+pub fn release_changed_keys(released: &std::result::Result<SyncReleased, RelayBlocked>) -> bool {
+    !released
+        .as_ref()
+        .is_ok_and(|done| done.relays.is_empty() && !done.removed_copies)
+}
+
 /// 동기화 끊기의 결과.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "status", rename_all = "snake_case")]

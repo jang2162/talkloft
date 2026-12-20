@@ -74,6 +74,11 @@ class FakeSync internal constructor(private val deviceId: () -> String) {
 
     val connected: Boolean get() = server != null
 
+    internal val serverUrl: String? get() = server
+
+    /** 이 서버에 쓸 릴레이가 있는가(대본, D-91 `/v1/info`). */
+    var hasRelay = false
+
     /** 동기화 몫이 바뀌었다(가짜 파사드의 쓰기가 부른다). 연결했고 그 몫이 켜져 있으면 올릴 것이 하나 는다. */
     internal fun changed(scope: SyncScope) {
         if (connected && scopes[scope] == true && scope !in held) pending++

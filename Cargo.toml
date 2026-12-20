@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/sync-server", "apps/relay"]
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/sync-server", "apps/relay", "apps/server"]
 
 [workspace.package]
 version = "0.2.0"
@@ -28,6 +28,7 @@ talkloft-opus = { path = "crates/opus" }
 talkloft-relay-proto = { path = "crates/relay-proto" }
 talkloft-relay = { path = "apps/relay" }
 talkloft-sync-server = { path = "apps/sync-server" }
+talkloft-server = { path = "apps/server" }
 
 clap = { version = "4.6", features = ["derive"] }
 tauri = "2.12"
@@ -142,6 +143,8 @@ zeroize = { version = "1.8", features = ["zeroize_derive"] }
 
 # talkloft-sync-server (D-71 작업 B). HTTP 서버. hyper 1 세대라 wiremock·reqwest 와 같은 hyper 를 쓴다.
 axum = "0.8.9"
+# talkloft-server (D-91): 한 포트의 요청을 두 라우터로 넘긴다(`ServiceExt::oneshot`). axum 이 쓰는 판이다.
+tower = { version = "0.5", features = ["util"] }
 
 # talkloft-relay (D-74 작업 C). 세션 열기 본문의 gzip 풀기는 zip 이 이미 쓰는 flate2 판(순수 Rust zlib-rs)이고, 연결
 # URI 의 QR 은 터미널 글자(유니코드 반칸 블록)로만 그린다 — 그림 파일 기능은 끈다.

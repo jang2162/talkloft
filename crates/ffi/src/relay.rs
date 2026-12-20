@@ -7,14 +7,16 @@
 //! 부른다(규칙 11).
 
 use secrecy::SecretString;
-use talkloft_config::pipeline::RELAY_SECRET_PREFIX;
+use talkloft_config::pipeline::{RELAY_SECRET_PREFIX, RelayConfig};
+use talkloft_config::{ConfigSet, SecretRef};
 use talkloft_host::Host;
 use talkloft_host::relay::relay_proto::{
     Destination, RelayInfo, Retention, UpstreamInfo, UpstreamRole, UpstreamStatus,
 };
 use talkloft_host::relay::{
-    self as host_relay, PipelineDisclosure, RelayCheckFailure, RelayLinkError,
+    self as host_relay, DEFAULT_RELAY_ID, PipelineDisclosure, RelayCheckFailure, RelayLinkError,
 };
+use talkloft_host::sync::RelayOffer;
 
 use crate::error::TalkloftError;
 use crate::views::{self, ApiKeyDeleted, RetentionView, SettingsWriteResult};
@@ -35,6 +37,28 @@ pub struct RelayView {
     pub id: String,
     /// 릴레이 주소(userinfo 는 검증이 막는다).
     pub base_url: String,
+}
+
+/// 연결한 결과(연결 링크와 동기화 서버의 릴레이가 같다).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RelayUseView {
+    pub written: SettingsWriteResult,
+    /// 주소가 새 서버가 아니라 `api_key` 를 지운 제공자(`stt.providers.<id>`·`llm.providers.<id>`).
+    pub keys_removed: Vec<String>,
+    /// 동기화 서버의 릴레이가 다른 릴레이 자리를 바꿨다(주소의 origin 이 다르거나 이 기기 토큰이 아닌 토큰이 있었다).
+    /// 옛 릴레이의 기기 해제는 그 운영자의 몫이다.
+    /// 연결 링크로 이은 때는 늘 거짓이다.
+    pub replaced_other: bool,
+}
+
+/// 「이 서버의 릴레이도 쓰기」의 제안(D-91 「앱의 연결」).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncRelayOfferView {
+    pub disclosure: PipelineDisclosureView,
+    /// 켜짐의 처음 값: 쓰는 릴레이가 없으면 참.
+    pub preselected: bool,
+    /// 지금 쓰는 릴레이가 이미 이 서버의 것이다. 화면은 제안하지 않는다.
+    pub already_used: bool,
 }
 
 /// 연결 확인 결과(`/v1/info`, 릴레이의 자기 신고).
@@ -129,9 +153,75 @@ pub(crate) fn connect(
     host: &Host,
     relay_id: &str,
     uri: &SecretString,
-) -> Result<SettingsWriteResult, TalkloftError> {
+) -> Result<RelayUseView, TalkloftError> {
     let connected = host_relay::connect(host, relay_id, uri).map_err(link_error)?;
-    Ok(views::write_result(&connected.written.outcome))
+    Ok(use_view(connected, false))
+}
+
+/// 동기화 서버 주소와 기기 토큰으로 잇는다([`host_relay::connect_token`]). `pipeline.mode` 는 바꾸지 않는다.
+pub(crate) fn use_sync_relay(
+    host: &Host,
+    relay_id: &str,
+    server_url: &str,
+    token: SecretString,
+) -> Result<RelayUseView, TalkloftError> {
+    let set = host.stored_settings()?.set;
+    let replaced_other = host_relay::replaces_other(host, &set, relay_id, server_url, &token);
+    let connected =
+        host_relay::connect_token(host, relay_id, server_url, token).map_err(|error| {
+            let mut error = link_error(error);
+            if let TalkloftError::RelayUnfinished {
+                replaced_other: replaced,
+                ..
+            } = &mut error
+            {
+                *replaced = replaced_other;
+            }
+            error
+        })?;
+    Ok(use_view(connected, replaced_other))
+}
+
+fn use_view(connected: host_relay::Connected, replaced_other: bool) -> RelayUseView {
+    RelayUseView {
+        written: views::write_result(&connected.written.outcome),
+        keys_removed: provider_paths(connected.keys_removed),
+        replaced_other,
+    }
+}
+
+fn provider_paths(providers: Vec<(&'static str, String)>) -> Vec<String> {
+    providers
+        .into_iter()
+        .map(|(role, id)| format!("{role}.providers.{id}"))
+        .collect()
+}
+
+/// 제안을 화면 값으로. 전송 표시는 그 릴레이를 이었다고 치고 「릴레이」 화면과 같은 것을 만든다(설정은 쓰지 않는다).
+pub(crate) fn offer_view(set: &ConfigSet, offer: RelayOffer) -> Option<SyncRelayOfferView> {
+    let id = set
+        .config
+        .pipeline
+        .relay
+        .clone()
+        .unwrap_or_else(|| DEFAULT_RELAY_ID.to_owned());
+    let mut preview = set.clone();
+    preview.config.pipeline.relays.insert(
+        id.clone(),
+        RelayConfig {
+            base_url: offer.server_url,
+            token: SecretRef::Keychain(host_relay::token_name(&id)),
+            timeout_ms: None,
+            finish_timeout_ms: None,
+            opus_kbps: None,
+        },
+    );
+    let disclosure = host_relay::relay_disclosure(&preview, &id, None, Some(&offer.info))?;
+    Some(SyncRelayOfferView {
+        disclosure: disclosure_view(disclosure),
+        preselected: offer.preselected,
+        already_used: offer.already_used,
+    })
 }
 
 /// 연결 끊기([`host_relay::disconnect`]): 이 릴레이가 `pipeline.relay` 면 `pipeline.mode` 를 `steps` 로(통합 처리였으면),
@@ -145,13 +235,37 @@ pub(crate) fn disconnect(host: &Host, relay_id: &str) -> Result<ApiKeyDeleted, T
     })
 }
 
-/// 연결·끊기의 거절은 `Config { code, key_path }`(host [`RelayLinkError::code`]), 그 밖은 원래 갈래(설정 읽기·보안
-/// 저장소·쓰기 경로)다.
-fn link_error(error: RelayLinkError) -> TalkloftError {
+/// 연결·끊기의 거절은 `Config { code, key_path }`(host [`RelayLinkError::code`]), 설정이 바뀐 뒤의 실패는
+/// `RelayUnfinished`, 그 밖은 원래 갈래(설정 읽기·보안 저장소·쓰기 경로)다.
+pub(crate) fn link_error(error: RelayLinkError) -> TalkloftError {
     match error {
         RelayLinkError::Read(error) => error.into(),
-        RelayLinkError::Secret(error) => error.into(),
+        RelayLinkError::Secret(error) | RelayLinkError::Restore(error) => error.into(),
+        RelayLinkError::NotApplied {
+            reason,
+            keys_removed,
+        } => TalkloftError::RelayUnfinished {
+            code: "relay_not_applied".to_owned(),
+            reason: reason.as_ref().map(|error| error.code().to_owned()),
+            provider: reason.as_ref().map(|error| error.provider().to_owned()),
+            keys_removed: provider_paths(keys_removed),
+            replaced_other: false,
+        },
+        RelayLinkError::TokenNotStored {
+            source,
+            keys_removed,
+        } => {
+            tracing::warn!(error = %source, "relay token not stored");
+            TalkloftError::RelayUnfinished {
+                code: "relay_token_not_stored".to_owned(),
+                reason: None,
+                provider: None,
+                keys_removed: provider_paths(keys_removed),
+                replaced_other: false,
+            }
+        }
         RelayLinkError::Write(error) => error.into(),
+        RelayLinkError::KeyRequired { providers } => TalkloftError::RelayKeyRequired { providers },
         refused => config_error(refused.code().unwrap_or("invalid"), refused.key_path()),
     }
 }
@@ -305,6 +419,10 @@ fn check_error(relay_id: &str, failure: &RelayCheckFailure) -> TalkloftError {
     tracing::warn!(relay = relay_id, error = %failure, code = failure.code(), "relay check failed");
     match failure {
         RelayCheckFailure::UnknownRelay(_) => config_error("unknown_relay", "pipeline.relays"),
+        RelayCheckFailure::Token(error) if error.screen_code().is_some() => config_error(
+            failure.code(),
+            format!("pipeline.relays.{relay_id}.base_url"),
+        ),
         RelayCheckFailure::Token(_) => TalkloftError::Auth {
             reference: format!("keychain:{RELAY_SECRET_PREFIX}{relay_id}"),
         },

@@ -4,10 +4,14 @@ import android.content.Context
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -18,9 +22,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.talkloft.android.bridge.FakeTalkloft
+import kotlinx.coroutines.CompletableDeferred
 import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.SyncHoldView
+import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.TalkloftException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -231,5 +238,275 @@ class SyncScreensTest {
         assertFalse(fake.sync.connected)
         compose.onNodeWithTag("sync_connect").assertExists()
         assertTrue(scheduled > 0)
+    }
+
+    // ---- 동기화 서버의 릴레이(D-91 「앱의 연결」) ----
+
+    private val link = "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net"
+
+    private fun connectOnScreen() {
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        type("sync_input", "https://sync.example.com/invite/abc")
+        click("sync_connect")
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun theOfferStartsOnAndNextUsesTheRelay() {
+        fake.sync.hasRelay = true
+        connectOnScreen()
+        compose.onNodeWithTag("sync_use_relay_choice").performScrollTo().assertIsOn()
+        text("Sent to the relay sync.example.com").assertExists()
+        // 「다음」을 누르기 전에는 쓰지 않는다(규칙 6).
+        assertTrue(fake.pipelineSettings().relays.isEmpty())
+        click("sync_next")
+        compose.waitForIdle()
+        assertEquals("home", fake.pipelineSettings().relay)
+        assertEquals("steps", fake.pipelineSettings().mode)
+        text("Connected this server's relay").assertExists()
+        compose.onNodeWithTag("sync_recovery_skip").assertExists()
+    }
+
+    @Test
+    fun theOfferStartsOffWhenAnotherRelayIsInUse() {
+        runBlocking { fake.connectRelay("home", link) }
+        fake.sync.hasRelay = true
+        connectOnScreen()
+        compose.onNodeWithTag("sync_use_relay_choice").performScrollTo().assertIsOff()
+        click("sync_next")
+        compose.waitForIdle()
+        assertEquals("https://relay.example.ts.net", fake.pipelineSettings().relays.single().baseUrl)
+    }
+
+    @Test
+    fun aServerWithoutARelayShowsNoOffer() {
+        connectOnScreen()
+        compose.onNodeWithTag("sync_use_relay_choice").assertDoesNotExist()
+        click("sync_next")
+        compose.waitForIdle()
+        assertTrue(fake.pipelineSettings().relays.isEmpty())
+    }
+
+    @Test
+    fun aRelayFailureKeepsSyncAndMovesOn() {
+        fake.sync.hasRelay = true
+        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_token_not_stored", null, null, listOf("llm.providers.gw"), true)
+        connectOnScreen()
+        click("sync_next")
+        compose.waitForIdle()
+        assertTrue(fake.sync.connected)
+        // 알림은 맨 위이고 「다음」은 아래다 — 스크롤하지 않아도 보여야 한다.
+        compose.onNodeWithText("only the relay failed", substring = true).assertIsDisplayed()
+        text("Connect again").assertExists()
+        text("llm.providers.gw").assertExists()
+        text("old relay server").assertExists()
+        compose.onNodeWithTag("sync_recovery_skip").assertExists()
+    }
+
+    @Test
+    fun anOfferThatCannotBeCheckedSaysSoAndDoesNotBlockNext() {
+        fake.relayOfferFailure = TalkloftException.Network("timeout")
+        connectOnScreen()
+        text("Could not check this server").assertExists()
+        click("sync_next")
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_recovery_skip").assertExists()
+    }
+
+    @Test
+    fun disconnectingNamesTheProvidersThatLoseTheirKeyBeforeAndAfter() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayGatewayUsers = listOf("llm.providers.gw")
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        text("(llm.providers.gw) lose their key").assertExists()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        text("The key for providers (llm.providers.gw) was removed").assertExists()
+    }
+
+    @Test
+    fun aBlockedDisconnectStillSaysWhichProvidersAlreadyLostTheirKey() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayGatewayUsers = listOf("llm.providers.gw")
+        fake.relayReleaseFailure = SyncRelayBlock.SECRET
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        text("The key for providers (llm.providers.gw) was removed").assertExists()
+    }
+
+    @Test
+    fun theOfferSaysSyncedIntegratedProfilesUseTheRelayAtOnce() {
+        fake.sync.hasRelay = true
+        connectOnScreen()
+        text("Synced profiles set to integrated processing").assertExists()
+    }
+
+    @Test
+    fun disconnectWaitsForTheSharedRelayList() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        val gate = CompletableDeferred<Unit>()
+        fake.sharedRelaysGate = gate
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.onNodeWithTag("sync_disconnect_yes").assertIsNotEnabled()
+        gate.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_disconnect_yes").assertIsEnabled()
+    }
+
+    @Test
+    fun aSyncDisconnectThatFailsAfterTheRelaySaysItIsGone() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.syncDisconnectFailure = "secret"
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        text("(home) are already disconnected").assertExists()
+    }
+
+    @Test
+    fun disconnectingNamesTheSharedRelayAndRemovesIt() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        text("(home) are disconnected too").assertExists()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        assertTrue(fake.pipelineSettings().relays.isEmpty())
+        // 연결 카드로 돌아간 뒤에도 결과 문구가 남는다.
+        text("Disconnected.").assertExists()
+    }
+
+    @Test
+    fun aRelayThatCannotBeRemovedBlocksUntilForced() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayReleaseFailure = SyncRelayBlock.SECRET
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        assertTrue(fake.sync.connected)
+        text("secure storage").assertExists()
+        text("may then stay on this device").assertExists()
+        click("sync_disconnect_force")
+        compose.waitForIdle()
+        assertFalse(fake.sync.connected)
+        text("may remain on this device").assertExists()
+    }
+
+    @Test
+    fun aSyncDisconnectThatFailsAfterDroppingTheConnectionShowsTheNewScreen() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.syncDisconnectFailure = "secret"
+        fake.syncDisconnectDropsFirst = true
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_connect").assertExists()
+        compose.onNodeWithTag("sync_server").assertDoesNotExist()
+        compose.onNodeWithText("(home) are already disconnected", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aSyncDisconnectThatThrowsAfterDroppingTheConnectionShowsTheNewScreen() {
+        connectedFake()
+        fake.syncDisconnectFailure = "secret"
+        fake.syncDisconnectDropsFirst = true
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        compose.onNodeWithTag("sync_connect").assertExists()
+        compose.onNodeWithTag("message_error").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBlockedDisconnectReadsTheStateAgain() {
+        connectedFake()
+        fake.relayReleaseFailure = SyncRelayBlock.SETTINGS
+        var changed = 0
+        val env = env()
+        compose.setContent { ScreenFrame("sync", {}) { SyncEditor(fake, env) { changed++ } } }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        assertEquals(1, changed)
+        compose.onNodeWithTag("sync_disconnect_force").assertExists()
+    }
+
+    /** 화면을 없앴다 다시 만든다(회전). `env` 는 앱에 남는 것이라 그대로다. */
+    private fun recreating(env: AppEnv, meanwhile: () -> Unit) {
+        shown.value = false
+        compose.waitForIdle()
+        meanwhile()
+        compose.waitForIdle()
+        shown.value = true
+        compose.waitForIdle()
+    }
+
+    private val shown = mutableStateOf(true)
+
+    @Test
+    fun aDisconnectGoesOnAndReportsAfterTheScreenIsRecreated() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        val gate = CompletableDeferred<Unit>()
+        fake.syncWorkGate = gate
+        val env = env()
+        compose.setContent { if (shown.value) SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        recreating(env) { gate.complete(Unit) }
+        assertFalse(fake.sync.connected)
+        assertTrue(fake.pipelineSettings().relays.isEmpty())
+        assertEquals(1, scheduled)
+        compose.onNodeWithText("Disconnected.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aRelayUseGoesOnAndReportsAfterTheScreenIsRecreated() {
+        fake.sync.hasRelay = true
+        fake.relayLinkFailure = TalkloftException.RelayUnfinished("relay_token_not_stored", null, null, listOf("llm.providers.gw"), true)
+        val gate = CompletableDeferred<Unit>()
+        fake.syncWorkGate = gate
+        val env = env()
+        compose.setContent { if (shown.value) ScreenFrame("sync", {}) { SyncEditor(fake, env) } }
+        type("sync_input", "https://sync.example.com/invite/abc")
+        click("sync_connect")
+        compose.waitForIdle()
+        click("sync_next")
+        compose.waitForIdle()
+        recreating(env) { gate.complete(Unit) }
+        text("llm.providers.gw").assertExists()
     }
 }

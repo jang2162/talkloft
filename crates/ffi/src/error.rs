@@ -27,6 +27,20 @@ pub enum TalkloftError {
     /// 동기화 실패(작업 D).
     #[error("sync: {code}")]
     Sync { code: String },
+    /// 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 은 구성 오류 코드, `provider` 는 그 제공자 ID)·
+    /// `relay_token_not_stored`(보안 저장소에 넣지 못함). `keys_removed` 는 `api_key` 를 지운 제공자의 키 경로,
+    /// `replaced_other` 는 `RelayUseView` 와 같은 뜻이다.
+    #[error("relay unfinished: {code}")]
+    RelayUnfinished {
+        code: String,
+        reason: Option<String>,
+        provider: Option<String>,
+        keys_removed: Vec<String>,
+        replaced_other: bool,
+    },
+    /// 릴레이 토큰을 필수 키로 쓰는 다른 주소의 제공자가 있다. 아무것도 바꾸지 않았다. `providers` 는 제공자 ID.
+    #[error("relay key required")]
+    RelayKeyRequired { providers: Vec<String> },
     /// 녹음 중에 취소한 세션을 `finish` 했다.
     #[error("cancelled")]
     Cancelled,
@@ -97,18 +111,13 @@ impl From<HostError> for TalkloftError {
 }
 
 pub(crate) fn assembly_error(error: &AssemblyError) -> TalkloftError {
-    match error {
-        AssemblyError::UnknownLlmProvider(_) => TalkloftError::config("unknown_llm_provider", ""),
-        AssemblyError::LlmProvider { provider, .. } => {
-            TalkloftError::config("llm_provider", format!("llm.providers.{provider}"))
-        }
-        AssemblyError::UnknownRemoteStt(_) => {
-            TalkloftError::config("unknown_remote_stt", "stt.remote")
-        }
-        AssemblyError::RemoteStt { provider, .. } => {
-            TalkloftError::config("remote_stt", format!("stt.providers.{provider}"))
-        }
-    }
+    let key_path = match error {
+        AssemblyError::UnknownLlmProvider(_) => String::new(),
+        AssemblyError::LlmProvider { provider, .. } => format!("llm.providers.{provider}"),
+        AssemblyError::UnknownRemoteStt(_) => "stt.remote".to_owned(),
+        AssemblyError::RemoteStt { provider, .. } => format!("stt.providers.{provider}"),
+    };
+    TalkloftError::config(error.code(), key_path)
 }
 
 impl From<SettingsWriteError> for TalkloftError {
@@ -162,9 +171,15 @@ impl From<SettingsReadError> for TalkloftError {
 
 impl From<SecretError> for TalkloftError {
     fn from(error: SecretError) -> Self {
+        if let Some(code) = error.screen_code() {
+            return logged(&error, Self::config(code, ""));
+        }
         let mapped = match &error {
             SecretError::EmptyName => Self::config("empty_key_name", ""),
             SecretError::EmptyKey => Self::config("empty_key", ""),
+            // 위에서 코드로 냈다.
+            SecretError::OtherServer { .. } => Self::config("token_other_server", ""),
+            SecretError::Reserved { .. } => Self::config("secret_name_reserved", ""),
             SecretError::MissingKeychain { name } | SecretError::Store { name, .. } => Self::Auth {
                 reference: format!("keychain:{name}"),
             },

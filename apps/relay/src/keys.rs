@@ -75,7 +75,7 @@ impl KeyRef {
         Ok(make(name))
     }
 
-    /// 키 값을 읽는다. 릴레이는 시작할 때(그리고 `SIGHUP` 으로 설정을 다시 읽을 때) 한 번 읽는다.
+    /// 키 값을 읽는다. 업스트림 묶음을 만들 때(시작과 설정 다시 읽기) 읽는다.
     pub fn resolve(&self) -> Result<SecretString, KeyError> {
         match self {
             Self::Env(name) => match std::env::var(name) {

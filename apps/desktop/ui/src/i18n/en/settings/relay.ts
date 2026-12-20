@@ -2,13 +2,15 @@
 
 import type { Messages } from "../../ko/index.ts";
 
+import { common } from "../common.ts";
+
 export const relay = {
   title: "Relay",
   intro:
     "Let a model relay you run handle each dictation in one go (integrated processing). If the relay can't be reached, this device redoes that utterance step by step, as it does now.",
   connect: {
     title: "Connect to a relay",
-    hint: "Paste the connection link that `talkloft-relay token create --name <device name>` showed on the relay server. The token stays only in the keychain.",
+    hint: "Paste the connection link that the server operator created in the admin console or with `talkloft-server device create --account <account ID> --name <device name>` (a link is shown only if the server has a public address). The token stays only in the keychain.",
     label: "Connection link",
     placeholder: "talkloft-relay:1:…",
     submit: "Connect",
@@ -17,6 +19,33 @@ export const relay = {
     replaceHint: "Pasting a new link replaces this relay's address and token. Leave it as is to keep the current one.",
     reconnected: "Reconnected with the new link.",
     connected: "Connected. “Check connection” below asks the relay once.",
+    keysRemoved: (names: string) => `Removed the key from providers (${names}) whose address is not the new server.`,
+    replacedOther: "The old relay server still lists this device. Ask its operator to revoke the old relay device.",
+    keyRequired: (providers: string) =>
+      `Not connected: the provider (${providers}) requires a key and currently uses the relay token as that key. Change its key, then connect again.`,
+    notApplied: "The settings were saved but the app could not apply them, so no relay token is stored. Fix the settings error and connect again.",
+    notAppliedReason: {
+      unknown_llm_provider: (p: string) => `The LLM provider ${p} isn't in the settings.`,
+      llm_provider: (p: string) => `Couldn't set up the LLM provider ${p}. Check its address and type.`,
+      unknown_remote_stt: (p: string) => `The remote STT provider ${p} isn't in the settings.`,
+      remote_stt: (p: string) => `Couldn't set up the remote STT provider ${p}. Check its address and type.`,
+    },
+    tokenNotStored: "The settings changed but the token could not be stored in the keychain. Connect again.",
+  },
+  syncRelay: {
+    title: "Relay on the sync server",
+    hint: "If the sync server has a relay, this device can use it with the same device token. The server is asked only when you click.",
+    ask: "Use the sync server's relay",
+    asking: "Checking…",
+    choose: "Also use this server's relay",
+    use: "Use it",
+    cancel: "Cancel",
+    using: "Connecting…",
+    connected: "Connected this server's relay.",
+    alreadyUsed: "This server's relay is already in use.",
+    none: "This server has no relay you can use. It may have no inference server, or the relay may be off for this account. Ask the server operator.",
+    offerFailed: "Could not check this server's relay. You can try again on the “Relay” screen.",
+    onlyRelayFailed: "Sync is connected; only the relay failed. You can try again on the “Relay” screen.",
   },
   status: {
     title: "Connection",
@@ -26,9 +55,13 @@ export const relay = {
     checking: "Checking…",
     ok: (version: string) => `Connected · relay ${version}`,
     oldRelay: "This relay can't read this app's settings bundle, so every integrated utterance falls back to step-by-step. Update the relay image to the app's version.",
+    syncedUnauthorized: "The relay rejected the token. Ask the server operator whether the relay is on for this account, or disconnect sync and connect again.",
     failures: {
       unknown_relay: "No relay is connected.",
       missing_token: "The relay token isn't in the keychain. Reconnect with the connection link.",
+      token_other_server: common.tokenOtherServer,
+      secret_name_reserved: common.secretNameReserved,
+      token_unreadable: common.tokenUnreadable,
       invalid_address: "The relay address can't be used.",
       unauthorized: "The relay refused the token (revoked or wrong). Reconnect with a new connection link.",
       connect: "Can't reach the relay.",
@@ -72,7 +105,10 @@ export const relay = {
   disconnect: {
     title: "Disconnect",
     hint: "Removing the relay deletes this device's token, turns integrated processing off and removes the relay settings.",
-    serverToken: "The token stays on the relay server. If a device was lost, revoke its token there with `talkloft-relay token revoke <device name>`.",
+    serverToken:
+      "The token stays on the server. If a device was lost, the server operator has to revoke it in the admin console or with `talkloft-server device revoke <account ID> <device ID>`.",
+    sharedDevice:
+      "This relay uses the same device token as sync. Revoking this device on the server cuts off both sync and relay. Revoke a lost device from the device list on the “Sync” screen.",
     alsoSync: "If you also use sync, remove the device from the device list on the “Sync” screen too — there are two device lists.",
     button: "Disconnect",
     confirm: "Disconnect for real?",

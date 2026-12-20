@@ -55,6 +55,8 @@ pub enum CommandError {
     Expired,
     /// 보안 저장소(키체인)를 읽거나 쓰지 못했다.
     Keychain,
+    /// 그 이름은 앱이 제 비밀을 두는 자리라 API 키로 넣거나 지우지 않는다(D-94).
+    SecretNameReserved,
     /// 마이크를 열지 못했다(받아쓰기 알림과 같은 까닭).
     Microphone { reason: NotReadyReason },
     /// 입력 장치 목록을 읽지 못했다.

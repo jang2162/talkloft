@@ -194,7 +194,10 @@ private fun StepBody(step: OnboardingStep, talkloft: Talkloft, env: AppEnv, resu
             val activity = LocalContext.current.findActivity()
             DisposableEffect(Unit) {
                 onDispose {
-                    if (activity?.isChangingConfigurations != true && talkloft.syncLeaveFlow()) env.sync.requestSync()
+                    if (activity?.isChangingConfigurations != true) {
+                        if (talkloft.syncLeaveFlow()) env.sync.requestSync()
+                        env.sync.tasks.forget()
+                    }
                 }
             }
         }

@@ -1,10 +1,10 @@
 //! HTTP 겉면(axum). 주소·인증·오류 본문은 docs/guides/design/relay.md 「와이어 프로토콜」·「릴레이 서버」가 원본이다.
 //!
 //! - 인증: `/healthz` 밖의 모든 주소가 `Authorization: Bearer <릴레이 토큰>` 을 싣는다. 인증 미들웨어는 본문을 읽기 전에
-//!   토큰을 본다.
+//!   토큰을 본다. 누구의 토큰인지는 [`TokenAuth`] 에 묻는다.
 //! - 본문 상한: 라우터 전체는 작은 상한([`MAX_SMALL_BODY_BYTES`])이고, 큰 본문을 받는 인증된 주소(세션 열기·조각·게이트웨이
 //!   전사·정리)에만 그 주소의 상한을 건다. 그래서 토큰이 없거나 틀린 요청은 큰 본문을 읽히지 못한다(D-71 B 리뷰 지적).
-//! - 로그: 요청마다 한 줄(경로 틀, 상태, 크기, 토큰 이름, 세션 ID, 업스트림 ID, 오류 분류, 걸린 시간) — [`log_request`].
+//! - 로그: 요청마다 한 줄(경로 틀, 상태, 크기, 계정, 기기, 세션 ID, 업스트림 ID, 오류 분류, 걸린 시간) — [`log_request`].
 //!   본문·주소의 세션 밖 값·토큰은 남기지 않는다. 오류 응답의 `message` 도 요청의 내용을 싣지 않는다.
 
 use std::io::Read;
@@ -26,7 +26,7 @@ use talkloft_relay_proto::{
     PipelineOutcome, RelayInfo, SessionOpened, path,
 };
 
-use crate::db::Db;
+use crate::auth::{Caller, TokenAuth};
 use crate::gateway;
 use crate::session::{SessionSettings, Sessions};
 use crate::upstream::Upstreams;
@@ -56,17 +56,17 @@ pub struct AppState {
 }
 
 struct StateInner {
-    db: Arc<Db>,
+    auth: Arc<dyn TokenAuth>,
     upstreams: RwLock<Arc<Upstreams>>,
     sessions: Sessions,
     settings: SessionSettings,
 }
 
 impl AppState {
-    pub fn new(db: Arc<Db>, upstreams: Upstreams, settings: SessionSettings) -> Self {
+    pub fn new(auth: Arc<dyn TokenAuth>, upstreams: Upstreams, settings: SessionSettings) -> Self {
         Self {
             inner: Arc::new(StateInner {
-                db,
+                auth,
                 upstreams: RwLock::new(Arc::new(upstreams)),
                 sessions: Sessions::default(),
                 settings,
@@ -85,7 +85,7 @@ impl AppState {
         )
     }
 
-    /// `SIGHUP` 으로 다시 읽은 묶음으로 바꾼다. 앞 묶음은 그것을 쥔 세션이 모두 끝나면 사라지고 그 상태 확인도 멈춘다.
+    /// 다시 읽은 묶음으로 바꾼다. 앞 묶음은 그것을 쥔 세션이 모두 끝나면 사라지고 그 상태 확인도 멈춘다.
     pub fn replace_upstreams(&self, upstreams: Upstreams) {
         *self
             .inner
@@ -96,10 +96,6 @@ impl AppState {
 
     pub fn sessions(&self) -> &Sessions {
         &self.inner.sessions
-    }
-
-    pub fn db(&self) -> &Arc<Db> {
-        &self.inner.db
     }
 
     /// 마지막 요청 뒤 `idle` 이 지난 세션을 버리는 작업. tokio 런타임 안에서 부른다.
@@ -313,10 +309,6 @@ impl<S: Send + Sync> FromRequest<S> for OpenBody {
 
 // ---- 인증 ----
 
-/// 인증된 토큰의 이름. 요청 로그에 남는다.
-#[derive(Clone, Debug)]
-pub struct Authed(pub String);
-
 /// 처리기가 요청 로그에 더할 값(내용 없음).
 #[derive(Clone, Debug, Default)]
 struct LogNote {
@@ -334,16 +326,16 @@ async fn authenticate(
     let Some(token) = bearer(&headers) else {
         return ApiError::new(ErrorCode::Unauthorized, "missing relay token").into_response();
     };
-    let db = Arc::clone(state.db());
-    let found = tokio::task::spawn_blocking(move || db.authenticate(&token, crate::now_ms())).await;
+    let auth = Arc::clone(&state.inner.auth);
+    let found =
+        tokio::task::spawn_blocking(move || auth.authenticate(&token, crate::now_ms())).await;
     let who = match found {
-        Ok(Ok(Some(name))) => Authed(name),
+        Ok(Ok(Some(caller))) => caller,
         Ok(Ok(None)) => {
             return ApiError::new(ErrorCode::Unauthorized, "unknown or revoked relay token")
                 .into_response();
         }
         Ok(Err(e)) => {
-            // DB 오류 문구에는 묶은 값이 들지 않는다(rusqlite 는 SQL 과 코드만 낸다).
             tracing::error!(error = %e, "token storage error");
             return ApiError::new(ErrorCode::Internal, "internal server error").into_response();
         }
@@ -388,12 +380,12 @@ fn with_note(result: Result<Response, ApiError>, note: LogNote) -> Response {
 
 async fn open_session(
     State(state): State<AppState>,
-    Extension(who): Extension<Authed>,
+    Extension(who): Extension<Caller>,
     OpenBody(request): OpenBody,
 ) -> Response {
     let result = state
         .sessions()
-        .open(state.upstreams(), &who.0, request, &state.inner.settings)
+        .open(state.upstreams(), &who, request, &state.inner.settings)
         .map(|opened: SessionOpened| {
             let note = LogNote {
                 session: Some(opened.session_id.clone()),
@@ -415,7 +407,7 @@ fn chunk_number(text: &str) -> Result<u32, ApiError> {
 
 async fn chunk(
     State(state): State<AppState>,
-    Extension(who): Extension<Authed>,
+    Extension(who): Extension<Caller>,
     Path((id, n)): Path<(String, String)>,
     headers: HeaderMap,
     req: Request,
@@ -444,7 +436,7 @@ async fn chunk(
             )));
         }
         let n = chunk_number(&n)?;
-        let session = state.sessions().get(&id, &who.0)?;
+        let session = state.sessions().get(&id, &who)?;
         let body = body_bytes(req).await?;
         let ack: ChunkAck = state
             .sessions()
@@ -458,7 +450,7 @@ async fn chunk(
 
 async fn finish(
     State(state): State<AppState>,
-    Extension(who): Extension<Authed>,
+    Extension(who): Extension<Caller>,
     Path(id): Path<String>,
     Proto(request): Proto<FinishRequest>,
 ) -> Response {
@@ -468,7 +460,7 @@ async fn finish(
         ..LogNote::default()
     };
     let result: Result<PipelineOutcome, ApiError> = async {
-        let session = state.sessions().get(&id, &who.0)?;
+        let session = state.sessions().get(&id, &who)?;
         let outcome: PipelineOutcome = state.sessions().finish(&session, request).await?;
         Ok(outcome)
     }
@@ -484,11 +476,11 @@ async fn finish(
 
 async fn cancel(
     State(state): State<AppState>,
-    Extension(who): Extension<Authed>,
+    Extension(who): Extension<Caller>,
     Path(id): Path<String>,
     Proto(_): Proto<Empty>,
 ) -> Response {
-    state.sessions().cancel(&id, &who.0);
+    state.sessions().cancel(&id, &who);
     noted(
         Json(Empty::default()),
         LogNote {
@@ -603,7 +595,7 @@ async fn log_request(matched: Option<MatchedPath>, req: Request<Body>, next: Nex
     if kind == path::HEALTH && response.status().is_success() {
         return response;
     }
-    let who = response.extensions().get::<Authed>();
+    let who = response.extensions().get::<Caller>();
     let error = response.extensions().get::<ErrorCode>();
     let note = response.extensions().get::<LogNote>();
     tracing::info!(
@@ -613,7 +605,8 @@ async fn log_request(matched: Option<MatchedPath>, req: Request<Body>, next: Nex
         status = response.status().as_u16(),
         request_bytes,
         response_bytes = response.body().size_hint().exact(),
-        token = who.map(|w| w.0.as_str()),
+        account = who.map(|w| w.account.as_str()),
+        device = who.map(|w| w.device.as_str()),
         session = note.and_then(|n| n.session.as_deref()),
         chunk = note.and_then(|n| n.chunk),
         upstream = note.and_then(|n| n.upstream.as_deref()),

@@ -12,7 +12,29 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use secrecy::{ExposeSecret, SecretString};
+use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType, SttProviderConfig};
 use talkloft_config::{ConfigSet, SecretRef};
+
+mod binding;
+pub(crate) use binding::origin;
+pub use binding::same_origin;
+
+/// `llm.providers.<id>` 가 실제로 요청을 보내는 주소. 알 수 없으면 빈 글이다.
+pub(crate) fn llm_destination(provider: &LlmProviderConfig) -> &str {
+    provider.base_url.as_deref().unwrap_or(match provider.kind {
+        LlmProviderType::Anthropic => talkloft_llm::AnthropicLlm::DEFAULT_BASE_URL,
+        LlmProviderType::OpenaiCompatible => "",
+    })
+}
+
+/// `stt.providers.<id>` 가 실제로 요청을 보내는 주소. 알 수 없으면 빈 글이다.
+pub(crate) fn stt_destination(provider: &SttProviderConfig) -> &str {
+    provider
+        .base_url
+        .as_deref()
+        .or_else(|| provider.kind.default_base_url())
+        .unwrap_or_default()
+}
 
 /// 키 하나를 이름으로 읽고 쓰는 저장소.
 pub trait SecretStore: Send + Sync {
@@ -102,16 +124,38 @@ impl Secrets {
 
     /// 빈 값은 없는 것으로 본다. 빈 키를 보내면 제공자가 401 을 받을 뿐이라, 어디가 비었는지 여기서
     /// 알리는 편이 낫다.
-    pub fn resolve(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
+    ///
+    /// `destination` 은 이 키를 실은 요청을 보낼 주소다. 릴레이 토큰은 받은 서버의 origin 이 아니면 주지 않는다(D-93).
+    /// 앱이 쓰는 이름은 저장소를 읽기 전에 거절한다(D-94).
+    pub fn resolve(
+        &self,
+        reference: &SecretRef,
+        destination: &str,
+    ) -> Result<SecretString, SecretError> {
+        let read = self.read(reference)?;
+        read.allow(destination)?;
+        Ok(read.value)
+    }
+
+    /// [`Secrets::resolve`] 의 읽는 절반. 저장소는 여기서만 읽는다.
+    fn read(&self, reference: &SecretRef) -> Result<ReadKey, SecretError> {
         match reference {
             SecretRef::Keychain(name) => {
+                if binding::is_reserved(name) {
+                    return Err(SecretError::Reserved { name: name.clone() });
+                }
                 let value = self.store.get(name).map_err(|source| SecretError::Store {
                     name: name.clone(),
                     source,
                 })?;
-                value
+                let value = value
                     .filter(|v| !v.expose_secret().is_empty())
-                    .ok_or_else(|| SecretError::MissingKeychain { name: name.clone() })
+                    .ok_or_else(|| SecretError::MissingKeychain { name: name.clone() })?;
+                let bound = binding::bound_origin(self.store.as_ref(), name, &value)?;
+                Ok(ReadKey {
+                    value,
+                    bound: bound.map(|origin| (name.clone(), origin)),
+                })
             }
             SecretRef::Env(name) => {
                 let value = (self.env)(name)
@@ -120,7 +164,10 @@ impl Secrets {
                 let value = value
                     .into_string()
                     .map_err(|_| SecretError::EnvNotUnicode { name: name.clone() })?;
-                Ok(SecretString::from(value))
+                Ok(ReadKey {
+                    value: SecretString::from(value),
+                    bound: None,
+                })
             }
         }
     }
@@ -142,6 +189,24 @@ impl Secrets {
             })
     }
 
+    /// `keychain:<name>` 의 `token` 이 `destination` 에서 받은 것이라고 적는다(릴레이 토큰, D-93).
+    pub(crate) fn bind_token(
+        &self,
+        name: &str,
+        token: &SecretString,
+        destination: &str,
+    ) -> Result<(), SecretError> {
+        binding::write(self.store.as_ref(), name, token, destination)
+    }
+
+    /// [`Secrets::bind_token`] 의 기록을 지운다. 토큰을 지운 **뒤에** 부른다. 지우지 못하면 경고만 남긴다 — 남은 기록은
+    /// 지문이 다른 토큰에는 아무것도 하지 않는다.
+    pub(crate) fn forget_binding(&self, name: &str) {
+        if let Err(error) = binding::delete(self.store.as_ref(), name) {
+            tracing::warn!(%error, "relay token origin record not removed");
+        }
+    }
+
     /// 보안 저장소 자체. API 키 밖의 비밀(동기화 키·기기 토큰, [`crate::sync`])을 이 저장소에 둘 때 쓴다.
     pub fn store(&self) -> &Arc<dyn SecretStore> {
         &self.store
@@ -159,11 +224,33 @@ impl Secrets {
     }
 }
 
-/// 참조 문법(`SecretRef::parse`)과 같이 앞뒤 공백을 떼고, 빈 이름은 거부한다.
+/// 읽은 키와, 릴레이 토큰이면 보낼 수 있는 곳(`(이름, origin)`).
+struct ReadKey {
+    value: SecretString,
+    bound: Option<(String, binding::Origin)>,
+}
+
+impl ReadKey {
+    fn allow(&self, destination: &str) -> Result<(), SecretError> {
+        match &self.bound {
+            Some((name, bound)) if binding::origin(destination).as_ref() != Some(bound) => {
+                Err(SecretError::OtherServer { name: name.clone() })
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// 참조 문법(`SecretRef::parse`)과 같이 앞뒤 공백을 떼고, 빈 이름과 앱이 쓰는 이름(D-94)은 거부한다.
 fn checked_name(name: &str) -> Result<&str, SecretError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(SecretError::EmptyName);
+    }
+    if binding::is_reserved(name) {
+        return Err(SecretError::Reserved {
+            name: name.to_owned(),
+        });
     }
     Ok(name)
 }
@@ -177,6 +264,14 @@ pub enum SecretError {
     MissingEnv { name: String },
     #[error("환경 변수 `{name}` 의 값이 UTF-8 이 아니다 (`env:{name}`)")]
     EnvNotUnicode { name: String },
+    /// 릴레이 토큰을 받은 origin 과 보낼 주소의 origin 이 다르다(D-93). 주소와 토큰은 싣지 않는다.
+    #[error(
+        "`keychain:{name}` 의 토큰은 다른 서버에서 받은 것이라 보내지 않는다 — 릴레이에 다시 연결한다"
+    )]
+    OtherServer { name: String },
+    /// 앱이 제 비밀을 두는 이름이다(D-94).
+    #[error("`keychain:{name}` 는 앱이 쓰는 이름이라 키로 쓸 수 없다 — 다른 이름을 쓴다")]
+    Reserved { name: String },
     #[error("키 이름이 비어 있다")]
     EmptyName,
     #[error("빈 키는 저장하지 않는다")]
@@ -191,6 +286,21 @@ impl SecretError {
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::MissingKeychain { .. } | Self::MissingEnv { .. })
     }
+
+    /// 릴레이 토큰(이나 그 기록)을 읽지 못했다. 다시 넣을 것이 아니라 다시 연결할 일이다.
+    pub fn is_token_unreadable(&self) -> bool {
+        matches!(self, Self::Store { name, .. } if binding::is_token_name(name))
+    }
+
+    /// 화면이 「키 없음」과 갈라 보이는 까닭의 코드(D-70). 그 밖은 `None` 이다.
+    pub fn screen_code(&self) -> Option<&'static str> {
+        match self {
+            Self::OtherServer { .. } => Some("token_other_server"),
+            Self::Reserved { .. } => Some("secret_name_reserved"),
+            _ if self.is_token_unreadable() => Some("token_unreadable"),
+            _ => None,
+        }
+    }
 }
 
 /// 설정이 참조하는 API 키 하나의 상태. 값은 싣지 않는다.
@@ -199,6 +309,8 @@ pub struct ApiKeyStatus {
     pub reference: SecretRef,
     /// 이 키를 쓰는 제공자 ID(LLM 제공자 먼저, 그다음 원격 STT, 각각 ID 순).
     pub providers: Vec<String>,
+    /// 그 가운데 토큰을 받은 서버가 아닌 곳을 가리키는 제공자(D-93). 비어 있지 않으면 `state` 는 [`SecretError::OtherServer`] 다.
+    pub other_server: Vec<String>,
     /// 읽어 본 결과. 없음과 읽지 못함은 [`SecretError::is_missing`] 으로 가른다.
     pub state: Result<(), SecretError>,
 }
@@ -213,7 +325,7 @@ pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyStatus> {
         .llm
         .providers
         .iter()
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r, llm_destination(p))));
     let mut remotes = set.stt_remotes_in_use();
     remotes.extend(config.stt.remote.clone());
     let remote = config
@@ -221,18 +333,33 @@ pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyStatus> {
         .providers
         .iter()
         .filter(|(id, _)| remotes.contains(*id))
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r, stt_destination(p))));
     let mut keys: Vec<ApiKeyStatus> = Vec::new();
-    for (id, reference) in llm.chain(remote) {
-        if let Some(status) = keys.iter_mut().find(|k| &k.reference == reference) {
-            status.providers.push(id.clone());
-            continue;
+    // 참조마다 한 번 읽고 주소만 제공자마다 견준다(`keys` 와 같은 차례).
+    let mut reads: Vec<Result<ReadKey, SecretError>> = Vec::new();
+    for (id, reference, destination) in llm.chain(remote) {
+        let index = match keys.iter().position(|k| &k.reference == reference) {
+            Some(index) => index,
+            None => {
+                let read = secrets.read(reference);
+                keys.push(ApiKeyStatus {
+                    reference: reference.clone(),
+                    providers: Vec::new(),
+                    other_server: Vec::new(),
+                    state: read.as_ref().map(drop).map_err(Clone::clone),
+                });
+                reads.push(read);
+                keys.len() - 1
+            }
+        };
+        let status = &mut keys[index];
+        status.providers.push(id.clone());
+        if let Ok(read) = &reads[index]
+            && let Err(error) = read.allow(destination)
+        {
+            status.other_server.push(id.clone());
+            status.state = Err(error);
         }
-        keys.push(ApiKeyStatus {
-            reference: reference.clone(),
-            providers: vec![id.clone()],
-            state: secrets.resolve(reference).map(drop),
-        });
     }
     keys
 }
@@ -260,7 +387,7 @@ mod tests {
         let secrets = secrets_with(store);
 
         let key = secrets
-            .resolve(&SecretRef::Keychain("anthropic".into()))
+            .resolve(&SecretRef::Keychain("anthropic".into()), "")
             .unwrap();
 
         assert_eq!(key.expose_secret(), CANARY);
@@ -271,7 +398,7 @@ mod tests {
         let secrets = secrets_with(Arc::new(MemorySecretStore::new()));
 
         let key = secrets
-            .resolve(&SecretRef::Env("TALKLOFT_TEST_KEY".into()))
+            .resolve(&SecretRef::Env("TALKLOFT_TEST_KEY".into()), "")
             .unwrap();
 
         assert_eq!(key.expose_secret(), CANARY);
@@ -287,7 +414,7 @@ mod tests {
 
         assert_eq!(
             secrets
-                .resolve(&SecretRef::Keychain("openai".into()))
+                .resolve(&SecretRef::Keychain("openai".into()), "")
                 .unwrap_err(),
             SecretError::MissingKeychain {
                 name: "openai".into()
@@ -295,7 +422,7 @@ mod tests {
         );
         assert_eq!(
             secrets
-                .resolve(&SecretRef::Keychain("blank".into()))
+                .resolve(&SecretRef::Keychain("blank".into()), "")
                 .unwrap_err(),
             SecretError::MissingKeychain {
                 name: "blank".into()
@@ -303,14 +430,14 @@ mod tests {
         );
         assert_eq!(
             secrets
-                .resolve(&SecretRef::Env("TALKLOFT_EMPTY".into()))
+                .resolve(&SecretRef::Env("TALKLOFT_EMPTY".into()), "")
                 .unwrap_err(),
             SecretError::MissingEnv {
                 name: "TALKLOFT_EMPTY".into()
             }
         );
         let error = secrets
-            .resolve(&SecretRef::Env("NOT_SET".into()))
+            .resolve(&SecretRef::Env("NOT_SET".into()), "")
             .unwrap_err();
         assert!(error.to_string().contains("NOT_SET"), "{error}");
     }
@@ -379,7 +506,7 @@ mod tests {
             .unwrap();
         let secrets = secrets_with(Arc::clone(&store));
         let key = secrets
-            .resolve(&SecretRef::Keychain("anthropic".into()))
+            .resolve(&SecretRef::Keychain("anthropic".into()), "")
             .unwrap();
 
         let rendered = format!(
@@ -387,5 +514,141 @@ mod tests {
             store.get("anthropic")
         );
         assert!(!rendered.contains("CANARY"), "{rendered}");
+    }
+
+    /// 앱이 저장소에 두는 이름은 모두 예약 접두어에 걸린다(D-94). `sync.rs` 의 상수를 원문에서 읽으므로, 접두어 밖의
+    /// 이름을 더하면 여기서 실패한다.
+    #[test]
+    fn every_name_the_app_writes_is_reserved() {
+        let names: Vec<&str> = include_str!("sync.rs")
+            .split("_SECRET: &str = \"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        assert!(names.len() >= 5, "{names:?}");
+        for name in names {
+            assert!(binding::is_reserved(name), "{name}");
+        }
+        let store = Arc::new(MemorySecretStore::new());
+        let token = SecretString::from(CANARY.to_owned());
+        secrets_with(Arc::clone(&store))
+            .bind_token("relay-home", &token, "https://relay.example")
+            .unwrap();
+        let written: Vec<String> = store.entries().keys().cloned().collect();
+        assert_eq!(written.len(), 1);
+        assert!(binding::is_reserved(&written[0]), "{written:?}");
+    }
+
+    /// 예약 이름은 저장소를 읽기 전에 거절하고, API 키로 넣거나 지우지도 못한다(D-94).
+    #[test]
+    fn reserved_names_are_neither_read_nor_written_as_api_keys() {
+        let store = Arc::new(CaseBlindStore::default());
+        store
+            .set("talkloft-sync-key", &SecretString::from(CANARY.to_owned()))
+            .unwrap();
+        let secrets = Secrets::new(Arc::clone(&store) as Arc<dyn SecretStore>, |_| None);
+        for name in [
+            "talkloft-sync-key",
+            "TALKLOFT-Sync-Key",
+            "Relay_Origin.home",
+        ] {
+            let error = secrets
+                .resolve(&SecretRef::Keychain(name.to_owned()), "https://a.example")
+                .unwrap_err();
+            assert_eq!(error, SecretError::Reserved { name: name.into() });
+            assert!(!error.is_missing());
+            assert_eq!(error.screen_code(), Some("secret_name_reserved"));
+            assert_eq!(
+                secrets
+                    .set_api_key(name, SecretString::from("other".to_owned()))
+                    .unwrap_err(),
+                SecretError::Reserved { name: name.into() }
+            );
+            assert_eq!(
+                secrets.delete_api_key(name).unwrap_err(),
+                SecretError::Reserved { name: name.into() }
+            );
+        }
+        assert_eq!(store.gets(), 0);
+        let kept = store.get("talkloft-sync-key").unwrap().unwrap();
+        assert_eq!(kept.expose_secret(), CANARY);
+    }
+
+    /// 대소문자를 가리지 않는 저장소에서 `Relay-HOME` 으로 적어도 묶음을 지나치지 못한다(D-94 결정 5).
+    #[test]
+    fn a_token_name_in_another_case_is_still_bound() {
+        let store = Arc::new(CaseBlindStore::default());
+        let secrets = Secrets::new(Arc::clone(&store) as Arc<dyn SecretStore>, |_| None);
+        let token = SecretString::from(CANARY.to_owned());
+        secrets
+            .bind_token("relay-home", &token, "https://a.example")
+            .unwrap();
+        store.set("relay-home", &token).unwrap();
+
+        let reference = SecretRef::Keychain("Relay-HOME".to_owned());
+        assert!(matches!(
+            secrets.resolve(&reference, "https://b.example"),
+            Err(SecretError::OtherServer { .. })
+        ));
+        assert!(secrets.resolve(&reference, "https://a.example").is_ok());
+    }
+
+    /// 키 상태는 참조마다 한 번 읽는다(릴레이 토큰은 토큰과 기록).
+    #[test]
+    fn key_status_reads_the_store_once_per_reference() {
+        let config = "version: 1\nstt:\n  remote: s\n  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\n    s: { type: openai_compatible, base_url: 'https://b.example/v1', model: m, api_key: 'keychain:relay-home' }\nllm:\n  chain: []\n  providers:\n    a: { type: openai_compatible, base_url: 'https://a.example/v1', model: m, api_key: 'keychain:relay-home' }\n    b: { type: openai_compatible, base_url: 'https://a.example/v1', model: m, api_key: 'keychain:plain' }\n    c: { type: openai_compatible, base_url: 'https://b.example/v1', model: m, api_key: 'keychain:plain' }\n";
+        let set = ConfigSet::from_sources(
+            &talkloft_config::Sources::new("/cfg")
+                .with(talkloft_config::FileKind::Config, config)
+                .with(talkloft_config::FileKind::Profiles, "version: 1\n")
+                .with(talkloft_config::FileKind::Dictionary, "version: 1\n"),
+            talkloft_config::Platform::MacOs,
+        )
+        .unwrap()
+        .value;
+        let store = Arc::new(CaseBlindStore::default());
+        let secrets = Secrets::new(Arc::clone(&store) as Arc<dyn SecretStore>, |_| None);
+        let token = SecretString::from(CANARY.to_owned());
+        secrets
+            .bind_token("relay-home", &token, "https://a.example")
+            .unwrap();
+        store.set("relay-home", &token).unwrap();
+        store.set("plain", &token).unwrap();
+
+        let status = api_key_status(&set, &secrets);
+
+        assert_eq!(store.gets(), 3, "plain, relay-home, relay_origin.home");
+        let relay = status
+            .iter()
+            .find(|s| s.reference == SecretRef::Keychain("relay-home".into()))
+            .unwrap();
+        assert_eq!(relay.providers, ["a", "s"]);
+        assert_eq!(relay.other_server, ["s"]);
+    }
+
+    /// 이름의 대소문자를 가리지 않고, 읽은 횟수를 세는 저장소.
+    #[derive(Default)]
+    struct CaseBlindStore {
+        inner: MemorySecretStore,
+        gets: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CaseBlindStore {
+        fn gets(&self) -> usize {
+            self.gets.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl SecretStore for CaseBlindStore {
+        fn get(&self, name: &str) -> Result<Option<SecretString>, StoreError> {
+            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.get(&name.to_ascii_lowercase())
+        }
+        fn set(&self, name: &str, value: &SecretString) -> Result<(), StoreError> {
+            self.inner.set(&name.to_ascii_lowercase(), value)
+        }
+        fn delete(&self, name: &str) -> Result<bool, StoreError> {
+            self.inner.delete(&name.to_ascii_lowercase())
+        }
     }
 }

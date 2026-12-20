@@ -28,11 +28,13 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use talkloft_config::config_file::{
-    LlmProviderConfig, LlmProviderType, RAW_PROVIDER, SttProviderConfig, SttProviderType,
+    AnthropicEffort, LlmProviderConfig, LlmProviderType, RAW_PROVIDER, ReasoningEffort, SttDevice,
+    SttProviderConfig, SttProviderType,
 };
-use talkloft_relay_proto::{Destination, Retention};
+use talkloft_config::{Diagnostic, KeyPath, Segment};
+use talkloft_relay_proto::{Destination, Retention, UpstreamRole};
 
 use crate::keys::KeyRef;
 
@@ -66,6 +68,58 @@ pub struct LlmUpstreamConfig {
     pub place: Place,
 }
 
+/// 파일의 항목을 적힌 그대로 든다. 콘솔이 고쳐 쓸 때 모르는 칸이 남고, 키 참조도 글자 그대로다. 검증은
+/// [`RelayConfig::parse`] 다.
+#[derive(Clone, Default, PartialEq, serde::Serialize)]
+pub struct RelayDocument {
+    pub stt: Vec<Map<String, Value>>,
+    pub llm: Vec<Map<String, Value>>,
+}
+
+impl RelayDocument {
+    pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
+        let raw = read_raw(path, text)?;
+        let maps = |entries: Option<Vec<Value>>| {
+            entries
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| match entry {
+                    Value::Object(map) => Ok(map),
+                    _ => Err(ConfigError(vec!["each upstream is a map".to_owned()])),
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        Ok(Self {
+            stt: maps(raw.stt)?,
+            llm: maps(raw.llm)?,
+        })
+    }
+}
+
+fn read_raw(path: &Path, text: &str) -> Result<RawFile, ConfigError> {
+    talkloft_config::read_yaml_typed(path, text)
+        .map_err(|d| ConfigError(d.into_iter().map(shown).collect()))
+}
+
+/// 항목의 키가 실제로 가는 곳: (`type`, 주소). `base_url` 이 없으면 종류의 기본 주소이고, 앞뒤 공백과 끝 `/` 만 뗀다.
+/// 종류를 읽지 못하거나 주소가 없으면 `None` — 무엇과도 같다고 보지 않는다.
+pub fn endpoint_of(role: UpstreamRole, entry: &Map<String, Value>) -> Option<(&str, String)> {
+    let kind = entry.get("type")?;
+    let default = match role {
+        UpstreamRole::Stt => SttProviderType::deserialize(kind).ok()?.default_base_url(),
+        UpstreamRole::Llm => match LlmProviderType::deserialize(kind).ok()? {
+            LlmProviderType::Anthropic => Some(talkloft_llm::AnthropicLlm::DEFAULT_BASE_URL),
+            LlmProviderType::OpenaiCompatible => None,
+        },
+    };
+    let url = match entry.get("base_url") {
+        None | Some(Value::Null) => default?,
+        Some(Value::String(url)) => url,
+        Some(_) => return None,
+    };
+    Some((kind.as_str()?, url.trim().trim_end_matches('/').to_owned()))
+}
+
 /// 업스트림이 어디에 있는가. `/v1/info` 와 상태 확인이 쓴다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -94,15 +148,51 @@ struct RawFile {
 }
 
 impl RelayConfig {
+    /// 업스트림이 하나도 없는 설정. 릴레이는 이 상태로도 뜨고, 세션은 `no_upstream` 으로 거절한다.
+    pub fn empty() -> Self {
+        Self {
+            stt: Vec::new(),
+            llm: Vec::new(),
+        }
+    }
+
+    /// 없는 파일은 [`Self::empty`] 다. 다른 읽기 오류(권한 등)는 오류다 — 빈 설정으로 읽으면 업스트림이 조용히 사라진다.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| ConfigError(vec![format!("{}: cannot read: {e}", path.display())]))?;
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::empty()),
+            Err(e) => {
+                return Err(ConfigError(vec![format!(
+                    "{}: cannot read: {e}",
+                    path.display()
+                )]));
+            }
+        };
         Self::parse(path, &text)
     }
 
+    /// 읽지 못하는 키 참조. 한 줄에 `llm[1].api_key: <까닭>` 하나.
+    pub fn missing_keys(&self) -> Vec<String> {
+        let stt = self
+            .stt
+            .iter()
+            .enumerate()
+            .map(|(i, u)| ("stt", i, u.api_key.as_ref()));
+        let llm = self
+            .llm
+            .iter()
+            .enumerate()
+            .map(|(i, u)| ("llm", i, u.api_key.as_ref()));
+        stt.chain(llm)
+            .filter_map(|(role, i, key)| {
+                let error = key?.resolve().err()?;
+                Some(format!("{role}[{i}].api_key: {error}"))
+            })
+            .collect()
+    }
+
     pub fn parse(path: &Path, text: &str) -> Result<Self, ConfigError> {
-        let raw: RawFile = talkloft_config::read_yaml_typed(path, text)
-            .map_err(|d| ConfigError(d.iter().map(ToString::to_string).collect()))?;
+        let raw = read_raw(path, text)?;
         let mut errors = Vec::new();
         let mut ids = BTreeSet::new();
         let stt = raw
@@ -120,10 +210,6 @@ impl RelayConfig {
             .filter_map(|(i, v)| llm_entry(&format!("llm[{i}]"), v, &mut ids, &mut errors))
             .collect();
         let config = Self { stt, llm };
-        if errors.is_empty() && config.stt.is_empty() && config.llm.is_empty() {
-            errors
-                .push("relay.yaml: no upstream; add at least one `stt` or `llm` entry".to_owned());
-        }
         if errors.is_empty() {
             Ok(config)
         } else {
@@ -135,6 +221,35 @@ impl RelayConfig {
             ))
         }
     }
+}
+
+/// 칸 이름으로 볼 수 있는 글자인가. 칸 자리에 붙여 넣은 주소(`:`·`/`·`.`)나 API 키(길다)는 로그로 나가지 않게 거른다.
+fn is_setting_name(name: &str) -> bool {
+    (1..=24).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// 앱과 함께 쓰는 진단을 그대로 보이되, 칸 이름이 아닌 것이 경로에 있으면 그 앞까지의 자리만 남긴다(문구도 그 이름을
+/// 되읊을 수 있어 바꾼다).
+fn shown(diagnostic: Diagnostic) -> String {
+    let mut path = KeyPath::root();
+    for segment in diagnostic.path.segments() {
+        match segment {
+            Segment::Key(name) if is_setting_name(name) => path = path.key(name.clone()),
+            Segment::Index(index) => path = path.index(*index),
+            Segment::Key(_) => {
+                return Diagnostic {
+                    path,
+                    message: "unknown key".to_owned(),
+                    ..diagnostic
+                }
+                .to_string();
+            }
+        }
+    }
+    diagnostic.to_string()
 }
 
 /// 항목 맵에서 릴레이 몫(`id`·`allow_cloud`·`api_key`)을 떼고, 나머지를 앱의 제공자 타입으로 읽는다.
@@ -213,30 +328,60 @@ fn common(
     })
 }
 
+/// 고르는 칸 하나: 이름과, 그 값을 받는지.
+type Choice = (&'static str, fn(&Value) -> bool);
+
+fn reads<T: serde::de::DeserializeOwned>(value: &Value) -> bool {
+    value.is_null() || T::deserialize(value).is_ok()
+}
+
+const STT_CHOICES: &[Choice] = &[
+    ("type", reads::<SttProviderType>),
+    ("device", reads::<SttDevice>),
+];
+const LLM_CHOICES: &[Choice] = &[
+    ("type", reads::<LlmProviderType>),
+    ("effort", reads::<AnthropicEffort>),
+    ("reasoning_effort", reads::<ReasoningEffort>),
+];
+
 /// 앱의 타입으로 읽는다. 모르는 키는 오류다(실험 파일과 같이 오타가 조용히 무시되지 않게). serde 의 문구는 받은 값을
 /// 되읊을 수 있어(주소) 자리와 종류만 싣는다.
 fn typed<T: serde::de::DeserializeOwned>(
     at: &str,
     rest: Value,
+    choices: &[Choice],
     errors: &mut Vec<String>,
 ) -> Option<T> {
+    // serde 는 고르는 칸의 어느 것이 틀렸는지 알려 주지 않는다.
+    let wrong: Vec<&str> = choices
+        .iter()
+        .filter(|(name, reads)| rest.get(name).is_some_and(|v| !reads(v)))
+        .map(|(name, _)| *name)
+        .collect();
     let mut unknown = Vec::new();
     match serde_ignored::deserialize(rest, |path| unknown.push(path.to_string())) {
         Ok(value) if unknown.is_empty() => Some(value),
         Ok(_) => {
             for key in unknown {
-                errors.push(format!("{at}.{key}: unknown key"));
+                if is_setting_name(&key) {
+                    errors.push(format!("{at}.{key}: unknown key"));
+                } else {
+                    errors.push(format!("{at}: unknown key"));
+                }
             }
             None
         }
         Err(e) => {
             let e: serde_json::Error = e;
             let shown = e.to_string();
-            // 값 없이 남길 수 있는 문구(빠진 칸, 모르는 종류)만 그대로 싣는다.
-            let safe = shown.starts_with("missing field") || shown.starts_with("unknown variant");
-            if safe {
-                let head = shown.split(", expected").next().unwrap_or(&shown);
-                errors.push(format!("{at}: {head}"));
+            // 값 없이 남길 수 있는 문구(빠진 칸)만 그대로 싣는다. `unknown variant` 는 적은 값을 되읊는다.
+            if shown.starts_with("missing field") {
+                errors.push(format!("{at}: {shown}"));
+            } else if !wrong.is_empty() {
+                for name in wrong {
+                    errors.push(format!("{at}.{name}: unknown value for a fixed choice"));
+                }
             } else {
                 errors.push(format!("{at}: invalid entry ({:?})", e.classify()));
             }
@@ -252,7 +397,7 @@ fn stt_entry(
     errors: &mut Vec<String>,
 ) -> Option<SttUpstreamConfig> {
     let common = common(at, value, ids, errors)?;
-    let provider: SttProviderConfig = typed(at, common.rest, errors)?;
+    let provider: SttProviderConfig = typed(at, common.rest, STT_CHOICES, errors)?;
     if !provider.kind.is_remote() {
         errors.push(format!(
             "{at}.type: the relay runs no models; use openai_compatible, deepgram or elevenlabs"
@@ -302,7 +447,7 @@ fn llm_entry(
     errors: &mut Vec<String>,
 ) -> Option<LlmUpstreamConfig> {
     let common = common(at, value, ids, errors)?;
-    let provider: LlmProviderConfig = typed(at, common.rest, errors)?;
+    let provider: LlmProviderConfig = typed(at, common.rest, LLM_CHOICES, errors)?;
     let base_url = match (provider.base_url.as_deref(), provider.kind) {
         (Some(url), _) => url.to_owned(),
         (None, LlmProviderType::Anthropic) => {
@@ -385,7 +530,7 @@ fn place(
     let cloud = matches!(destination, Destination::Cloud { .. });
     if cloud && !allow_cloud {
         errors.push(format!(
-            "{at}: `{shown}` is a cloud or public address; the relay starts only with `allow_cloud: true` on this upstream"
+            "{at}: a cloud or public address; the relay starts only with `allow_cloud: true` on this upstream"
         ));
         return None;
     }

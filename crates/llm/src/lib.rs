@@ -13,6 +13,7 @@
 //! `http 503` 같은 분류 문자열뿐이다.
 
 mod anthropic;
+mod check;
 mod http;
 mod models;
 mod openai;
@@ -28,6 +29,7 @@ use talkloft_config::config_file::{
 use talkloft_core::{LlmProvider, SttProvider};
 
 pub use anthropic::AnthropicLlm;
+pub use check::{LlmCheck, check_llm, llm_check_of};
 pub use models::{ListModelsError, check_base_url, list_models};
 pub use openai::OpenAiCompatibleLlm;
 pub use relay::{RELAY_CHECK_TIMEOUT, RelayCheckError, RelayPipeline, relay_info};

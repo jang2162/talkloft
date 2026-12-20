@@ -17,6 +17,17 @@ enum class ReadinessItem(val target: Dest) {
     NO_STT(Dest.Stt),
     STT_KEY_MISSING(Dest.Stt),
     KEY_UNREADABLE(Dest.Stt),
+
+    /** 릴레이 토큰을 받은 서버가 아닌 주소를 쓴다(D-93). 키를 넣는 것이 아니라 다시 연결한다. */
+    KEY_OTHER_SERVER(Dest.Relay),
+
+    /** 릴레이 토큰(이나 받은 서버의 기록)을 읽지 못했다. 다시 연결한다. */
+    KEY_TOKEN_UNREADABLE(Dest.Relay),
+
+    /** 키 이름이 앱이 쓰는 자리다(D-94). 그 이름을 쓰는 화면마다 한 줄이다. */
+    KEY_NAME_RESERVED(Dest.Stt),
+    KEY_NAME_RESERVED_LLM(Dest.Llm),
+    KEY_NAME_RESERVED_RELAY(Dest.Relay),
     RELAY_UNREACHABLE(Dest.Relay),
 
     /** 동기화에 할 일(해제된 기기, 판이 다름, 키가 없거나 다른 기기가 바꿈, 하루 넘게 실패 — host `needs_attention`). */
@@ -40,7 +51,31 @@ class ReadinessInput(
     val relayReachable: Boolean?,
     /** 동기화 상태(설정 DB 만 읽은 것). 읽지 못했으면 `null` — 동기화 줄을 보이지 않는다. */
     val sync: SyncStatusView? = null,
+    /** 통합 처리 릴레이의 연결 확인이 낸 키 까닭([RELAY_KEY_CODES] 가운데 하나). */
+    val relayKeyCode: String? = null,
 )
+
+/** 「키 없음」과 가르는 까닭: 연결 확인의 코드, 키 상태, 준비 상태 줄. */
+private val KEY_PROBLEMS = listOf(
+    Triple("token_other_server", KeyState.OTHER_SERVER, ReadinessItem.KEY_OTHER_SERVER),
+    Triple("token_unreadable", KeyState.TOKEN_UNREADABLE, ReadinessItem.KEY_TOKEN_UNREADABLE),
+)
+
+private const val NAME_RESERVED = "secret_name_reserved"
+
+val RELAY_KEY_CODES: Set<String> = KEY_PROBLEMS.map { it.first }.toSet() + NAME_RESERVED
+
+/** 예약 이름 줄: 그 이름을 키로 쓰는 제공자의 화면(STT·LLM)과, 릴레이 확인이 그 까닭이면 릴레이 화면. */
+private fun reservedNameItems(input: ReadinessInput): List<ReadinessItem> = buildList {
+    val names = input.keys.filter { it.state == KeyState.RESERVED }.map { it.name }.toSet()
+    val llm = input.settings.llmProviders.any { it.keyName in names }
+    // 어느 화면의 것인지 모르면 STT 화면이다.
+    if (input.settings.sttProviders.any { it.keyName in names } || (names.isNotEmpty() && !llm)) {
+        add(ReadinessItem.KEY_NAME_RESERVED)
+    }
+    if (llm) add(ReadinessItem.KEY_NAME_RESERVED_LLM)
+    if (input.relayKeyCode == NAME_RESERVED) add(ReadinessItem.KEY_NAME_RESERVED_RELAY)
+}
 
 /** 받아쓸 수 있는 STT 가 이 기기 설정에 있는가: 기기 `stt.remote` 의 원격 제공자, 또는 통합 처리 릴레이. */
 fun hasStt(settings: DeviceSettingsView, pipeline: PipelineSettingsView): Boolean {
@@ -56,6 +91,10 @@ fun readiness(input: ReadinessInput): List<ReadinessItem> = buildList {
     val sttKey = input.settings.sttProviders.firstOrNull { it.id == input.settings.sttRemote }?.keyName
     if (sttKey != null && input.keys.any { it.name == sttKey && it.state == KeyState.MISSING }) add(ReadinessItem.STT_KEY_MISSING)
     if (input.keys.any { it.state == KeyState.UNREADABLE }) add(ReadinessItem.KEY_UNREADABLE)
+    for ((code, state, item) in KEY_PROBLEMS) {
+        if (input.relayKeyCode == code || input.keys.any { it.state == state }) add(item)
+    }
+    addAll(reservedNameItems(input))
     if (input.relayReachable == false) add(ReadinessItem.RELAY_UNREACHABLE)
     val sync = input.sync?.takeIf { it.connection != null } ?: return@buildList
     if (sync.needsAttention) add(ReadinessItem.SYNC_ATTENTION)

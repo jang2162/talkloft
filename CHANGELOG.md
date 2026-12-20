@@ -4,6 +4,28 @@ All notable changes to Talkloft are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- One self-hosted server, `talkloft-server`, replaces the sync server and the model relay: one container, one address, one device list, and one device token for both. `TALKLOFT_ROLES` turns either side off.
+- A web admin console (off by default) manages accounts, devices, invites, inference servers, and API keys.
+- Connect the relay from the app in one step: **Also use this server's relay** while you connect sync, or **Use the sync server's relay** on the **Relay** screen.
+
+### Changed
+
+- The app sends a relay token only to the server that issued it. If the server address changes, even from an IP address to a name or from `http` to `https`, connect to the relay again.
+- Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app and can no longer be used for API keys.
+
+### Removed
+
+- The `talkloft-sync-server` and `talkloft-relay` images and programs, and the `.env` variables `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL`, `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND`, and `TALKLOFT_RELAY_CONFIG_FILE`.
+- **If you run a server from an earlier version, move your data before you update it.** Stop the old containers without `-v`, run `talkloft-server migrate`, turn the relay on for the moved accounts, and keep the old addresses working. Do not go back to the old servers afterwards. See [Move from the two old servers](docs/manual/en/how-to/self-host-server.md#move-from-the-two-old-servers).
+
+### Security
+
+- If you imported a settings file that named the sync token or the encryption key as an API key, the app could send that value to the server written in the settings. This affects 0.2.0 and earlier releases with sync. Those names are now refused.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

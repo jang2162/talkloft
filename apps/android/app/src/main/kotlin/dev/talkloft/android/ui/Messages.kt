@@ -2,6 +2,8 @@ package dev.talkloft.android.ui
 
 import androidx.annotation.StringRes
 import dev.talkloft.android.R
+import dev.talkloft.ffi.SyncDisconnectView
+import dev.talkloft.ffi.RelayUseView
 import dev.talkloft.ffi.TalkloftException
 
 /** 문구 자원과 인자. 문구는 코드로 고른다(D-72 「오류」, D-70: Rust 는 문장을 넘기지 않는다). */
@@ -24,6 +26,9 @@ fun errorMessage(error: Throwable): Message = when (error) {
         "relay_uri_newer" -> Message(R.string.err_relay_uri_newer)
         "relay_id" -> Message(R.string.err_relay_id)
         "unknown_relay" -> Message(R.string.err_unknown_relay)
+        "token_other_server" -> Message(R.string.err_token_other_server)
+        "token_unreadable" -> Message(R.string.err_token_unreadable)
+        "secret_name_reserved" -> Message(R.string.err_secret_name_reserved)
         "empty_key" -> Message(R.string.err_empty_key)
         "empty_key_name" -> Message(R.string.err_empty_key)
         "empty_text" -> Message(R.string.err_empty_text)
@@ -39,11 +44,67 @@ fun errorMessage(error: Throwable): Message = when (error) {
         else -> Message(R.string.err_config, error.code)
     }
     is TalkloftException.Sync -> syncProblemMessage(error.code)
+    is TalkloftException.RelayKeyRequired ->
+        Message(R.string.err_relay_key_required, error.providers.joinToString(", "))
+    is TalkloftException.RelayUnfinished -> Message(
+        if (error.code == "relay_not_applied") R.string.err_relay_not_applied else R.string.err_relay_token_not_stored,
+    )
     is TalkloftException.Auth -> Message(R.string.err_auth)
     is TalkloftException.Network -> networkMessage(error.kind)
     is TalkloftException.Storage -> Message(R.string.err_storage, error.code)
     else -> Message(R.string.err_unknown)
 }
+
+/** 화면에 함께 알리는 문구들. */
+class Notice(val lines: List<Message>, val error: Boolean)
+
+/** 적용하지 못한 까닭(구성 오류 코드). 모르는 코드면 적지 않는다. */
+private fun relayReason(code: String?): Int? = when (code) {
+    "unknown_llm_provider" -> R.string.relay_reason_unknown_llm_provider
+    "llm_provider" -> R.string.relay_reason_llm_provider
+    "unknown_remote_stt" -> R.string.relay_reason_unknown_remote_stt
+    "remote_stt" -> R.string.relay_reason_remote_stt
+    else -> null
+}
+
+/** 릴레이 연결 실패: 할 일, 그리고 설정이 바뀐 뒤의 실패면 까닭과 지운 키. */
+fun relayFailureMessages(error: Throwable): List<Message> = buildList {
+    add(errorMessage(error))
+    if (error is TalkloftException.RelayUnfinished) {
+        relayReason(error.reason)?.let { add(Message(it, error.provider.orEmpty())) }
+        addAll(keysRemovedMessages(error.keysRemoved))
+        if (error.replacedOther) add(Message(R.string.relay_replaced_other))
+    }
+}
+
+/** 릴레이를 이은 뒤 알릴 것: 지운 키, 바꾼 옛 릴레이의 기기 해제 부탁. */
+fun relayUsedMessages(view: RelayUseView): List<Message> = buildList {
+    addAll(keysRemovedMessages(view.keysRemoved))
+    if (view.replacedOther) add(Message(R.string.relay_replaced_other))
+}
+
+internal fun keylessMessages(providers: List<String>): List<Message> =
+    if (providers.isEmpty()) emptyList() else listOf(Message(R.string.sync_disconnect_keys_removed, providers.joinToString(", ")))
+
+/** 동기화 끊기가 끝났거나 릴레이 뒤에 실패한 결과의 문구. `RelayBlocked` 는 알림이 아니라 빈 목록이다. */
+fun syncDisconnectMessages(result: SyncDisconnectView, force: Boolean): List<Message> = when (result) {
+    is SyncDisconnectView.Disconnected -> buildList {
+        add(Message(if (result.revoked) R.string.sync_disconnect_done else R.string.sync_disconnect_done_not_revoked))
+        addAll(keylessMessages(result.keylessProviders))
+        if (force) add(Message(R.string.sync_disconnect_token_may_remain))
+    }
+    is SyncDisconnectView.SyncFailed -> buildList {
+        add(syncProblemMessage(result.code))
+        if (result.relays.isNotEmpty()) {
+            add(Message(R.string.sync_disconnect_sync_failed, result.relays.joinToString(", ")))
+        }
+        addAll(keylessMessages(result.keylessProviders))
+    }
+    is SyncDisconnectView.RelayBlocked -> emptyList()
+}
+
+private fun keysRemovedMessages(keys: List<String>): List<Message> =
+    if (keys.isEmpty()) emptyList() else listOf(Message(R.string.relay_keys_removed, keys.joinToString(", ")))
 
 /** 연결 확인(릴레이)의 `Network(kind)` → 문구. */
 fun networkMessage(kind: String): Message = Message(
@@ -66,6 +127,9 @@ fun sttCheckMessage(code: String, status: Int?): Message = when (code) {
     "timed_out" -> Message(R.string.check_timed_out)
     "malformed_response" -> Message(R.string.check_malformed)
     "missing_key" -> Message(R.string.check_missing_key)
+    "token_other_server" -> Message(R.string.err_token_other_server)
+    "token_unreadable" -> Message(R.string.err_token_unreadable)
+    "secret_name_reserved" -> Message(R.string.err_secret_name_reserved)
     "invalid_address" -> Message(R.string.err_invalid_address)
     "not_configured" -> Message(R.string.check_not_configured)
     else -> Message(R.string.err_unknown)
@@ -78,6 +142,12 @@ fun readinessText(item: ReadinessItem): Int = when (item) {
     ReadinessItem.NO_STT -> R.string.ready_no_stt
     ReadinessItem.STT_KEY_MISSING -> R.string.ready_stt_key
     ReadinessItem.KEY_UNREADABLE -> R.string.ready_key_unreadable
+    ReadinessItem.KEY_OTHER_SERVER -> R.string.err_token_other_server
+    ReadinessItem.KEY_TOKEN_UNREADABLE -> R.string.err_token_unreadable
+    ReadinessItem.KEY_NAME_RESERVED,
+    ReadinessItem.KEY_NAME_RESERVED_LLM,
+    ReadinessItem.KEY_NAME_RESERVED_RELAY,
+    -> R.string.err_secret_name_reserved
     ReadinessItem.RELAY_UNREACHABLE -> R.string.ready_relay_unreachable
     ReadinessItem.SYNC_ATTENTION -> R.string.ready_sync_attention
     ReadinessItem.SYNC_HELD -> R.string.ready_sync_held

@@ -1,5 +1,6 @@
 package dev.talkloft.android.bridge
 
+import dev.talkloft.ffi.SyncDisconnectView
 import dev.talkloft.ffi.InsertResult
 import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.KeySource
@@ -224,7 +225,7 @@ class FakeContractTest {
             // --- 릴레이(D-74 작업 F) ---
             Scenario("connectRelay keeps the token out of the settings; disclosure and disconnect follow", "ffi relay.rs connect / disconnect / disclosure, host relay.rs pipeline_disclosure") { t ->
                 val result = t.connectRelay("home", "talkloft-relay:1:$RELAY_TOKEN:https://relay.home.ts.net/")
-                assertTrue(result.applied)
+                assertTrue(result.written.applied)
                 val settings = t.pipelineSettings()
                 assertEquals(PipelineSettingsView("steps", "home", listOf(RelayView("home", "https://relay.home.ts.net"))), settings)
                 assertFalse(settings.toString().contains(RELAY_TOKEN))
@@ -482,7 +483,7 @@ class FakeContractTest {
         assertTrue(link.code.expose().startsWith(SYNC_LINK_CODE_PREFIX))
         assertFalse(link.toString().contains("talkloft-sync"))
         // 끊으면 연결 전 상태로.
-        assertTrue(fake.syncDisconnect())
+        assertEquals(SyncDisconnectView.Disconnected(true, emptyList()), fake.syncDisconnect())
         assertEquals(null, fake.syncStatus().connection)
     }
 

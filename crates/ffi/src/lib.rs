@@ -47,7 +47,8 @@ pub use logging::install_log_sink;
 pub use preview::{PreviewDraft, PreviewResult, PreviewSegment};
 pub use relay::{
     PipelineDisclosureView, PipelineSendsView, PipelineSettingsView, RelayCheckView,
-    RelayDestinationView, RelayUpstreamRole, RelayUpstreamStatus, RelayUpstreamView, RelayView,
+    RelayDestinationView, RelayUpstreamRole, RelayUpstreamStatus, RelayUpstreamView, RelayUseView,
+    RelayView, SyncRelayOfferView,
 };
 pub use screens::{
     DiagnosticsFileView, HistoryDetailView, HistoryItemView, LanguagePackView,
@@ -61,8 +62,9 @@ pub use session::{
 };
 pub use sync::{
     FirstSyncMode, FirstSyncScopeView, FirstSyncView, SyncConnectionView, SyncDeviceView,
-    SyncDevicesView, SyncErrorView, SyncHoldView, SyncLinkCodeView, SyncRotateView, SyncRunView,
-    SyncScope, SyncScopeCount, SyncScopeView, SyncStatusView, SyncTrigger, SyncUnlockView,
+    SyncDevicesView, SyncDisconnectView, SyncErrorView, SyncHoldView, SyncLinkCodeView,
+    SyncRelayBlock, SyncRotateView, SyncRunView, SyncScope, SyncScopeCount, SyncScopeView,
+    SyncStatusView, SyncTrigger, SyncUnlockView,
 };
 pub use views::{
     ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,

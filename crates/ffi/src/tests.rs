@@ -17,18 +17,22 @@ pub(crate) struct FakeSecrets {
     /// `set` 을 부른 이름(차례대로). 넣었다 지운 것도 남는다.
     sets: Mutex<Vec<String>>,
     fail: bool,
+    /// 읽기·쓰기·지우기가 모두 실패하는 이름.
+    broken: Mutex<Vec<String>>,
+    /// `set` 만 실패하는 이름.
+    unwritable: Mutex<Vec<String>>,
 }
 
 impl SecretStore for Arc<FakeSecrets> {
     fn get(&self, name: String) -> Result<Option<String>, SecretStoreError> {
-        if self.fail {
+        if self.fail || self.is_broken(&name) {
             return Err(locked());
         }
         Ok(self.entries.lock().unwrap().get(&name).cloned())
     }
 
     fn set(&self, name: String, value: String) -> Result<(), SecretStoreError> {
-        if self.fail {
+        if self.fail || self.is_broken(&name) || self.unwritable.lock().unwrap().contains(&name) {
             return Err(locked());
         }
         self.sets.lock().unwrap().push(name.clone());
@@ -37,7 +41,7 @@ impl SecretStore for Arc<FakeSecrets> {
     }
 
     fn delete(&self, name: String) -> Result<bool, SecretStoreError> {
-        if self.fail {
+        if self.fail || self.is_broken(&name) {
             return Err(locked());
         }
         Ok(self.entries.lock().unwrap().remove(&name).is_some())
@@ -45,6 +49,22 @@ impl SecretStore for Arc<FakeSecrets> {
 }
 
 impl FakeSecrets {
+    fn is_broken(&self, name: &str) -> bool {
+        self.broken.lock().unwrap().iter().any(|n| n == name)
+    }
+
+    pub(crate) fn break_name(&self, name: &str) {
+        self.broken.lock().unwrap().push(name.to_owned());
+    }
+
+    pub(crate) fn allow_writes(&self) {
+        self.unwritable.lock().unwrap().clear();
+    }
+
+    pub(crate) fn refuse_writes(&self, name: &str) {
+        self.unwritable.lock().unwrap().push(name.to_owned());
+    }
+
     /// 저장된 값(시험이 토큰이 어디에 있는지 본다).
     pub(crate) fn value(&self, name: &str) -> Option<String> {
         self.entries.lock().unwrap().get(name).cloned()

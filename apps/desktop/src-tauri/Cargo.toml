@@ -78,7 +78,7 @@ tempfile.workspace = true
 # 「찾기」·키 확인을 가짜 서버로 시험한다.
 wiremock.workspace = true
 # 「릴레이」 화면의 연결 확인을 루프백 임의 포트에 띄운 실제 릴레이로 시험한다(D-74 작업 E).
-talkloft-relay.workspace = true
+talkloft-relay = { workspace = true, features = ["test-support"] }
 zip.workspace = true
 # 업데이터 시험이 앱 설정의 공개키가 minisign 공개키인지 본다.
 base64.workspace = true

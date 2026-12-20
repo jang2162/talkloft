@@ -24,6 +24,7 @@ use talkloft_relay_proto::{
 };
 use tokio::time::Instant;
 
+use crate::auth::Caller;
 use crate::bundle::{Bundle, BundleError, WireBundle};
 use crate::http::ApiError;
 use crate::upstream::{LlmUpstream, Upstreams};
@@ -39,9 +40,9 @@ pub const MAX_CHUNK_AUDIO_MS: u64 = 30_000;
 /// f32 PCM 약 38 MB 라 32개면 가장 나쁜 경우 약 1.2 GB 다. 사람 몇이 쓰는 자기 서버에는 넉넉하다. 판단값이다.
 pub const MAX_SESSIONS: usize = 32;
 
-/// 토큰 하나(기기 하나)가 동시에 열 수 있는 세션 수. 기기는 발화 하나씩 처리하지만 앞 발화의 `finish` 와 다음 녹음,
+/// 기기 하나((계정, 기기) 쌍)가 동시에 열 수 있는 세션 수. 기기는 발화 하나씩 처리하지만 앞 발화의 `finish` 와 다음 녹음,
 /// 다시 처리·플레이그라운드 녹음이 겹칠 수 있어 4로 둔다. 판단값이다.
-pub const MAX_SESSIONS_PER_TOKEN: usize = 4;
+pub const MAX_SESSIONS_PER_DEVICE: usize = 4;
 
 /// 세션 하나의 조각 수 상한. VAD 는 쉼에서 자르므로 조각이 1초 안팎으로 짧을 수 있다 — 아래 오디오 상한(10분)을 1초
 /// 조각으로 채워도 넘지 않는 600개. 판단값이다.
@@ -59,9 +60,9 @@ pub struct SessionSettings {
     pub sweep_every: Duration,
     /// 조각 하나의 오디오 상한(밀리초).
     pub max_chunk_ms: u64,
-    /// 동시에 열린 세션 상한(전체·토큰마다). 넘으면 429 `too_large`.
+    /// 동시에 열린 세션 상한(전체·기기마다). 넘으면 429 `too_large`.
     pub max_sessions: usize,
-    pub max_sessions_per_token: usize,
+    pub max_sessions_per_device: usize,
     /// 세션 하나의 조각 수·오디오 총길이 상한. 넘으면 413 `too_large`.
     pub max_chunks: u32,
     pub max_session_audio_ms: u64,
@@ -74,7 +75,7 @@ impl Default for SessionSettings {
             sweep_every: Duration::from_secs(5),
             max_chunk_ms: MAX_CHUNK_AUDIO_MS,
             max_sessions: MAX_SESSIONS,
-            max_sessions_per_token: MAX_SESSIONS_PER_TOKEN,
+            max_sessions_per_device: MAX_SESSIONS_PER_DEVICE,
             max_chunks: MAX_CHUNKS_PER_SESSION,
             max_session_audio_ms: MAX_SESSION_AUDIO_MS,
         }
@@ -85,14 +86,12 @@ impl Default for SessionSettings {
 #[derive(Default)]
 pub struct Sessions {
     map: Mutex<HashMap<String, Arc<Session>>>,
-    /// LLM 업스트림 ID → 돌고 있는 준비 운전(끝나면 켜지는 토큰). 같은 업스트림에 겹쳐 보내지 않는다(D-54).
-    warming: Arc<Mutex<HashMap<String, CancelToken>>>,
 }
 
 pub struct Session {
     pub id: String,
-    /// 이 세션을 연 토큰 이름. 다른 토큰은 이 세션에 닿지 못한다(없는 세션처럼 404).
-    pub token: String,
+    /// 이 세션을 연 기기. 다른 기기는 이 세션에 닿지 못한다(없는 세션처럼 404).
+    pub owner: Caller,
     last_seen: Mutex<Instant>,
     cancel: CancelToken,
     /// 이 세션이 기다릴 준비 운전(정리 체인 맨 앞이 준비 운전 대상일 때).
@@ -209,11 +208,11 @@ impl Sessions {
         self.map.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 그 토큰이 연 세션. 없거나 다른 토큰의 것이면 `not_found`.
-    pub fn get(&self, id: &str, token: &str) -> Result<Arc<Session>, ApiError> {
+    /// 그 기기가 연 세션. 없거나 다른 기기의 것이면 `not_found`.
+    pub fn get(&self, id: &str, caller: &Caller) -> Result<Arc<Session>, ApiError> {
         self.lock()
             .get(id)
-            .filter(|s| s.token == token)
+            .filter(|s| s.owner == *caller)
             .cloned()
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no such session"))
     }
@@ -246,12 +245,12 @@ impl Sessions {
     pub fn open(
         &self,
         upstreams: Arc<Upstreams>,
-        token: &str,
+        caller: &Caller,
         request: OpenSession,
         limits: &SessionSettings,
     ) -> Result<SessionOpened, ApiError> {
         // 묶음을 풀고 전사를 띄우기 전에 한 번 본다. 넣을 때 잠근 채로 다시 본다(동시에 연 요청이 함께 지나가지 않게).
-        self.check_room(&self.lock(), token, limits)?;
+        self.check_room(&self.lock(), caller, limits)?;
         let bundle = Bundle::from_wire(&request.bundle).map_err(|e| match e {
             BundleError::NewerSchema { .. } => ApiError::new(ErrorCode::Schema, e.to_string()),
             other => ApiError::new(ErrorCode::BadRequest, other.to_string()),
@@ -337,7 +336,7 @@ impl Sessions {
         let id = ulid::Ulid::generate().to_string();
         let session = Arc::new(Session {
             id: id.clone(),
-            token: token.to_owned(),
+            owner: caller.clone(),
             last_seen: Mutex::new(Instant::now()),
             cancel,
             warm,
@@ -357,7 +356,7 @@ impl Sessions {
         let warming = session.warming();
         {
             let mut map = self.lock();
-            if let Err(e) = self.check_room(&map, token, limits) {
+            if let Err(e) = self.check_room(&map, caller, limits) {
                 session.cancel.cancel();
                 return Err(e);
             }
@@ -366,7 +365,8 @@ impl Sessions {
         tracing::info!(
             target: SESSION_LOG_TARGET,
             session = %id,
-            token = %token,
+            account = %caller.account,
+            device = %caller.device,
             live_stt = upstreams.stt.iter().filter(|u| !u.health.is_down()).count(),
             live_llm = live_llm.len(),
             warming,
@@ -383,7 +383,7 @@ impl Sessions {
     fn check_room(
         &self,
         map: &HashMap<String, Arc<Session>>,
-        token: &str,
+        caller: &Caller,
         limits: &SessionSettings,
     ) -> Result<(), ApiError> {
         if map.len() >= limits.max_sessions {
@@ -392,10 +392,10 @@ impl Sessions {
                 limits.max_sessions
             )));
         }
-        if map.values().filter(|s| s.token == token).count() >= limits.max_sessions_per_token {
+        if map.values().filter(|s| s.owner == *caller).count() >= limits.max_sessions_per_device {
             return Err(ApiError::too_many(format!(
-                "this token has {} open sessions, its limit",
-                limits.max_sessions_per_token
+                "this device has {} open sessions, its limit",
+                limits.max_sessions_per_device
             )));
         }
         Ok(())
@@ -404,14 +404,17 @@ impl Sessions {
     /// 준비 운전(D-54): 같은 업스트림의 준비 운전이 돌고 있으면 그것을, 아니면 새로 띄운다. 시간 제한이 없고(D-60) 세션과
     /// 상관없이 끝까지 둔다 — 올라간 모델은 다음 발화에도 쓰인다. 받아쓴 내용을 담지 않는 고정 요청이다.
     fn warm(&self, upstream: &LlmUpstream) -> CancelToken {
-        let mut warming = self.warming.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(done) = warming.get(&upstream.id)
+        let mut warming = upstream
+            .warming
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(done) = warming.as_ref()
             && !done.is_cancelled()
         {
             return done.clone();
         }
         let done = CancelToken::new();
-        warming.insert(upstream.id.clone(), done.clone());
+        *warming = Some(done.clone());
         let provider = Arc::clone(&upstream.provider);
         let id = upstream.id.clone();
         let finished = done.clone();
@@ -695,8 +698,8 @@ impl Sessions {
     }
 
     /// 버림(최선 노력). 없는 세션이어도 성공이다.
-    pub fn cancel(&self, id: &str, token: &str) {
-        if self.get(id, token).is_ok() && self.remove(id).is_some() {
+    pub fn cancel(&self, id: &str, caller: &Caller) {
+        if self.get(id, caller).is_ok() && self.remove(id).is_some() {
             tracing::info!(target: SESSION_LOG_TARGET, session = %id, "session cancelled");
         }
     }

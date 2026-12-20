@@ -4,6 +4,7 @@
 //! 오류는 까닭 코드다([`CommandError`]). API 키 값은 받자마자 `SecretString` 으로 감싸고 로그·오류에 넣지 않는다.
 
 use std::sync::Arc;
+use talkloft_runtime::SecretError;
 
 use jiff::tz::TimeZone;
 use secrecy::SecretString;
@@ -387,6 +388,14 @@ fn keys_changed(services: &Services) -> Result<KeysChanged> {
     })
 }
 
+/// API 키를 넣거나 지우지 못한 까닭.
+fn key_error(error: SecretError) -> CommandError {
+    match error {
+        SecretError::Reserved { .. } => CommandError::SecretNameReserved.logged(error),
+        _ => CommandError::Keychain.logged(error),
+    }
+}
+
 /// API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다.
 #[tauri::command]
 #[specta::specta]
@@ -402,7 +411,7 @@ pub async fn set_api_key(
             .runtime
             .secrets()
             .set_api_key(&name, key)
-            .map_err(|e| CommandError::Keychain.logged(e))?;
+            .map_err(key_error)?;
         tracing::info!("api key stored");
         keys_changed(&services)
     })
@@ -418,7 +427,7 @@ pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Key
             .runtime
             .secrets()
             .delete_api_key(&name)
-            .map_err(|e| CommandError::Keychain.logged(e))?;
+            .map_err(key_error)?;
         tracing::info!("api key deleted");
         keys_changed(&services)
     })
@@ -491,7 +500,7 @@ pub async fn store_and_check_api_key(
                     .runtime
                     .secrets()
                     .set_api_key(&name, key)
-                    .map_err(|e| CommandError::Keychain.logged(e))?;
+                    .map_err(key_error)?;
                 tracing::info!("api key stored");
                 services.reload_keys();
                 keys(&services)

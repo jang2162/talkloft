@@ -1,6 +1,8 @@
 // 명령 오류·모델 받기 실패·할 일 목록의 문구(`format.ts` 의 `commandErrorText`·`downloadFailureText`·`todoText`). 알림·준비
 // 상태(`noticeText`·`notReadyText`)는 `notice.ts` 몫이다(D-70 작업 C).
 
+import { common } from "./common.ts";
+
 export const errors = {
   /** `CommandError` 의 `kind` 마다. 원문(경로·OS 오류)을 붙이는 것은 함수다. */
   command: {
@@ -27,6 +29,7 @@ export const errors = {
     change_unreadable: "그 변경 기록의 이전 값을 읽지 못했어요",
     expired: "그사이 미리보기가 바뀌었어요. 처음부터 다시 해 주세요",
     keychain: "보안 저장소(키체인)를 쓰지 못했어요",
+    secret_name_reserved: common.secretNameReserved,
     input_devices: "입력 장치 목록을 읽지 못했어요",
     open_system_settings: "시스템 설정을 열지 못했어요",
     open_link: "브라우저로 열지 못했어요",

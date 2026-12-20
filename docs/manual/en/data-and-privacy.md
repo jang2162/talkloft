@@ -24,7 +24,7 @@ Talkloft uses the network only for work you asked for:
 - Downloading a speech recognition model you chose.
 - Calling the speech recognition and cleanup providers you configured.
 - Checking an API key or a server connection when you press the button.
-- Talking to the relay or the sync server you connected.
+- Talking to the Talkloft server you connected, for sync and for the relay.
 - Checking for updates: once a day if you turned on **Check for updates automatically**, otherwise only when you press **Check for Updates**. See below.
 
 Talkloft does not send usage data or analytics. It does not check in the background whether your servers are up.
@@ -39,11 +39,13 @@ Talkloft does not send usage data or analytics. It does not check in the backgro
 | Speech recognition on your own server | Audio of each spoken chunk, and the end of the text transcribed so far (up to 120 characters) as context. Dictionary terms too, if `vocabulary: true` is set for that server. | The server address you entered |
 | Cloud speech recognition: Deepgram | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | Deepgram. Talkloft asks Deepgram not to use it for model training. |
 | Cloud speech recognition: ElevenLabs | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | ElevenLabs. No-retention mode is available only on ElevenLabs enterprise plans. |
-| Model relay | Audio, transcribed text, dictionary, profile tone and instructions, your prompt rules, and selected text used as context | Your relay. The relay keeps them in memory only and passes them to the servers in its own settings. |
-| Sync server | Encrypted profiles, dictionary, and prompt rules. Dictation history only if you turn it on. | Your sync server. The server stores only ciphertext and cannot read the content or the item names. |
+| Model relay | Audio, transcribed text, dictionary, profile tone and instructions, your prompt rules, and selected text used as context | Your Talkloft server. Its relay keeps them in memory only and passes them to the inference servers in its settings. Whoever controls its admin console can change those servers. |
+| Sync server | Encrypted profiles, dictionary, and prompt rules. Dictation history only if you turn it on. | Your Talkloft server. For sync, it stores only ciphertext and cannot read the content or the item names. |
 | Update check | A request for `latest.json`, and for the update file when there is a new version. No settings, history, or usage data. GitHub sees your Mac's IP address. | GitHub Releases (`github.com/jang2162/talkloft`). Off unless you turn on **Check for updates automatically** or press **Check for Updates**. |
 
 The settings screens show the same information next to each choice. For example, the **Cleanup** tab names the host that receives the transcribed text.
+
+API keys that a server operator enters on the server are a different matter: the operator, and anyone who holds a backup of the server's data volume, can read them. See [Run your own Talkloft server](how-to/self-host-server.md).
 
 ## What is never synced
 
@@ -57,5 +59,4 @@ The settings screens show the same information next to each choice. For example,
 ## Next steps
 
 - [Choose where speech recognition and cleanup run](how-to/choose-where-it-runs.md)
-- [Sync settings with your own server](how-to/self-host-sync.md)
-- [Run a model relay](how-to/self-host-relay.md)
+- [Run your own Talkloft server](how-to/self-host-server.md)

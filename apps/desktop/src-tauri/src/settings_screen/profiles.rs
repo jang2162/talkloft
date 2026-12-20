@@ -828,8 +828,9 @@ pub fn profile_change(
             if let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey) {
                 return Err(vec![super::hotkey_refusal(PART, "hotkey.keys", reason)]);
             }
-            let action = talkloft_config::HotkeyAction::Profile(id.clone());
-            let taken = super::hotkey_taken(&loaded.set, &action, |set| {
+            let owner =
+                super::HotkeyOwner::Global(talkloft_config::HotkeyAction::Profile(id.clone()));
+            let taken = super::hotkey_taken(&loaded.set, &owner, |set| {
                 if let Some(profile) = set.profiles.profiles.iter_mut().find(|p| p.id == *id) {
                     let mode = Default::default();
                     profile.hotkey = Some(talkloft_config::HotkeyBinding::new(keys, mode));

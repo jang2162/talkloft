@@ -56,8 +56,8 @@ use preview::{
 };
 pub use preview::{
     EditKind, EditOpKind, EditPurpose, PreviewBusy, PreviewCommand, PreviewError, PreviewHeader,
-    PreviewNote, PreviewOutcome, PreviewProfile, PreviewSubmit, PreviewSync, PreviewTarget,
-    PreviewView, ReplacementHit, TraceSummary, VoiceStage,
+    PreviewKeys, PreviewNote, PreviewOutcome, PreviewProfile, PreviewSubmit, PreviewSync,
+    PreviewTarget, PreviewView, ReplacementHit, TraceSummary, VoiceFailure, VoiceStage,
 };
 use selection::{ReadPolicy, SELECTION_WAIT, SelectionSlot};
 
@@ -173,6 +173,16 @@ pub trait LlmSource: Send + Sync {
         profile: Option<&Profile>,
     ) -> Result<LlmChain, AssemblyError> {
         assembly.profile_command_chain(profile)
+    }
+
+    /// 미리보기 패널의 글을 지시로 고치는(D-92) 체인: `command_chain` 과 같은 제공자에 긴 시간 제한
+    /// ([`Assembly::profile_edit_chain`]).
+    fn edit_chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        assembly.profile_edit_chain(profile)
     }
 
     /// 명령 방식의 녹음이 시작된 때 그 체인 맨 앞 제공자를 준비 운전한다([`Assembly::warm_command_llm`]). 기본은 아무것도
@@ -519,7 +529,7 @@ impl State {
     }
 
     /// 열린 패널의 지금 상태. `⌘1`~`⌘9` 는 지금 구성의 프로필이다(D-61).
-    fn preview_view(&self, assembly: &Assembly) -> Option<PreviewView> {
+    fn preview_view(&self, assembly: &Arc<Assembly>) -> Option<PreviewView> {
         let waiting = self.waiting_behind_panel();
         self.preview.as_ref().map(|open| {
             let current = open.results[open.draft.result].profile_id.as_deref();
@@ -540,7 +550,7 @@ impl State {
                     current: current == Some(p.id.as_str()),
                 })
                 .collect();
-            open.view(waiting, profiles)
+            open.view(waiting, profiles, assembly)
         })
     }
 }
@@ -699,6 +709,23 @@ fn timed_chain(
                 .map(|entry| wrap(Arc::clone(&entry.provider))),
         ),
     )
+}
+
+/// 패널의 작업이 LLM 에 보낼 것([`Dictation::ask_for_panel`]).
+struct PanelRequest {
+    assembly: Arc<Assembly>,
+    chain: LlmChain,
+    cleaner: Cleaner,
+    /// 체인의 예산을 재기 시작하는 때.
+    budget_from: Instant,
+}
+
+/// 체인을 만들지 못하면(설정 검증이 막지 못한 제공자 이름) 빈 체인이다. 부르면 `fallback_no_provider` 로 끝난다.
+fn built_chain(id: UtteranceId, chain: Result<LlmChain, AssemblyError>) -> LlmChain {
+    chain.unwrap_or_else(|error| {
+        tracing::warn!(utterance = %id, %error, "llm chain not built");
+        LlmChain::new(Vec::new(), Duration::ZERO)
+    })
 }
 
 /// LLM 제공자를 감싸 요청을 보내기 직전에 그 제공자를 알약에 보인다. 체인이 폴백하면 다음 칸이 다시 보이므로 알약은
@@ -970,8 +997,7 @@ impl Dictation {
         command: bool,
     ) -> Option<JoinHandle<Processed>> {
         // 미리보기 패널이 열려 있으면 녹음 단축키(전용 단축키도)는 패널의 글을 말로 고친다(D-61). 패널이 키를 잃었어도
-        // 같다. 프로필은 원래 발화의 것이다. 명령 단축키는 패널이 열린 동안 받지 않는다 — `retry_last` 처럼 거절하고
-        // 알린다.
+        // 같다. 프로필은 원래 발화의 것이다. 명령 단축키는 패널의 선택영역 수정이다(D-92).
         let panel = {
             let mut state = self.lock();
             if state.recording.is_some() {
@@ -983,10 +1009,8 @@ impl Dictation {
             panel
         };
         if panel {
-            if command {
-                self.ports.hotkeys.recording_ended();
-                self.refused_while_preview("edit_selection");
-            } else if let Err(error) = self.start_voice(None) {
+            let purpose = command.then_some(EditPurpose::Selection);
+            if let Err(error) = self.start_voice(purpose) {
                 tracing::info!(%error, "voice edit not started");
                 self.ports.hotkeys.recording_ended();
             }
@@ -2138,6 +2162,7 @@ impl Dictation {
             id: job.id,
             draft: Draft::new(text),
             results: vec![PanelResult {
+                assembly: Arc::clone(&job.assembly),
                 text: Sensitive::new(newlines(text)),
                 header,
                 summary,
@@ -2167,6 +2192,7 @@ impl Dictation {
             task: None,
             outcome: None,
             note: None,
+            failed: None,
             behind: Vec::new(),
             generation: 0,
         };
@@ -2757,16 +2783,9 @@ impl Dictation {
         cancel: CancelToken,
     ) {
         let profile = &assembly.config().profiles.profiles[index];
+        let request = self.content_request(id, &assembly, Some(profile), Instant::now());
         let cleaned = self
-            .clean_for_panel(
-                id,
-                generation,
-                &assembly,
-                Some(profile),
-                &input,
-                Instant::now(),
-                &cancel,
-            )
+            .ask_for_panel(id, generation, request, &input, &cancel)
             .await;
         let mut state = self.lock();
         let Some(open) = state.panel_task(id, generation) else {
@@ -2785,7 +2804,7 @@ impl Dictation {
                 (_, Some(text)) => {
                     let text = text.expose().clone();
                     let skipped = cleaned.skipped_reason.clone();
-                    open.reclean(cleaned, &text, profile, skipped);
+                    open.reclean(cleaned, &text, &assembly, profile, skipped);
                     "applied"
                 }
                 _ => "cancelled",
@@ -2796,30 +2815,15 @@ impl Dictation {
         self.ports.ui.preview_changed(id);
     }
 
-    /// 패널의 다시 정리·음성 수정이 한 번 정리한다(D-61). 알약이 아니라 패널에 「모델을 올리는 중」을 보인다(D-60).
-    // 다시 정리·음성 수정이 서로 다른 구성·프로필·입력·예산 기준으로 부른다. 묶을 구조체는 이 한 곳에서만 쓰여 인자로 둔다.
-    #[allow(clippy::too_many_arguments)]
-    async fn clean_for_panel(
+    /// 말한 내용을 받아쓰기처럼 정리하는 요청(다시 정리, 다시 녹음, 커서에 추가).
+    fn content_request(
         &self,
         id: UtteranceId,
-        generation: u64,
         assembly: &Arc<Assembly>,
         profile: Option<&Profile>,
-        input: &Sensitive<String>,
         budget_from: Instant,
-        cancel: &CancelToken,
-    ) -> talkloft_core::preview::CleanedInput {
-        let chain = self
-            .ports
-            .llm
-            .chain(assembly, profile)
-            .unwrap_or_else(|error| {
-                tracing::warn!(utterance = %id, %error, "llm chain not built");
-                LlmChain::new(
-                    Vec::new(),
-                    Duration::from_millis(u64::from(assembly.config().config.llm.budget_ms)),
-                )
-            });
+    ) -> PanelRequest {
+        let chain = built_chain(id, self.ports.llm.chain(assembly, profile));
         let no_profile;
         let profile = match profile {
             Some(profile) => profile,
@@ -2839,11 +2843,34 @@ impl Dictation {
         let cleaner = assembly
             .cleaner(profile, prompt_source(profile, prompts))
             .with_selected_text(selected);
+        PanelRequest {
+            assembly: Arc::clone(assembly),
+            chain,
+            cleaner,
+            budget_from,
+        }
+    }
+
+    /// 패널의 다시 정리·음성 수정이 LLM 을 한 번 부른다(D-61). 알약이 아니라 패널에 「모델을 올리는 중」을 보인다(D-60).
+    async fn ask_for_panel(
+        &self,
+        id: UtteranceId,
+        generation: u64,
+        request: PanelRequest,
+        input: &Sensitive<String>,
+        cancel: &CancelToken,
+    ) -> talkloft_core::preview::CleanedInput {
+        let PanelRequest {
+            assembly,
+            chain,
+            cleaner,
+            budget_from,
+        } = request;
         let warming = chain.entries().first().and_then(|entry| {
             let provider = entry.provider.id();
             self.ports
                 .llm
-                .warming(assembly, provider)
+                .warming(&assembly, provider)
                 .map(|running| (provider.to_owned(), running))
         });
         let ready = async {
@@ -2892,22 +2919,54 @@ impl Dictation {
         self.ports.ui.preview_changed(id);
     }
 
-    /// 패널의 단추·단축키로 음성 수정을 시작한다(D-92). 지시로 고치는 목적은 받지 않고, 다시 녹음은 선택이 있어야 한다.
+    /// 패널의 단추·단축키로 음성 수정을 시작한다(D-92). 지금 할 수 없는 목적이면 녹음하지 않고 패널에 까닭을 보인다.
     pub fn preview_voice_start(self: &Arc<Self>, purpose: EditPurpose) -> Result<(), PreviewError> {
         let _entered = self.entered();
-        {
+        self.start_voice(Some(purpose))
+    }
+
+    /// 실패한 음성 수정이 알아들은 말로 `purpose` 를 다시 한다. 다시 녹음하지 않는다. 글과 선택은 지금 것이다.
+    pub fn preview_voice_retry(self: &Arc<Self>, purpose: EditPurpose) -> Result<(), PreviewError> {
+        let _entered = self.entered();
+        let assembly = (self.ctx.assembly)();
+        let cancel = CancelToken::new();
+        let (panel, started) = {
             let mut state = self.lock();
             let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
-            let allowed = match purpose {
-                EditPurpose::All | EditPurpose::Selection => false,
-                EditPurpose::Respeak => open.purpose_by_key() == EditPurpose::Respeak,
-                EditPurpose::Append => true,
-            };
-            if !allowed {
-                return Err(PreviewError::Purpose);
+            if open.task.is_some() {
+                return Err(PreviewError::Busy);
             }
+            let words = open
+                .failed
+                .as_ref()
+                .map(|failed| failed.heard.clone())
+                .filter(|words| !words.expose().is_empty())
+                .ok_or(PreviewError::NoWords)?;
+            let refusal = open.refusal(purpose, &assembly);
+            let started = refusal.is_none().then(|| {
+                let task = PanelTaskKind::Voice {
+                    purpose,
+                    by_key: false,
+                    stage: VoiceStage::Cleaning {
+                        loading_model: false,
+                    },
+                };
+                (open.begin(task, cancel.clone()), words)
+            });
+            open.note = refusal;
+            (open.id, started)
+        };
+        self.ports.ui.preview_changed(panel);
+        if let Some((generation, words)) = started {
+            tracing::info!(utterance = %panel, purpose = purpose.core().as_str(), "voice edit retried");
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                this.wait_for_text(panel, generation).await;
+                let now = Instant::now();
+                this.run_voice(panel, generation, words, now, &cancel).await;
+            });
         }
-        self.start_voice(Some(purpose))
+        Ok(())
     }
 
     /// 음성 수정의 녹음을 끝낸다(패널의 「완료」). 그런 녹음이 없으면 아무것도 하지 않는다.
@@ -2922,16 +2981,29 @@ impl Dictation {
     }
 
     /// 음성 수정의 녹음을 시작한다(D-61). 원래 발화의 구성·프로필로 받아쓴다. `purpose` 가 없으면(녹음 단축키) 선택이 있는지로
-    /// 정한다. 마이크나 모델 때문에 시작하지 못하면 패널에 까닭을 알린다.
+    /// 정한다. 지금 할 수 없는 목적이거나 마이크·모델 때문에 시작하지 못하면 패널에 까닭을 알린다.
     fn start_voice(self: &Arc<Self>, purpose: Option<EditPurpose>) -> Result<(), PreviewError> {
-        let (origin, id) = {
+        let now = (self.ctx.assembly)();
+        let (origin, id, edit) = {
             let mut state = self.lock();
             let recording = state.recording.is_some();
             let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
             if open.task.is_some() || recording {
                 return Err(PreviewError::Busy);
             }
-            (open.origin.clone(), open.id)
+            if let Some(refusal) = purpose.and_then(|purpose| open.refusal(purpose, &now)) {
+                tracing::info!(utterance = %open.id, reason = ?refusal, "voice edit refused");
+                open.note = Some(refusal);
+                let id = open.id;
+                drop(state);
+                self.ports.hotkeys.recording_ended();
+                self.ports.ui.preview_changed(id);
+                return Ok(());
+            }
+            let edit = purpose
+                .is_some_and(|purpose| purpose.core().is_instruction())
+                .then(|| open.edit_profile(&now));
+            (open.origin.clone(), open.id, edit)
         };
         let assembly = origin.assembly;
         let profile = origin
@@ -2961,7 +3033,13 @@ impl Dictation {
             timed_chain(&chain, &assembly, |stt| stt),
             assembly.stt_settings(profile),
         );
-        self.ports.llm.warm(&assembly, profile);
+        match &edit {
+            Some((assembly, index)) => {
+                let profile = index.map(|i| &assembly.config().profiles.profiles[i]);
+                self.ports.llm.warm_command(assembly, profile);
+            }
+            None => self.ports.llm.warm(&assembly, profile),
+        }
         let job = Job {
             id: session.id(),
             cancel: session.cancel_token(),
@@ -2980,7 +3058,7 @@ impl Dictation {
             integrated: None,
         };
         // 받아쓰는 구성은 원래 발화의 것이지만 등록된 키는 지금 구성의 것이다.
-        let keys = pill_keys(&(self.ctx.assembly)());
+        let keys = pill_keys(&now);
         let active = Active {
             session,
             source,
@@ -3023,7 +3101,7 @@ impl Dictation {
         Ok(())
     }
 
-    /// 음성 수정의 녹음을 끝냈다. 받아쓰고 원래 프로필로 정리해 고른 자리만 바꾼다(D-61). 발화 행은 만들지 않는다.
+    /// 음성 수정의 녹음을 끝냈다. 받아쓴 말로 글을 고친다([`Self::run_voice`]). 발화 행은 만들지 않는다.
     fn finish_voice(
         self: &Arc<Self>,
         session: RecordingSession,
@@ -3106,8 +3184,7 @@ impl Dictation {
         }
     }
 
-    /// 말한 것을 받아쓰고(사전 치환) 원래 프로필로 정리해 글에 넣는다(D-61). 받아쓴 것이 없거나 실패하면 글은 그대로 두고
-    /// 알림을 남긴다. 정리만 실패하면 사전 치환까지 한 말을 넣는다. 그 사이 패널이 닫혔거나 작업을 취소했으면 버린다.
+    /// 말한 것을 받아쓰고(사전 치환) 그 말로 글을 고친다. 받아쓴 것이 없거나 실패하면 글은 그대로 두고 알림을 남긴다.
     async fn process_voice(
         self: &Arc<Self>,
         panel: UtteranceId,
@@ -3116,7 +3193,6 @@ impl Dictation {
         output: SessionOutput,
     ) {
         let released_at = output.released_at;
-        let stt_provider = output.transcript.provider.clone();
         let trace = Trace::from_session(
             output,
             &job.assembly.replacer(job.profile()),
@@ -3126,86 +3202,156 @@ impl Dictation {
                 mode: Some(UtteranceMode::Dictate),
             },
         );
-        let mut llm_provider = None;
-        // 받아쓴 말과, 정리가 실패한 말인지.
-        let heard: Result<(String, bool), PreviewNote> = match trace.outcome() {
-            Outcome::Cancelled => return self.end_voice(panel, generation),
-            Outcome::Failed => Err(PreviewNote::VoiceFailed),
-            Outcome::Empty => Err(PreviewNote::NothingHeard),
-            Outcome::Insert(replaced) => {
-                let replaced = replaced.clone();
-                self.set_voice_cleaning(panel, generation);
-                let cleaned = self
-                    .clean_for_panel(
-                        panel,
-                        generation,
-                        &job.assembly,
-                        job.profile(),
-                        &replaced,
-                        released_at,
-                        &job.cancel,
-                    )
+        let failed = match trace.outcome() {
+            Outcome::Insert(words) => {
+                let words = words.clone();
+                return self
+                    .run_voice(panel, generation, words, released_at, &job.cancel)
                     .await;
-                let raw = match cleaned.llm.as_ref().map(|l| &l.output) {
-                    Some(talkloft_core::LlmOutput::Provider { provider, .. }) => {
-                        llm_provider = Some(provider.clone());
-                        false
-                    }
-                    Some(talkloft_core::LlmOutput::Raw { .. }) => true,
-                    _ => false,
-                };
-                match cleaned.text(&replaced) {
-                    Some(text) if !job.cancel.is_cancelled() => {
-                        Ok((newlines(text.expose().trim()), raw))
-                    }
-                    _ => return self.end_voice(panel, generation),
-                }
             }
+            Outcome::Cancelled => return self.end_voice(panel, generation),
+            Outcome::Failed => Some(VoiceFailure::NotTranscribed),
+            Outcome::Empty => None,
         };
-        let (purpose, outcome) = {
+        {
             let mut state = self.lock();
             let Some(open) = state.panel_task(panel, generation) else {
                 return;
             };
-            let Some(PanelTaskKind::Voice { purpose, .. }) = open.end_task().map(|t| t.kind) else {
-                return;
-            };
-            let outcome = match heard {
-                Ok((text, raw)) if !text.is_empty() => {
-                    let place = open.draft.target().and_then(|target| {
-                        let range = target.range(purpose.core())?;
-                        Some((range, target.spaced(purpose.core(), &text)))
-                    });
-                    let result = open.draft.result;
-                    let applied = place.is_some_and(|(range, insert)| {
-                        open.publish(purpose.kind(), range, insert.expose().clone(), result, raw)
-                    });
-                    match (applied, raw) {
-                        (false, _) => {
-                            open.note = Some(PreviewNote::VoiceFailed);
-                            "no_place"
-                        }
-                        (true, true) => "raw",
-                        (true, false) => "applied",
-                    }
-                }
-                Ok(_) | Err(PreviewNote::NothingHeard) => {
+            match failed {
+                Some(reason) => open.fail_voice(reason, Sensitive::default()),
+                None => {
+                    open.end_task();
                     open.note = Some(PreviewNote::NothingHeard);
-                    "empty"
                 }
-                Err(note) => {
-                    open.note = Some(note);
-                    "stt_failed"
-                }
-            };
-            (purpose, outcome)
-        };
-        // 받아쓴 내용은 남기지 않는다(규칙 3).
+            }
+        }
         tracing::info!(
             utterance = %panel,
-            purpose = purpose.core().as_str(),
-            stt_provider = stt_provider.as_deref(),
+            outcome = if failed.is_some() { "stt_failed" } else { "empty" },
+            "preview voice edit finished"
+        );
+        self.ports.ui.preview_changed(panel);
+    }
+
+    /// 알아들은 말 `words` 로 글을 고친다(D-92). 지시면 지금 글의 프로필로 LLM 에 고치게 하고, 모두 실패하면 글을 그대로
+    /// 두고 말만 남긴다 — 지시는 글에 들어가지 않는다. 새 내용이면 원래 프로필로 정리해 넣고, 정리만 실패하면 사전
+    /// 치환까지 한 말을 넣는다(규칙 10). 그 사이 패널이 닫혔거나 작업을 취소했으면 버린다.
+    async fn run_voice(
+        self: &Arc<Self>,
+        panel: UtteranceId,
+        generation: u64,
+        words: Sensitive<String>,
+        released_at: Instant,
+        cancel: &CancelToken,
+    ) {
+        let started = Instant::now();
+        let now = (self.ctx.assembly)();
+        // 글은 이미 정해져([`PanelTask::frozen`]) 작업이 끝날 때까지 바뀌지 않는다.
+        let (purpose, target, origin, edit, llm_off) = {
+            let mut state = self.lock();
+            let Some(open) = state.panel_task(panel, generation) else {
+                return;
+            };
+            let Some(PanelTaskKind::Voice { purpose, .. }) = open.task.as_ref().map(|t| &t.kind)
+            else {
+                return;
+            };
+            (
+                *purpose,
+                open.draft.target(),
+                open.origin.clone(),
+                open.edit_profile(&now),
+                open.llm_off(&now),
+            )
+        };
+        let core = purpose.core();
+        let place = target.and_then(|target| Some((target.range(core)?, target)));
+        let mut llm_provider = None;
+        // 넣을 자리와 글, 정리가 실패한 말인지. `None` 이면 취소했다.
+        let result = match place {
+            None => Some(Err(VoiceFailure::NoPlace)),
+            // 녹음하는 사이 프로필이 LLM 을 껐다. 아무것도 보내지 않는다.
+            Some(_) if core.is_instruction() && llm_off => Some(Err(VoiceFailure::LlmOff)),
+            Some((range, target)) => {
+                self.set_voice_cleaning(panel, generation);
+                let request = if core.is_instruction() {
+                    let (assembly, index) = edit;
+                    let profile = index.map(|i| &assembly.config().profiles.profiles[i]);
+                    let chain = built_chain(panel, self.ports.llm.edit_chain(&assembly, profile));
+                    PanelRequest {
+                        chain,
+                        cleaner: Cleaner::edit(target.clone(), core),
+                        // 예산은 받아쓰기가 끝난 때부터 잰다 — 말이 길어 받아쓰기가 늦어도 고칠 시간이 준다면 안 된다.
+                        budget_from: started,
+                        assembly,
+                    }
+                } else {
+                    let assembly = &origin.assembly;
+                    let profile = origin
+                        .choice
+                        .as_ref()
+                        .map(|c| &assembly.config().profiles.profiles[c.index]);
+                    self.content_request(panel, assembly, profile, released_at)
+                };
+                let cleaned = self
+                    .ask_for_panel(panel, generation, request, &words, cancel)
+                    .await;
+                let output = cleaned.llm.as_ref().map(|l| &l.output);
+                if let Some(talkloft_core::LlmOutput::Provider { provider, .. }) = output {
+                    llm_provider = Some(provider.clone());
+                }
+                let raw = match output {
+                    Some(talkloft_core::LlmOutput::Raw { reason, .. }) => Some(reason),
+                    _ => None,
+                };
+                match (raw, cleaned.text(&words)) {
+                    _ if cancel.is_cancelled() => None,
+                    (_, None) => None,
+                    (Some(reason), _) if core.is_instruction() => {
+                        Some(Err(VoiceFailure::of_chain(reason)))
+                    }
+                    (_, Some(text)) if core.is_instruction() => {
+                        Some(Ok((range, newlines(text.expose()), false)))
+                    }
+                    (raw, Some(text)) => {
+                        let insert = target.spaced(core, &newlines(text.expose()));
+                        Some(Ok((range, insert.expose().clone(), raw.is_some())))
+                    }
+                }
+            }
+        };
+        let Some(result) = result else {
+            return self.end_voice(panel, generation);
+        };
+        let outcome = {
+            let mut state = self.lock();
+            let Some(open) = state.panel_task(panel, generation) else {
+                return;
+            };
+            match result {
+                Ok((range, insert, raw)) => {
+                    let result = open.draft.result;
+                    if open.publish(purpose.kind(), range, insert, result, raw) {
+                        open.end_task();
+                        if raw { "raw" } else { "applied" }
+                    } else {
+                        open.fail_voice(VoiceFailure::NoPlace, words);
+                        "failed"
+                    }
+                }
+                Err(reason) => {
+                    open.fail_voice(reason, words);
+                    "failed"
+                }
+            }
+        };
+        // 말과 글은 남기지 않는다(규칙 3).
+        tracing::info!(
+            utterance = %panel,
+            purpose = core.as_str(),
             llm_provider = llm_provider.as_deref(),
+            elapsed_ms = millis(started.elapsed()),
             outcome,
             "preview voice edit finished"
         );

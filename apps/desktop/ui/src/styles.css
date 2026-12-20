@@ -2051,13 +2051,111 @@ textarea.practice {
   white-space: nowrap;
 }
 
-.preview-voice.floating {
+/* 선택한 글 옆에 뜨는 것: 단추, 음성 수정의 상태·실패·결과. 자리는 preview/place.ts 가 잰다. */
+.preview .floating {
   position: absolute;
   z-index: 1;
   border-top: none;
   border-radius: 10px;
   background: var(--panel);
   box-shadow: var(--shadow), 0 0 0 1px var(--line-strong);
+}
+
+.preview-bar {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+
+.preview .pill-button {
+  white-space: nowrap;
+}
+
+.preview .pill-button:disabled {
+  opacity: 0.5;
+}
+
+/* 누를 수 없는 단추는 마우스 이벤트를 내지 않아 패널이 포커스 이동을 막지 못한다. 뒤의 줄이 받게 한다. */
+.preview button:disabled {
+  pointer-events: none;
+}
+
+/* 아래쪽 「전체 내용 수정」 줄. 음성 수정의 상태 줄과 높이가 같아 바뀌어도 에디터가 움직이지 않는다. */
+.preview-actions {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+}
+
+.preview-actions > small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.preview-applied {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.preview-applied:not(.floating) {
+  margin-left: auto;
+}
+
+.preview-applied.floating {
+  padding: 4px 4px 4px 10px;
+}
+
+.preview-failed {
+  box-sizing: border-box;
+  display: grid;
+  gap: 5px;
+  flex: none;
+  padding: 7px 12px 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.preview-failed.floating {
+  max-width: 420px;
+}
+
+.preview-failed p {
+  margin: 0;
+}
+
+.preview-failed-reason {
+  color: var(--error);
+  font-weight: 600;
+}
+
+/* 말이 길어도 글을 다 가리지 않는다. */
+.preview-failed-heard {
+  max-height: 3em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.preview-failed-heard b {
+  margin-right: 4px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.preview-failed-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .preview-voice-text {

@@ -83,8 +83,8 @@ pub enum CommandError {
     PreviewClosed,
     /// 미리보기에 그 번호의 정리 결과가 없다.
     PreviewResult,
-    /// 지금 이 목적으로 말로 고칠 수 없다(선택 없이 다시 녹음).
-    PreviewPurpose,
+    /// 미리보기에 다시 실행할 말이 없다(그 사이 글을 고쳤거나 다른 작업을 했다).
+    PreviewNoWords,
     /// 미리보기 패널이 다시 정리·음성 수정 중이다(D-61).
     PreviewBusy,
     /// 그 번호(`⌘1`~`⌘9`)의 프로필이 없다(D-61).
@@ -143,7 +143,7 @@ impl CommandError {
         match error {
             crate::dictation::PreviewError::NotOpen => Self::PreviewClosed,
             crate::dictation::PreviewError::NoResult => Self::PreviewResult,
-            crate::dictation::PreviewError::Purpose => Self::PreviewPurpose,
+            crate::dictation::PreviewError::NoWords => Self::PreviewNoWords,
             crate::dictation::PreviewError::Busy => Self::PreviewBusy,
             crate::dictation::PreviewError::NoProfile => Self::PreviewProfile,
             crate::dictation::PreviewError::NotInCommand => Self::PreviewCommand,

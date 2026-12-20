@@ -932,6 +932,32 @@ fn a_profile_hotkey_that_takes_a_recording_key_is_refused() {
     assert!(view.hotkeys.iter().all(|h| h.yields_to.is_none()));
 }
 
+/// 패널 단축키(D-92)도 같다. 이미 저장된 겹침은 다른 프로필의 저장을 막지 않는다.
+#[test]
+fn a_profile_hotkey_that_takes_a_panel_key_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let key = |key: &str| format!("{}+{key}", Platform::current().primary_modifier());
+    let set = |id: &str, keys: String| ProfileEdit::SetHotkey {
+        id: id.into(),
+        keys,
+    };
+    assert_eq!(
+        rejected(edit(&runtime, set("messenger", key("j")))),
+        [FieldError::coded(
+            PART,
+            "hotkey.keys",
+            FieldErrorCode::HotkeyTaken {
+                by: YieldView::Hotkey {
+                    name: HotkeyName::PanelEditSelection
+                }
+            }
+        )]
+    );
+    set_config(&runtime, "hotkeys.paste_last", json!(key("k")));
+    saved(edit(&runtime, set("messenger", "ctrl+alt+m".into())));
+}
+
 /// 키를 저장하지 않는 바꾸기(프로필 켜기, 이 기기 덮어쓰기 지우기)는 막지 않고, 진 줄에 그 프로필을 까닭으로 보인다.
 #[test]
 fn turning_on_a_profile_whose_hotkey_takes_a_recording_key_is_saved_with_a_reason() {

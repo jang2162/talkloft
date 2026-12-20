@@ -41,6 +41,11 @@ export function hotkeyRemovable(action: HotkeyName): boolean {
   return action !== "record";
 }
 
+/** 미리보기 패널 안에서만 듣는 단축키인가(D-92). 기본 설정에서 따로 묶는다. */
+export function inPreviewPanel(action: HotkeyName): boolean {
+  return action === "panel_edit_all" || action === "panel_edit_selection" || action === "panel_respeak";
+}
+
 /**
  * 녹음 방식 넷(D-16, hotkeys-profiles.md 「녹음 단축키 동작 방식」). 꼴은 config.md 「1단계 설정 화면」 녹음 방식 문단을 따른다.
  * hybrid 는 「누르고 있기」와 「켜고 끄기」를 함께 하는 방식이라 「둘 다」라 부른다(작성자 판단).

@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
 
+use talkloft_config::hotkey::{PanelAction, canonical_keys};
 use talkloft_core::preview::CleanedInput;
 use talkloft_core::{
-    CancelToken, EditTarget, LlmOutput, LlmTrace, ProfileChoice, Sensitive, Trace, Utf16Range,
+    CancelToken, EditTarget, ErrorKind, FallbackReason, LlmOutput, LlmTrace, ProfileChoice,
+    Sensitive, Trace, Utf16Range,
 };
 use talkloft_platform::FocusedApp;
 use talkloft_runtime::Assembly;
@@ -44,6 +46,8 @@ pub(super) struct OpenPreview {
     pub outcome: Option<PreviewOutcome>,
     /// 패널에 한 번 보일 알림. 다음 작업이나 다음 직접 입력에서 지운다.
     pub note: Option<PreviewNote>,
+    /// 마지막 음성 수정이 실패했으면 그것. 같은 말로 다시 실행하려고 다음 작업이나 다음 직접 입력까지만 쥔다.
+    pub failed: Option<FailedVoice>,
     /// 패널이 열린 동안 끝난 다른 발화의 알림. 알약은 패널을 덮으므로 여기에 보인다.
     pub behind: Vec<Notice>,
     /// 패널 작업마다 하나씩 늘린다. 끝난 작업이 그 사이 시작된 다른 작업의 자리를 덮지 않게 한다.
@@ -126,8 +130,20 @@ pub(super) fn utf16_len(text: &str) -> u32 {
     u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
+/// 글을 바꾸지 못하고 끝난 음성 수정.
+pub(super) struct FailedVoice {
+    /// 그 작업의 [`PanelTask::generation`].
+    pub turn: u64,
+    pub purpose: EditPurpose,
+    /// 알아들은 말(사전 치환까지). 받아쓰지 못했으면 비어 있다.
+    pub heard: Sensitive<String>,
+    pub reason: VoiceFailure,
+}
+
 /// 패널에 채운 정리 결과 하나.
 pub(super) struct PanelResult {
+    /// 이 결과를 만든 구성.
+    pub assembly: Arc<Assembly>,
     pub text: Sensitive<String>,
     pub header: PreviewHeader,
     pub summary: TraceSummary,
@@ -276,6 +292,42 @@ impl EditPurpose {
     }
 }
 
+/// 음성 수정이 글을 바꾸지 못한 까닭.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceFailure {
+    /// 말을 받아쓰지 못했다.
+    NotTranscribed,
+    /// 글이 잠긴 때 바꿀 자리가 없었다(선택이 풀렸다).
+    NoPlace,
+    /// 말하는 사이 프로필이 LLM 을 껐다. 아무것도 보내지 않았다.
+    LlmOff,
+    /// 체인에 제공자가 없다.
+    NoProvider,
+    /// API 키가 없거나 거절됐다.
+    NoKey,
+    Timeout,
+    /// 빈 답, 설명문, 잘린 답.
+    BadAnswer,
+    Unavailable,
+}
+
+impl VoiceFailure {
+    pub(super) fn of_chain(reason: &FallbackReason) -> Self {
+        match reason {
+            FallbackReason::NoProviders => Self::NoProvider,
+            FallbackReason::BudgetExhausted | FallbackReason::Failed(ErrorKind::Timeout) => {
+                Self::Timeout
+            }
+            FallbackReason::Failed(ErrorKind::Auth) => Self::NoKey,
+            FallbackReason::Failed(ErrorKind::InvalidOutput) => Self::BadAnswer,
+            FallbackReason::Failed(ErrorKind::Unavailable | ErrorKind::Cancelled) => {
+                Self::Unavailable
+            }
+        }
+    }
+}
+
 /// 글에 한 조작. `edit` 는 사람이 직접 고친 것이다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -404,7 +456,7 @@ pub enum VoiceStage {
 }
 
 /// 패널에 한 번 보일 알림(D-61).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PreviewNote {
     /// 다시 정리하며 고친 것 `count` 개를 버렸다.
@@ -413,10 +465,73 @@ pub enum PreviewNote {
     RecleanFailed,
     /// 음성 수정에서 받아쓴 것이 없다. 글은 그대로다.
     NothingHeard,
-    /// 음성 수정의 말을 받아쓰지 못했거나 넣을 자리를 정하지 못했다. 글은 그대로다.
-    VoiceFailed,
+    /// 선택이 있어야 하는 목적인데 선택이 없다. 녹음하지 않았다.
+    NeedsSelection,
+    /// 글이 비어 지시로 고칠 것이 없다. 녹음하지 않았다.
+    NothingToEdit,
+    /// 프로필이 LLM 을 껐다(`llm.enabled: false`). 지시로 고칠 수 없고 아무것도 보내지 않았다.
+    LlmOff,
+    /// 음성 수정이 실패했다. 글은 그대로다.
+    VoiceFailed {
+        /// 실패마다 다르다. 화면이 이미 닫은 알림을 다시 띄우지 않게 한다.
+        turn: u32,
+        purpose: EditPurpose,
+        reason: VoiceFailure,
+        /// 알아들은 말. 받아쓰지 못했으면 비어 있다. 내용이라 로그에 쓰지 않는다.
+        heard: String,
+        /// 같은 말로 지금 실행할 수 있는 목적(`preview_voice_retry`). 들은 말이 없으면 비어 있다.
+        purposes: Vec<EditPurpose>,
+    },
     /// 패널이 열린 동안 알약에 보일 알림을 대신한다(녹음을 시작하지 못함, 패널 중이라 거절한 단축키).
     Notice { notice: Notice },
+}
+
+impl fmt::Debug for PreviewNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DiscardedEdits { count } => write!(f, "DiscardedEdits({count})"),
+            Self::RecleanFailed => f.write_str("RecleanFailed"),
+            Self::NothingHeard => f.write_str("NothingHeard"),
+            Self::NeedsSelection => f.write_str("NeedsSelection"),
+            Self::NothingToEdit => f.write_str("NothingToEdit"),
+            Self::LlmOff => f.write_str("LlmOff"),
+            Self::VoiceFailed {
+                purpose,
+                reason,
+                purposes,
+                ..
+            } => f
+                .debug_struct("VoiceFailed")
+                .field("purpose", purpose)
+                .field("reason", reason)
+                .field("purposes", purposes)
+                .finish_non_exhaustive(),
+            Self::Notice { notice } => f.debug_tuple("Notice").field(notice).finish(),
+        }
+    }
+}
+
+/// 패널 안에서만 듣는 단축키(정규 표기). 없앴거나 다른 단축키에 진 것은 `None` 이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Type)]
+pub struct PreviewKeys {
+    pub edit_all: Option<String>,
+    pub edit_selection: Option<String>,
+    pub respeak: Option<String>,
+}
+
+impl PreviewKeys {
+    pub(super) fn of(assembly: &Assembly) -> Self {
+        let mut keys = Self::default();
+        for hotkey in assembly.config().panel_hotkeys().active {
+            let slot = match hotkey.action {
+                PanelAction::EditAll => &mut keys.edit_all,
+                PanelAction::EditSelection => &mut keys.edit_selection,
+                PanelAction::Respeak => &mut keys.respeak,
+            };
+            *slot = canonical_keys(&hotkey.keys).ok();
+        }
+        keys
+    }
 }
 
 /// `⌘1`~`⌘9` 의 번호 하나(D-61): 지금 설정의 켜진 프로필 앞 9개.
@@ -529,6 +644,9 @@ pub struct PreviewView {
     pub profiles: Vec<PreviewProfile>,
     pub busy: Option<PreviewBusy>,
     pub note: Option<PreviewNote>,
+    /// 지금 글의 프로필이 LLM 을 껐다. 지시로 고치는 둘을 쓸 수 없다.
+    pub llm_off: bool,
+    pub keys: PreviewKeys,
     /// 패널이 열린 동안 끝난 다른 발화의 알림.
     pub behind: Vec<Notice>,
     /// 선택 텍스트 명령 방식(D-20)의 패널이면 그 원래 선택. 화면은 새 텍스트와 나란히 보이고 다시 정리를 막는다.
@@ -585,9 +703,8 @@ pub enum PreviewError {
     NoProfile,
     #[error("그 번호의 정리 결과가 없다")]
     NoResult,
-    /// 지시로 고치기는 아직 없고, 다시 녹음은 선택이 있어야 한다.
-    #[error("이 목적으로 고칠 수 없다")]
-    Purpose,
+    #[error("다시 실행할 말이 없다")]
+    NoWords,
     /// 명령 방식의 패널이라 다시 정리를 받지 않는다.
     #[error("명령 방식의 미리보기는 그 조작을 받지 않는다")]
     NotInCommand,
@@ -620,7 +737,18 @@ impl OpenPreview {
         }
         let mut view_changed = result != self.draft.result;
         if sync.text != *self.draft.text.expose() {
-            view_changed |= self.note.take().is_some();
+            view_changed |= self.note.take().is_some() | self.failed.take().is_some();
+        }
+        let selected = sync.from < sync.to;
+        if selected != self.has_selection() {
+            // 실패한 말로 할 수 있는 목적이 선택에 따라 다르다.
+            view_changed |= self.failed.is_some();
+            if selected {
+                view_changed |= self
+                    .note
+                    .take_if(|note| *note == PreviewNote::NeedsSelection)
+                    .is_some();
+            }
         }
         self.draft = Draft {
             text: Sensitive::new(sync.text),
@@ -667,17 +795,85 @@ impl OpenPreview {
 
     /// 녹음 단축키의 목적: 선택이 있으면 다시 녹음, 없으면 커서에 추가.
     pub(super) fn purpose_by_key(&self) -> EditPurpose {
-        if self.draft.selection.from < self.draft.selection.to {
+        if self.has_selection() {
             EditPurpose::Respeak
         } else {
             EditPurpose::Append
         }
     }
 
+    fn has_selection(&self) -> bool {
+        self.draft.selection.from < self.draft.selection.to
+    }
+
+    /// 지시로 고칠 때 쓰는 구성과 그 안의 프로필 자리: 지금 글이 나온 정리 결과의 프로필이다(D-92). 음성 수정은 새
+    /// 요청이라 다시 정리처럼 지금 구성(`now`)의 값을 쓰고, 그 프로필이 지워졌으면 결과를 만든 구성의 것을 쓴다.
+    pub(super) fn edit_profile(&self, now: &Arc<Assembly>) -> (Arc<Assembly>, Option<usize>) {
+        let result = &self.results[self.draft.result];
+        let Some(id) = result.profile_id.as_deref() else {
+            return (Arc::clone(now), None);
+        };
+        [now, &result.assembly]
+            .into_iter()
+            .find_map(|assembly| {
+                let profiles = &assembly.config().profiles.profiles;
+                let index = profiles.iter().position(|p| p.id == id)?;
+                Some((Arc::clone(assembly), Some(index)))
+            })
+            .unwrap_or_else(|| (Arc::clone(now), None))
+    }
+
+    /// 지금 글의 프로필이 LLM 을 껐다.
+    pub(super) fn llm_off(&self, now: &Arc<Assembly>) -> bool {
+        let (assembly, index) = self.edit_profile(now);
+        !super::command::llm_allowed(index.map(|i| &assembly.config().profiles.profiles[i]))
+    }
+
+    /// `purpose` 로 지금 고칠 수 없으면 패널에 보일 까닭.
+    pub(super) fn refusal(&self, purpose: EditPurpose, now: &Arc<Assembly>) -> Option<PreviewNote> {
+        if purpose.core().is_instruction() && self.llm_off(now) {
+            return Some(PreviewNote::LlmOff);
+        }
+        match purpose {
+            EditPurpose::Selection | EditPurpose::Respeak if !self.has_selection() => {
+                Some(PreviewNote::NeedsSelection)
+            }
+            EditPurpose::All if self.draft.text.expose().trim().is_empty() => {
+                Some(PreviewNote::NothingToEdit)
+            }
+            _ => None,
+        }
+    }
+
+    /// 보일 알림. 실패한 음성 수정은 다른 알림이 없을 때 보인다.
+    fn shown_note(&self, now: &Arc<Assembly>) -> Option<PreviewNote> {
+        let failed = || {
+            let failed = self.failed.as_ref()?;
+            let heard = failed.heard.expose().clone();
+            let purposes = if heard.is_empty() {
+                Vec::new()
+            } else {
+                let mut purposes = vec![EditPurpose::All, EditPurpose::Selection];
+                purposes.push(self.purpose_by_key());
+                purposes.retain(|purpose| self.refusal(*purpose, now).is_none());
+                purposes
+            };
+            Some(PreviewNote::VoiceFailed {
+                turn: u32::try_from(failed.turn).unwrap_or(u32::MAX),
+                purpose: failed.purpose,
+                reason: failed.reason,
+                heard,
+                purposes,
+            })
+        };
+        self.note.clone().or_else(failed)
+    }
+
     /// 작업을 시작한다. 에디터가 이미 잠긴 글을 보냈으면(다시 정리는 잠근 뒤에 부른다) 그 글로 정한다.
     pub(super) fn begin(&mut self, kind: PanelTaskKind, cancel: CancelToken) -> u64 {
         self.generation += 1;
         self.note = None;
+        self.failed = None;
         self.task = Some(PanelTask {
             kind,
             cancel,
@@ -701,6 +897,19 @@ impl OpenPreview {
     pub(super) fn end_task(&mut self) -> Option<PanelTask> {
         self.draft.locked = false;
         self.task.take()
+    }
+
+    /// 지금 음성 수정을 실패로 끝낸다. 글은 그대로다.
+    pub(super) fn fail_voice(&mut self, reason: VoiceFailure, heard: Sensitive<String>) {
+        let Some(task) = self.end_task() else { return };
+        if let PanelTaskKind::Voice { purpose, .. } = task.kind {
+            self.failed = Some(FailedVoice {
+                turn: task.generation,
+                purpose,
+                heard,
+                reason,
+            });
+        }
     }
 
     /// 끝난 작업의 결과를 사본에 적용하고 에디터에 내놓는다. 사본에도 적용하는 것은 에디터가 적용하기 전에 앱이 끝나거나
@@ -735,6 +944,7 @@ impl OpenPreview {
         &mut self,
         cleaned: CleanedInput,
         text: &str,
+        assembly: &Arc<Assembly>,
         profile: &talkloft_config::Profile,
         skipped: Option<String>,
     ) {
@@ -748,6 +958,7 @@ impl OpenPreview {
         let (llm_provider, llm_note) = llm_header(cleaned.llm.as_ref(), skipped);
         let prompt = cleaned.llm.as_ref().map(|l| &l.prompt);
         let result = PanelResult {
+            assembly: Arc::clone(assembly),
             text: Sensitive::new(text.clone()),
             header: PreviewHeader {
                 profile: Some(super::pill_profile(
@@ -785,7 +996,13 @@ impl OpenPreview {
         self.results[self.draft.result].cleaned.take()
     }
 
-    pub(super) fn view(&self, waiting: u32, profiles: Vec<PreviewProfile>) -> PreviewView {
+    /// `now` 는 지금 구성이다.
+    pub(super) fn view(
+        &self,
+        waiting: u32,
+        profiles: Vec<PreviewProfile>,
+        now: &Arc<Assembly>,
+    ) -> PreviewView {
         let result = &self.results[self.draft.result];
         PreviewView {
             utterance_id: self.id.to_string(),
@@ -799,7 +1016,9 @@ impl OpenPreview {
             waiting,
             profiles,
             busy: self.task.as_ref().map(PanelTask::view),
-            note: self.note.clone(),
+            note: self.shown_note(now),
+            llm_off: self.llm_off(now),
+            keys: PreviewKeys::of(now),
             behind: self.behind.clone(),
             command: self.command.as_ref().map(|t| PreviewCommand {
                 selected_text: t.expose().clone(),

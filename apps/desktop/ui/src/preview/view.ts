@@ -4,14 +4,17 @@ import type {
   PreviewBusy,
   PreviewCommand,
   PreviewHeader,
+  PreviewKeys,
   PreviewNote,
   PreviewProfile,
   TraceSummary,
+  VoiceFailure,
   VoiceStage,
 } from "../bindings";
 import { noticeText, noticeTone, type Tone } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
+import { type ModifierSides, panelShortcut, shortcutLabel } from "./panelKeys.ts";
 
 // 미리보기 패널(floating-ui.md 「미리보기 패널」)의 키 → 조작, 표시 문구. 순수 함수라 `view.test.ts` 가 시험한다.
 
@@ -21,8 +24,13 @@ export type KeyInput = {
   code: string;
   /** macOS 의 `⌘`, 그 밖의 `Ctrl`. */
   mod: boolean;
+  meta: boolean;
+  ctrl: boolean;
   shift: boolean;
   alt: boolean;
+  sides: ModifierSides;
+  /** 누르고 있어 되풀이된 것. 단축키를 길게 눌러도 녹음을 시작하자마자 끝내지 않게 한다. */
+  repeat: boolean;
   /** 입력기 조합 중(`isComposing` 또는 keyCode 229). 이때의 `Enter`·`Esc`·화살표는 조합을 끝내는 키라 조작으로 쓰지 않는다. */
   composing: boolean;
 };
@@ -38,13 +46,26 @@ export type PanelState = {
   command: boolean;
   /** 「모든 키」 겹침이 떠 있다. */
   help: boolean;
+  /** 글 위에 선택 단추나 다시 실행할 목적을 고르는 것이 떠 있다. */
+  popup: boolean;
+  /** 음성 수정을 녹음하는 중이면 그 목적. */
+  recording: EditPurpose | null;
+  keys: PreviewKeys;
 };
 
-export type EscapeAction = { kind: "stop" } | { kind: "close_help" } | { kind: "back" } | { kind: "cancel" };
+export type EscapeAction =
+  | { kind: "stop" }
+  | { kind: "close_help" }
+  | { kind: "back" }
+  | { kind: "close_popup" }
+  | { kind: "cancel" };
 export type PanelAction =
   | EscapeAction
   | { kind: "insert"; enter: boolean }
   | { kind: "reclean"; number: number }
+  /** 말로 고치기를 녹음한다. `voice_stop` 은 그 녹음을 끝낸다. */
+  | { kind: "voice"; purpose: EditPurpose }
+  | { kind: "voice_stop" }
   | { kind: "ask_move"; by: -1 | 1 }
   | { kind: "ask_confirm" }
   /** 지금은 하지 않지만 웹뷰도 쓰지 않게 막는다. */
@@ -66,6 +87,7 @@ export function escapeAction(panel: PanelState): EscapeAction {
   if (panel.busy) return { kind: "stop" };
   if (panel.help) return { kind: "close_help" };
   if (panel.mode === "ask_target") return { kind: "back" };
+  if (panel.popup) return { kind: "close_popup" };
   return { kind: "cancel" };
 }
 
@@ -87,6 +109,13 @@ export function panelKey(input: KeyInput, panel: PanelState): PanelAction | null
     if (input.key === "ArrowLeft" || input.key === "ArrowUp") return { kind: "ask_move", by: -1 };
     if (input.key === "ArrowRight" || input.key === "ArrowDown") return { kind: "ask_move", by: 1 };
     return null;
+  }
+  const { code, meta: cmd, ctrl, alt, shift, sides } = input;
+  const purpose = panelShortcut({ code, cmd, ctrl, alt, shift, sides }, panel.keys);
+  if (purpose) {
+    if (input.repeat) return { kind: "ignore" };
+    if (panel.recording === purpose) return { kind: "voice_stop" };
+    return panel.busy ? { kind: "ignore" } : { kind: "voice", purpose };
   }
   if (!mod) return null;
   // 조합 중의 `key` 는 `Process` 일 수 있다.
@@ -296,7 +325,13 @@ export function editTarget(mode: PanelMode, utteranceId: string): string | null 
 export type KeyCap = { keys: string; label: string };
 
 /** 키캡을 고르는 데 쓰는 것. `replaceable` 이 아니면 명령 방식의 선택을 바꿀 수 없는 곳이다(D-66). */
-export type CapContext = { mac: boolean; mode: PanelMode; busy: boolean; command: { replaceable: boolean } | null };
+export type CapContext = {
+  mac: boolean;
+  mode: PanelMode;
+  busy: boolean;
+  command: { replaceable: boolean } | null;
+  keys: PreviewKeys;
+};
 
 /** 아래 키캡 줄(D-68). 나머지 키는 [`allKeys`] 겹침에만 있다. 작업 중에는 멈추기만 보인다. */
 export function keyCaps(context: CapContext): KeyCap[] {
@@ -315,12 +350,18 @@ export function allKeys(context: CapContext): KeyCap[] {
   }
   const mod = modKey(context.mac);
   const redo = context.mac ? "⌘⇧Z" : "Ctrl+Shift+Z";
+  const { purposes } = t().preview;
+  const voice = (["edit_all", "edit_selection", "respeak"] as const).flatMap((purpose) => {
+    const keys = shortcutLabel(context.keys[purpose], context.mac);
+    return keys ? [cap(keys, purposes[purpose])] : [];
+  });
   return [
     ...insertCaps(context),
     cap("↵", k.newline),
     cap(`${mod}Z`, k.undo),
     cap(redo, k.redo),
     ...(context.command ? [] : [cap(`${mod}1~9`, k.reclean)]),
+    ...voice,
     cap(k.recordKey, k.append),
     cap(k.recordKeySelected, k.respeak),
     cap("Esc", k.cancel),
@@ -499,10 +540,77 @@ export function noteView(note: PreviewNote | null): NoteView | null {
       return { text: text.discarded_edits(note.count), tone: "info" };
     case "nothing_heard":
       return { text: text.nothing_heard, tone: "info" };
+    case "needs_selection":
+    case "nothing_to_edit":
+    case "llm_off":
+      return { text: text[note.kind], tone: "warn" };
     case "reclean_failed":
+      return { text: text.reclean_failed, tone: "error" };
     case "voice_failed":
-      return { text: text[note.kind], tone: "error" };
+      return note.heard ? null : { text: failureText(note.reason), tone: "error" };
   }
+}
+
+export type VoiceFailed = Extract<PreviewNote, { kind: "voice_failed" }>;
+
+/** 알아들은 말로 다시 실행할 수 있는 실패. 말이 없으면 알림 한 줄([`noteView`])이다. */
+export function retryable(note: PreviewNote | null): VoiceFailed | null {
+  return note?.kind === "voice_failed" && note.heard ? note : null;
+}
+
+/** 글을 바꾸지 못한 까닭. */
+export function failureText(reason: VoiceFailure): string {
+  const text = t().preview.failed;
+  return text.unchanged(text.reasons[reason]);
+}
+
+/**
+ * 다시 실행할 수 있는 목적들. 같은 목적이 앞에 온다. 다시 녹음과 커서에 추가는 알아들은 말을 글에 넣으므로 그렇게 부른다 —
+ * 「다시 녹음」이라 하면 새로 말하려고 눌렀다가 지시가 글에 들어간다.
+ */
+export function retryPurposes({ purpose, purposes }: VoiceFailed): { purpose: EditPurpose; label: string }[] {
+  const text = t().preview;
+  const rest = purposes.filter((p) => p !== purpose).map((p) => ({ purpose: p, label: text.failed.retryAs[p] }));
+  return purposes.includes(purpose) ? [{ purpose, label: text.failed.retry }, ...rest] : rest;
+}
+
+/** 목적이 선택한 부분을 바꾸는 것인지. 그 상태와 결과는 선택한 글 옆에 보인다. */
+export function onSelection(purpose: EditPurpose): boolean {
+  return purpose === "edit_selection" || purpose === "respeak";
+}
+
+/** 음성 수정에 관해 지금 보일 것. `bar` 는 선택한 글 옆의 단추, `status` 는 그 밖의 하나다. `beside` 면 글 옆에 띄운다. */
+export type Floats<F> = {
+  status:
+    | { kind: "voice"; purpose: EditPurpose; stage: VoiceStage; beside: boolean }
+    | { kind: "failed"; note: F; beside: boolean }
+    | { kind: "applied"; purpose: EditPurpose; beside: boolean }
+    | null;
+  bar: boolean;
+};
+
+/**
+ * 선택 옆에는 한 번에 하나만 둔다. 작업이 돌면 그 상태뿐이고, 실패는 결과보다, 둘 다 선택 단추보다 먼저다. 새로 고른 글이
+ * 있으면 앞 결과는 아래로 내려 단추에 자리를 준다.
+ */
+export function floats<F extends VoiceFailed>(now: {
+  busy: PreviewBusy | null;
+  asking: boolean;
+  failed: F | null;
+  applied: EditPurpose | null;
+  selected: boolean;
+  barClosed: boolean;
+}): Floats<F> {
+  const { busy, failed, applied, selected } = now;
+  if (busy) {
+    const voice = busy.kind === "voice" ? busy : null;
+    return { status: voice && { ...voice, beside: onSelection(voice.purpose) }, bar: false };
+  }
+  if (now.asking) return { status: null, bar: false };
+  const status: Floats<F>["status"] = failed
+    ? { kind: "failed", note: failed, beside: selected && onSelection(failed.purpose) }
+    : applied && { kind: "applied", purpose: applied, beside: !selected && onSelection(applied) };
+  return { status, bar: selected && !now.barClosed && !status?.beside };
 }
 
 export function localNoteView(note: LocalNote | null): NoteView | null {

@@ -3,6 +3,7 @@ import { commands, events, type EditPurpose, type VoiceStage } from "../bindings
 import { elapsed } from "../format";
 import { useT } from "../i18n/react";
 import { levelBars, pillKeys } from "../pill/view";
+import type { Place } from "./SelectionBar";
 import { voiceText } from "./view";
 
 const BARS = 14;
@@ -21,7 +22,7 @@ export function VoiceStatus({
   purpose: EditPurpose;
   stage: VoiceStage;
   mac: boolean;
-  place: { left: number; top: number } | null;
+  place: Place | null;
   ref: Ref<HTMLDivElement>;
 }): ReactNode {
   const text = useT().pill;
@@ -31,7 +32,7 @@ export function VoiceStatus({
     <div
       ref={ref}
       className={place ? "preview-voice floating" : "preview-voice"}
-      style={place ? { left: place.left, top: place.top } : undefined}
+      style={place ?? undefined}
       role="status"
     >
       {recording ? (

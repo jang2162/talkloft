@@ -7,8 +7,10 @@ import { compositionSettled, createState, lockIsWaiting, locksNow, type Meta, me
 export type TextEditorHandle = {
   view(): EditorView;
   focus(): void;
-  /** 선택한 글의 화면 좌표. 여러 줄이면 가로는 글 칸 전체다. 선택이 없거나 보이지 않으면 `null`. */
+  /** 선택한 글의 화면 좌표([`rangeRect`]). 선택이 없으면 `null`. */
   selectionRect(): DOMRect | null;
+  /** 그 범위의 화면 좌표. 여러 줄이면 가로는 글 칸 전체다. 비었거나 보이지 않으면 `null`. */
+  rangeRect(range: Range): DOMRect | null;
 };
 
 type Props = {
@@ -37,9 +39,8 @@ function styleNonce(): string {
   return document.querySelector<HTMLElement>("#style-nonce")?.nonce ?? "";
 }
 
-function selectionRect(view: EditorView): DOMRect | null {
-  const { from, to, empty } = view.state.selection.main;
-  if (empty) return null;
+function rangeRect(view: EditorView, { from, to }: Range): DOMRect | null {
+  if (from >= to) return null;
   // 세 번 눌러 고른 줄은 줄바꿈까지 든다. 그대로 재면 아래 끝이 고르지 않은 다음 줄에 있다.
   const last = view.state.doc.lineAt(to).from === to ? to - 1 : to;
   // 화면에서 먼 글은 그려져 있지 않아 좌표가 없다.
@@ -73,7 +74,12 @@ export function TextEditor({ initial, initialMeta, onMount, onChange, onLocked, 
       if (!viewRef.current) throw new Error("the text editor is not mounted");
       return viewRef.current;
     };
-    return { view, focus: () => view().focus(), selectionRect: () => selectionRect(view()) };
+    return {
+      view,
+      focus: () => view().focus(),
+      selectionRect: () => rangeRect(view(), view().state.selection.main),
+      rangeRect: (range) => rangeRect(view(), range),
+    };
   }, []);
 
   useLayoutEffect(() => {

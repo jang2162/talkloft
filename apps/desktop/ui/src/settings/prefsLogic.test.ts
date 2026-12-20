@@ -67,6 +67,9 @@ test("단축키 칸의 제거 단추: 녹음 단축키에만 없다", () => {
     "retry_last",
     "fix_last",
     "edit_selection",
+    "panel_edit_all",
+    "panel_edit_selection",
+    "panel_respeak",
   ]);
 });
 

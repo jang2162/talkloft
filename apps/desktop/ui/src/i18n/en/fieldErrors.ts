@@ -9,6 +9,11 @@ export const fieldErrors = {
   keys_unknown: (notation: string) => `This shortcut isn't recognized: ${notation}`,
   typing_key: `Without ${MODIFIERS}, only F keys can be always-on shortcuts, because the key could no longer be typed in any app. Use it with a modifier key`,
   mouse_button: `The left and right mouse buttons can't be always-on shortcuts without ${MODIFIERS}`,
+  panel_key_unreadable:
+    "Panel shortcuts can't be modifier keys alone, `fn`, or mouse buttons, because the panel can't recognize them or they'd fire while you press another key",
+  panel_typing_key: `Without ${MODIFIERS}, only F keys can be panel shortcuts, because other keys type text in the panel`,
+  panel_editor_key:
+    "Keys the preview editor uses (copy, paste, undo, insert, profile numbers, etc.) can't be panel shortcuts",
   hotkey_taken: (name: string) => `Already used by ${name}`,
   unknown_hotkey_mode: (value: string) => `Unknown mode \`${value}\``,
   unknown_value: (value: string) => `Unknown value \`${value}\``,

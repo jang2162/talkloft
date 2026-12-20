@@ -10,6 +10,8 @@ export const prefs = {
   tabs: { input: "입력", speech: "음성 인식", cleanup: "정리" },
   input: {
     hotkeys: "단축키",
+    panelHotkeys: "미리보기 패널",
+    panelHotkeysHint: "미리보기 패널 안에서만 들어요. 다른 앱의 같은 키는 막지 않아요",
     recordMode: "녹음 방식",
     cancelHint: "녹음·처리 중에만 가로채요",
     setHotkey: "단축키 정하기",
@@ -45,6 +47,9 @@ export const prefs = {
     retry_last: "마지막 발화 다시 처리",
     fix_last: "마지막 결과 고치기",
     edit_selection: "선택 텍스트 고치기",
+    panel_edit_all: "전체 내용 수정",
+    panel_edit_selection: "선택영역 수정",
+    panel_respeak: "다시 녹음",
   },
   /** 녹음 방식의 긴 설명(`modeLabel`)과 분할 버튼 이름(`recordModeSplit`). */
   modes: {

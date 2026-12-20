@@ -39,7 +39,7 @@ export const errors = {
     file_write: (detail: string) => `파일을 쓰지 못했어요: ${detail}`,
     preview_closed: "미리보기가 이미 닫혔어요",
     preview_result: "그 정리 결과가 없어요",
-    preview_purpose: "지금은 그렇게 고칠 수 없어요. 고칠 부분을 먼저 선택해 주세요",
+    preview_no_words: "다시 실행할 말이 없어요. 다시 말해 주세요",
     preview_busy: "다시 정리하거나 말로 고치는 중이에요. 끝난 뒤 다시 해 주세요",
     preview_profile: "그 번호의 프로필이 없어요",
     preview_command: "선택 텍스트를 고치는 미리보기에서는 할 수 없어요",

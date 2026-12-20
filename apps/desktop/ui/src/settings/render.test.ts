@@ -12,7 +12,7 @@ const { setLang, t } = await import("../i18n/index.ts");
 const { Sidebar } = await import("./Settings.tsx");
 const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
-const { HotkeyRow, MediaGroup } = await import("./Preferences.tsx");
+const { HotkeyGroups, HotkeyRow, MediaGroup } = await import("./Preferences.tsx");
 const { KeycapRow } = await import("./HotkeyRecorder.tsx");
 const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
@@ -105,6 +105,30 @@ test("단축키 줄: 다른 단축키에 진 줄은 키를 보이고 까닭을 �
   assert.ok(ko.includes("녹음·처리 취소와 같은 키라서 지금은 쓰지 않아요"));
   assert.ok(render("ko", by({ kind: "profile", id: "work" })).includes("업무 프로필과 같은 키라서"));
   assert.ok(!render("ko", by(null)).includes("지금은 쓰지 않아요"));
+});
+
+test("단축키 탭: 미리보기 패널의 셋은 따로 묶고, 바꾸기·제거·겹침이 다른 줄과 같다", () => {
+  const field = (action: string, keys: string | null, over = {}) => ({ action, keys, origin: "default", yields_to: null, ...over });
+  const view = {
+    hotkeys: [
+      field("record", "right_option"),
+      field("edit_selection", null),
+      field("panel_edit_all", "cmd+k", { yields_to: { kind: "hotkey", name: "paste_last" } }),
+      field("panel_edit_selection", "cmd+j"),
+      field("panel_respeak", null, { origin: "stored" }),
+    ],
+    profiles: { profiles: [] },
+    record_mode: { value: "hybrid", origin: "default" },
+  };
+  const results = { saved: () => null, note: () => null, set: () => {} };
+  const groups = createElement(HotkeyGroups, { view, results, store: async () => null } as never);
+  const [common, panel] = render("ko", groups).split("<h2>미리보기 패널");
+  assert.ok(common.includes("선택 텍스트 고치기") && !common.includes("전체 내용 수정"));
+  for (const text of ["전체 내용 수정", "선택영역 수정", "다시 녹음", "패널 안에서만"]) assert.ok(panel.includes(text), text);
+  assert.ok(panel.includes("마지막 결과 다시 붙여넣기와 같은 키라서 지금은 쓰지 않아요"));
+  assert.ok(panel.includes('aria-label="선택영역 수정 단축키 제거"') && !panel.includes('aria-label="다시 녹음 단축키 제거"'));
+  assert.ok(panel.includes("다시 녹음 기본값으로 되돌리기"));
+  assert.doesNotMatch(render("en", groups), /\p{Script=Hangul}/u);
 });
 
 test("단축키 줄: 저장 거절의 까닭이 프로필이면 이름을 찾도록 목록을 넘긴다", () => {

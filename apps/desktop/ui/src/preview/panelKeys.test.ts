@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { keyName, ModifierSides, panelShortcut, shortcutLabel } from "./panelKeys.ts";
+
+const pressed = (code: string, over = {}) => ({
+  code,
+  cmd: false,
+  ctrl: false,
+  alt: false,
+  shift: false,
+  sides: new ModifierSides(),
+  ...over,
+});
+const only = (keys: string) => ({ edit_all: keys, edit_selection: null, respeak: null });
+
+test("물리 키는 설정의 정규 이름과 맞는다", () => {
+  const cases = { KeyK: "k", Digit7: "7", F13: "f13", Numpad3: "keypad3", Backspace: "delete", Delete: "forwarddelete", Comma: "comma" };
+  for (const [code, name] of Object.entries(cases)) assert.equal(keyName(code), name);
+  assert.equal(keyName("MetaLeft"), null);
+  assert.equal(keyName("Unidentified"), null);
+});
+
+test("수정 키가 모자라거나 남으면 그 단축키가 아니다", () => {
+  const keys = only("cmd+shift+k");
+  assert.equal(panelShortcut(pressed("KeyK", { cmd: true, shift: true }), keys), "edit_all");
+  assert.equal(panelShortcut(pressed("KeyK", { cmd: true }), keys), null);
+  assert.equal(panelShortcut(pressed("KeyK", { cmd: true, shift: true, alt: true }), keys), null);
+  assert.equal(panelShortcut(pressed("KeyJ", { cmd: true, shift: true }), keys), null);
+  // 설정이 없앤 것은 무엇을 눌러도 아니다.
+  assert.equal(panelShortcut(pressed("KeyK", { cmd: true }), { edit_all: null, edit_selection: null, respeak: null }), null);
+});
+
+test("좌우를 가른 단축키는 그쪽 키로만 듣는다", () => {
+  const keys = only("right_cmd+k");
+  const sides = new ModifierSides();
+  const press = () => panelShortcut(pressed("KeyK", { cmd: true, sides }), keys);
+  sides.note("keydown", "MetaLeft");
+  assert.equal(press(), null);
+  sides.note("keyup", "MetaLeft");
+  sides.note("keydown", "MetaRight");
+  assert.equal(press(), "edit_all");
+  sides.note("keydown", "ShiftLeft");
+  assert.equal(press(), "edit_all", "다른 수정 키의 좌우는 보지 않는다");
+  // 패널이 키를 받기 전부터 눌려 있던 키의 좌우는 모른다. 그때는 듣는다.
+  sides.clear();
+  assert.equal(press(), "edit_all");
+});
+
+test("보이는 표기: macOS 는 기호, 그 밖은 이름", () => {
+  assert.equal(shortcutLabel("cmd+k", true), "⌘K");
+  assert.equal(shortcutLabel("ctrl+alt+e", true), "⌃⌥E");
+  assert.equal(shortcutLabel("ctrl+comma", false), "Ctrl+,");
+  assert.equal(shortcutLabel("f5", true), "F5");
+  assert.equal(shortcutLabel("right_cmd+k", true), "오른쪽 ⌘ Command + K");
+  assert.equal(shortcutLabel(null, true), null);
+});

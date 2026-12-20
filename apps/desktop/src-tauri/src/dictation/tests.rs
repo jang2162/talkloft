@@ -441,6 +441,8 @@ struct FakeLlmSource {
     warm_ups: Mutex<HashMap<String, WarmUpRunning>>,
     /// 명령 방식(D-20)의 체인을 만들 때마다 받은 프로필 ID.
     asked_command: Mutex<Vec<Option<String>>>,
+    /// 패널의 글을 지시로 고치는(D-92) 체인을 만들 때마다 받은 프로필 ID.
+    asked_edit: Mutex<Vec<Option<String>>>,
     /// 명령 방식의 준비 운전을 부를 때마다 받은 프로필 ID.
     warmed_command: Mutex<Vec<Option<String>>>,
     /// 있으면 받아쓰기마다 이 가짜 릴레이로 통합 처리한다(D-74). 없으면 설정대로(시험 설정에는 릴레이가 없어 단계별).
@@ -489,6 +491,18 @@ impl LlmSource for FakeLlmSource {
             .unwrap()
             .push(profile.map(|p| p.id.clone()));
         self.faked(assembly.profile_command_chain(profile)?)
+    }
+
+    fn edit_chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&talkloft_config::Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        self.asked_edit
+            .lock()
+            .unwrap()
+            .push(profile.map(|p| p.id.clone()));
+        self.faked(assembly.profile_edit_chain(profile)?)
     }
 
     fn warm_command(&self, _assembly: &Assembly, profile: Option<&talkloft_config::Profile>) {
@@ -4034,7 +4048,21 @@ async fn failed_stt_returns_no_outcome() {
     let view = rig.say(HEARD).await;
     assert_eq!(view.text, CLEANED);
     assert!(view.outcome.is_none());
-    assert_eq!(view.note, Some(PreviewNote::VoiceFailed));
+    let Some(PreviewNote::VoiceFailed {
+        reason: VoiceFailure::NotTranscribed,
+        heard,
+        purposes,
+        ..
+    }) = view.note
+    else {
+        panic!("{:?}", view.note);
+    };
+    // 들은 말이 없어 다시 실행할 것도 없다.
+    assert!(heard.is_empty() && purposes.is_empty());
+    assert_eq!(
+        rig.dictation.preview_voice_retry(EditPurpose::Append),
+        Err(PreviewError::NoWords)
+    );
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
 }
@@ -4087,23 +4115,26 @@ async fn a_voice_edit_that_cannot_start_tells_why_in_the_panel() {
     processing.await.unwrap();
 }
 
-/// 지시로 고치는 목적은 아직 받지 않고, 다시 녹음은 선택이 있어야 한다. 어느 쪽도 녹음을 시작하지 않는다.
+/// 지금 할 수 없는 목적은 녹음하지 않고 패널에 까닭을 보인다. 선택하면 그 알림은 사라진다.
 #[tokio::test]
 async fn a_purpose_that_cannot_run_does_not_record() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
-    for purpose in [
-        EditPurpose::All,
-        EditPurpose::Selection,
-        EditPurpose::Respeak,
-    ] {
-        assert_eq!(
-            rig.dictation.preview_voice_start(purpose),
-            Err(PreviewError::Purpose)
-        );
+    let note = || rig.dictation.preview_view().unwrap().note;
+    for purpose in [EditPurpose::Selection, EditPurpose::Respeak] {
+        rig.dictation.preview_voice_start(purpose).unwrap();
+        assert_eq!(note(), Some(PreviewNote::NeedsSelection));
+        rig.select("확인해");
+        assert_eq!(note(), None);
+        rig.select("");
     }
+    rig.type_text(" ");
+    rig.dictation.preview_voice_start(EditPurpose::All).unwrap();
+    assert_eq!(note(), Some(PreviewNote::NothingToEdit));
     assert_eq!(rig.recorder.sources.lock().unwrap().len(), 1);
+
+    rig.type_text("확인해 줄래?");
     rig.select("확인해");
     rig.dictation
         .preview_voice_start(EditPurpose::Respeak)
@@ -4115,6 +4146,576 @@ async fn a_purpose_that_cannot_run_does_not_record() {
     rig.dictation.preview_cancel().unwrap();
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
+}
+
+// --- 말로 시켜서 고치기 (D-92) ---------------------------------------------------------------
+
+/// 말한 지시. 글 어디에도 들어가면 안 된다.
+const ASKED: &str = "영어로 바꿔 줘";
+
+impl Rig {
+    /// 패널의 `purpose` 로 `words` 를 말하고 끝나기를 기다린다.
+    async fn ask(&self, purpose: EditPurpose, words: &'static str) -> PreviewView {
+        self.begin_ask(purpose, words);
+        within(self.wait_idle()).await
+    }
+
+    fn begin_ask(&self, purpose: EditPurpose, words: &'static str) {
+        *self.stt.words.lock().unwrap() = vec![words];
+        self.dictation.preview_voice_start(purpose).unwrap();
+        assert!(self.dictation.is_recording());
+        self.lock_editor();
+        self.dictation.preview_voice_stop();
+    }
+
+    /// 앞 정리 뒤로 LLM 이 차례로 낼 답을 정한다.
+    fn answers(&self, steps: Vec<LlmStep>) -> Arc<FakeLlm> {
+        let llm = FakeLlm::new("anthropic-fast", steps);
+        self.llm.set(Arc::clone(&llm));
+        llm
+    }
+
+    /// 실패한 음성 수정의 까닭, 알아들은 말, 지금 다시 할 수 있는 목적.
+    fn voice_failure(&self) -> Option<(VoiceFailure, String, Vec<EditPurpose>)> {
+        match self.dictation.preview_view().unwrap().note? {
+            PreviewNote::VoiceFailed {
+                reason,
+                heard,
+                purposes,
+                ..
+            } => Some((reason, heard, purposes)),
+            _ => None,
+        }
+    }
+
+    async fn close(&self, processing: JoinHandle<Processed>) -> Processed {
+        self.dictation.preview_cancel().unwrap();
+        within(processing).await.unwrap()
+    }
+}
+
+/// 모델이 전체 글을 돌려줘도 고른 자리만 바꾼다. 모델에는 전체 글과 고른 자리, 지시가 간다.
+#[tokio::test]
+async fn a_selection_edit_changes_only_the_selection() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    const ALL: &str = "🙂 Task 코드.\n전부 바꾼 글.";
+    for (answer, changed) in [
+        ("Task", "🙂 앞 글.\nTask 뒤 글."),
+        (ALL, "🙂 앞 글.\n🙂 Task 코드.\n전부 바꾼 글. 뒤 글."),
+    ] {
+        let llm = rig.answers(vec![llm_ok(answer)]);
+        rig.type_text("🙂 앞 글.\n할 일 뒤 글.");
+        rig.select("할 일");
+        let view = rig.ask(EditPurpose::Selection, ASKED).await;
+        assert_eq!(view.text, changed);
+        assert_eq!(
+            outcome(&view),
+            Some((EditKind::EditSelection, 8, 11, answer, false))
+        );
+        let user = llm.last_user.lock().unwrap().clone().unwrap();
+        for part in ["앞 글.", "할 일", "뒤 글.", ASKED] {
+            assert!(user.contains(part), "{user}");
+        }
+    }
+    assert_eq!(
+        rig.dictation.preview_view().unwrap().ops.last(),
+        Some(&EditOpKind::EditSelection)
+    );
+    rig.close(processing).await;
+}
+
+/// 글 전체를 고친다. 기록에는 조작의 종류만 남고 정리 예시로 쓰지 않으며 발화 행은 늘지 않는다.
+#[tokio::test]
+async fn an_edit_of_the_whole_text_replaces_it() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.answers(vec![llm_ok("- 코드 올림\r\n- 확인 부탁")]);
+    // 짧은 지시도 건너뛰지 않고 모델에 보낸다.
+    let view = rig.ask(EditPurpose::All, "목록으로").await;
+    assert_eq!(view.text, "- 코드 올림\n- 확인 부탁");
+    assert_eq!(view.outcome.as_ref().unwrap().kind, EditKind::EditAll);
+    rig.submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["- 코드 올림\n- 확인 부탁"]);
+    assert_eq!(rig.utterance_count(), 1);
+    let corrections = rig.corrections(&done.id);
+    assert!(!corrections[0].use_as_example);
+    assert_eq!(
+        corrections[0].edit_ops_json.as_ref().unwrap().expose(),
+        r#"[{"op":"edit_all"}]"#
+    );
+    assert_eq!(final_text(&rig.row(&done.id)).as_deref(), Some(CLEANED));
+}
+
+/// 어떤 실패에서도 글은 한 글자도 바뀌지 않고, 알아들은 말은 알림에만 있다.
+#[tokio::test]
+async fn a_failed_instruction_never_enters_the_text() {
+    let slow = LlmStep {
+        delay: Duration::from_secs(30),
+        result: Ok(POLISHED),
+    };
+    let cases = [
+        (Some(slow), VoiceFailure::Timeout),
+        (Some(llm_ok("")), VoiceFailure::BadAnswer),
+        (Some(llm_ok(" \n ")), VoiceFailure::BadAnswer),
+        (
+            Some(llm_ok("다음은 수정된 텍스트입니다:\nDone")),
+            VoiceFailure::BadAnswer,
+        ),
+        (
+            Some(llm_err(ProviderError::invalid_output("truncated"))),
+            VoiceFailure::BadAnswer,
+        ),
+        (
+            Some(llm_err(ProviderError::unavailable("http 503"))),
+            VoiceFailure::Unavailable,
+        ),
+        (None, VoiceFailure::NoKey),
+    ];
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+        |dir| {
+            messenger_mode("preview")(dir);
+            edit_limits(dir, 100, 250);
+            only_cloud(dir);
+        },
+    );
+    rig.answers(vec![llm_ok(CLEANED)]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("고친 글 둘");
+    for (step, reason) in cases {
+        match step {
+            Some(step) => drop(rig.answers(vec![step])),
+            None => rig.llm.set(FakeLlm::keyless("anthropic-fast")),
+        }
+        for purpose in [EditPurpose::All, EditPurpose::Selection] {
+            rig.select("고친");
+            let seq = rig.copy().seq;
+            let view = rig.ask(purpose, ASKED).await;
+            assert_eq!(view.text, "고친 글 둘", "{reason:?}");
+            assert_eq!(view.ops, vec![EditOpKind::Edit]);
+            assert_eq!(view.outcome.map_or(0, |o| o.seq), seq);
+            assert_eq!(
+                rig.voice_failure(),
+                Some((
+                    reason,
+                    ASKED.to_owned(),
+                    vec![
+                        EditPurpose::All,
+                        EditPurpose::Selection,
+                        EditPurpose::Respeak
+                    ]
+                ))
+            );
+        }
+    }
+    let done = rig.close(processing).await;
+    assert_eq!(
+        rig.corrections(&done.id)[0].corrected_text.expose(),
+        "고친 글 둘"
+    );
+}
+
+/// 설정의 음성 수정 시간 제한을 바꾼다.
+fn edit_limits(dir: &std::path::Path, timeout_ms: u32, budget_ms: u32) {
+    let path = dir.join("config.yaml");
+    let text = fs::read_to_string(&path).unwrap();
+    let changed = text
+        .replace(
+            "edit_timeout_ms: 15000",
+            &format!("edit_timeout_ms: {timeout_ms}"),
+        )
+        .replace(
+            "edit_budget_ms: 30000",
+            &format!("edit_budget_ms: {budget_ms}"),
+        );
+    assert_ne!(text, changed);
+    fs::write(&path, changed).unwrap();
+}
+
+/// 체인을 `anthropic-fast` 하나로 줄인다.
+fn only_cloud(dir: &std::path::Path) {
+    let path = dir.join("config.yaml");
+    let text = fs::read_to_string(&path).unwrap();
+    let changed = text.replace("chain: [anthropic-fast, local]", "chain: [anthropic-fast]");
+    assert_ne!(text, changed);
+    fs::write(&path, changed).unwrap();
+}
+
+/// 받아쓰기의 제공자별 제한과 예산보다 오래 걸려도 기다린다. 받아쓰기가 늦은 만큼 예산이 줄지도 않는다.
+#[tokio::test]
+async fn edits_use_the_long_timeout_not_the_dictation_budget() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+        |dir| {
+            messenger_mode("preview")(dir);
+            let path = dir.join("config.yaml");
+            let text = fs::read_to_string(&path)
+                .unwrap()
+                .replace("timeout_ms: 2000", "timeout_ms: 150")
+                .replace("budget_ms: 3500", "budget_ms: 200");
+            fs::write(&path, text).unwrap();
+            edit_limits(dir, 2000, 500);
+        },
+    );
+    let llm = assembly_limits(&rig);
+    assert_eq!(llm, (150, 200, 2000, 500));
+    rig.answers(vec![llm_ok(CLEANED)]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.answers(vec![LlmStep {
+        delay: Duration::from_millis(350),
+        result: Ok(POLISHED),
+    }]);
+    *rig.stt.later_delay.lock().unwrap() = Some(Duration::from_millis(400));
+    let view = rig.ask(EditPurpose::All, ASKED).await;
+    assert_eq!(view.text, POLISHED, "{:?}", view.note);
+    rig.close(processing).await;
+}
+
+/// `llm` 의 제공자 제한, 예산, 음성 수정 제한, 음성 수정 예산.
+fn assembly_limits(rig: &Rig) -> (u32, u32, u32, u32) {
+    let assembly = rig.assembly.lock().unwrap();
+    let llm = &assembly.config().config.llm;
+    (
+        llm.timeout_ms,
+        llm.budget_ms,
+        llm.edit_timeout_ms,
+        llm.edit_budget_ms,
+    )
+}
+
+/// 지시의 체인은 지금 글이 나온 정리 결과의 프로필을 따른다. 다시 정리를 되돌리면 앞 프로필이다.
+#[tokio::test]
+async fn the_edit_chain_follows_the_current_result_profile() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let first = rig.copy();
+    rig.ask(EditPurpose::All, ASKED).await;
+    rig.dictation.preview_reclean(3).unwrap();
+    rig.wait_idle().await;
+    rig.ask(EditPurpose::All, ASKED).await;
+    rig.dictation
+        .preview_sync(PreviewSync {
+            text: first.text,
+            result: 0,
+            ops: first.ops,
+            ..rig.copy()
+        })
+        .unwrap();
+    rig.ask(EditPurpose::All, ASKED).await;
+    let profiles = [Some("messenger"), Some("document"), Some("messenger")];
+    let of = |asked: &Mutex<Vec<Option<String>>>| asked.lock().unwrap().clone();
+    let expected: Vec<_> = profiles.iter().map(|p| p.map(str::to_owned)).collect();
+    assert_eq!(of(&rig.llm.asked_edit), expected);
+    assert_eq!(of(&rig.llm.warmed_command), expected);
+    rig.close(processing).await;
+}
+
+/// 프로필이 LLM 을 껐으면 녹음도 요청도 하지 않는다. 새 내용은 정리 없이 넣을 수 있다.
+#[tokio::test]
+async fn llm_off_sends_nothing() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+        |dir| {
+            messenger_mode("preview")(dir);
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual, enabled: false }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let llm = rig.answers(vec![llm_ok(POLISHED)]);
+    let processing = rig.speak();
+    assert!(rig.wait_preview().await.llm_off);
+    rig.select("확인해");
+    for purpose in [EditPurpose::All, EditPurpose::Selection] {
+        rig.dictation.preview_voice_start(purpose).unwrap();
+        assert!(!rig.dictation.is_recording());
+        let view = rig.dictation.preview_view().unwrap();
+        assert_eq!(view.note, Some(PreviewNote::LlmOff));
+    }
+    let view = rig.ask(EditPurpose::Respeak, "봐").await;
+    assert_eq!(view.text, "GitHub에 코드를 올렸어 봐 줄래");
+    assert_eq!(llm.calls(), 0);
+    assert!(rig.llm.asked_edit.lock().unwrap().is_empty());
+    assert!(rig.llm.warmed_command.lock().unwrap().is_empty());
+    rig.close(processing).await;
+}
+
+/// 녹음하는 사이 설정에서 그 프로필의 LLM 을 꺼도 보내지 않는다.
+#[tokio::test]
+async fn llm_turned_off_while_recording_sends_nothing() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let llm = rig.answers(vec![llm_ok(POLISHED)]);
+    *rig.stt.words.lock().unwrap() = vec![ASKED];
+    rig.dictation.preview_voice_start(EditPurpose::All).unwrap();
+    let path = rig.dir.path().join("profiles.yaml");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("style: casual }", "style: casual, enabled: false }");
+    fs::write(&path, text).unwrap();
+    *rig.assembly.lock().unwrap() = assemble(rig.dir.path());
+    rig.lock_editor();
+    rig.dictation.preview_voice_stop();
+    let view = within(rig.wait_idle()).await;
+    assert_eq!(view.text, CLEANED);
+    assert_eq!(llm.calls(), 0);
+    // 새 내용으로 넣는 것은 할 수 있다.
+    assert_eq!(
+        rig.voice_failure(),
+        Some((
+            VoiceFailure::LlmOff,
+            ASKED.to_owned(),
+            vec![EditPurpose::Append]
+        ))
+    );
+    rig.close(processing).await;
+}
+
+/// 알아들은 말로 다시 실행한다. 녹음하지 않고, 다른 목적을 골라도 된다.
+#[tokio::test]
+async fn retry_uses_the_same_words_without_recording() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let down = || llm_err(ProviderError::unavailable("http 503"));
+    let llm = rig.answers(vec![down(), down(), llm_ok(POLISHED)]);
+    rig.ask(EditPurpose::All, ASKED).await;
+    let recordings = rig.recorder.sources.lock().unwrap().len();
+
+    // 다시 실패해도 말은 남는다.
+    rig.dictation.preview_voice_retry(EditPurpose::All).unwrap();
+    assert_eq!(
+        rig.dictation.preview_voice_retry(EditPurpose::All),
+        Err(PreviewError::Busy)
+    );
+    assert_eq!(rig.submit(false, None), Err(PreviewError::Busy));
+    rig.lock_editor();
+    rig.wait_idle().await;
+    assert_eq!(rig.voice_failure().unwrap().1, ASKED);
+    // 할 수 없는 목적이면 말을 두고 까닭을 보인다.
+    rig.dictation
+        .preview_voice_retry(EditPurpose::Selection)
+        .unwrap();
+    let note = rig.dictation.preview_view().unwrap().note;
+    assert_eq!(note, Some(PreviewNote::NeedsSelection));
+
+    rig.select("확인해");
+    assert!(
+        rig.voice_failure()
+            .unwrap()
+            .2
+            .contains(&EditPurpose::Selection)
+    );
+    rig.dictation
+        .preview_voice_retry(EditPurpose::Selection)
+        .unwrap();
+    rig.lock_editor();
+    let view = within(rig.wait_idle()).await;
+    assert_eq!(
+        view.text,
+        format!("GitHub에 코드를 올렸어. {POLISHED} 줄래?")
+    );
+    assert!(
+        llm.last_user
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .contains(ASKED)
+    );
+    assert_eq!(rig.recorder.sources.lock().unwrap().len(), recordings);
+    // 성공하면 말을 버린다.
+    assert_eq!(
+        rig.dictation.preview_voice_retry(EditPurpose::Selection),
+        Err(PreviewError::NoWords)
+    );
+    rig.close(processing).await;
+}
+
+/// 알아들은 말은 글을 고치거나 다른 작업을 하거나 패널을 닫으면 버린다.
+#[tokio::test]
+async fn heard_words_are_dropped_when_the_panel_closes() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.answers(vec![llm_err(ProviderError::unavailable("http 503"))]);
+    rig.ask(EditPurpose::All, ASKED).await;
+    assert!(rig.voice_failure().is_some());
+    rig.type_text("고친 글");
+    assert_eq!(rig.voice_failure(), None);
+    assert_eq!(
+        rig.dictation.preview_voice_retry(EditPurpose::All),
+        Err(PreviewError::NoWords)
+    );
+    rig.ask(EditPurpose::All, ASKED).await;
+    assert!(rig.voice_failure().is_some());
+    rig.close(processing).await;
+    assert!(rig.dictation.lock().preview.is_none());
+
+    rig.answers(vec![llm_ok(CLEANED)]);
+    let processing = rig.speak();
+    assert_eq!(rig.wait_preview().await.note, None);
+    assert_eq!(
+        rig.dictation.preview_voice_retry(EditPurpose::All),
+        Err(PreviewError::NoWords)
+    );
+    rig.close(processing).await;
+}
+
+/// 모델을 기다리는 동안의 `Esc` 와 전역 취소는 그 수정만 멈춘다. 늦은 답은 버리고 요청도 끊는다.
+#[tokio::test]
+async fn escape_during_the_llm_call_keeps_the_text() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("고친 글");
+    let llm = rig.answers(vec![LlmStep {
+        delay: Duration::from_millis(300),
+        result: Ok(POLISHED),
+    }]);
+    for (round, global) in [(1, false), (2, true)] {
+        rig.begin_ask(EditPurpose::All, ASKED);
+        until("the model is asked", || llm.calls() == round).await;
+        if global {
+            rig.press(HotkeyAction::Cancel);
+        } else {
+            rig.dictation.preview_cancel().unwrap();
+        }
+        let view = rig.dictation.preview_view().unwrap();
+        assert!(view.busy.is_none() && view.note.is_none() && view.outcome.is_none());
+        let token = llm.token.lock().unwrap().clone().unwrap();
+        until("the request is cancelled", || token.is_cancelled()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let view = rig.dictation.preview_view().unwrap();
+    assert!(view.outcome.is_none());
+    assert_eq!(view.text, "고친 글");
+    rig.close(processing).await;
+}
+
+/// 멈춘 수정 뒤에 바로 다시 정리해도 늦은 답이 새 작업과 글을 건드리지 않는다.
+#[tokio::test]
+async fn a_stopped_edit_does_not_touch_the_next_task() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let step = |ms, text| LlmStep {
+        delay: Duration::from_millis(ms),
+        result: Ok(text),
+    };
+    let llm = rig.answers(vec![step(200, "늦은 답"), step(400, POLISHED)]);
+    rig.begin_ask(EditPurpose::All, ASKED);
+    until("the model is asked", || llm.calls() == 1).await;
+    rig.dictation.preview_cancel().unwrap();
+    rig.dictation.preview_reclean(3).unwrap();
+    rig.lock_editor();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(matches!(
+        rig.dictation.preview_view().unwrap().busy,
+        Some(PreviewBusy::Recleaning { .. })
+    ));
+    let view = within(rig.wait_idle()).await;
+    assert_eq!(
+        (view.text.as_str(), view.outcome.unwrap().seq),
+        (POLISHED, 1)
+    );
+    rig.close(processing).await;
+}
+
+/// 패널이 열린 동안 전역 `edit_selection` 은 패널의 선택영역 수정이다. 앞의 앱에서 선택을 읽지 않는다.
+#[tokio::test]
+async fn edit_selection_key_edits_inside_the_panel() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let reads = rig.output.selection_reads.load(Ordering::SeqCst);
+    rig.answers(vec![llm_ok("Please check")]);
+
+    let ended = rig.ended();
+    rig.dictation.handle(&edit_selection(CommandKind::Start));
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(rig.ended(), ended + 1);
+    let note = rig.dictation.preview_view().unwrap().note;
+    assert_eq!(note, Some(PreviewNote::NeedsSelection));
+
+    rig.select("확인해 줄래");
+    *rig.stt.words.lock().unwrap() = vec![ASKED];
+    rig.dictation.handle(&edit_selection(CommandKind::Start));
+    rig.lock_editor();
+    assert!(matches!(
+        rig.dictation.preview_view().unwrap().busy,
+        Some(PreviewBusy::Voice {
+            purpose: EditPurpose::Selection,
+            ..
+        })
+    ));
+    rig.dictation.handle(&edit_selection(CommandKind::Stop));
+    let view = within(rig.wait_idle()).await;
+    assert_eq!(view.text, "GitHub에 코드를 올렸어. Please check?");
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), reads);
+    rig.close(processing).await;
+}
+
+/// 정리가 실패해 원문을 보이는 패널에서도 지시로 고친다.
+#[tokio::test]
+async fn the_raw_text_can_be_edited_by_instruction() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.answers(vec![llm_err(ProviderError::unavailable("http 503"))]);
+    let processing = rig.speak();
+    let view = rig.wait_preview().await;
+    assert_eq!(view.text, LONG_REPLACED);
+    rig.answers(vec![llm_ok(POLISHED)]);
+    let view = rig.ask(EditPurpose::All, "정중하게").await;
+    assert_eq!(view.text, POLISHED);
+    rig.close(processing).await;
+}
+
+/// 패널이 듣는 키는 지금 설정의 것이고, 다른 단축키에 진 키는 없다.
+#[tokio::test]
+async fn the_panel_shows_only_the_keys_it_listens_to() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+        |dir| {
+            messenger_mode("preview")(dir);
+            let path = dir.join("config.yaml");
+            let text = fs::read_to_string(&path)
+                .unwrap()
+                .replace("paste_last: null", "paste_last: cmd+k")
+                .replace(
+                    "panel_edit_selection: cmd+j",
+                    "panel_edit_selection: Shift+Right_Option+E",
+                )
+                .replace("panel_respeak: cmd+r ", "panel_respeak: null ");
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let processing = rig.speak();
+    let keys = rig.wait_preview().await.keys;
+    assert_eq!(
+        keys,
+        PreviewKeys {
+            edit_all: None,
+            // 화면은 정규형만 읽는다.
+            edit_selection: Some("right_alt+shift+e".into()),
+            respeak: None,
+        }
+    );
+    rig.close(processing).await;
 }
 
 /// 낡은 번호로 온 글은 버린다. 다른 패널의 글과 없는 정리 결과의 글은 오류다.
@@ -7282,7 +7883,7 @@ async fn an_explanation_falls_back_to_the_next_provider() {
     within(processing).await.unwrap();
 }
 
-/// 명령 방식의 패널은 다시 정리와 새 명령을 받지 않는다. 직접 고치기와 음성 수정은 되고, 고친 글은 수정 로그에 남아
+/// 명령 방식의 패널은 다시 정리를 받지 않는다. 직접 고치기와 음성 수정(지시로 고치기도)은 되고, 고친 글은 수정 로그에 남아
 /// `paste_last` 가 그것을 붙인다. 정리 예시 후보로는 쓰지 않는다.
 #[tokio::test]
 async fn command_panel_records_the_corrected_text() {
@@ -7293,14 +7894,12 @@ async fn command_panel_records_the_corrected_text() {
         rig.dictation.preview_reclean(1).map(|_| ()),
         Err(PreviewError::NotInCommand)
     );
-    assert!(
-        rig.dictation
-            .handle(&edit_selection(CommandKind::Start))
-            .is_none()
-    );
-    assert!(!rig.dictation.is_recording());
-    assert_eq!(rig.panel_note(), Some(Notice::PreviewOpen));
-
+    rig.answers(vec![llm_ok("원글")]);
+    rig.select("Could");
+    let view = rig.ask(EditPurpose::Selection, ASKED).await;
+    assert_eq!(view.text, REWRITTEN.replace("Could", "원글"));
+    let view = rig.ask(EditPurpose::All, ASKED).await;
+    assert_eq!(view.text, "원글");
     rig.type_text("고친 글");
     let view = rig.say("내일도요").await;
     assert_eq!(view.text, "고친 글 내일도요");
@@ -7310,7 +7909,7 @@ async fn command_panel_records_the_corrected_text() {
     let corrections = rig.corrections(&done.id);
     assert_eq!(corrections[0].corrected_text.expose(), "고친 글 내일도요");
     assert!(!corrections[0].use_as_example);
-    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(2));
+    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(4));
 
     rig.press(HotkeyAction::PasteLast).unwrap().await.unwrap();
     assert_eq!(

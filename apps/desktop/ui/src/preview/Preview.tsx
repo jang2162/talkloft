@@ -1,10 +1,14 @@
+import { undo } from "@codemirror/commands";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type CommandError, commands, events, type PreviewTarget, type PreviewView } from "../bindings";
+import { type CommandError, commands, type EditPurpose, events, type PreviewTarget, type PreviewView } from "../bindings";
 import { commandErrorText } from "../format";
 import { useT } from "../i18n/react";
 import { Icon } from "../Icon";
+import { highlighted, type Range } from "./editor/state";
 import { TextEditor, type TextEditorHandle } from "./editor/TextEditor";
+import { ModifierSides } from "./panelKeys";
 import { placeBar } from "./place";
+import { type Place, SelectionBar, VoiceButton } from "./SelectionBar";
 import { EditorSession } from "./session";
 import {
   allKeys,
@@ -19,6 +23,7 @@ import {
   ESCAPE_SETTLE_MS,
   editTarget,
   escapeAction,
+  floats,
   headLine,
   type KeyCap,
   keyCaps,
@@ -33,9 +38,11 @@ import {
   type PanelState,
   panelKey,
   recleanText,
+  retryable,
   summaryLines,
   waitingText,
 } from "./view";
+import { VoiceApplied, VoiceFailure } from "./VoiceResult";
 import { VoiceStatus } from "./VoiceStatus";
 
 const MAC = navigator.platform.toLowerCase().includes("mac");
@@ -56,6 +63,13 @@ export function Preview() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askChoice, setAskChoice] = useState<AskChoice>("original");
   const [localNote, setLocalNote] = useState<LocalNote | null>(null);
+  /** 마지막으로 적용한 음성 수정. 글이 바뀌거나 다음 작업을 시작하면 지운다. */
+  const [applied, setApplied] = useState<EditPurpose | null>(null);
+  /** 에디터가 알린 고른 자리. 드래그하는 동안에는 없다. */
+  const [selected, setSelected] = useState<Range | null>(null);
+  const [barClosed, setBarClosed] = useState(false);
+  /** `Esc` 로 닫은 실패 알림의 `turn`. */
+  const [closedTurn, setClosedTurn] = useState<number | null>(null);
   // 문장이 아니라 오류 코드를 쥔다 — 화면 언어가 바뀌면 그 언어로 다시 그린다(D-70).
   const [error, setError] = useState<CommandError | null>(null);
   const messages = useT().preview;
@@ -65,6 +79,7 @@ export function Preview() {
   const editor = useRef<TextEditorHandle>(null);
   const askButtons = useRef<Partial<Record<AskChoice, HTMLButtonElement | null>>>({});
   const composition = useRef(new CompositionTracker());
+  const sides = useRef(new ModifierSides());
   const session = useRef<EditorSession | null>(null);
   // 입력이나 다시 정리를 보내는 중이다. 잠기기를 기다리는 사이 한 번 더 누른 키가 두 번 보내지 않게 한다.
   const commanding = useRef(false);
@@ -91,6 +106,10 @@ export function Preview() {
       session.current.receive(next);
       commanding.current = false;
       composition.current.reset();
+      setApplied(null);
+      setSelected(null);
+      setBarClosed(false);
+      setClosedTurn(null);
       setInfo(false);
       setHelp(false);
       setAsk(null);
@@ -99,7 +118,11 @@ export function Preview() {
     } else {
       const received = session.current.receive(next);
       if (received === "stale") setLocalNote("stale");
-      else if (received === "applied") setLocalNote(next.outcome?.raw ? "voice_raw" : null);
+      else if (received === "applied") {
+        const kind = next.outcome?.kind;
+        setLocalNote(next.outcome?.raw ? "voice_raw" : null);
+        setApplied(kind && kind !== "reclean" ? kind : null);
+      }
       if (next.busy) {
         // 작업이 글을 바꾼다. 어디에 넣을지 묻던 것은 낡는다. 녹음 단축키의 작업은 묻는 중에도 시작된다.
         session.current.hold("command", false);
@@ -107,6 +130,7 @@ export function Preview() {
         setHelp(false);
         setError(null);
         setLocalNote(null);
+        setApplied(null);
       }
     }
     setView(next);
@@ -137,7 +161,26 @@ export function Preview() {
 
   const id = view?.utterance_id ?? null;
   const mode: PanelMode = ask ? "ask_target" : "edit";
-  const panel: PanelState = { mode, busy: view?.busy != null, command: view?.command != null, help };
+  const voice = view?.busy?.kind === "voice" ? view.busy : null;
+  const failed = retryable(view?.note ?? null);
+  const { status, bar } = floats({
+    busy: view?.busy ?? null,
+    asking: ask !== null,
+    failed: failed?.turn === closedTurn ? null : failed,
+    applied,
+    selected: selected !== null,
+    barClosed,
+  });
+  const [place, setPlace] = useState<Place | null>(null);
+  const panel: PanelState = {
+    mode,
+    busy: view?.busy != null,
+    command: view?.command != null,
+    help,
+    popup: status?.kind === "failed" || (bar && place !== null),
+    recording: voice?.stage.kind === "recording" ? voice.purpose : null,
+    keys: view?.keys ?? { edit_all: null, edit_selection: null, respeak: null },
+  };
   const panelRef = useRef(panel);
   panelRef.current = panel;
 
@@ -204,8 +247,40 @@ export function Preview() {
       return "unlock";
     });
 
+  // 잠기기를 기다리지 않고 시작한다. 조합 중이면 잠기기까지 0.5초가 걸려 첫말을 놓친다. Rust 는 잠긴 글이 올 때까지 바꿀
+  // 자리를 정하지 않는다.
+  const edit = async (start: () => ReturnType<typeof commands.previewVoiceStart>) => {
+    const current = session.current;
+    if (!current || commanding.current) return;
+    commanding.current = true;
+    setError(null);
+    try {
+      current.hold("command", true);
+      await current.sent();
+      const r = await start();
+      if (session.current !== current) return;
+      if (r.status !== "ok") setError(r.error);
+      await load();
+    } finally {
+      if (session.current === current) commanding.current = false;
+      current.hold("command", false);
+    }
+  };
+  const speak = (purpose: EditPurpose) => void edit(() => commands.previewVoiceStart(purpose));
+  const retry = (purpose: EditPurpose) => void edit(() => commands.previewVoiceRetry(purpose));
+
   const act = (action: PanelAction) => {
     switch (action.kind) {
+      case "voice":
+        speak(action.purpose);
+        break;
+      case "voice_stop":
+        void commands.previewVoiceStop();
+        break;
+      case "close_popup":
+        setBarClosed(true);
+        setClosedTurn(failed?.turn ?? null);
+        break;
       case "insert":
         submit(action.enter, null);
         break;
@@ -247,8 +322,12 @@ export function Preview() {
       key: e.key,
       code: e.code,
       mod: MAC ? e.metaKey : e.ctrlKey,
+      meta: e.metaKey,
+      ctrl: e.ctrlKey,
       shift: e.shiftKey,
       alt: e.altKey,
+      sides: sides.current,
+      repeat: e.repeat,
       composing: composition.current.composing(e, performance.now()),
     };
     const action = panelKey(input, panelRef.current);
@@ -279,7 +358,12 @@ export function Preview() {
   useEffect(() => {
     if (!open) return;
     const tracker = composition.current;
-    const down = (e: KeyboardEvent) => handlers.current.onKeyDown(e);
+    const held = sides.current;
+    const down = (e: KeyboardEvent) => {
+      held.note(e.type, e.code);
+      handlers.current.onKeyDown(e);
+    };
+    const up = (e: KeyboardEvent) => held.note(e.type, e.code);
     const traced = (note?: (e: Event) => void) => (e: Event) => {
       note?.(e);
       handlers.current.trace(e);
@@ -289,8 +373,13 @@ export function Preview() {
     const end = traced(() => tracker.end(performance.now()));
     const beforeInput = traced((e) => tracker.input((e as InputEvent).inputType, performance.now()));
     const input = traced();
-    const blur = () => tracker.blur();
-    window.addEventListener("keydown", down);
+    const blur = () => {
+      tracker.blur();
+      if (!document.hasFocus()) held.clear();
+    };
+    // 캡처 단계에서 받는다. 에디터가 먼저 받으면 패널 단축키로 정한 키(`⌃K` 등)가 글도 고친다.
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
     // 조합 끝은 keydown 보다 먼저 온다. 캡처 단계에서 받아 에디터의 처리보다 앞서 적는다.
     window.addEventListener("compositionstart", start, true);
     window.addEventListener("compositionupdate", update, true);
@@ -300,7 +389,8 @@ export function Preview() {
     // 창과 에디터 어느 쪽이 포커스를 잃어도 온다.
     window.addEventListener("blur", blur, true);
     return () => {
-      window.removeEventListener("keydown", down);
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
       window.removeEventListener("compositionstart", start, true);
       window.removeEventListener("compositionupdate", update, true);
       window.removeEventListener("compositionend", end, true);
@@ -310,12 +400,11 @@ export function Preview() {
     };
   }, [open]);
 
-  // --- 음성 수정 상태의 자리 ---
+  // --- 글 옆에 띄우는 것의 자리 ---
 
-  const voice = view?.busy?.kind === "voice" ? view.busy : null;
-  const voiceBar = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
-  const beside = voice !== null && (voice.purpose === "respeak" || voice.purpose === "edit_selection");
+  // 한 번에 하나만 뜬다(`floats`).
+  const floating = useRef<HTMLDivElement>(null);
+  const beside = status?.beside ? status.kind : bar ? "bar" : null;
   useLayoutEffect(() => {
     const handle = editor.current;
     if (!beside || !handle) {
@@ -324,33 +413,39 @@ export function Preview() {
     }
     const scroller = handle.view().scrollDOM;
     const measure = () => {
-      const [panelBox, bar] = [root.current?.getBoundingClientRect(), voiceBar.current?.getBoundingClientRect()];
-      const selection = handle.selectionRect();
+      const [panelBox, size] = [root.current?.getBoundingClientRect(), floating.current?.getBoundingClientRect()];
+      // 적용한 뒤에는 선택이 없다. 바뀐 부분 옆에 둔다.
+      const changed = beside === "applied" ? highlighted(handle.view().state) : null;
+      const target = changed ? handle.rangeRect(changed) : handle.selectionRect();
       const lines = scroller.getBoundingClientRect();
       // 가로는 패널 전체를 쓴다. 명령 방식의 에디터는 폭이 반이라 안에 들어가지 않는다.
       const area = panelBox && { left: panelBox.left, right: panelBox.right, top: lines.top, bottom: lines.bottom };
-      const at = area && bar && selection && placeBar(selection, area, bar);
+      const at = area && size && target && placeBar(target, area, size);
       setPlace(at && panelBox ? { left: at.left - panelBox.left, top: at.top - panelBox.top } : null);
     };
     measure();
     // 아래쪽 줄에서 뜬 상자로 바뀌면 폭이 달라진다. 그 폭으로 다시 재야 선택의 가운데에 온다.
     const resized = new ResizeObserver(measure);
-    if (voiceBar.current) resized.observe(voiceBar.current);
+    if (floating.current) resized.observe(floating.current);
+    // 알림이 뜨거나 사라져 글 칸의 높이가 바뀌어도 다시 잰다.
+    resized.observe(scroller);
     scroller.addEventListener("scroll", measure);
     return () => {
       resized.disconnect();
       scroller.removeEventListener("scroll", measure);
     };
-  }, [beside]);
+  }, [beside, selected, id]);
 
   if (!view) return null;
   const current = session.current;
   if (!current || current.id !== view.utterance_id) return null;
 
+  // 선택 단추가 함께 떠 있으면 자리를 재는 것은 그쪽이다.
+  const besideRef = (on: boolean) => (on ? floating : null);
   const head = headLine(view.header, names, view.command);
   const chips = chipRow(view.profiles);
   const columns = commandColumns();
-  const caps = { mac: MAC, mode, busy: panel.busy, command: view.command };
+  const caps = { mac: MAC, mode, busy: panel.busy, command: view.command, keys: view.keys };
   const recleaning = recleanText(view.busy);
   const keepOnly = commandNote(view.command);
   const waiting = waitingText(view.waiting);
@@ -369,9 +464,13 @@ export function Preview() {
         if (!current.changed()) return;
         setLocalNote(null);
         setError(null);
+        setApplied(null);
       }}
       onLocked={() => current.locked()}
-      onSelectionDone={() => {}}
+      onSelectionDone={(range) => {
+        setSelected(range);
+        setBarClosed(false);
+      }}
     />
   );
   return (
@@ -475,7 +574,36 @@ export function Preview() {
           </div>
         </div>
       )}
-      {voice && <VoiceStatus ref={voiceBar} purpose={voice.purpose} stage={voice.stage} mac={MAC} place={place} />}
+      {bar && <SelectionBar ref={floating} keys={view.keys} mac={MAC} llmOff={view.llm_off} place={place} onStart={speak} />}
+      {status?.kind === "voice" && (
+        <VoiceStatus ref={floating} purpose={status.purpose} stage={status.stage} mac={MAC} place={status.beside ? place : null} />
+      )}
+      {status?.kind === "failed" && (
+        <VoiceFailure ref={besideRef(status.beside)} note={status.note} place={status.beside ? place : null} onRetry={retry} />
+      )}
+      {/* 아래에 음성 수정의 상태가 있으면 그 줄이 이 자리를 쓴다. */}
+      {!ask && !(status?.kind === "voice" && !(status.beside && place)) && (
+        <div className="preview-actions">
+          <VoiceButton
+            purpose="edit_all"
+            label={messages.purposes.edit_all}
+            keys={view.keys.edit_all}
+            mac={MAC}
+            disabled={panel.busy || view.llm_off}
+            reason={view.llm_off ? messages.notes.llm_off : null}
+            onStart={speak}
+          />
+          {view.llm_off && view.note?.kind !== "llm_off" && <small>{messages.notes.llm_off}</small>}
+          {status?.kind === "applied" && (
+            <VoiceApplied
+              ref={besideRef(status.beside)}
+              purpose={status.purpose}
+              place={status.beside ? place : null}
+              onUndo={() => editor.current && undo(editor.current.view())}
+            />
+          )}
+        </div>
+      )}
       <div className="preview-notes" role="status">
         {recleaning && (
           <p className="preview-busy">

@@ -271,6 +271,16 @@ pub fn preview_voice_stop(shell: State<'_, Shell>) -> Result<()> {
     Ok(())
 }
 
+/// 실패한 음성 수정이 알아들은 말로 다시 한다. 다시 녹음하지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_voice_retry(shell: State<'_, Shell>, purpose: EditPurpose) -> Result<()> {
+    services(&shell)?
+        .dictation
+        .preview_voice_retry(purpose)
+        .map_err(CommandError::of_preview)
+}
+
 /// 패널의 에디터에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
 /// 입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
 /// 확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.

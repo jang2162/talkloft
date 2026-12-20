@@ -46,7 +46,7 @@ test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 �
   assert.equal(hotkeyTitles().edit_selection, "선택 텍스트 고치기");
   assert.equal(hotkeyTitles().preview_once, "이번만 미리보기");
   assert.equal(hotkeyTitles().finish_recording, "녹음 끝내고 제출");
-  assert.equal(Object.keys(hotkeyTitles()).length, 8);
+  assert.equal(Object.keys(hotkeyTitles()).length, 11);
 });
 
 test("겹친 단축키: 진 줄의 까닭과 거부 문구가 상대의 이름을 말한다", () => {
@@ -147,7 +147,7 @@ test("칸 거절 코드: 한국어 사전은 셸 문장과 같다(줄 이름을 
   assert.deepEqual(shell.map((e) => e.code.kind).sort(), Object.keys(koFieldErrors).sort(), "셸 목록과 한국어 사전의 kind");
   const error = (code: FieldErrorCode): FieldError => ({ part: "config", path: "", message: "셸 문장", code });
   const same = shell.filter((e) => e.code.kind !== "hotkey_taken");
-  assert.equal(same.length, 47);
+  assert.equal(same.length, 50);
   for (const { code, message } of same) assert.equal(fieldErrorMessage(error(code)), message, code.kind);
 });
 
@@ -180,6 +180,11 @@ test("칸 거절 코드: 영어 화면은 영어, 코드가 없으면 셸 문장
       { kind: "mouse_button" },
       "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다",
       "The left and right mouse buttons can't be always-on shortcuts without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count)",
+    ],
+    [
+      { kind: "panel_editor_key" },
+      "미리보기 에디터가 쓰는 키(복사·붙여넣기·되돌리기·입력·프로필 번호 등)는 패널 단축키로 쓸 수 없다",
+      "Keys the preview editor uses (copy, paste, undo, insert, profile numbers, etc.) can't be panel shortcuts",
     ],
     // 가져오기의 새 꼴 밖 릴레이 ID: 키와 할 일(ID 를 꼴 안으로 바꿔 다시 가져오기)을 두 언어로 말한다.
     [

@@ -497,7 +497,7 @@ try {
     const { x, y, width, height } = await box(page, ".preview");
     assert.deepEqual([x, y, width, height], [0, 0, 560, 360]);
     const over = await page.evaluate(() =>
-      [".preview-head", ".preview-keys", ".preview-voice"].filter((s) => {
+      [".preview-head", ".preview-keys", ".preview-voice", ".preview-actions", ".preview-failed", ".preview-bar"].filter((s) => {
         const el = document.querySelector(s);
         return el && el.scrollWidth > el.clientWidth;
       }));
@@ -515,9 +515,10 @@ try {
       // 막대 높이가 움직여 간다.
       await new Promise((done) => setTimeout(done, 120));
     });
-  /** 상태 줄이 선택한 글의 가로 가운데에 있거나, 패널 끝에 걸려 그쪽으로 붙었다. 글이 두 줄에 걸치면 글 칸의 가운데다. */
-  const besideSelection = async (page) => {
-    const bar = await box(page, ".preview-voice.floating");
+  /** 뜬 것이 선택한 글의 가로 가운데에 있거나, 패널 끝에 걸려 그쪽으로 붙었다. 글이 두 줄에 걸치면 글 칸의 가운데다. */
+  const besideSelection = async (page, what = ".preview-voice") => {
+    assert.equal(await page.locator(".preview .floating").count(), 1, "글 옆에는 하나만 뜬다");
+    const bar = await box(page, `${what}.floating`);
     const [sel, lines] = [await page.evaluate(() => window.h.measured()), await box(page, ".text-editor")];
     assert.ok(bar.top >= sel.bottom || bar.bottom <= sel.top, "선택을 덮지 않는다");
     assert.ok(bar.left >= 8 && bar.right <= 552 && bar.top >= lines.top && bar.bottom <= lines.bottom);
@@ -780,6 +781,279 @@ try {
     assert.deepEqual([sync.utterance_id, sync.text], ["b", "다음 글!"]);
   }, { panel: {} });
 
+  const barShown = (page) =>
+    page.evaluate(() => {
+      const bar = document.querySelector(".preview-bar");
+      return bar !== null && getComputedStyle(bar).visibility === "visible";
+    });
+  const escape = async (page) => {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(160);
+  };
+  const failure = (over = {}) => ({
+    note: {
+      kind: "voice_failed", turn: 1, purpose: "edit_selection", reason: "timeout", heard: "이 부분 영어 단어로 바꿔 줘",
+      purposes: ["edit_all", "edit_selection", "respeak"], ...over,
+    },
+    busy: null,
+  });
+
+  await check("선택 단추: 마우스를 떼거나 키보드로 고르면 뜨고, 드래그 중과 글자를 친 뒤에는 없다", NOTE, async (page) => {
+    await page.mouse.move(60, 62);
+    await page.mouse.down();
+    await page.mouse.move(130, 62, { steps: 6 });
+    await page.evaluate(() => window.h.settle());
+    assert.ok(await page.evaluate(() => !window.h.view().state.selection.main.empty));
+    assert.equal(await barShown(page), false, "드래그 중");
+    await page.mouse.up();
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await barShown(page), true);
+    await besideSelection(page, ".preview-bar");
+    await fits(page);
+    await shot(page, "27-selection-bar");
+    // 키는 에디터가 받는다: 떠 있어도 치면 고른 글이 바뀌고 단추가 사라진다.
+    assert.equal(await focused(page), true);
+    await page.keyboard.type("가");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await barShown(page), false);
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await barShown(page), true, "키보드 선택");
+    await besideSelection(page, ".preview-bar");
+    await page.keyboard.press("ArrowRight");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await barShown(page), false, "선택을 풀면");
+  }, { panel: {} });
+
+  await check("선택 단추: 패널 끝과 맨 아래 줄, 여러 줄에서도 잘리지 않고, 스크롤하면 따라가거나 숨는다", LONG, async (page) => {
+    const inside = async () => {
+      const [bar, lines] = [await box(page, ".preview-bar"), await box(page, ".text-editor")];
+      assert.ok(bar.left >= 8 && bar.right <= 552 && bar.top >= lines.top && bar.bottom <= lines.bottom, JSON.stringify(bar));
+    };
+    await page.evaluate(() => window.h.select(0, 1));
+    await besideSelection(page, ".preview-bar");
+    await shot(page, "28-small-selection");
+    await page.evaluate((n) => window.h.select(n - 1, n), LONG.length);
+    await inside();
+    const sel = await page.evaluate(() => window.h.measured());
+    assert.ok((await box(page, ".preview-bar")).bottom <= sel.top, "아래에 자리가 없으면 위");
+    await page.evaluate((n) => window.h.select(0, n), LONG.length);
+    await inside();
+    const scroll = (top) => page.evaluate(async (y) => {
+      window.h.view().scrollDOM.scrollTop = y;
+      await window.h.settle();
+    }, top);
+    await scroll(0);
+    await page.evaluate(() => window.h.select(0, 5));
+    const before = await box(page, ".preview-bar");
+    await scroll(3000);
+    assert.equal(await barShown(page), false);
+    // 보이지 않는 단추가 Esc 를 먹지 않는다.
+    await escape(page);
+    assert.equal((await calls(page, "preview_cancel")).length, 1);
+    await scroll(0);
+    assert.deepEqual(await box(page, ".preview-bar"), before);
+  }, { panel: {}, long: true });
+
+  await check("선택 단추: Esc 는 단추만 닫고 선택을 남긴다. 그다음이 패널이다", NOTE, async (page) => {
+    await pick(page, "테스트 코드");
+    await escape(page);
+    assert.equal(await barShown(page), false);
+    assert.equal(await page.evaluate(() => window.h.view().state.selection.main.empty), false);
+    assert.deepEqual(await calls(page, "preview_cancel"), []);
+    // 닫아도 단축키는 듣고, 녹음 중의 Esc 는 녹음만 멈춘다.
+    await page.keyboard.press("Meta+j");
+    await page.waitForSelector(".preview-voice.floating");
+    await escape(page);
+    assert.equal((await calls(page, "preview_cancel")).length, 1);
+    await set(page, { busy: null });
+    assert.equal(await page.locator(".preview").count(), 1);
+    await escape(page);
+    assert.equal((await calls(page, "preview_cancel")).length, 2, "패널");
+    // 다시 고르면 다시 뜬다.
+    await pick(page, "리액트 훅");
+    assert.equal(await barShown(page), true);
+  }, { panel: {} });
+
+  await check("말로 고치기: 단추와 키가 잠긴 글을 보낸 뒤 시작하고, 같은 키를 다시 누르면 끝난다", NOTE, async (page) => {
+    await pick(page, "테스트 코드");
+    await page.click(".preview-bar button:first-child");
+    await page.waitForSelector(".preview-voice.floating");
+    assert.equal(await focused(page), true);
+    const from = NOTE.indexOf("테스트 코드");
+    const order = await calls(page, "preview_sync", "preview_voice_start");
+    const at = order.findIndex((c) => c.cmd === "preview_voice_start");
+    assert.deepEqual(order[at].args, { purpose: "edit_selection" });
+    const { text, locked, from: a, to: b } = order[at - 1].args.sync;
+    assert.deepEqual([text, locked, a, b], [NOTE, true, from, from + 6]);
+    await levels(page);
+    await besideSelection(page);
+    await fits(page);
+    await shot(page, "29-recording-edit-selection");
+    const { x, y } = await box(page, ".preview-actions");
+    await page.keyboard.press("Meta+k");
+    assert.deepEqual(await calls(page, "preview_voice_stop"), [], "다른 목적의 키");
+    await page.keyboard.press("Meta+j");
+    assert.equal((await calls(page, "preview_voice_stop")).length, 1);
+    await finish(page, { kind: "edit_selection", from, to: from + 6, insert: "test code" });
+    assert.equal(await page.evaluate(() => window.h.text()), NOTE.replace("테스트 코드", "test code"));
+    assert.equal(await page.evaluate(() => window.h.view().state.readOnly), false);
+
+    // 길게 눌러 되풀이된 키는 시작한 녹음을 끝내지 않는다.
+    await page.keyboard.down("Meta");
+    await page.keyboard.down("k");
+    await page.waitForSelector(".preview-voice");
+    await page.keyboard.down("k");
+    await page.keyboard.up("k");
+    await page.keyboard.up("Meta");
+    assert.equal((await calls(page, "preview_voice_stop")).length, 1);
+    assert.equal(await page.locator(".preview-voice.floating").count(), 0, "전체 내용 수정은 아래쪽이다");
+    const bottom = await box(page, ".preview-voice");
+    assert.deepEqual([bottom.x, bottom.y], [x, y], "줄이 바뀌어도 에디터가 움직이지 않는다");
+    await levels(page);
+    await fits(page);
+    await shot(page, "30-recording-edit-all");
+    assert.deepEqual((await calls(page, "preview_voice_start")).map((c) => c.args.purpose), ["edit_selection", "edit_all"]);
+  }, { panel: {} });
+
+  await check("말로 고치기: 조합 중의 ⌘K 는 조합이 끝나기를 기다리지 않고 시작하고 글자가 빠지지 않는다", "가나", async (page) => {
+    await page.evaluate(async () => {
+      window.h.start();
+      await window.h.update("하");
+    });
+    await page.keyboard.press("Meta+k");
+    await page.waitForFunction(() => window.fake.syncs.at(-1)?.locked === true, null, { timeout: 2000 });
+    const order = await calls(page, "preview_sync", "preview_voice_start");
+    const started = order.findIndex((c) => c.cmd === "preview_voice_start");
+    assert.ok(started >= 0 && started < order.findIndex((c) => c.args.sync?.locked), "잠긴 글보다 먼저 시작한다");
+    assert.equal((await lastSync(page)).text, "가나하");
+    await page.evaluate(() => window.h.end("하"));
+    await finish(page, { kind: "edit_all", from: 0, to: 3, insert: "새 글" });
+    assert.equal(await page.evaluate(() => window.h.text()), "새 글");
+    await page.keyboard.press("Meta+z");
+    assert.equal(await page.evaluate(() => window.h.text()), "가나하");
+  }, { panel: {} });
+
+  await check("말로 고치기: 성공하면 바뀐 부분 옆에 목적과 되돌리기가 있고, 한 번에 돌아간다", NOTE, async (page) => {
+    const from = NOTE.indexOf("테스트 코드");
+    const edited = NOTE.replace("테스트 코드", "test code");
+    const run = async () => {
+      await pick(page, "테스트 코드");
+      await set(page, stage("edit_selection", "cleaning"));
+      await finish(page, { kind: "edit_selection", from, to: from + 6, insert: "test code" });
+      assert.equal(await page.evaluate(() => window.h.text()), edited);
+    };
+    await run();
+    assert.equal(await page.locator(".text-editor-changed").innerText(), "test code");
+    assert.equal(await page.locator(".preview-applied.floating").innerText(), "선택영역 수정으로 적용\n되돌리기");
+    const [note, mark] = [await box(page, ".preview-applied"), await box(page, ".text-editor-changed")];
+    assert.ok(note.top >= mark.bottom && note.top - mark.bottom < 16, "바로 아래");
+    await fits(page);
+    await shot(page, "31-applied");
+    await page.click(".preview-applied button");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await page.evaluate(() => window.h.text()), NOTE);
+    assert.equal(await page.locator(".preview-applied").count(), 0);
+    assert.equal(await focused(page), true);
+    assert.deepEqual((await lastSync(page)).ops, []);
+
+    await run();
+    await page.keyboard.type("!");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await page.locator(".preview-applied").count(), 0, "치면 사라진다");
+
+    await set(page, stage("edit_all", "cleaning"));
+    await finish(page, { kind: "edit_all", from: 0, to: (await lastSync(page)).text.length, insert: "- 자료 정리\n- 테스트 코드" });
+    assert.equal(await page.locator(".preview-applied.floating").count(), 0);
+    assert.match(await page.locator(".preview-actions").innerText(), /전체 내용 수정으로 적용/);
+    await fits(page);
+    await shot(page, "32-applied-all");
+    // 되돌리기 전에 새로 고르면 선택 단추가 뜬다.
+    await pick(page, "자료");
+    assert.equal(await barShown(page), true);
+  }, { panel: {} });
+
+  await check("말로 고치기: 실패하면 글은 그대로이고, 알아들은 말로 다시 실행한다", NOTE, async (page) => {
+    await pick(page, "테스트 코드");
+    await set(page, stage("edit_selection", "cleaning"));
+    await set(page, failure());
+    await besideSelection(page, ".preview-failed");
+    await fits(page);
+    await shot(page, "33-failed-selection");
+    assert.equal(await page.evaluate(() => window.h.text()), NOTE);
+    assert.deepEqual(await page.locator(".preview-failed button").allInnerTexts(), ["다시 시도", "전체 내용 수정", "선택을 이 말로 바꾸기"]);
+    await page.click(".preview-failed button:first-child");
+    await page.waitForSelector(".preview-voice");
+    assert.deepEqual((await calls(page, "preview_voice_retry")).map((c) => c.args), [{ purpose: "edit_selection" }]);
+    assert.deepEqual(await calls(page, "preview_voice_start"), [], "다시 녹음하지 않는다");
+    await set(page, failure({ turn: 2, reason: "bad_answer", heard: "마크다운으로 바꿔 줘. ".repeat(12) }));
+    await besideSelection(page, ".preview-failed");
+    await fits(page);
+    await shot(page, "34-failed-long");
+    await escape(page);
+    assert.equal(await page.locator(".preview-failed").count(), 0);
+    assert.deepEqual(await calls(page, "preview_cancel"), [], "알림만 닫는다");
+    assert.equal(await barShown(page), false);
+    // 같은 실패가 다시 읽혀도 되살아나지 않고, 새 실패는 보인다.
+    await set(page, { waiting: 1 });
+    assert.equal(await page.locator(".preview-failed").count(), 0);
+    await set(page, { waiting: 0, ...failure({ turn: 3, purpose: "edit_all", reason: "no_key" }) });
+    assert.equal(await page.locator(".preview-failed:not(.floating)").count(), 1);
+    await fits(page);
+    await shot(page, "35-failed-all");
+    assert.equal(await page.evaluate(() => window.h.text()), NOTE);
+  }, { panel: {} });
+
+  await check("말로 고치기: 할 수 없으면 녹음하지 않고 까닭을 보인다", NOTE, async (page) => {
+    await page.evaluate(() => (window.fake.refuse = { kind: "needs_selection" }));
+    await page.keyboard.press("Meta+r");
+    await page.waitForFunction(() => document.querySelector(".preview-notes").innerText !== "");
+    assert.match(await page.locator(".preview-notes").innerText(), /고칠 부분을 먼저 선택해 주세요/);
+    await fits(page);
+    await shot(page, "36-needs-selection");
+    await page.keyboard.type("!");
+    assert.equal(await page.evaluate(() => window.h.text()), `${NOTE}!`, "잠금이 풀렸다");
+  }, { panel: {} });
+
+  await check("프로필이 LLM 을 껐으면 지시 둘을 누를 수 없고 까닭이 보인다", NOTE, async (page) => {
+    await pick(page, "테스트 코드");
+    const disabled = await page.locator(".preview-actions button, .preview-bar button").evaluateAll((all) =>
+      all.map((b) => [b.firstChild.textContent, b.disabled]));
+    assert.deepEqual(disabled.sort(), [["다시 녹음", false], ["수정", true], ["전체 내용 수정", true]]);
+    assert.match(await page.locator(".preview-actions").innerText(), /LLM 정리를 꺼 두어/);
+    await fits(page);
+    await shot(page, "37-llm-off");
+    await page.mouse.click(...(await box(page, ".preview-actions button").then((b) => [b.x + 10, b.y + 10])));
+    assert.equal(await focused(page), true, "누를 수 없는 단추를 눌러도 포커스가 남는다");
+    assert.deepEqual(await calls(page, "preview_voice_start"), []);
+  }, { panel: { llm_off: true } });
+
+  await check("바꾼 단축키: 에디터의 같은 키가 글을 고치지 않고, 없앤 키는 듣지 않는다", "가나다", async (page) => {
+    await page.evaluate(() => window.h.select(1, 1));
+    await page.keyboard.press("Control+k");
+    await page.waitForSelector(".preview-voice");
+    assert.equal(await page.evaluate(() => window.h.text()), "가나다");
+    await set(page, { busy: null });
+    await page.keyboard.press("Meta+k");
+    await page.keyboard.press("Meta+r");
+    assert.equal((await calls(page, "preview_voice_start")).length, 1);
+    assert.match(await page.locator(".preview-actions button").innerText(), /⌃K/);
+    await page.click(".preview-help-toggle");
+    const help = await page.locator(".preview-help").innerText();
+    assert.ok(help.includes("⌃K") && !help.includes("선택영역 수정") && !help.includes("자동"), help);
+  }, { panel: { keys: { edit_all: "ctrl+k", edit_selection: null, respeak: null } } });
+
+  await check("명령 방식: 좁은 에디터에서도 선택 단추가 잘리지 않고 말로 고친다", NOTE, async (page) => {
+    await pick(page, "리액트 훅");
+    const bar = await box(page, ".preview-bar");
+    assert.ok(bar.left >= 8 && bar.right <= 552);
+    await fits(page);
+    await shot(page, "38-command-bar");
+    await page.keyboard.press("Meta+j");
+    await page.waitForSelector(".preview-voice.floating");
+    assert.deepEqual((await calls(page, "preview_voice_start")).map((c) => c.args.purpose), ["edit_selection"]);
+  }, { panel: { command, profiles: [] } });
+
   for (const [name, dark, lang] of [["24-english", false, "en"], ["25-dark", true, "ko"], ["26-dark-english", true, "en"]]) {
     await check(`패널: ${name.slice(3)} 모양에서 잘리는 줄이 없다`, NOTE, async (page) => {
       await fits(page);
@@ -790,6 +1064,19 @@ try {
       await fits(page);
       await besideSelection(page);
       await shot(page, `${name}-recording`);
+      await set(page, { behind: [], busy: null });
+      await besideSelection(page, ".preview-bar");
+      await shot(page, `${name}-bar`);
+      await set(page, failure());
+      await fits(page);
+      await besideSelection(page, ".preview-failed");
+      await shot(page, `${name}-failed`);
+      await set(page, { ...stage("edit_selection", "cleaning"), note: null });
+      const at = NOTE.indexOf("테스트 코드");
+      await finish(page, { kind: "edit_selection", from: at, to: at + 6, insert: "test code" });
+      await fits(page);
+      await shot(page, `${name}-applied`);
+      if (lang === "en") assert.doesNotMatch(await page.locator(".preview-applied, .preview-actions").first().innerText(), /\p{Script=Hangul}/u);
     }, { panel: { header: { profile: null, app_id: "com.tinyspeck.slackmacgap", llm_provider: null, llm_note: "fallback_timeout" } }, dark, lang });
   }
 } finally {

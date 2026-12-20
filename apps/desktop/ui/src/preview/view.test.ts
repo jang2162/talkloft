@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setLang } from "../i18n/index.ts";
+import { ModifierSides } from "./panelKeys.ts";
 import {
   allKeys,
   appName,
@@ -14,6 +15,8 @@ import {
   commandNote,
   ESCAPE_SETTLE_MS,
   editTarget,
+  failureText,
+  floats,
   headLine,
   IME_COMMIT_WINDOW_MS,
   isCompositionInput,
@@ -23,13 +26,38 @@ import {
   noteView,
   panelKey,
   recleanText,
+  retryable,
+  retryPurposes,
   summaryLines,
   voiceText,
   waitingText,
 } from "./view.ts";
 
-const key = (over = {}) => ({ key: "", code: "", mod: false, shift: false, alt: false, composing: false, ...over });
-const panel = (over = {}) => ({ mode: "edit", busy: false, command: false, help: false, ...over });
+const key = (over = {}) => ({
+  key: "",
+  code: "",
+  mod: false,
+  meta: over.mod ?? false,
+  ctrl: false,
+  shift: false,
+  alt: false,
+  sides: new ModifierSides(),
+  repeat: false,
+  composing: false,
+  ...over,
+});
+const NO_KEYS = { edit_all: null, edit_selection: null, respeak: null };
+const KEYS = { edit_all: "cmd+k", edit_selection: "cmd+j", respeak: "cmd+r" };
+const panel = (over = {}) => ({
+  mode: "edit",
+  busy: false,
+  command: false,
+  help: false,
+  popup: false,
+  recording: null,
+  keys: NO_KEYS,
+  ...over,
+});
 const enter = (over = {}) => key({ key: "Enter", code: "Enter", ...over });
 const escape = (over = {}) => key({ key: "Escape", code: "Escape", ...over });
 const digit = (n: number, over = {}) => key({ key: String(n), code: `Digit${n}`, mod: true, ...over });
@@ -81,8 +109,39 @@ test("letters_are_never_shortcuts", () => {
       assert.equal(panelKey({ ...input, shift: true }, state), null, `⇧${input.code}`);
     }
     // 에디터의 편집 키(⌘C, ⌘Z, ⌘A …)도 가로채지 않는다.
-    for (const input of letters) assert.equal(panelKey({ ...input, mod: true }, state), null, `⌘${input.code}`);
+    for (const input of letters) assert.equal(panelKey({ ...input, mod: true, meta: true }, state), null, `⌘${input.code}`);
   }
+});
+
+const voiceKey = (letter: string, over = {}) => key({ key: letter, code: `Key${letter.toUpperCase()}`, mod: true, ...over });
+
+test("panel_shortcuts_follow_the_settings", () => {
+  const on = panel({ keys: KEYS });
+  assert.deepEqual(panelKey(voiceKey("k"), on), { kind: "voice", purpose: "edit_all" });
+  assert.deepEqual(panelKey(voiceKey("j"), on), { kind: "voice", purpose: "edit_selection" });
+  assert.deepEqual(panelKey(voiceKey("r"), on), { kind: "voice", purpose: "respeak" });
+  // 한글 입력기가 켜져 있고 조합 중이어도 물리 키로 알아본다.
+  assert.deepEqual(panelKey(voiceKey("k", { key: "ㅏ", composing: true }), on), { kind: "voice", purpose: "edit_all" });
+  // 없앤 것은 듣지 않고, 바꾼 것은 바꾼 키만 듣는다.
+  const changed = panel({ keys: { edit_all: "ctrl+alt+e", edit_selection: null, respeak: "f5" } });
+  for (const letter of ["k", "j", "r"]) assert.equal(panelKey(voiceKey(letter), changed), null, letter);
+  assert.deepEqual(panelKey(key({ key: "∑", code: "KeyE", ctrl: true, alt: true }), changed), { kind: "voice", purpose: "edit_all" });
+  assert.deepEqual(panelKey(key({ key: "F5", code: "F5" }), changed), { kind: "voice", purpose: "respeak" });
+  assert.equal(panelKey(voiceKey("k", { shift: true }), on), null);
+  // 명령 방식 패널에서도 듣고, 어디에 넣을지 묻는 동안에는 듣지 않는다.
+  assert.deepEqual(panelKey(voiceKey("k"), panel({ keys: KEYS, command: true })), { kind: "voice", purpose: "edit_all" });
+  assert.equal(panelKey(voiceKey("k"), panel({ keys: KEYS, mode: "ask_target" })), null);
+});
+
+test("same_key_stops_the_recording", () => {
+  const recording = panel({ keys: KEYS, busy: true, recording: "edit_all" });
+  assert.deepEqual(panelKey(voiceKey("k"), recording), { kind: "voice_stop" });
+  // 다른 목적의 키와, 길게 눌러 되풀이된 키는 녹음을 끝내지 않는다.
+  assert.deepEqual(panelKey(voiceKey("j"), recording), { kind: "ignore" });
+  assert.deepEqual(panelKey(voiceKey("k", { repeat: true }), recording), { kind: "ignore" });
+  assert.deepEqual(panelKey(voiceKey("k", { repeat: true }), panel({ keys: KEYS })), { kind: "ignore" });
+  // 녹음이 끝나 처리하는 중이면 아무것도 하지 않는다.
+  assert.deepEqual(panelKey(voiceKey("k"), panel({ keys: KEYS, busy: true })), { kind: "ignore" });
 });
 
 test("⌘1~⌘9 는 다시 정리다. 작업 중에는 막고 명령 방식과 ⌘⇧·AltGr 는 가로채지 않는다", () => {
@@ -106,6 +165,10 @@ test("escape_closes_one_thing_at_a_time", () => {
   assert.deepEqual(panelKey(escape(), panel({ busy: true, help: true })), { kind: "stop" });
   assert.deepEqual(panelKey(escape(), panel({ help: true, mode: "ask_target" })), { kind: "close_help" });
   assert.deepEqual(panelKey(escape(), panel({ mode: "ask_target" })), { kind: "back" });
+  // 녹음 중에는 떠 있는 것이 있어도 녹음만 멈춘다. 선택 단추나 목적 고르기는 패널보다 먼저 닫는다.
+  assert.deepEqual(panelKey(escape(), panel({ busy: true, popup: true, recording: "edit_selection" })), { kind: "stop" });
+  assert.deepEqual(panelKey(escape(), panel({ help: true, popup: true })), { kind: "close_help" });
+  assert.deepEqual(panelKey(escape(), panel({ popup: true })), { kind: "close_popup" });
   assert.deepEqual(panelKey(escape(), panel()), { kind: "cancel" });
   assert.deepEqual(panelKey(escape(), panel({ command: true })), { kind: "cancel" });
 });
@@ -140,7 +203,7 @@ test("안내 문구는 번들 ID 대신 설치된 앱 이름을 쓰고, 모르�
 });
 
 const caps = (list) => list.map((c) => `${c.keys} ${c.label}`);
-const context = (over = {}) => ({ mac: true, mode: "edit", busy: false, command: null, ...over });
+const context = (over = {}) => ({ mac: true, mode: "edit", busy: false, command: null, keys: NO_KEYS, ...over });
 
 test("아래 키캡: 입력, 입력 후 전송, 되돌리기, 취소. 작업 중에는 멈추기만(D-68)", () => {
   assert.deepEqual(caps(keyCaps(context())), ["⌘↵ 입력", "⌘⇧↵ 입력 후 전송", "⌘Z 되돌리기", "Esc 취소"]);
@@ -160,7 +223,10 @@ test("모든 키 겹침은 지금 되는 것만 보인다", () => {
     assert.ok(all.includes(k), k);
   }
   // 아직 없는 기능과 없앤 키를 안내하지 않는다.
-  assert.doesNotMatch(all, /전체 내용 수정|선택영역 수정|자동|⌘K|⌘J|⌘R|Space|문장/);
+  assert.doesNotMatch(all, /전체 내용 수정|선택영역 수정|다시 녹음|자동|⌘K|⌘J|⌘R|Space|문장/);
+  const voice = caps(allKeys(context({ keys: KEYS }))).join(" / ");
+  for (const k of ["⌘K 전체 내용 수정", "⌘J 선택영역 수정", "⌘R 다시 녹음"]) assert.ok(voice.includes(k), k);
+  assert.doesNotMatch(voice, /자동/);
 });
 
 test("명령 방식 패널의 키캡은 D-66 문구이고, 겹침에서 다시 정리를 뺀다", () => {
@@ -226,7 +292,9 @@ test("알림: 알약으로만 보이던 것도 패널 안의 문구와 색이 �
   assert.deepEqual(noteView({ kind: "discarded_edits", count: 2 }), { text: "고친 것 2개를 버리고 다시 정리했어요", tone: "info" });
   assert.deepEqual(noteView({ kind: "reclean_failed" }), { text: "다시 정리하지 못했어요", tone: "error" });
   assert.deepEqual(noteView({ kind: "nothing_heard" }), { text: "들리지 않았어요", tone: "info" });
-  assert.equal(noteView({ kind: "voice_failed" })?.tone, "error");
+  assert.match(noteView({ kind: "needs_selection" })?.text ?? "", /먼저 선택해 주세요/);
+  assert.match(noteView({ kind: "llm_off" })?.text ?? "", /LLM 정리를 꺼 두어/);
+  assert.equal(noteView({ kind: "nothing_to_edit" })?.tone, "warn");
   assert.deepEqual(noteView({ kind: "notice", notice: { kind: "preview_open" } }), {
     text: "미리보기를 먼저 끝내 주세요",
     tone: "info",
@@ -238,6 +306,64 @@ test("알림: 알약으로만 보이던 것도 패널 안의 문구와 색이 �
   assert.equal(localNoteView(null), null);
   assert.match(localNoteView("voice_raw")?.text ?? "", /받아쓴 그대로/);
   assert.match(localNoteView("stale")?.text ?? "", /넣지 않았어요/);
+});
+
+const failure = (over = {}) => ({
+  kind: "voice_failed",
+  turn: 3,
+  purpose: "edit_selection",
+  reason: "timeout",
+  heard: "영어로 바꿔 줘",
+  purposes: ["edit_all", "edit_selection", "respeak"],
+  ...over,
+});
+
+test("실패한 음성 수정: 알아들은 말이 있으면 다시 실행할 목적을, 없으면 까닭 한 줄만 보인다", () => {
+  const note = failure();
+  assert.equal(noteView(note), null);
+  assert.deepEqual(retryable(note), note);
+  assert.deepEqual(
+    retryPurposes(note).map((p) => [p.purpose, p.label]),
+    [["edit_selection", "다시 시도"], ["edit_all", "전체 내용 수정"], ["respeak", "선택을 이 말로 바꾸기"]],
+  );
+  // 선택이 풀려 같은 목적을 할 수 없으면 「다시 시도」가 없다.
+  assert.deepEqual(
+    retryPurposes(failure({ purposes: ["edit_all", "append"] })).map((p) => p.label),
+    ["전체 내용 수정", "이 말을 커서에 넣기"],
+  );
+  const unheard = failure({ heard: "", purposes: [], reason: "not_transcribed" });
+  assert.equal(retryable(unheard), null);
+  assert.deepEqual(noteView(unheard), { text: "말을 받아쓰지 못했어요. 글은 그대로예요", tone: "error" });
+  const reasons = ["not_transcribed", "no_place", "llm_off", "no_provider", "no_key", "timeout", "bad_answer", "unavailable"];
+  for (const lang of ["ko", "en"]) {
+    inLang(lang, () => assert.equal(new Set(reasons.map(failureText)).size, reasons.length, lang));
+  }
+});
+
+const now = (over = {}) => ({ busy: null, asking: false, failed: null, applied: null, selected: false, barClosed: false, ...over });
+
+test("typing_hides_the_bar", () => {
+  // 글자를 치거나 드래그를 시작하면 에디터가 고른 자리를 거둔다(`onSelectionDone(null)`).
+  assert.deepEqual(floats(now({ selected: true })), { status: null, bar: true });
+  assert.deepEqual(floats(now()), { status: null, bar: false });
+  assert.equal(floats(now({ selected: true, barClosed: true })).bar, false);
+  assert.equal(floats(now({ selected: true, asking: true })).bar, false);
+});
+
+test("글 옆에는 한 번에 하나만 뜬다: 작업, 실패, 결과, 선택 단추", () => {
+  const voice = (purpose: string) => ({ kind: "voice", purpose, stage: { kind: "transcribing" } });
+  const busy = floats(now({ busy: voice("edit_selection"), selected: true, failed: failure(), applied: "respeak" }));
+  assert.deepEqual([busy.status?.kind, busy.status?.beside, busy.bar], ["voice", true, false]);
+  assert.equal(floats(now({ busy: voice("edit_all"), selected: true })).status?.beside, false);
+  assert.deepEqual(floats(now({ busy: reclean, selected: true })), { status: null, bar: false });
+  const failed = floats(now({ failed: failure(), selected: true, applied: "respeak" }));
+  assert.deepEqual([failed.status?.kind, failed.status?.beside, failed.bar], ["failed", true, false]);
+  // 전체 내용 수정의 실패는 아래쪽이라 선택 단추와 함께 있을 수 있다.
+  const all = floats(now({ failed: failure({ purpose: "edit_all" }), selected: true }));
+  assert.deepEqual([all.status?.beside, all.bar], [false, true]);
+  assert.deepEqual(floats(now({ applied: "edit_selection" })).status, { kind: "applied", purpose: "edit_selection", beside: true });
+  const next = floats(now({ applied: "edit_selection", selected: true }));
+  assert.deepEqual([next.status?.beside, next.bar], [false, true]);
 });
 
 const names = new Map([["com.tinyspeck.slackmacgap", "Slack"]]);

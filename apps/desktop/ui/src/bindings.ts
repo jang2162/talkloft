@@ -54,6 +54,8 @@ export const commands = {
 	previewVoiceStart: (purpose: EditPurpose) => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_start", { purpose })),
 	/**  그 녹음을 끝낸다. */
 	previewVoiceStop: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_stop")),
+	/**  실패한 음성 수정이 알아들은 말로 다시 한다. 다시 녹음하지 않는다. */
+	previewVoiceRetry: (purpose: EditPurpose) => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_retry", { purpose })),
 	/**
 	 *  패널의 에디터에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
 	 *  입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
@@ -557,8 +559,8 @@ export type CommandError =
 { kind: "preview_closed" } | 
 /**  미리보기에 그 번호의 정리 결과가 없다. */
 { kind: "preview_result" } | 
-/**  지금 이 목적으로 말로 고칠 수 없다(선택 없이 다시 녹음). */
-{ kind: "preview_purpose" } | 
+/**  미리보기에 다시 실행할 말이 없다(그 사이 글을 고쳤거나 다른 작업을 했다). */
+{ kind: "preview_no_words" } | 
 /**  미리보기 패널이 다시 정리·음성 수정 중이다(D-61). */
 { kind: "preview_busy" } | 
 /**  그 번호(`⌘1`~`⌘9`)의 프로필이 없다(D-61). */
@@ -766,7 +768,13 @@ export type FieldErrorCode =
 { kind: "typing_key" } | 
 /**  늘 등록되는 단축키에 수정 키 없는 마우스 왼쪽·오른쪽 단추(D-36). */
 { kind: "mouse_button" } | 
-/**  녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다. */
+/**  패널 단축키에 패널이 알아볼 수 없는 키(수정 키만, `fn`, 마우스 단추, D-92). */
+{ kind: "panel_key_unreadable" } | 
+/**  패널 단축키에 수정 키 없는 입력 키. */
+{ kind: "panel_typing_key" } | 
+/**  패널 단축키에 미리보기 에디터가 쓰는 키. */
+{ kind: "panel_editor_key" } | 
+/**  녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)나 패널 단축키와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다. */
 { kind: "hotkey_taken"; by: YieldView } | 
 /**  녹음·프로필 단축키 방식이 `HotkeyMode` 의 값이 아니다. */
 { kind: "unknown_hotkey_mode"; value: string } | 
@@ -927,18 +935,21 @@ export type HotkeyField = {
 	/**  지금 쓰는 키(설정 표기, `right_option` 등). `None` 이면 단축키 없음. */
 	keys: string | null,
 	origin: Origin,
-	/**  다른 단축키와 같은 키라 지금 쓰지 않으면 그 상대. `preview_once`·`finish_recording` 에만 있다. */
+	/**  다른 단축키와 같은 키라 지금 쓰지 않으면 그 상대. `preview_once`·`finish_recording` 과 패널의 셋에만 있다. */
 	yields_to: YieldView | null,
 };
 
-/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여덟, D-68). */
+/**
+ *  화면의 단축키 칸: 전역 단축키 여덟(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 것, D-68)과
+ *  미리보기 패널 안에서만 듣는 셋(D-92).
+ */
 export type HotkeyName = "record" | "cancel" | 
 /**  「이번만 미리보기」. 녹음 중에만 등록한다. */
 "preview_once" | 
 /**  「녹음 끝내고 제출」. 녹음 중에만 등록한다. */
 "finish_recording" | "paste_last" | "retry_last" | "fix_last" | 
 /**  「선택 텍스트 고치기」(D-20). 기본값은 없다. */
-"edit_selection";
+"edit_selection" | "panel_edit_all" | "panel_edit_selection" | "panel_respeak";
 
 /**  이 기기의 전용 단축키 덮어쓰기(`hotkeys.profiles.<id>`). */
 export type HotkeyOverrideView = {
@@ -1979,6 +1990,13 @@ export type PreviewKeyTrace = {
 	decision: string | null,
 };
 
+/**  패널 안에서만 듣는 단축키(정규 표기). 없앴거나 다른 단축키에 진 것은 `None` 이다. */
+export type PreviewKeys = {
+	edit_all: string | null,
+	edit_selection: string | null,
+	respeak: string | null,
+};
+
 /**  패널에 한 번 보일 알림(D-61). */
 export type PreviewNote = 
 /**  다시 정리하며 고친 것 `count` 개를 버렸다. */
@@ -1987,8 +2005,20 @@ export type PreviewNote =
 { kind: "reclean_failed" } | 
 /**  음성 수정에서 받아쓴 것이 없다. 글은 그대로다. */
 { kind: "nothing_heard" } | 
-/**  음성 수정의 말을 받아쓰지 못했거나 넣을 자리를 정하지 못했다. 글은 그대로다. */
-{ kind: "voice_failed" } | 
+/**  선택이 있어야 하는 목적인데 선택이 없다. 녹음하지 않았다. */
+{ kind: "needs_selection" } | 
+/**  글이 비어 지시로 고칠 것이 없다. 녹음하지 않았다. */
+{ kind: "nothing_to_edit" } | 
+/**  프로필이 LLM 을 껐다(`llm.enabled: false`). 지시로 고칠 수 없고 아무것도 보내지 않았다. */
+{ kind: "llm_off" } | 
+/**  음성 수정이 실패했다. 글은 그대로다. */
+{ kind: "voice_failed"; 
+/**  실패마다 다르다. 화면이 이미 닫은 알림을 다시 띄우지 않게 한다. */
+turn: number; purpose: EditPurpose; reason: VoiceFailure; 
+/**  알아들은 말. 받아쓰지 못했으면 비어 있다. 내용이라 로그에 쓰지 않는다. */
+heard: string; 
+/**  같은 말로 지금 실행할 수 있는 목적(`preview_voice_retry`). 들은 말이 없으면 비어 있다. */
+purposes: EditPurpose[] } | 
 /**  패널이 열린 동안 알약에 보일 알림을 대신한다(녹음을 시작하지 못함, 패널 중이라 거절한 단축키). */
 { kind: "notice"; notice: Notice };
 
@@ -2087,6 +2117,9 @@ export type PreviewView = {
 	profiles: PreviewProfile[],
 	busy: PreviewBusy | null,
 	note: PreviewNote | null,
+	/**  지금 글의 프로필이 LLM 을 껐다. 지시로 고치는 둘을 쓸 수 없다. */
+	llm_off: boolean,
+	keys: PreviewKeys,
 	/**  패널이 열린 동안 끝난 다른 발화의 알림. */
 	behind: Notice[],
 	/**  선택 텍스트 명령 방식(D-20)의 패널이면 그 원래 선택. 화면은 새 텍스트와 나란히 보이고 다시 정리를 막는다. */
@@ -2878,6 +2911,21 @@ export type UpdateView = {
 	/**  받아 둔 새 판이 있지만 녹음·처리·미리보기 중이라 재시작을 묻지 않는다. */
 	restart_waiting: boolean,
 };
+
+/**  음성 수정이 글을 바꾸지 못한 까닭. */
+export type VoiceFailure = 
+/**  말을 받아쓰지 못했다. */
+"not_transcribed" | 
+/**  글이 잠긴 때 바꿀 자리가 없었다(선택이 풀렸다). */
+"no_place" | 
+/**  말하는 사이 프로필이 LLM 을 껐다. 아무것도 보내지 않았다. */
+"llm_off" | 
+/**  체인에 제공자가 없다. */
+"no_provider" | 
+/**  API 키가 없거나 거절됐다. */
+"no_key" | "timeout" | 
+/**  빈 답, 설명문, 잘린 답. */
+"bad_answer" | "unavailable";
 
 /**  음성 수정의 단계. 패널이 열린 동안 알약을 띄우지 않으므로 알약이 보이던 것을 여기 싣는다. */
 export type VoiceStage = { kind: "recording"; 

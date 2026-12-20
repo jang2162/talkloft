@@ -281,6 +281,26 @@ impl Assembly {
         ))
     }
 
+    /// 미리보기 패널의 글을 지시로 고치는(D-92) 체인: [`Assembly::profile_command_chain`] 과 같은 제공자에 칸마다
+    /// `llm.edit_timeout_ms`, 예산은 `llm.edit_budget_ms`. 제공자의 `timeout_ms` 와 `llm.budget_ms` 는 바로 입력의 지연
+    /// 목표에서 나온 값이라 글 전체를 다시 쓰기에 짧다.
+    pub fn profile_edit_chain(&self, profile: Option<&Profile>) -> Result<LlmChain, AssemblyError> {
+        let llm = &self.config.config.llm;
+        let limit = |ms: u32| Duration::from_millis(u64::from(ms));
+        let entries = self
+            .profile_command_chain(profile)?
+            .entries()
+            .iter()
+            .map(|entry| {
+                ChainEntry::new(
+                    Arc::clone(&entry.provider),
+                    Some(limit(llm.edit_timeout_ms)),
+                )
+            })
+            .collect();
+        Ok(LlmChain::new(entries, limit(llm.edit_budget_ms)))
+    }
+
     /// 이번 발화의 정리 체인([`Assembly::profile_llm_chain`]과 같은 체인)으로 준비 운전할 제공자(D-54). 맨 앞 칸이
     /// `openai_compatible` 이고 API 키를 쓰지 않을 때(자체 서버: 로컬이든 원격이든)만 그 ID 다. 정리가 꺼진
     /// 프로필, 빈 체인, API 가 맨 앞인 체인은 `None` 이다 — 쓰지 않을 수도 있는 모델로 서버 메모리를 쓰지 않는다.

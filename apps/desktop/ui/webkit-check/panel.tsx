@@ -1,7 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { PreviewOutcome, PreviewSync, PreviewView } from "../src/bindings";
+import type { EditPurpose, PreviewNote, PreviewOutcome, PreviewSync, PreviewView, VoiceStage } from "../src/bindings";
 import { setLang } from "../src/i18n";
 import { Preview } from "../src/preview/Preview";
 
@@ -40,6 +40,8 @@ const view: PreviewView = {
   })),
   busy: null,
   note: null,
+  llm_off: false,
+  keys: { edit_all: "cmd+k", edit_selection: "cmd+j", respeak: "cmd+r" },
   behind: [],
   command: null,
 };
@@ -50,6 +52,7 @@ const fake = {
   syncs: [] as PreviewSync[],
   /** `preview_submit` 의 답. */
   submit: { kind: "inserting" } as unknown,
+  refuse: null as PreviewNote | null,
   /** 패널의 상태를 바꾸고 알린다. */
   async set(patch: Partial<PreviewView>) {
     Object.assign(view, patch);
@@ -84,6 +87,17 @@ mockIPC(
       case "preview_reclean":
         view.busy = { kind: "recleaning", profile_id: "p1", profile: "AI 코딩 도구", name_is_default: false, loading_model: false };
         return structuredClone(view);
+      // Rust 처럼 시작하자마자 알린다. `refuse` 를 채워 두면 녹음하지 않고 그 까닭을 보인다.
+      case "preview_voice_start":
+      case "preview_voice_retry": {
+        const { purpose } = args as { purpose: EditPurpose };
+        const stage: VoiceStage =
+          cmd === "preview_voice_start"
+            ? { kind: "recording", started_at_ms: Date.now(), finish_key: "enter" }
+            : { kind: "cleaning", loading_model: false };
+        void fake.set(fake.refuse ? { note: fake.refuse } : { busy: { kind: "voice", purpose, stage }, note: null });
+        return null;
+      }
       case "installed_apps":
         return [{ bundle_id: "com.tinyspeck.slackmacgap", name: "Slack" }];
       default:

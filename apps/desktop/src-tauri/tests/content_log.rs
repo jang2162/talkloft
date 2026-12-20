@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use talkloft_app::dictation::{
-    Context, Delivery, Dictation, EditOpKind, HotkeyControl, LlmSource, NotStarted, Output,
-    PendingReceipt, Ports, PreviewSync, Recorder, Recording, SttSource, UiEvents,
+    Context, Delivery, Dictation, EditOpKind, EditPurpose, HotkeyControl, LlmSource, NotStarted,
+    Output, PendingReceipt, Ports, PreviewNote, PreviewSync, Recorder, Recording, SttSource,
+    UiEvents,
 };
 use talkloft_app::events::{DictationFinished, EditSource, PillState, PillTranscriptChanged};
 use talkloft_audio::LevelCallback;
@@ -39,6 +40,8 @@ const SPOKEN: &str = "카나리아깃헙문장 하나 둘 셋 넷";
 const CLEANED: &str = "카나리아정리문장 하나 둘 셋 넷.";
 /// 미리보기에서 고친 글.
 const EDITED: &str = "카나리아편집문장.";
+/// 패널에서 말한 지시. 글이 아니라 어디에도 남지 않는다 — 내용 로그와 기록 DB에도.
+const INSTRUCTION: &str = "비밀지시 영어로 바꿔 줘";
 /// 음성 수정으로 글이 된 것. 받아쓴 말은 [`SPOKEN`] 이고 정리 결과는 [`CLEANED`] 다.
 const VOICED: &str = "카나리아편집문장. 카나리아정리문장 하나 둘 셋 넷.";
 
@@ -103,6 +106,9 @@ impl Recorder for Mic {
     }
 }
 
+/// 받아쓸 말. 시험이 발화마다 바꾼다.
+static WORDS: Mutex<&str> = Mutex::new(SPOKEN);
+
 struct Stt;
 
 #[async_trait]
@@ -117,7 +123,7 @@ impl SttProvider for Stt {
 
     async fn transcribe(&self, _: SttRequest, _: CancelToken) -> Result<SttResult, ProviderError> {
         Ok(SttResult {
-            text: Sensitive::new(SPOKEN.to_owned()),
+            text: Sensitive::new((*WORDS.lock().unwrap()).to_owned()),
             language: None,
             elapsed: std::time::Duration::ZERO,
             model: "fake".into(),
@@ -142,6 +148,11 @@ impl SttSource for Stt {
 /// 설정의 체인 첫 칸을 정리 결과를 내는 가짜 제공자로 바꾼다(실제 서버에 닿지 않게).
 struct Llm;
 
+/// 켜면 지시가 든 요청에 실패한다.
+static REFUSE: AtomicBool = AtomicBool::new(false);
+/// 지시로 고친 글.
+const REWRITTEN: &str = "카나리아수정문장.";
+
 #[async_trait]
 impl LlmProvider for Llm {
     fn id(&self) -> &str {
@@ -156,9 +167,17 @@ impl LlmProvider for Llm {
         Some(serde_json::json!({}))
     }
 
-    async fn complete(&self, _: LlmRequest, _: CancelToken) -> Result<LlmResult, ProviderError> {
+    async fn complete(&self, req: LlmRequest, _: CancelToken) -> Result<LlmResult, ProviderError> {
+        let edit = req
+            .messages
+            .iter()
+            .any(|m| m.content.expose().contains(INSTRUCTION));
+        if edit && REFUSE.load(Ordering::SeqCst) {
+            return Err(ProviderError::unavailable("http 503"));
+        }
+        let text = if edit { REWRITTEN } else { CLEANED };
         Ok(LlmResult {
-            text: Sensitive::new(CLEANED.to_owned()),
+            text: Sensitive::new(text.to_owned()),
             model: "fake".into(),
             input_tokens: None,
             output_tokens: None,
@@ -178,6 +197,14 @@ impl LlmSource for Llm {
             vec![ChainEntry::new(Arc::new(Llm) as Arc<dyn LlmProvider>, None)],
             chain.budget(),
         ))
+    }
+
+    fn edit_chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        self.chain(assembly, profile)
     }
 }
 
@@ -226,6 +253,16 @@ impl UiEvents for Quiet {
     fn preview(&self, _: Option<UtteranceId>) {}
 }
 
+async fn until(check: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("it did not happen in time");
+}
+
 #[tokio::test]
 async fn content_debug_mode_writes_text_only_to_the_content_log() {
     let logs = tempfile::tempdir().unwrap();
@@ -243,7 +280,8 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     );
     let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
     let assembly = Arc::new(Assembly::build(config, &secrets).unwrap());
-    let store = Store::open_in_memory().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("history.db")).unwrap();
     let device = store.register_device("test").unwrap();
     let store = Arc::new(Mutex::new(store));
     let dictation = Dictation::new(
@@ -327,14 +365,41 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     let outcome = outcome.expect("the voice edit finishes");
     // 실수로 찍어도 내용이 나오지 않는다.
     let ops = vec![EditOpKind::Edit, EditOpKind::Append];
-    let last = sync(3, VOICED, ops, false, 1);
+    let last = sync(3, VOICED, ops.clone(), false, 1);
     tracing::info!(?outcome, ?last, view = ?dictation.preview_view(), "preview types in a log line");
+    dictation.preview_sync(last).unwrap();
+
+    // 말로 시켜서 고친다: 한 번은 실패해 알아들은 말이 알림에 있고, 같은 말로 다시 해서 글이 바뀐다.
+    *WORDS.lock().unwrap() = INSTRUCTION;
+    REFUSE.store(true, Ordering::SeqCst);
+    dictation.preview_voice_start(EditPurpose::All).unwrap();
+    dictation
+        .preview_sync(sync(4, VOICED, ops.clone(), true, 1))
+        .unwrap();
+    dictation.preview_voice_stop();
+    let failed = || {
+        let note = dictation.preview_view().unwrap().note;
+        matches!(note, Some(PreviewNote::VoiceFailed { .. }))
+    };
+    until(failed).await;
+    let view = dictation.preview_view().unwrap();
+    assert_eq!(view.text, VOICED);
+    tracing::info!(?view.note, "a failed edit in a log line");
+    REFUSE.store(false, Ordering::SeqCst);
+    dictation.preview_voice_retry(EditPurpose::All).unwrap();
+    dictation
+        .preview_sync(sync(5, VOICED, ops.clone(), true, 1))
+        .unwrap();
+    until(|| dictation.preview_view().unwrap().busy.is_none()).await;
+    assert_eq!(dictation.preview_view().unwrap().text, REWRITTEN);
+    let ops = [ops, vec![EditOpKind::EditAll]].concat();
+    let last = sync(6, REWRITTEN, ops, false, 2);
     dictation.preview_submit(last, false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(done.status, talkloft_store::UtteranceStatus::Inserted);
     // 고친 결과는 수정 로그에 남았다(그 로그 줄은 블로킹 스레드에서 난다 — 아래 `correction saved`).
     let corrected = store.lock().unwrap().latest_correction(&done.id).unwrap();
-    assert_eq!(corrected.unwrap().corrected_text.expose(), VOICED);
+    assert_eq!(corrected.unwrap().corrected_text.expose(), REWRITTEN);
     drop(dictation);
     // 쓰는 스레드를 닫아 남은 줄을 파일에 흘린다. 전역 구독자는 프로세스 끝까지 남는다.
     drop(logging);
@@ -361,10 +426,28 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     assert!(general.contains("dictation started"), "{general}");
     assert!(general.contains("dictation finished"), "{general}");
     assert!(general.contains("preview closed"), "{general}");
+    assert!(general.contains("voice edit retried"), "{general}");
     // 블로킹 스레드의 줄도 잡혔다(범위 구독자였을 때는 빠졌다).
     assert!(general.contains("correction saved"), "{general}");
     assert!(
         !general.contains("카나리아"),
         "text leaked into the general log: {general}"
     );
+    // 지시는 일반 로그, 내용 로그, 기록 DB(WAL 까지) 어디에도 없다. DB에 고친 글은 있다 — 찾는 방법이 맞다.
+    let mut db = Vec::new();
+    for entry in fs::read_dir(data.path()).unwrap() {
+        db.extend(fs::read(entry.unwrap().path()).unwrap());
+    }
+    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(holds(&db, REWRITTEN));
+    for (place, bytes) in [
+        ("general log", general.as_bytes()),
+        ("content log", content.as_bytes()),
+        ("history", &db),
+    ] {
+        assert!(
+            !holds(bytes, "비밀지시"),
+            "the instruction is in the {place}"
+        );
+    }
 }

@@ -514,6 +514,29 @@ mod tests {
         assert!(stored(&runtime) == before);
     }
 
+    /// 패널 단축키(D-92)와 같은 키도 같다.
+    #[test]
+    fn a_record_key_that_takes_a_panel_key_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let before = stored(&runtime);
+        let keys = format!("{}+j", Platform::current().primary_modifier());
+        assert_eq!(
+            pick(&runtime, record_keys(&keys)),
+            PickOutcome::Rejected {
+                errors: vec![FieldError::config(
+                    "hotkeys.record.keys",
+                    FieldErrorCode::HotkeyTaken {
+                        by: settings_screen::YieldView::Hotkey {
+                            name: HotkeyName::PanelEditSelection
+                        }
+                    }
+                )]
+            }
+        );
+        assert!(stored(&runtime) == before);
+    }
+
     fn screen(runtime: &Runtime, path: &str, value: Value) {
         runtime
             .write_settings(Edit::Screen(Change::SetKey {

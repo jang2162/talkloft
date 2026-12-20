@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/set-up-profiles.md @ v0.1.0 -->
+<!-- source: docs/manual/en/how-to/set-up-profiles.md @ v0.2.0 -->
 # 앱마다 프로필 설정하기
 
 앱마다 Talkloft 가 다르게 동작하게 합니다. 예를 들어 AI 코딩 도구에는 군말만 지우는 정리를, 메신저에는 편한 말투를 씁니다. 여러 종류의 앱에 받아쓰는 사람을 위한 문서입니다.

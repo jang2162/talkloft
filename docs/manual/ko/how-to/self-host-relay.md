@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/self-host-relay.md @ v0.1.0 -->
+<!-- source: docs/manual/en/how-to/self-host-relay.md @ v0.2.0 -->
 # 모델 릴레이 띄우기
 
 Talkloft 모델 릴레이를 음성 인식·LLM 서버 옆에 띄워, 받아쓰기 하나를 한 번의 왕복으로 처리합니다. whisper 서버와 Ollama 같은 추론 서버를 이미 돌리는 사람을 위한 문서입니다.

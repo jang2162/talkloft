@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/self-host-sync.md @ v0.1.0 -->
+<!-- source: docs/manual/en/how-to/self-host-sync.md @ v0.2.0 -->
 # 내 서버로 설정 동기화하기
 
 Talkloft 동기화 서버를 Docker 로 띄워, 모든 Mac 에서 프로필·사전·프롬프트 지침을 같게 유지합니다. 여러 기기에서 Talkloft 를 쓰고 Docker 컨테이너를 돌릴 수 있는 사람을 위한 문서입니다.

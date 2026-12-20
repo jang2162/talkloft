@@ -224,7 +224,7 @@ pub struct LlmCapabilities {
 | 구현 | 대상 | 비고 |
 | --- | --- | --- |
 | `OpenAiCompatibleLlm` | OpenAI, Gemini(OpenAI 호환), Ollama, llama.cpp 서버, LM Studio, OpenRouter | `POST {base_url}/chat/completions`, `model`, 선택적 API 키(없으면 `Authorization`을 보내지 않음). system은 첫 메시지. 출력 상한은 `max_tokens`로 보낸다(로컬 서버가 모두 받는 이름) |
-| `AnthropicLlm` | Anthropic Messages API | `POST {base_url}/messages`, `x-api-key`, `anthropic-version: 2023-06-01`. `system`을 별도 필드로 전송. 응답의 `text` 블록만 잇고 `thinking` 등 다른 블록은 버린다. 요청에 `thinking`은 싣지 않는다. 키가 없으면 요청을 보내지 않고 `Auth` |
+| `AnthropicLlm` | Anthropic Messages API | `POST {base_url}/messages`, `x-api-key`, `anthropic-version: 2023-06-01`. `system`을 별도 필드로 전송. 응답의 `text` 블록만 잇고 `thinking` 등 다른 블록은 버린다. 요청의 `thinking`은 추론을 끌 때만 싣는다(아래). 키가 없으면 요청을 보내지 않고 `Auth` |
 
 - 응답은 스트리밍하지 않는다. 붙여넣기는 완성된 텍스트 하나만 쓰고, 출력 검사도 전체 텍스트가 있어야 한다.
 - `text_leaves_device`: `AnthropicLlm`은 늘 `true`, `OpenAiCompatibleLlm`은 `base_url`의 호스트가 `localhost`나 루프백 IP일 때만 `false`다(같은 망의 다른 기기는 `true`).
@@ -233,7 +233,8 @@ pub struct LlmCapabilities {
 - 성공 응답 본문은 1 MiB까지만 읽는다. 넘으면 그 자리에서 읽기를 멈추고 `InvalidOutput`(`response too large`)이다. 고장 난 서버가 체인 타임아웃까지 메모리를 채우지 못하게 한다.
 - 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
 - 응답의 종료 사유는 허용 목록으로 본다. OpenAI 호환은 `stop`이나 사유 없음, Anthropic은 `end_turn`·`stop_sequence`나 사유 없음만 성공이다. 출력 한도에서 잘림(`length`, `max_tokens`, `model_context_window_exceeded`)은 `truncated`, 그 밖(`content_filter`, `refusal`, `tool_calls`, `pause_turn`, 모르는 값)은 내용이 있어도 `InvalidOutput`이다. 잘리거나 걸러진 텍스트를 붙여넣으면 말한 내용이 사라지기 때문이다.
-- 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로만 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29). `thinking`은 보내지 않는다. 끄는 방법이 모델마다 다르고 끌 수 없는 모델도 있어서다.
+- 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29).
+- 예외로 Claude Haiku 5.5는 `effort`가 없거나 `high` 이하면 `thinking: {"type":"disabled"}`로 추론을 끈다([D-95](../../adr/d-95-anthropic-thinking-off.md)). 추론 토큰도 `max_tokens`에 들어, 답 길이만 보고 잡은 상한을 추론이 다 쓰면 짧은 정리가 `truncated`로 실패한다. `xhigh`·`max`에서는 끄면 400이라 보내지 않는다. 끄는 방법은 모델마다 다르고 끌 수 없는 모델도 있어, 끄지 않은 모델 가운데 추론이 켜질 수 있는 것(`temperature`를 받지 않는 모델)은 `max_tokens`에 1024를 더한다. 판정은 아래 `temperature`와 같은 `sampling.rs`다.
 - `temperature`는 받는 모델에만 보낸다. 표본 추출 매개변수를 거부하는 모델(Claude 4.7 이후, OpenAI 추론 모델 o·gpt-5 계열)에는 싣지 않는다. 판정은 `crates/llm/src/sampling.rs`가 모델 이름으로 한다. Anthropic은 `temperature`를 받는 모델의 목록, OpenAI 호환은 거부하는 모델의 규칙이고, 목록은 그 한 곳에서 고친다. 목록이 낡으면 Anthropic 쪽은 결정성만 잃고, OpenAI 쪽은 400으로 그 칸이 `Unavailable`이 되며 트레이스에 보낸 값이 남는다.
 - 제공자는 `request_params`로 요청 본문에 실을 매개변수를 내고, 트레이스의 `llm_params_json`이 그것을 칸마다 남긴다([플레이그라운드](playground.md) 「저장소 변경 (D-10 확장)」). `complete`는 이 값과 같은 매개변수를 보내야 하므로 구현은 본문과 이 값을 한 함수에서 만든다.
 

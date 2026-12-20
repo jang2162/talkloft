@@ -11,6 +11,9 @@ use talkloft_llm::AnthropicLlm;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// 추론이 켜질 수 있는 모델의 `max_tokens` 에 더하는 여유(D-95).
+const THINKING_HEADROOM: u32 = 1024;
+
 fn provider(server: &MockServer) -> AnthropicLlm {
     AnthropicLlm::new(
         "anthropic-fast",
@@ -82,7 +85,8 @@ async fn sends_messages_request_with_separate_system() {
                 { "role": "assistant", "content": "예시 출력" },
                 { "role": "user", "content": USER_CANARY }
             ],
-            "max_tokens": 128
+            // 모르는 모델은 추론이 켜질 수 있는 새 모델로 보고 여유를 더한다.
+            "max_tokens": 128 + THINKING_HEADROOM
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(ok_body(
             json!([{ "type": "text", "text": REPLY_CANARY }]),
@@ -205,33 +209,89 @@ async fn empty_content_is_invalid_output() {
     }
 }
 
-#[tokio::test]
-async fn omits_thinking_and_sends_effort_only_when_set() {
-    // 결정 3: `effort` 는 생략하면 보내지 않는다. `thinking` 은 보내지 않는다 — 끄는 방법이 모델마다 달라
-    // (Opus 5.5 는 끌 수 없다) 지연은 effort 로만 줄인다.
+/// 요청 하나를 보내고 본문의 매개변수를 돌려준다.
+async fn sent_params(model: &str, effort: Option<&str>) -> serde_json::Value {
     let server = MockServer::start().await;
     mount_ok(
         &server,
         ok_body(json!([{ "type": "text", "text": "x" }]), "end_turn"),
     )
     .await;
-
-    provider(&server)
-        .complete(request(), CancelToken::new())
-        .await
-        .unwrap();
-    provider(&server)
-        .with_effort("low")
-        .complete(request(), CancelToken::new())
-        .await
-        .unwrap();
-
-    let bodies = bodies(&server).await;
-    for body in &bodies {
-        assert!(body.get("thinking").is_none(), "{body}");
+    let mut llm = provider_for(&server, model);
+    if let Some(effort) = effort {
+        llm = llm.with_effort(effort);
     }
-    assert!(bodies[0].get("output_config").is_none(), "{}", bodies[0]);
-    assert_eq!(bodies[1]["output_config"], json!({ "effort": "low" }));
+    llm.complete(request(), CancelToken::new()).await.unwrap();
+    params_of(&bodies(&server).await[0])
+}
+
+#[tokio::test]
+async fn sends_effort_only_when_set() {
+    // D-29: `effort` 는 생략하면 보내지 않는다.
+    let unset = sent_params("claude-fast", None).await;
+    assert!(unset.get("output_config").is_none(), "{unset}");
+    let low = sent_params("claude-fast", Some("low")).await;
+    assert_eq!(low["output_config"], json!({ "effort": "low" }));
+}
+
+#[tokio::test]
+async fn haiku_5_5_turns_thinking_off() {
+    // D-95: 추론 토큰도 `max_tokens` 에 들어, 켜 두면 짧은 정리가 추론만 하다 잘린다.
+    assert_eq!(
+        sent_params("claude-haiku-5-5", None).await,
+        json!({ "thinking": { "type": "disabled" }, "max_tokens": 128 })
+    );
+    for effort in ["low", "medium", "high"] {
+        assert_eq!(
+            sent_params("claude-haiku-5-5", Some(effort)).await,
+            json!({
+                "thinking": { "type": "disabled" },
+                "max_tokens": 128,
+                "output_config": { "effort": effort }
+            }),
+            "{effort}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn haiku_5_5_at_xhigh_keeps_thinking_and_gets_headroom() {
+    // 이 둘에서 `disabled` 를 보내면 400 이다.
+    for effort in ["xhigh", "max"] {
+        assert_eq!(
+            sent_params("claude-haiku-5-5", Some(effort)).await,
+            json!({
+                "max_tokens": 128 + THINKING_HEADROOM,
+                "output_config": { "effort": effort }
+            }),
+            "{effort}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn opus_5_5_gets_headroom_only() {
+    // 추론을 끌 수 없는 모델이다. `disabled` 는 effort 와 상관없이 400 이다.
+    assert_eq!(
+        sent_params("claude-opus-5-5", None).await,
+        json!({ "max_tokens": 128 + THINKING_HEADROOM })
+    );
+    assert_eq!(
+        sent_params("claude-opus-5-5", Some("low")).await,
+        json!({
+            "max_tokens": 128 + THINKING_HEADROOM,
+            "output_config": { "effort": "low" }
+        })
+    );
+}
+
+#[tokio::test]
+async fn haiku_4_5_body_is_unchanged() {
+    // 요청하지 않으면 추론하지 않는 모델이다. 여유도 `thinking` 도 싣지 않는다.
+    assert_eq!(
+        sent_params("claude-haiku-4-5", None).await,
+        json!({ "temperature": 0.0, "max_tokens": 128 })
+    );
 }
 
 #[tokio::test]
@@ -289,15 +349,18 @@ async fn sends_temperature_only_to_models_that_accept_sampling_parameters() {
 }
 
 #[tokio::test]
-async fn request_params_are_exactly_the_sent_parameters() {
+async fn request_params_match_the_body() {
     // 결정 3: 트레이스 `llm_params_json` 에는 제공자가 실제로 보낸 매개변수만 남긴다.
     let cases = [
-        ("claude-opus-5-5", Some("low")),
-        ("claude-opus-5-5", None),
-        ("claude-haiku-4-5", None),
-        ("claude-sonnet-4-6", Some("max")),
+        ("claude-opus-5-5", Some("low"), 128 + THINKING_HEADROOM),
+        ("claude-opus-5-5", None, 128 + THINKING_HEADROOM),
+        ("claude-haiku-5-5", None, 128),
+        ("claude-haiku-5-5", Some("low"), 128),
+        ("claude-haiku-5-5", Some("max"), 128 + THINKING_HEADROOM),
+        ("claude-haiku-4-5", None, 128),
+        ("claude-sonnet-4-6", Some("max"), 128),
     ];
-    for (model, effort) in cases {
+    for (model, effort, max_tokens) in cases {
         let server = MockServer::start().await;
         mount_ok(
             &server,
@@ -313,7 +376,7 @@ async fn request_params_are_exactly_the_sent_parameters() {
         llm.complete(req, CancelToken::new()).await.unwrap();
         let body = &bodies(&server).await[0];
         assert_eq!(recorded, params_of(body), "{model} {effort:?}");
-        assert_eq!(recorded["max_tokens"], 128, "{model}");
+        assert_eq!(recorded["max_tokens"], max_tokens, "{model} {effort:?}");
     }
 }
 

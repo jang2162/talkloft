@@ -20,7 +20,6 @@ use talkloft_config::bundle::Bundle;
 use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
 use talkloft_config::{HotkeyAction, Platform, Profile};
-use talkloft_core::preview::PreviewDraft;
 use talkloft_core::selection::SelectionContext;
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, ErrorKind,
@@ -51,11 +50,14 @@ use crate::events::{
     PillState, PillTranscriptChanged, ProfilePick, RecordStyle, RelayFallbackReason,
 };
 use crate::history;
-use preview::{Decision, OpenPreview, Origin, PanelTask, PanelTaskKind, Target};
+use preview::{
+    Decision, Draft, EditedText, OpenPreview, Origin, PanelResult, PanelTaskKind, Synced, Target,
+    newlines,
+};
 pub use preview::{
-    PreviewBusy, PreviewCommand, PreviewError, PreviewHeader, PreviewNote, PreviewOp,
-    PreviewProfile, PreviewSegment, PreviewSubmit, PreviewTarget, PreviewView, ReplacementHit,
-    TraceSummary,
+    EditKind, EditOpKind, EditPurpose, PreviewBusy, PreviewCommand, PreviewError, PreviewHeader,
+    PreviewNote, PreviewOutcome, PreviewProfile, PreviewSubmit, PreviewSync, PreviewTarget,
+    PreviewView, ReplacementHit, TraceSummary, VoiceStage,
 };
 use selection::{ReadPolicy, SELECTION_WAIT, SelectionSlot};
 
@@ -284,11 +286,10 @@ pub trait UiEvents: Send + Sync {
     fn open_editor(&self, id: UtteranceId, source: EditSource);
     /// 녹음 중인 발화에 조각 텍스트가 붙었다. 텍스트는 넘기지 않는다 — 화면이 [`Dictation::partial_transcript`] 로 읽는다.
     fn transcript_changed(&self, changed: PillTranscriptChanged);
-    /// 미리보기 패널을 띄운다(`Some`, 그 발화) 또는 닫는다(`None`). 조각은 넘기지 않는다 — 패널이
+    /// 미리보기 패널을 띄운다(`Some`, 그 발화) 또는 닫는다(`None`). 글은 넘기지 않는다 — 패널이
     /// [`Dictation::preview_view`] 로 읽는다.
     fn preview(&self, open: Option<UtteranceId>);
-    /// 열린 패널의 내용이 바뀌었다(다시 정리·다시 말하기, D-61). 화면은 선택·모드를 둔 채 다시 읽는다. 내용은 싣지
-    /// 않는다. 기본은 아무것도 하지 않는다(패널이 없는 시험용 구현).
+    /// 열린 패널의 상태(작업·결과·알림·기다리는 수)가 바뀌었다(D-61). 화면은 다시 읽는다. 내용은 싣지 않는다. 기본은 아무것도 하지 않는다(패널이 없는 시험용 구현).
     fn preview_changed(&self, _id: UtteranceId) {}
     /// 닫은 미리보기 패널이 윈도 서버의 화면에서 내려갔는지 한 번 본다(D-63). 내려가기 전에 보낸 키는 패널(우리
     /// 프로세스)로 갈 수 있다. 블로킹이지만 짧다. 기본은 내려갔다(패널이 없는 시험용 구현).
@@ -338,6 +339,8 @@ pub struct Dictation {
     panel_gate: Arc<tokio::sync::RwLock<()>>,
     /// 녹음 자리가 비었다([`State::end_recording`], 시작 실패). 녹음 뒤로 미룬 패널이 기다린다([`Dictation::open_in_turn`]).
     recording_ended: tokio::sync::Notify,
+    /// 음성 수정이 쓸 글이 정해졌다([`Dictation::wait_for_text`]).
+    text_locked: tokio::sync::Notify,
     /// 발화 하나가 기록까지 마쳤다(앱 종료가 기다린다, [`Dictation::close_preview_on_exit`]).
     settled: tokio::sync::Notify,
     /// 단축키 서비스에 마지막으로 넘긴 단계. 잠금이 넘기기를 한 번에 하나로 묶는다([`Dictation::sync_busy`]).
@@ -357,8 +360,8 @@ struct State {
     processing: HashMap<UtteranceId, Processing>,
     /// 다음에 처리로 넘어갈 발화의 차례([`Processing::order`]).
     next_order: u64,
-    /// 처리 중인 발화가 마지막으로 알약에 보인(녹음 중이라 못 보였으면 보일) 처리 상태. 다시 말하기 녹음(D-61)이
-    /// 알약을 가져갔다가 끝나면 이것으로 되돌린다. [`Dictation::settle`] 이 지운다.
+    /// 처리 중인 발화가 마지막으로 알약에 보인(녹음 중이거나 패널이 열려 못 보였으면 보일) 처리 상태. 패널이 닫히면
+    /// 이것으로 되돌린다([`State::pill_after_panel`]). [`Dictation::settle`] 이 지운다.
     processing_pills: HashMap<UtteranceId, PillState>,
     /// `retry_last` 가 다시 처리할 마지막 녹음 하나.
     last_audio: Option<LastAudio>,
@@ -411,7 +414,7 @@ impl State {
     /// ([`Dictation::end_recording`]). 빠뜨리면 미룬 패널이 다음 녹음이 끝날 때까지 열리지 않는다.
     fn end_recording(&mut self, only: impl FnOnce(&Active) -> bool) -> Option<Active> {
         let active = self.recording.take_if(|active| only(active))?;
-        if active.job.respeak.is_none() {
+        if !active.job.voice {
             self.begin_processing(active.job.id, active.job.cancel.clone());
         }
         Some(active)
@@ -434,10 +437,29 @@ impl State {
             .any(|p| p.waiting == Some(Waiting::Panel) && p.order < own.order)
     }
 
-    /// 지금의 녹음 알약. 녹음 중이 아니면 `None`.
+    /// 지금의 녹음 알약. 녹음 중이 아니거나 패널의 음성 수정이면(패널 안에 보인다) `None`.
     fn recording_pill(&self) -> Option<PillState> {
         let waiting = self.panel_waiting();
-        self.recording.as_ref().map(|active| active.pill(waiting))
+        self.recording
+            .as_ref()
+            .filter(|active| !active.job.voice)
+            .map(|active| active.pill(waiting))
+    }
+
+    /// 처리 알약을 띄울 자리가 없다: 녹음 중이거나, 같은 자리에 패널이 열려 있다.
+    fn processing_pill_hidden(&self) -> bool {
+        self.recording.is_some() || self.preview.is_some()
+    }
+
+    /// 사용자의 결정을 아직 기다리는 패널. 결정한 뒤 창이 닫히기까지의 패널은 조작도 알림도 받지 않는다.
+    fn live_preview(&mut self) -> Option<&mut OpenPreview> {
+        self.preview.as_mut().filter(|open| open.decision.is_some())
+    }
+
+    /// 패널의 작업 `generation` 이 아직 돌면 그 패널.
+    fn panel_task(&mut self, id: UtteranceId, generation: u64) -> Option<&mut OpenPreview> {
+        self.live_preview()
+            .filter(|open| open.id == id && open.runs(generation))
     }
 
     /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel` 등록).
@@ -447,7 +469,7 @@ impl State {
 
     /// 단축키를 어디까지 등록할지(D-59): 녹음 중이면 녹음 중에만 쓰는 키까지, 패널 말고 처리 중인 발화가 있거나 패널만
     /// 열려 있고 키를 잃었으면 `cancel` 만, 아니면 내린다. 패널만 열려 있고 키를 가진 동안은 등록하지 않는다 — 막기
-    /// 모드라 등록하면 패널의 `Esc`(고치기 취소·전체 편집 취소·돌아가기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
+    /// 모드라 등록하면 패널의 `Esc`(겹쳐 뜬 것 닫기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
     fn busy_level(&self) -> HotkeyBusy {
         if self
             .recording
@@ -468,25 +490,18 @@ impl State {
         }
     }
 
-    /// 다시 말하기 녹음이 끝난 뒤의 알약. 녹음 중이면 그대로 두고(`None`), 패널 말고 처리 중인 발화가 있으면 그 처리
-    /// 상태로 되돌리고, 없으면 닫는다 — 다시 말하기의 받아쓰기·정리는 패널에 보인다.
-    fn pill_after_respeak(&self) -> Option<PillState> {
-        if self.recording.is_some() {
+    /// 패널 `closed` 가 닫힌 뒤의 알약: 아직 처리 중인 다른 발화 중 가장 앞선 것의 처리 상태. 결과가 나와 차례를 기다리는
+    /// 발화는 곧 입력하거나 패널을 열므로 보지 않는다.
+    fn pill_after_panel(&self, closed: UtteranceId) -> Option<PillState> {
+        if self.processing_pill_hidden() {
             return None;
         }
-        let panel = self.preview.as_ref().map(|p| p.id);
-        let mut others = self.processing.keys().filter(|id| Some(**id) != panel);
-        let Some(first) = others.next() else {
-            return Some(PillState::Hidden);
-        };
-        let shown = std::iter::once(first)
-            .chain(others)
-            .find_map(|id| self.processing_pills.get(id));
-        Some(shown.cloned().unwrap_or(PillState::Processing {
-            profile: None,
-            stage: PillStage::Transcribing,
-            stages: PROCESSING_STAGES,
-        }))
+        self.processing
+            .iter()
+            .filter(|(id, p)| **id != closed && p.waiting.is_none())
+            .min_by_key(|(_, p)| p.order)
+            .and_then(|(id, _)| self.processing_pills.get(id))
+            .cloned()
     }
 
     fn processing_count_besides_panel(&self) -> usize {
@@ -498,16 +513,17 @@ impl State {
     }
 
     /// 패널 뒤에 기다리는 받아쓰기 수: 열린 패널의 발화 말고 처리 중인 발화. 패널은 녹음이 끝난 뒤에만 열리고
-    /// ([`Dictation::open_in_turn`]) 열린 동안의 녹음은 다시 말하기(D-61)뿐이라 녹음은 세지 않는다.
+    /// ([`Dictation::open_in_turn`]) 열린 동안의 녹음은 음성 수정(D-61)뿐이라 녹음은 세지 않는다.
     fn waiting_behind_panel(&self) -> u32 {
         u32::try_from(self.processing_count_besides_panel()).unwrap_or(u32::MAX)
     }
 
-    /// 열린 패널의 지금 상태. `1`~`9` 는 지금 구성의 프로필이다(D-61).
+    /// 열린 패널의 지금 상태. `⌘1`~`⌘9` 는 지금 구성의 프로필이다(D-61).
     fn preview_view(&self, assembly: &Assembly) -> Option<PreviewView> {
         let waiting = self.waiting_behind_panel();
         self.preview.as_ref().map(|open| {
-            // 명령 방식의 패널은 `1`~`9` 를 받지 않는다.
+            let current = open.results[open.draft.result].profile_id.as_deref();
+            // 명령 방식의 패널은 다시 정리를 받지 않는다.
             let profiles = preview::reclean_profiles(assembly)
                 .into_iter()
                 .filter(|_| open.command.is_none())
@@ -521,7 +537,7 @@ impl State {
                         p.name.as_deref(),
                     ),
                     color: p.display.color.clone(),
-                    current: open.current_profile.as_deref() == Some(p.id.as_str()),
+                    current: current == Some(p.id.as_str()),
                 })
                 .collect();
             open.view(waiting, profiles)
@@ -559,8 +575,7 @@ impl Active {
             ),
             warming: self.warming,
             output: self.job.output(),
-            // 패널의 다시 말하기 뒤에서 기다리는 것은 앞 글이 아니라 뒤 발화다.
-            preview_waiting: panel_waiting && self.job.respeak.is_none(),
+            preview_waiting: panel_waiting,
             keys: self.keys.clone(),
         }
     }
@@ -820,9 +835,9 @@ struct Job {
     retry: bool,
     /// 이번 발화만 미리보기로 바꿨다([`Dictation::toggle_preview_this_time`], floating-ui.md 「입력 방식」).
     this_time: Arc<AtomicBool>,
-    /// 열린 패널의 조각 `index` 를 다시 말하는 녹음이다(D-61). 발화가 아니라 패널의 작업이라 따로 처리한다.
-    respeak: Option<usize>,
-    /// 이번 발화의 선택 텍스트(D-20 맥락 방식). `retry_last`·다시 말하기는 비어 있다.
+    /// 열린 패널의 음성 수정 녹음이다(D-61). 발화가 아니라 패널의 작업이라 따로 처리한다.
+    voice: bool,
+    /// 이번 발화의 선택 텍스트(D-20 맥락 방식). `retry_last`·음성 수정은 비어 있다.
     selection: Arc<SelectionSlot>,
     /// 선택 텍스트 명령 방식(`edit_selection`, D-20)의 녹음이다. 말은 지시이고 `selection` 을 다시 써서 대체한다.
     command: bool,
@@ -855,9 +870,9 @@ impl Job {
         )
     }
 
-    /// 지금 이 녹음을 끝내면 될 입력 방식(알약의 「미리보기」). 패널의 다시 말하기는 입력할 글이 아니라 `None`.
+    /// 지금 이 녹음을 끝내면 될 입력 방식(알약의 「미리보기」). 패널의 음성 수정은 입력할 글이 아니라 `None`.
     fn output(&self) -> Option<PillOutput> {
-        if self.respeak.is_some() {
+        if self.voice {
             return None;
         }
         let context = self.selection.context();
@@ -883,6 +898,7 @@ impl Dictation {
             state: Mutex::new(State::default()),
             panel_gate: Arc::new(tokio::sync::RwLock::new(())),
             recording_ended: tokio::sync::Notify::new(),
+            text_locked: tokio::sync::Notify::new(),
             settled: tokio::sync::Notify::new(),
             busy: Mutex::new(None),
             runtime,
@@ -953,25 +969,26 @@ impl Dictation {
         forced: Option<&str>,
         command: bool,
     ) -> Option<JoinHandle<Processed>> {
-        // 미리보기 패널이 열려 있으면 녹음 단축키(전용 단축키도)는 고른 조각의 다시 말하기다(D-61). 패널이 키를 잃었어도
-        // 같다. 프로필은 원래 발화의 것이다. 명령 방식의 패널은 다시 말할 조각이 없고(다시 쓴 글이다), 명령 단축키는 새
-        // 명령이라 패널이 열린 동안 받지 않는다 — `retry_last` 처럼 거절하고 알린다.
+        // 미리보기 패널이 열려 있으면 녹음 단축키(전용 단축키도)는 패널의 글을 말로 고친다(D-61). 패널이 키를 잃었어도
+        // 같다. 프로필은 원래 발화의 것이다. 명령 단축키는 패널이 열린 동안 받지 않는다 — `retry_last` 처럼 거절하고
+        // 알린다.
         let panel = {
             let mut state = self.lock();
             if state.recording.is_some() {
                 return None;
             }
-            let panel = state.preview.as_ref().map(|open| open.command.is_some());
+            let panel = state.preview.is_some();
             // 패널이 없는 것을 본 잠금 안에서 자리를 잡는다. 마이크를 여는 동안 앞 발화의 패널이 열리지 않는다.
-            state.starting = panel.is_none();
+            state.starting = !panel;
             panel
         };
-        if let Some(command_panel) = panel {
-            if command || command_panel {
+        if panel {
+            if command {
                 self.ports.hotkeys.recording_ended();
-                self.refused_while_preview(if command { "edit_selection" } else { "record" });
-            } else {
-                self.start_respeak();
+                self.refused_while_preview("edit_selection");
+            } else if let Err(error) = self.start_voice(None) {
+                tracing::info!(%error, "voice edit not started");
+                self.ports.hotkeys.recording_ended();
             }
             return None;
         }
@@ -1126,7 +1143,7 @@ impl Dictation {
             retry: false,
             audio: None,
             this_time: Arc::default(),
-            respeak: None,
+            voice: false,
             selection: Arc::clone(&slot),
             command,
             integrated: sent,
@@ -1231,7 +1248,7 @@ impl Dictation {
             stages,
         };
         state.processing_pills.insert(id, pill.clone());
-        if state.recording.is_some() {
+        if state.processing_pill_hidden() {
             return;
         }
         self.ports.ui.pill(pill);
@@ -1448,7 +1465,7 @@ impl Dictation {
             let state = self.lock();
             state.recording.as_ref().and_then(|a| {
                 // 명령 방식은 선택 텍스트가 고칠 대상이라 뺄 수 없다(`Backspace` 를 등록하지도 않는다).
-                if a.job.respeak.is_some() || a.job.command {
+                if a.job.voice || a.job.command {
                     return None;
                 }
                 let dropped = a.job.selection.drop_selection();
@@ -1500,7 +1517,7 @@ impl Dictation {
     }
 
     /// 녹음 중이면 `at` 에 끝내고 제출한다(단축키 `finish_recording`, 알약의 「완료」). 이번 발화의 입력 방식대로 입력하거나
-    /// 미리보기를 연다. 패널의 다시 말하기도 끝낸다. 녹음 중이 아니면 아무것도 하지 않는다.
+    /// 미리보기를 연다. 패널의 음성 수정도 끝낸다. 녹음 중이 아니면 아무것도 하지 않는다.
     ///
     /// `only` 가 있으면 그 발화의 녹음일 때만 끝낸다. 늦게 온 알약의 클릭이 다음 녹음을 끝내지 않게 한다.
     pub fn finish_recording(
@@ -1531,8 +1548,8 @@ impl Dictation {
             ..
         } = active;
         partial.close();
-        if let Some(index) = job.respeak {
-            return self.finish_respeak(session, source, job, index, released_at);
+        if job.voice {
+            return self.finish_voice(session, source, job, released_at);
         }
         // `AudioSource::stop` 은 여러 번 불러도 된다. `finish_at` 이 한 번 더 부른다. 명령 방식의 녹음(지시)은
         // `retry_last` 로 남기지 않는다 — 다시 처리는 받아쓰기라 지시를 글로 넣게 된다. 최근 오디오 보관(D-17)에는
@@ -1580,7 +1597,7 @@ impl Dictation {
             // 보낸다(`show_stage` 와 같다).
             let mut state = self.lock();
             state.processing_pills.insert(job.id, pill.clone());
-            if state.recording.is_none() {
+            if !state.processing_pill_hidden() {
                 self.ports.ui.pill(pill);
             }
         }
@@ -1726,7 +1743,7 @@ impl Dictation {
             // 다시 처리한 새 행도 같은 녹음을 제 ID 로 남긴다(보관을 켰으면).
             audio: Some(Arc::clone(&audio.pcm)),
             this_time: Arc::default(),
-            respeak: None,
+            voice: false,
             selection: slot,
             command: false,
             integrated: sent,
@@ -1758,24 +1775,25 @@ impl Dictation {
         let (active, processing) = {
             let mut state = self.lock();
             if let Some(open) = state.preview.as_mut() {
-                // 패널 안의 다시 정리·다시 말하기가 돌면 그것만 멈추고 패널은 남긴다(D-61, D-59 의 예외).
-                if let Some(task) = open.task.as_ref() {
+                let panel = open.id;
+                // 패널 안의 다시 정리·음성 수정이 돌면 그것만 멈추고 패널은 남긴다(D-61, D-59 의 예외). 작업이 멈추기를
+                // 기다리지 않고 바로 비운다 — 늦게 온 결과는 작업이 없어 버려진다.
+                if let Some(task) = open.end_task() {
                     task.cancel.cancel();
-                    tracing::info!(utterance = %open.id, "global cancel stops the panel task");
-                    let respeaking = state.end_recording(|active| active.job.respeak.is_some());
+                    tracing::info!(utterance = %panel, "global cancel stops the panel task");
+                    let voice = state.end_recording(|active| active.job.voice);
                     drop(state);
-                    if let Some(active) = respeaking {
-                        self.recording_ended.notify_waiters();
-                        active.session.cancel();
-                        self.ports.hotkeys.recording_ended();
-                        drop(self.finish(active, Instant::now()));
+                    if let Some(active) = voice {
+                        self.drop_voice(active);
                     }
+                    self.sync_busy();
+                    self.ports.ui.preview_changed(panel);
                     return;
                 }
                 if let Some(decide) = open.decision.take() {
                     let _ = decide.send(Decision::Cancel);
                 }
-                tracing::info!(utterance = %open.id, "global cancel closes the preview");
+                tracing::info!(utterance = %panel, "global cancel closes the preview");
                 return;
             }
             let recording = state.recording.is_some();
@@ -1797,6 +1815,14 @@ impl Dictation {
             self.ports.hotkeys.recording_ended();
             drop(self.finish(active, Instant::now()));
         }
+    }
+
+    /// 음성 수정의 녹음을 버린다([`State::end_recording`] 으로 꺼낸 것).
+    fn drop_voice(self: &Arc<Self>, active: Active) {
+        self.recording_ended.notify_waiters();
+        active.session.cancel();
+        self.ports.hotkeys.recording_ended();
+        drop(self.finish(active, Instant::now()));
     }
 
     /// 최근 오디오 보관(D-17): 녹음을 시작할 때의 구성과 지금 구성이 둘 다 켰으면 이 발화의 녹음을 남기고 `audio_path`
@@ -1937,7 +1963,7 @@ impl Dictation {
         }
         // `outcome` 은 녹음이 끝난 뒤 온 취소도 본다. 입력 중(앞 붙여넣기를 기다리는 동안)에 온 취소는 `deliver`
         // 가 넘긴 세션 취소 신호를 platform 이 다시 본다.
-        let mut edited: Option<PreviewDraft> = None;
+        let mut edited: Option<EditedText> = None;
         // 명령 방식에서 체인이 모두 실패하면 `raw` 는 받아쓴 지시라 넣지 않는다(D-66).
         let rewrite_failed = (job.command && matches!(trace.outcome(), Outcome::Insert(_)))
             .then(|| command::on_chain_failure(trace.llm.as_ref().map(|l| &l.output)))
@@ -1952,12 +1978,11 @@ impl Dictation {
                 let context = context
                     .as_ref()
                     .expect("a command always has its selection");
-                let (status, notice, draft) = self
+                // 고친 글은 수정 로그에 남긴다 — `paste_last` 가 사용자가 만든 글을 붙인다.
+                let (status, notice, kept) = self
                     .deliver_command(&job, &mut trace, &text, latency_from, context, profile)
                     .await;
-                // 명령 방식의 편집은 수정 로그에 남기지 않는다 — 수정 로그의 쌍(LLM 입력 → 원한 결과)이 정리 예시가 되는데,
-                // 명령 방식의 LLM 입력은 지시다.
-                drop(draft);
+                edited = kept;
                 (status, notice)
             }
             Outcome::Cancelled => (UtteranceStatus::Cancelled, None),
@@ -1991,7 +2016,7 @@ impl Dictation {
                         .await
                     {
                         Previewed::Insert {
-                            draft,
+                            edited: kept,
                             enter,
                             started_in,
                             hold_keys,
@@ -2003,12 +2028,12 @@ impl Dictation {
                                 context.as_ref(),
                                 started_in.is_same_target(&job.focus),
                             );
-                            let inserted = draft.text().expose().clone();
-                            edited = Some(draft);
+                            let inserted = kept.text.expose().clone();
+                            edited = Some(kept);
                             Some((inserted, started_in, Turn::Panel(turn), Duration::ZERO))
                         }
-                        Previewed::Cancelled { draft } => {
-                            edited = draft;
+                        Previewed::Cancelled { edited: kept } => {
+                            edited = kept;
                             None
                         }
                     }
@@ -2059,8 +2084,8 @@ impl Dictation {
         }
         match self.ctx.traces.record(&trace, status).wait().await {
             Ok(()) => {
-                if let Some(draft) = edited {
-                    self.save_preview_correction(id, draft).await;
+                if let Some(edited) = edited {
+                    self.save_preview_correction(id, edited).await;
                 }
             }
             Err(error) => tracing::warn!(utterance = %id, %error, "trace not recorded"),
@@ -2108,15 +2133,18 @@ impl Dictation {
             .map_or_else(|| text.to_owned(), |r| r.text.expose().clone());
         let (header, summary) =
             preview::header_and_summary(trace, job.pill.clone(), job.focus.app_id.clone());
-        // 명령 방식의 조각은 다시 쓴 글이고 그 LLM 입력(지시)과 맞출 것이 없다. 조각의 「원문」은 조각 자신이다 — `R`
-        // 은 막고, 말투 표시도 생기지 않는다.
-        let aligned_to = if command.is_some() { text } else { &input };
         let (decide, decision) = tokio::sync::oneshot::channel();
         let open = OpenPreview {
             id: job.id,
-            draft: PreviewDraft::new(text, aligned_to),
-            header,
-            summary,
+            draft: Draft::new(text),
+            results: vec![PanelResult {
+                text: Sensitive::new(newlines(text)),
+                header,
+                summary,
+                profile_id: job.choice.as_ref().map(|c| c.id.clone()),
+                cleaned: None,
+            }],
+            input: Sensitive::new(input),
             focus: job.focus.clone(),
             // 명령 방식은 다른 앱에 넣지 않는다 — 대체할 선택은 녹음을 시작한 앱에 있다.
             follow_focus: command.is_none()
@@ -2125,27 +2153,26 @@ impl Dictation {
             replaceable: command.is_none_or(command::replaceable),
             decision: Some(decide),
             has_key: false,
-            selected: 0,
             origin: Origin {
                 assembly: Arc::clone(&job.assembly),
                 choice: job.choice.clone(),
                 pill: job.pill.clone(),
-                // 명령 방식은 다시 정리·다시 말하기를 받지 않아 맥락으로 쓸 일이 없다.
+                // 명령 방식의 선택은 맥락이 아니라 다시 쓸 글이다.
                 selection: job
                     .selection
                     .context()
                     .filter(|_| command.is_none())
                     .map(|c| c.text),
             },
-            current_profile: job.choice.as_ref().map(|c| c.id.clone()),
             task: None,
+            outcome: None,
             note: None,
-            recleaned: None,
+            behind: Vec::new(),
             generation: 0,
         };
         let Some((turn, waited)) = self.open_in_turn(job, open).await else {
             trace.kept_when_cancelled = true;
-            return Previewed::Cancelled { draft: None };
+            return Previewed::Cancelled { edited: None };
         };
         // 패널만 남아도 키를 얻기 전까지 `cancel` 은 둔다(D-59).
         self.sync_busy();
@@ -2158,45 +2185,50 @@ impl Dictation {
             decision = decision => decision.unwrap_or(Decision::Cancel),
             () = job.cancel.cancelled() => Decision::Cancel,
         };
-        let (open, respeaking) = {
+        let (open, voice) = {
             let mut state = self.lock();
             let open = state.preview.take();
             // 패널과 함께 패널 안의 작업도 끝낸다(앱 종료·발화 취소로 닫힐 때). 입력은 작업 중에 받지 않는다.
-            let respeaking = state.end_recording(|active| active.job.respeak.is_some());
-            (open, respeaking)
+            let voice = state.end_recording(|active| active.job.voice);
+            (open, voice)
         };
         if let Some(task) = open.as_ref().and_then(|o| o.task.as_ref()) {
             task.cancel.cancel();
         }
-        if let Some(active) = respeaking {
-            self.recording_ended.notify_waiters();
-            active.session.cancel();
-            self.ports.hotkeys.recording_ended();
-            drop(self.finish(active, Instant::now()));
+        if let Some(active) = voice {
+            self.drop_voice(active);
         }
         // 붙여넣기보다 먼저 닫는다 — 패널이 키 윈도로 남으면 붙여넣기 키가 패널로 간다.
         self.ports.ui.preview(None);
-        let Some(open) = open else {
-            return Previewed::Cancelled { draft: None };
+        {
+            let state = self.lock();
+            if let Some(pill) = state.pill_after_panel(job.id) {
+                self.ports.ui.pill(pill);
+            }
+            drop(state);
+        }
+        let Some(mut open) = open else {
+            return Previewed::Cancelled { edited: None };
         };
-        // 다시 정리했으면 발화의 LLM 기록·`final_text` 는 마지막 정리의 것이다(D-61 「기록」).
-        if let Some(cleaned) = open.recleaned {
+        // 다시 정리했으면 발화의 LLM 기록·`final_text` 는 지금 글이 나온 정리의 것이다(D-61 「기록」). 다시 정리를 되돌렸으면
+        // 앞 정리의 것이다.
+        if let Some(cleaned) = open.take_cleaned() {
             trace.llm = cleaned.llm;
             trace.tone = cleaned.tone;
             trace.llm_skipped_reason = cleaned.skipped_reason;
         }
-        let draft = open.draft;
-        let empty = draft.text().expose().trim().is_empty();
+        let edited = open.edited();
+        let empty = edited.is_blank();
         let cancelled = empty || matches!(decision, Decision::Cancel);
         trace.preview = Some(PreviewRecord {
             preview_ms: u64::try_from(opened_at.elapsed().as_millis()).unwrap_or(u64::MAX),
-            edit_count: draft.edit_count(),
+            edit_count: edited.edit_count(),
             cancelled,
         });
         tracing::info!(
             utterance = %job.id,
             cancelled,
-            edits = draft.edit_count(),
+            edits = edited.edit_count(),
             "preview closed"
         );
         match decision {
@@ -2214,14 +2246,16 @@ impl Dictation {
                     Target::Current(now) => now,
                 };
                 Previewed::Insert {
-                    draft,
+                    edited,
                     enter,
                     started_in,
                     hold_keys,
                     turn,
                 }
             }
-            _ => Previewed::Cancelled { draft: Some(draft) },
+            _ => Previewed::Cancelled {
+                edited: Some(edited),
+            },
         }
     }
 
@@ -2317,7 +2351,7 @@ impl Dictation {
     /// 명령 방식(selection-context.md 「명령 방식」)의 결과를 넣는다: 늘 미리보기로 원래 선택과 새 텍스트를 나란히
     /// 보이고, 넣으면 선택 영역이 아직 같은지(같은 앱, 같은 글자) 확인한 뒤 붙여넣어 대체한다. 바뀌었으면 클립보드에만
     /// 남기고 알린다. 대체라 선택을 접지 않고 띄어쓰기도 두지 않는다. 프로필 `press_enter`·`on_focus_change: paste` 는
-    /// 쓰지 않는다 — Enter 는 `⌘Enter` 로 이번만 누른다. 기록 상태·알림과 패널의 편집 결과를 돌려준다.
+    /// 쓰지 않는다 — Enter 는 `⌘⇧Enter` 로 이번만 누른다. 기록 상태·알림과 패널의 편집 결과를 돌려준다.
     async fn deliver_command(
         self: &Arc<Self>,
         job: &Job,
@@ -2326,7 +2360,7 @@ impl Dictation {
         latency_from: Instant,
         context: &SelectionContext,
         profile: Option<&Profile>,
-    ) -> (UtteranceStatus, Option<Notice>, Option<PreviewDraft>) {
+    ) -> (UtteranceStatus, Option<Notice>, Option<EditedText>) {
         let mut options = insert_options(profile.map(|p| &p.output), self.ctx.platform);
         options.paste.press_enter = false;
         options.paste.keep_selection = KeepSelection::Off;
@@ -2343,15 +2377,15 @@ impl Dictation {
                 Some(context),
             )
             .await;
-        let (draft, enter, hold_keys, turn) = match previewed {
+        let (edited, enter, hold_keys, turn) = match previewed {
             Previewed::Insert {
-                draft,
+                edited,
                 enter,
                 hold_keys,
                 turn,
                 ..
-            } => (draft, enter, hold_keys, turn),
-            Previewed::Cancelled { draft } => return (UtteranceStatus::Cancelled, None, draft),
+            } => (edited, enter, hold_keys, turn),
+            Previewed::Cancelled { edited } => return (UtteranceStatus::Cancelled, None, edited),
         };
         options.paste.press_enter = enter;
         options.hold_keys = hold_keys;
@@ -2363,7 +2397,7 @@ impl Dictation {
         if not_editable || changed {
             options.hold_keys = true;
         }
-        let inserted = draft.text().expose().clone();
+        let inserted = edited.text.expose().clone();
         let delivery = self
             .deliver(
                 inserted,
@@ -2381,7 +2415,7 @@ impl Dictation {
                 *reason = ClipboardReason::SelectionChanged;
             }
         }
-        (status, notice, Some(draft))
+        (status, notice, Some(edited))
     }
 
     /// 넣기 직전에 녹음을 시작한 앱에 같은 선택이 아직 있는지 본다(「명령 방식」). 접근성으로 읽었으면 접근성으로, 복사
@@ -2485,16 +2519,16 @@ impl Dictation {
         .await;
     }
 
-    /// 미리보기에서 고친 결과를 수정 로그에 남긴다(`source = preview_edit`, 조각별 조작). 발화 행을 쓴 뒤에 부른다(외래 키).
-    async fn save_preview_correction(&self, id: UtteranceId, draft: PreviewDraft) {
-        if !draft.changed() || draft.text().expose().trim().is_empty() {
+    /// 미리보기에서 고친 결과를 수정 로그에 남긴다(`source = preview_edit`, 조작 목록). 발화 행을 쓴 뒤에 부른다(외래 키).
+    async fn save_preview_correction(&self, id: UtteranceId, edited: EditedText) {
+        if !edited.is_correction() {
             return;
         }
         let store = Arc::clone(&self.ctx.store);
         let device = self.ctx.device_id;
         let saved = tokio::task::spawn_blocking(move || {
             history::with_store(&store, |s| {
-                history::save_preview_correction(s, device, id, &draft.text(), &draft.ops_json())
+                history::save_preview_correction(s, device, id, &edited.text, &edited.ops_json())
             })
         })
         .await;
@@ -2508,7 +2542,7 @@ impl Dictation {
     }
 
     /// 녹음 중인 발화의 「이번만 미리보기」를 켜고 끄고 알약에 보인다(단축키 `preview_once`, 알약의 「미리보기」). 이미 입력
-    /// 방식이 정해진 녹음(프로필이 `preview`, 명령 방식, 고칠 수 없거나 모르는 선택, 패널의 다시 말하기)은 바꾸지 않는다.
+    /// 방식이 정해진 녹음(프로필이 `preview`, 명령 방식, 고칠 수 없거나 모르는 선택, 패널의 음성 수정)은 바꾸지 않는다.
     /// 녹음 중이 아니면(녹음이 끝나는 순간에 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
     ///
     /// `only` 가 있으면 그 발화의 녹음일 때만 바꾼다. 늦게 온 알약의 클릭이 다음 녹음을 바꾸지 않게 한다.
@@ -2589,30 +2623,39 @@ impl Dictation {
             .ok_or(PreviewError::NotOpen)
     }
 
-    /// 패널 조작 하나(고치기, 원문으로, 지우기, 전체 편집, 조각 고르기). 다시 정리·다시 말하기 중이면 고르기 말고는
-    /// 받지 않는다(`Busy`).
-    pub fn preview_apply(&self, op: &PreviewOp) -> Result<PreviewView, PreviewError> {
-        let assembly = (self.ctx.assembly)();
-        let mut state = self.lock();
-        let open = state.preview.as_mut().ok_or(PreviewError::NotOpen)?;
-        op.apply(open)?;
-        state.preview_view(&assembly).ok_or(PreviewError::NotOpen)
+    /// 에디터의 글을 받아 둔다. 전역 `cancel` 과 앱 종료는 이 사본을 기록한다(D-92). 낡은 것과 작업이 글을 정한 뒤의 것은
+    /// 조용히 버린다.
+    pub fn preview_sync(&self, sync: PreviewSync) -> Result<(), PreviewError> {
+        let (id, synced) = {
+            let mut state = self.lock();
+            let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
+            (open.id, open.sync(sync)?)
+        };
+        self.text_locked.notify_waiters();
+        if synced == (Synced::Taken { view_changed: true }) {
+            self.ports.ui.preview_changed(id);
+        }
+        Ok(())
     }
 
-    /// `Enter`(`enter` 면 `⌘Enter`). 녹음을 시작한 앱이 더 이상 앞에 없으면 넣지 않고 어디에 넣을지 묻는다 — 화면이
-    /// `target` 을 골라 다시 부른다(floating-ui.md 「포커스 처리」 끝 문단). 프로필이 `on_focus_change: paste` 면 묻지 않고
-    /// 지금 앱에 넣는다. 블로킹이다(포커스 앱을 읽는다).
+    /// `⌘Enter`(`enter` 면 `⌘⇧Enter`). `sync` 의 글을 넣는다 — 아직 보내는 중인 [`Self::preview_sync`] 를 기다리지 않아도
+    /// 마지막 글이다. 녹음을 시작한 앱이 더 이상 앞에 없으면 넣지 않고 어디에 넣을지 묻는다 — 화면이 `target` 을 골라 다시
+    /// 부른다(floating-ui.md 「포커스 처리」 끝 문단). 프로필이 `on_focus_change: paste` 면 묻지 않고 지금 앱에 넣는다.
+    /// 블로킹이다(포커스 앱을 읽는다).
     pub fn preview_submit(
         &self,
+        sync: PreviewSync,
         enter: bool,
         target: Option<PreviewTarget>,
     ) -> Result<PreviewSubmit, PreviewError> {
         let (focus, follow, command) = {
-            let state = self.lock();
-            let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
-            if open.task.is_some() {
+            let mut state = self.lock();
+            let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
+            // 아직 보지 못한 결과가 사본에 들어 있다. 사용자가 본 적 없는 글을 넣지 않는다.
+            if open.task.is_some() || open.unseen(&sync) {
                 return Err(PreviewError::Busy);
             }
+            open.sync(sync)?;
             (
                 open.focus.clone(),
                 open.follow_focus,
@@ -2640,11 +2683,12 @@ impl Dictation {
             }
             _ => Target::Original { reactivate: false },
         };
+        // 포커스 앱을 읽는 사이 녹음 단축키가 음성 수정을 시작했을 수 있다.
         self.decide_preview(Decision::Insert { enter, target })?;
         Ok(PreviewSubmit::Inserting)
     }
 
-    /// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). 다시 정리·다시 말하기 중이면 그 작업만 멈추고
+    /// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). 다시 정리·음성 수정 중이면 그 작업만 멈추고
     /// 패널은 남긴다(D-61) — 전역 `cancel` 과 같다.
     pub fn preview_cancel(self: &Arc<Self>) -> Result<(), PreviewError> {
         let _entered = self.entered();
@@ -2660,7 +2704,7 @@ impl Dictation {
         self.decide_preview(Decision::Cancel)
     }
 
-    /// `1`~`9`: 전체를 그 번호의 프로필로 다시 정리한다(D-61). 번호는 지금 구성의 켜진 프로필 앞 9개다. 정리는 따로
+    /// `⌘1`~`⌘9`: 전체를 그 번호의 프로필로 다시 정리한다(D-61). 번호는 지금 구성의 켜진 프로필 앞 9개다. 정리는 따로
     /// 돌고, 끝나면 패널을 다시 채우고 [`UiEvents::preview_changed`] 로 알린다. 돌려주는 것은 「정리 중」 상태다.
     pub fn preview_reclean(self: &Arc<Self>, number: u32) -> Result<PreviewView, PreviewError> {
         let _entered = self.entered();
@@ -2675,14 +2719,12 @@ impl Dictation {
         let cancel = CancelToken::new();
         let (id, input, generation) = {
             let mut state = self.lock();
-            let open = state.preview.as_mut().ok_or(PreviewError::NotOpen)?;
+            let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
             if open.task.is_some() {
                 return Err(PreviewError::Busy);
             }
-            open.generation += 1;
-            open.note = None;
-            open.task = Some(PanelTask {
-                kind: PanelTaskKind::Reclean {
+            let generation = open.begin(
+                PanelTaskKind::Reclean {
                     profile_id: profile.id.clone(),
                     profile: profile.display_name().to_owned(),
                     name_is_default: crate::default_profile_name::is_default_name(
@@ -2691,10 +2733,9 @@ impl Dictation {
                     ),
                     loading_model: false,
                 },
-                cancel: cancel.clone(),
-                generation: open.generation,
-            });
-            (open.id, open.draft.input().clone(), open.generation)
+                cancel.clone(),
+            );
+            (open.id, open.input.clone(), generation)
         };
         tracing::info!(utterance = %id, profile = profile.id, "preview reclean started");
         let this = Arc::clone(self);
@@ -2728,14 +2769,10 @@ impl Dictation {
             )
             .await;
         let mut state = self.lock();
-        let Some(open) = state
-            .preview
-            .as_mut()
-            .filter(|o| o.id == id && o.task.as_ref().is_some_and(|t| t.generation == generation))
-        else {
+        let Some(open) = state.panel_task(id, generation) else {
             return;
         };
-        open.task = None;
+        open.end_task();
         let outcome = if cancel.is_cancelled() {
             "cancelled"
         } else {
@@ -2759,8 +2796,8 @@ impl Dictation {
         self.ports.ui.preview_changed(id);
     }
 
-    /// 패널의 다시 정리·다시 말하기가 한 번 정리한다(D-61). 알약이 아니라 패널에 「모델을 올리는 중」을 보인다(D-60).
-    // 다시 정리·다시 말하기가 서로 다른 구성·프로필·입력·예산 기준으로 부른다. 묶을 구조체는 이 한 곳에서만 쓰여 인자로 둔다.
+    /// 패널의 다시 정리·음성 수정이 한 번 정리한다(D-61). 알약이 아니라 패널에 「모델을 올리는 중」을 보인다(D-60).
+    // 다시 정리·음성 수정이 서로 다른 구성·프로필·입력·예산 기준으로 부른다. 묶을 구조체는 이 한 곳에서만 쓰여 인자로 둔다.
     #[allow(clippy::too_many_arguments)]
     async fn clean_for_panel(
         &self,
@@ -2792,7 +2829,7 @@ impl Dictation {
             }
         };
         let prompts = &assembly.config().prompts;
-        // 다시 정리·다시 말하기도 원래 발화의 선택 텍스트를 맥락으로 쓴다(D-20).
+        // 다시 정리·음성 수정도 원래 발화의 선택 텍스트를 맥락으로 쓴다(D-20).
         let selected = self
             .lock()
             .preview
@@ -2838,60 +2875,63 @@ impl Dictation {
         {
             let mut state = self.lock();
             let Some(task) = state
-                .preview
-                .as_mut()
-                .filter(|o| o.id == id)
-                .and_then(|o| o.task.as_mut())
-                .filter(|t| t.generation == generation)
+                .panel_task(id, generation)
+                .and_then(|open| open.task.as_mut())
             else {
                 return;
             };
-            if let PanelTaskKind::Reclean { loading_model, .. } = &mut task.kind {
-                *loading_model = true;
+            match &mut task.kind {
+                PanelTaskKind::Reclean { loading_model, .. } => *loading_model = true,
+                PanelTaskKind::Voice { stage, .. } => {
+                    *stage = VoiceStage::Cleaning {
+                        loading_model: true,
+                    };
+                }
             }
         }
         self.ports.ui.preview_changed(id);
     }
 
-    /// 보기 모드의 `Space` 를 0.3초 넘게 누르고 있다(화면이 잰다): 고른 조각의 다시 말하기를 시작한다(D-61).
-    pub fn preview_respeak_start(self: &Arc<Self>) -> Result<(), PreviewError> {
+    /// 패널의 단추·단축키로 음성 수정을 시작한다(D-92). 지시로 고치는 목적은 받지 않고, 다시 녹음은 선택이 있어야 한다.
+    pub fn preview_voice_start(self: &Arc<Self>, purpose: EditPurpose) -> Result<(), PreviewError> {
         let _entered = self.entered();
-        self.refuse_in_command_panel()?;
         {
-            let state = self.lock();
-            let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
-            if open.task.is_some() || state.recording.is_some() {
-                return Err(PreviewError::Busy);
+            let mut state = self.lock();
+            let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
+            let allowed = match purpose {
+                EditPurpose::All | EditPurpose::Selection => false,
+                EditPurpose::Respeak => open.purpose_by_key() == EditPurpose::Respeak,
+                EditPurpose::Append => true,
+            };
+            if !allowed {
+                return Err(PreviewError::Purpose);
             }
         }
-        self.start_respeak();
-        Ok(())
+        self.start_voice(Some(purpose))
     }
 
-    /// `Space` 를 뗐다: 다시 말하기 녹음을 끝낸다. 다시 말하기 녹음이 아니면 아무것도 하지 않는다.
-    pub fn preview_respeak_stop(self: &Arc<Self>) {
+    /// 음성 수정의 녹음을 끝낸다(패널의 「완료」). 그런 녹음이 없으면 아무것도 하지 않는다.
+    pub fn preview_voice_stop(self: &Arc<Self>) {
         let _entered = self.entered();
-        let active = self.end_recording(|active| active.job.respeak.is_some());
-        if let Some(mut active) = active {
-            active.job.record_style = Some(RecordStyle::of_stop(true));
+        if let Some(mut active) = self.end_recording(|active| active.job.voice) {
+            active.job.record_style = Some(RecordStyle::Tapped);
+            // 녹음 단축키가 시작한 녹음일 수 있다([`Self::finish_recording`] 과 같다).
+            self.ports.hotkeys.recording_ended();
             drop(self.finish(active, Instant::now()));
         }
     }
 
-    /// 고른 조각의 다시 말하기 녹음을 시작한다(D-61). 원래 발화의 구성·프로필로 받아쓴다. 패널 작업이 이미 돌면
-    /// 아무것도 하지 않는다. 시작하지 못하면 알약에 까닭을 알린다(보통 녹음과 같다).
-    fn start_respeak(self: &Arc<Self>) {
-        let Some((origin, index, id)) = ({
-            let state = self.lock();
-            state
-                .preview
-                .as_ref()
-                .filter(|open| open.task.is_none() && state.recording.is_none())
-                .map(|open| (open.origin.clone(), open.selected, open.id))
-        }) else {
-            tracing::info!("respeak ignored while the panel is busy");
-            self.ports.hotkeys.recording_ended();
-            return;
+    /// 음성 수정의 녹음을 시작한다(D-61). 원래 발화의 구성·프로필로 받아쓴다. `purpose` 가 없으면(녹음 단축키) 선택이 있는지로
+    /// 정한다. 마이크나 모델 때문에 시작하지 못하면 패널에 까닭을 알린다.
+    fn start_voice(self: &Arc<Self>, purpose: Option<EditPurpose>) -> Result<(), PreviewError> {
+        let (origin, id) = {
+            let mut state = self.lock();
+            let recording = state.recording.is_some();
+            let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
+            if open.task.is_some() || recording {
+                return Err(PreviewError::Busy);
+            }
+            (open.origin.clone(), open.id)
         };
         let assembly = origin.assembly;
         let profile = origin
@@ -2910,16 +2950,15 @@ impl Dictation {
         let (chain, source) = match started {
             Ok(started) => started,
             Err(NotStarted { reason, detail }) => {
-                tracing::warn!(provider, %detail, "respeak not started");
+                tracing::warn!(provider, %detail, "voice edit not started");
                 self.ports.hotkeys.recording_ended();
                 self.notice(Notice::NotReady { reason });
-                return;
+                return Ok(());
             }
         };
-        let partial = Arc::new(Partial::open());
         let session = RecordingSession::start(
             Arc::clone(&source) as Arc<dyn AudioSource>,
-            tee_chain(&chain, &assembly, &partial, &self.ports.ui),
+            timed_chain(&chain, &assembly, |stt| stt),
             assembly.stt_settings(profile),
         );
         self.ports.llm.warm(&assembly, profile);
@@ -2934,104 +2973,95 @@ impl Dictation {
             retry: false,
             audio: None,
             this_time: Arc::default(),
-            respeak: Some(index),
+            voice: true,
             selection: Arc::default(),
             command: false,
-            // 다시 말하기는 패널의 조각 하나를 바꾸는 작업이라 단계별이다(통합 처리는 발화 하나를 처리한다).
+            // 패널의 글 일부를 바꾸는 작업이라 단계별이다(통합 처리는 발화 하나를 처리한다).
             integrated: None,
         };
+        // 받아쓰는 구성은 원래 발화의 것이지만 등록된 키는 지금 구성의 것이다.
+        let keys = pill_keys(&(self.ctx.assembly)());
         let active = Active {
             session,
             source,
             job,
-            partial,
+            partial: Arc::new(Partial::open()),
             started_at_ms: UnixMillis::now().0 as f64,
             warming: false,
-            // 받아쓰는 구성은 원래 발화의 것이지만 등록된 키는 지금 구성의 것이다.
-            keys: pill_keys(&(self.ctx.assembly)()),
+            keys,
         };
-        let respeak = active.job.id;
         {
             let mut state = self.lock();
+            let free = state.recording.is_none();
             let Some(open) = state
-                .preview
-                .as_mut()
-                .filter(|o| o.id == id && o.task.is_none())
+                .live_preview()
+                .filter(|open| free && open.id == id && open.task.is_none())
             else {
                 drop(state);
                 active.session.cancel();
-                self.ports.hotkeys.recording_ended();
-                return;
+                active.source.stop();
+                return Err(PreviewError::Busy);
             };
-            open.generation += 1;
-            open.note = None;
-            open.task = Some(PanelTask {
-                kind: PanelTaskKind::Respeak {
-                    index,
-                    recording: true,
+            let purpose_now = purpose.unwrap_or_else(|| open.purpose_by_key());
+            open.begin(
+                PanelTaskKind::Voice {
+                    purpose: purpose_now,
+                    by_key: purpose.is_none(),
+                    stage: VoiceStage::Recording {
+                        started_at_ms: active.started_at_ms,
+                        finish_key: active.keys.finish.clone(),
+                    },
                 },
-                cancel: active.job.cancel.clone(),
-                generation: open.generation,
-            });
+                active.job.cancel.clone(),
+            );
             // `retry_last` 의 녹음은 원래 발화의 것으로 둔다 — 보통 녹음과 달리 지우지 않는다.
             state.recording = Some(active);
         }
-        tracing::info!(utterance = %id, segment = index, provider, "respeak started");
+        tracing::info!(utterance = %id, provider, "voice edit started");
         self.sync_busy();
-        self.refresh_recording_pill(respeak);
         self.ports.ui.preview_changed(id);
+        Ok(())
     }
 
-    /// 다시 말하기 녹음을 끝냈다(키를 뗌·`Space` 뗌·취소). 받아쓰고 원래 프로필로 정리해 그 조각 하나만 바꾼다(D-61).
-    /// 발화 행은 만들지 않는다.
-    fn finish_respeak(
+    /// 음성 수정의 녹음을 끝냈다. 받아쓰고 원래 프로필로 정리해 고른 자리만 바꾼다(D-61). 발화 행은 만들지 않는다.
+    fn finish_voice(
         self: &Arc<Self>,
         session: RecordingSession,
         source: Arc<dyn Recording>,
         job: Job,
-        index: usize,
         released_at: Instant,
     ) -> JoinHandle<Processed> {
-        // 다시 말한 녹음은 `retry_last` 의 녹음으로 남기지 않는다.
+        // 이 녹음은 `retry_last` 의 녹음으로 남기지 않는다.
         source.stop();
         let finishing = session.finish_at(released_at);
         let job_id = job.id;
-        // 취소된 다시 말하기는 작업을 비우고 조각은 그대로 둔다. 아니면 「정리 중」으로 바꾼다.
-        let (panel, generation) = {
+        // 취소했으면 작업은 이미 비었다.
+        let running = {
             let mut state = self.lock();
-            let found = state.preview.as_mut().and_then(|open| {
+            state.live_preview().and_then(|open| {
+                let id = open.id;
                 let task = open.task.as_mut()?;
-                if !matches!(task.kind, PanelTaskKind::Respeak { .. }) {
+                let PanelTaskKind::Voice { stage, .. } = &mut task.kind else {
+                    return None;
+                };
+                if task.cancel.is_cancelled() {
                     return None;
                 }
-                if task.cancel.is_cancelled() {
-                    open.task = None;
-                    return Some((open.id, None));
-                }
-                if let PanelTaskKind::Respeak { recording, .. } = &mut task.kind {
-                    *recording = false;
-                }
-                Some((open.id, Some(task.generation)))
-            });
-            found.map_or((None, None), |(id, generation)| (Some(id), generation))
+                *stage = VoiceStage::Transcribing;
+                Some((id, task.generation))
+            })
         };
-        let pill = self.lock().pill_after_respeak();
-        if let Some(pill) = pill {
-            self.ports.ui.pill(pill);
-        }
         self.sync_busy();
-        if let Some(panel) = panel {
-            if generation.is_none() {
-                tracing::info!(utterance = %panel, segment = index, "respeak cancelled");
-            }
+        if let Some((panel, _)) = running {
             self.ports.ui.preview_changed(panel);
         }
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            let output = finishing.await;
-            if let (Some(panel), Some(generation)) = (panel, generation) {
-                this.process_respeak(panel, generation, job, index, output)
-                    .await;
+            if let Some((panel, generation)) = running {
+                let (output, ()) = tokio::join!(finishing, this.wait_for_text(panel, generation));
+                this.process_voice(panel, generation, job, output).await;
+            } else {
+                finishing.await;
             }
             // 발화가 아니라 패널의 작업이라 기록하지 않는다. 돌려주는 값은 시험과 로그용이다.
             Processed {
@@ -3041,14 +3071,48 @@ impl Dictation {
         })
     }
 
-    /// 다시 말한 녹음을 받아쓰고(사전 치환) 원래 프로필로 정리해 조각 `index` 를 바꾼다(D-61). 받아쓴 것이 없거나 실패하면
-    /// 조각은 그대로 두고 알림을 남긴다. 그 사이 패널이 닫혔거나 다른 작업이 시작됐으면 버린다.
-    async fn process_respeak(
-        self: Arc<Self>,
+    /// 에디터가 잠긴 글을 보낼 때까지 기다린다. 잠그라고 해도 한글 조합이 끝나야 잠기기 때문이다. 조합이 끝나지 않거나
+    /// 화면이 답하지 않으면 [`TEXT_LOCK_LIMIT`] 뒤에 마지막 사본으로 정한다 — 그 뒤에 바뀐 글에는 에디터가 결과를 넣지
+    /// 않는다([`PreviewOutcome::revision`]).
+    async fn wait_for_text(&self, panel: UtteranceId, generation: u64) {
+        let limit = tokio::time::sleep(TEXT_LOCK_LIMIT);
+        tokio::pin!(limit);
+        loop {
+            let locked = self.text_locked.notified();
+            tokio::pin!(locked);
+            // 상태를 보기 전에 걸어 둔다 — 본 뒤에 온 글의 알림을 놓치지 않는다.
+            locked.as_mut().enable();
+            {
+                let mut state = self.lock();
+                let task = state
+                    .panel_task(panel, generation)
+                    .and_then(|open| open.task.as_ref());
+                if task.is_none_or(|task| task.frozen) {
+                    return;
+                }
+            }
+            tokio::select! {
+                () = locked => {}
+                () = &mut limit => break,
+            }
+        }
+        let view_changed = self
+            .lock()
+            .panel_task(panel, generation)
+            .is_some_and(OpenPreview::freeze);
+        tracing::info!(utterance = %panel, "the editor did not lock in time");
+        if view_changed {
+            self.ports.ui.preview_changed(panel);
+        }
+    }
+
+    /// 말한 것을 받아쓰고(사전 치환) 원래 프로필로 정리해 글에 넣는다(D-61). 받아쓴 것이 없거나 실패하면 글은 그대로 두고
+    /// 알림을 남긴다. 정리만 실패하면 사전 치환까지 한 말을 넣는다. 그 사이 패널이 닫혔거나 작업을 취소했으면 버린다.
+    async fn process_voice(
+        self: &Arc<Self>,
         panel: UtteranceId,
         generation: u64,
         job: Job,
-        index: usize,
         output: SessionOutput,
     ) {
         let released_at = output.released_at;
@@ -3062,12 +3126,15 @@ impl Dictation {
                 mode: Some(UtteranceMode::Dictate),
             },
         );
-        let (text, llm_provider, mut outcome) = match trace.outcome() {
-            Outcome::Cancelled => (None, None, "cancelled"),
-            Outcome::Failed => (None, None, "stt_failed"),
-            Outcome::Empty => (None, None, "empty"),
+        let mut llm_provider = None;
+        // 받아쓴 말과, 정리가 실패한 말인지.
+        let heard: Result<(String, bool), PreviewNote> = match trace.outcome() {
+            Outcome::Cancelled => return self.end_voice(panel, generation),
+            Outcome::Failed => Err(PreviewNote::VoiceFailed),
+            Outcome::Empty => Err(PreviewNote::NothingHeard),
             Outcome::Insert(replaced) => {
                 let replaced = replaced.clone();
+                self.set_voice_cleaning(panel, generation);
                 let cleaned = self
                     .clean_for_panel(
                         panel,
@@ -3079,61 +3146,103 @@ impl Dictation {
                         &job.cancel,
                     )
                     .await;
-                let provider = match cleaned.llm.as_ref().map(|l| &l.output) {
+                let raw = match cleaned.llm.as_ref().map(|l| &l.output) {
                     Some(talkloft_core::LlmOutput::Provider { provider, .. }) => {
-                        Some(provider.clone())
+                        llm_provider = Some(provider.clone());
+                        false
                     }
-                    _ => None,
+                    Some(talkloft_core::LlmOutput::Raw { .. }) => true,
+                    _ => false,
                 };
                 match cleaned.text(&replaced) {
                     Some(text) if !job.cancel.is_cancelled() => {
-                        (Some(text.expose().clone()), provider, "replaced")
+                        Ok((newlines(text.expose().trim()), raw))
                     }
-                    _ => (None, provider, "cancelled"),
+                    _ => return self.end_voice(panel, generation),
                 }
             }
         };
-        {
+        let (purpose, outcome) = {
             let mut state = self.lock();
-            let Some(open) = state.preview.as_mut().filter(|o| {
-                o.id == panel && o.task.as_ref().is_some_and(|t| t.generation == generation)
-            }) else {
+            let Some(open) = state.panel_task(panel, generation) else {
                 return;
             };
-            open.task = None;
-            match outcome {
-                "replaced" => match text.as_deref().map(str::trim) {
-                    Some(text) if !text.is_empty() => {
-                        // 고른 조각이 패널에 없으면 바꾸지 못한다. 바꾼 것처럼 넘어가지 않고 알린다.
-                        if !open.draft.respeak(index, text) {
-                            outcome = "segment_gone";
-                            open.note = Some(PreviewNote::SegmentGone);
+            let Some(PanelTaskKind::Voice { purpose, .. }) = open.end_task().map(|t| t.kind) else {
+                return;
+            };
+            let outcome = match heard {
+                Ok((text, raw)) if !text.is_empty() => {
+                    let place = open.draft.target().and_then(|target| {
+                        let range = target.range(purpose.core())?;
+                        Some((range, target.spaced(purpose.core(), &text)))
+                    });
+                    let result = open.draft.result;
+                    let applied = place.is_some_and(|(range, insert)| {
+                        open.publish(purpose.kind(), range, insert.expose().clone(), result, raw)
+                    });
+                    match (applied, raw) {
+                        (false, _) => {
+                            open.note = Some(PreviewNote::VoiceFailed);
+                            "no_place"
                         }
+                        (true, true) => "raw",
+                        (true, false) => "applied",
                     }
-                    _ => {
-                        outcome = "empty";
-                        open.note = Some(PreviewNote::NothingHeard);
-                    }
-                },
-                "empty" => open.note = Some(PreviewNote::NothingHeard),
-                "stt_failed" => open.note = Some(PreviewNote::RespeakFailed),
-                _ => {}
-            }
-        }
+                }
+                Ok(_) | Err(PreviewNote::NothingHeard) => {
+                    open.note = Some(PreviewNote::NothingHeard);
+                    "empty"
+                }
+                Err(note) => {
+                    open.note = Some(note);
+                    "stt_failed"
+                }
+            };
+            (purpose, outcome)
+        };
         // 받아쓴 내용은 남기지 않는다(규칙 3).
         tracing::info!(
             utterance = %panel,
-            segment = index,
+            purpose = purpose.core().as_str(),
             stt_provider = stt_provider.as_deref(),
             llm_provider = llm_provider.as_deref(),
             outcome,
-            "preview respeak finished"
+            "preview voice edit finished"
         );
         self.ports.ui.preview_changed(panel);
     }
 
-    /// 명령 방식의 패널이면 다시 정리·다시 말하기를 받지 않는다(조각이 다시 쓴 글이라 다시 정리할 받아쓰기도, 다시 말할
-    /// 문장도 아니다).
+    /// 음성 수정이 받아쓰기를 마치고 정리를 시작한다.
+    fn set_voice_cleaning(&self, panel: UtteranceId, generation: u64) {
+        {
+            let mut state = self.lock();
+            let Some(PanelTaskKind::Voice { stage, .. }) = state
+                .panel_task(panel, generation)
+                .and_then(|open| open.task.as_mut())
+                .map(|task| &mut task.kind)
+            else {
+                return;
+            };
+            *stage = VoiceStage::Cleaning {
+                loading_model: false,
+            };
+        }
+        self.ports.ui.preview_changed(panel);
+    }
+
+    /// 결과 없이 끝난 음성 수정의 자리를 비운다.
+    fn end_voice(&self, panel: UtteranceId, generation: u64) {
+        let ended = self
+            .lock()
+            .panel_task(panel, generation)
+            .and_then(OpenPreview::end_task)
+            .is_some();
+        if ended {
+            self.ports.ui.preview_changed(panel);
+        }
+    }
+
+    /// 명령 방식의 패널이면 다시 정리를 받지 않는다(LLM 입력이 지시라 다시 정리할 받아쓰기가 없다).
     fn refuse_in_command_panel(&self) -> Result<(), PreviewError> {
         let state = self.lock();
         let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
@@ -3145,7 +3254,10 @@ impl Dictation {
 
     fn decide_preview(&self, decision: Decision) -> Result<(), PreviewError> {
         let mut state = self.lock();
-        let open = state.preview.as_mut().ok_or(PreviewError::NotOpen)?;
+        let open = state.live_preview().ok_or(PreviewError::NotOpen)?;
+        if open.task.is_some() {
+            return Err(PreviewError::Busy);
+        }
         if let Some(decide) = open.decision.take() {
             let _ = decide.send(decision);
         }
@@ -3258,10 +3370,10 @@ impl Dictation {
     }
 
     /// 처리 중 알약의 단계를 바꾼다(floating-ui.md 「상태와 화면」의 처리): 받아쓰기가 끝나면 정리, 정리 중에는 지금
-    /// 부르는 LLM 칸. 다음 녹음이 시작됐으면 알약은 그 녹음을 보이고 있으므로, 취소됐으면 알약이 곧 닫히므로 보내지
+    /// 부르는 LLM 칸. 다음 녹음이 시작됐으면 알약은 그 녹음을 보이고 있으므로, 패널이 열려 있으면 패널을 덮으므로, 취소됐으면 알약이 곧 닫히므로 보내지
     /// 않는다. 녹음 시작과 엇갈리지 않게 상태를 잠근 채 보낸다 — 녹음이 먼저 잡았으면 여기서 보지 않고, 여기가 먼저면
-    /// 녹음 알약이 뒤에 덮는다. 보내지 않아도 이 발화의 마지막 단계로 적어 둔다(다시 말하기 뒤 알약을 돌려줄 때 쓴다,
-    /// [`State::pill_after_respeak`]).
+    /// 녹음 알약이 뒤에 덮는다. 보내지 않아도 이 발화의 마지막 단계로 적어 둔다(패널이 닫힌 뒤 알약을 돌려줄 때 쓴다,
+    /// [`State::pill_after_panel`]).
     fn show_stage(
         &self,
         id: UtteranceId,
@@ -3279,7 +3391,7 @@ impl Dictation {
             stages: PROCESSING_STAGES,
         };
         state.processing_pills.insert(id, pill.clone());
-        if state.recording.is_some() {
+        if state.processing_pill_hidden() {
             return;
         }
         self.ports.ui.pill(pill);
@@ -3356,7 +3468,21 @@ impl Dictation {
             if state.retry_in_flight == Some(id) {
                 state.retry_in_flight = None;
             }
-            if state.recording.is_some() {
+            if let Some(panel) = state.live_preview().map(|open| open.id) {
+                // 알약은 패널을 덮는다. 알림을 패널 안에 보이고, 알림이 없어도 기다리는 받아쓰기 수를 다시 읽게 한다.
+                let notices: Vec<Notice> = state.carried.drain(..).chain(notice).collect();
+                if let Some(open) = state.live_preview() {
+                    for notice in notices {
+                        carry(&mut open.behind, notice);
+                    }
+                }
+                drop(state);
+                self.sync_busy();
+                self.ports.ui.preview_changed(panel);
+                return;
+            }
+            // 패널이 닫히는 중이면 패널의 발화가 끝날 때 보인다.
+            if state.recording.is_some() || state.preview.is_some() {
                 if let Some(notice) = notice {
                     carry(&mut state.carried, notice);
                 }
@@ -3485,13 +3611,23 @@ impl Dictation {
         true
     }
 
+    /// 알림 하나를 알약에 보인다. 패널이 열려 있으면 알약이 패널을 덮으므로 패널 안에 보인다. 녹음 중이면 보이지 않는다.
     fn notice(&self, notice: Notice) {
-        if !self.is_recording() {
+        let mut state = self.lock();
+        if let Some(open) = state.live_preview() {
+            open.note = Some(PreviewNote::Notice { notice });
+            let panel = open.id;
+            drop(state);
+            self.ports.ui.preview_changed(panel);
+            return;
+        }
+        if state.recording.is_none() {
             self.ports.ui.pill(PillState::Notice {
                 notice,
                 earlier: false,
             });
         }
+        drop(state);
     }
 
     /// 공개 진입점이 먼저 부른다. 녹음 시작(core 의 `RecordingSession::start`)·처리 작업(`tokio::spawn`)·준비
@@ -3531,8 +3667,8 @@ impl Drop for Starting {
 /// 미리보기를 닫은 결과.
 enum Previewed {
     Insert {
-        draft: PreviewDraft,
-        /// `⌘Enter`.
+        edited: EditedText,
+        /// `⌘⇧Enter`.
         enter: bool,
         started_in: FocusedApp,
         /// 패널이 상한 안에 화면에서 내려가지 않았다(D-63). 키를 보내지 않고 클립보드에만 남긴다.
@@ -3540,8 +3676,8 @@ enum Previewed {
         /// 패널의 차례. 입력을 마칠 때까지 쥔다.
         turn: PanelTurn,
     },
-    /// `Esc`, 다 지우고 입력, 앱 종료. 패널을 띄우기 전에 취소됐으면 `draft` 가 없다.
-    Cancelled { draft: Option<PreviewDraft> },
+    /// `Esc`, 다 지우고 입력, 앱 종료. 패널을 띄우기 전에 취소됐으면 `edited` 가 없다.
+    Cancelled { edited: Option<EditedText> },
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -3555,6 +3691,9 @@ const REACTIVATE_POLLS: u32 = 10;
 const PANEL_OFF_SCREEN_LIMIT: Duration = Duration::from_millis(500);
 const PANEL_OFF_SCREEN_POLL: Duration = Duration::from_millis(5);
 const REACTIVATE_POLL: Duration = Duration::from_millis(50);
+/// 음성 수정의 녹음이 끝난 뒤 에디터가 잠긴 글을 보내기를 기다리는 상한([`Dictation::wait_for_text`]). 화면은 조합이
+/// 끝나지 않으면 그 전에 스스로 끝낸다(`TextEditor` 의 잠금).
+const TEXT_LOCK_LIMIT: Duration = Duration::from_secs(1);
 
 /// 처리 작업이 `settle` 에 닿지 못하고 끝나면(패닉) 그 발화를 정리한다. 안 그러면 처리 중으로 남아 `retry_last` 가
 /// 앱을 다시 켤 때까지 무시되고 단축키가 바쁨으로 남는다. 알림은 띄우지 않는다(무엇이 잘못됐는지 모른다).

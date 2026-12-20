@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use talkloft_app::dictation::{
-    Context, Delivery, Dictation, HotkeyControl, LlmSource, NotStarted, Output, PendingReceipt,
-    Ports, PreviewOp, Recorder, Recording, SttSource, UiEvents,
+    Context, Delivery, Dictation, EditOpKind, HotkeyControl, LlmSource, NotStarted, Output,
+    PendingReceipt, Ports, PreviewSync, Recorder, Recording, SttSource, UiEvents,
 };
 use talkloft_app::events::{DictationFinished, EditSource, PillState, PillTranscriptChanged};
 use talkloft_audio::LevelCallback;
@@ -37,8 +37,10 @@ const CANARY: &str = "카나리아깃헙문장";
 const SPOKEN: &str = "카나리아깃헙문장 하나 둘 셋 넷";
 /// LLM 응답. 받아쓴 것과 다른 카나리아를 넣어 정리 단계의 내용도 따로 찾는다.
 const CLEANED: &str = "카나리아정리문장 하나 둘 셋 넷.";
-/// 미리보기에서 고친 조각.
+/// 미리보기에서 고친 글.
 const EDITED: &str = "카나리아편집문장.";
+/// 음성 수정으로 글이 된 것. 받아쓴 말은 [`SPOKEN`] 이고 정리 결과는 [`CLEANED`] 다.
+const VOICED: &str = "카나리아편집문장. 카나리아정리문장 하나 둘 셋 넷.";
 
 struct OneChunk(Mutex<VecDeque<AudioChunk>>, AtomicBool, tokio::sync::Notify);
 
@@ -271,7 +273,8 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
         held: false,
     };
     dictation.handle(&press(CommandKind::Start));
-    // 녹음 중 `Tab` 으로 미리보기에 보내 패널에서 한 조각을 고친 뒤 입력한다. 고친 텍스트도 일반 로그에 가면 안 된다.
+    // 녹음 중 `Tab` 으로 미리보기에 보내 패널에서 글을 고치고, 말로 덧붙인 뒤 입력한다. 화면이 보낸 글과 음성 수정의 결과도
+    // 일반 로그에 가면 안 된다.
     dictation.handle(&HotkeyCommand {
         action: HotkeyAction::Preview,
         kind: CommandKind::Trigger,
@@ -288,18 +291,50 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     assert!(opened, "preview did not open");
+    let utterance_id = dictation.preview_view().unwrap().utterance_id;
+    let sync = |revision, text: &str, ops, locked, seq| {
+        let end = u32::try_from(text.encode_utf16().count()).unwrap();
+        PreviewSync {
+            utterance_id: utterance_id.clone(),
+            revision,
+            text: text.into(),
+            from: end,
+            to: end,
+            head: end,
+            result: 0,
+            ops,
+            locked,
+            seq,
+        }
+    };
+    let edited = vec![EditOpKind::Edit];
     dictation
-        .preview_apply(&PreviewOp::Edit {
-            index: 0,
-            text: EDITED.into(),
-        })
+        .preview_sync(sync(1, EDITED, edited.clone(), false, 0))
         .unwrap();
-    dictation.preview_submit(false, None).unwrap();
+    dictation.handle(&press(CommandKind::Start));
+    dictation
+        .preview_sync(sync(2, EDITED, edited, true, 0))
+        .unwrap();
+    dictation.handle(&press(CommandKind::Stop));
+    let mut outcome = None;
+    for _ in 0..400 {
+        outcome = dictation.preview_view().unwrap().outcome;
+        if outcome.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let outcome = outcome.expect("the voice edit finishes");
+    // 실수로 찍어도 내용이 나오지 않는다.
+    let ops = vec![EditOpKind::Edit, EditOpKind::Append];
+    let last = sync(3, VOICED, ops, false, 1);
+    tracing::info!(?outcome, ?last, view = ?dictation.preview_view(), "preview types in a log line");
+    dictation.preview_submit(last, false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(done.status, talkloft_store::UtteranceStatus::Inserted);
     // 고친 결과는 수정 로그에 남았다(그 로그 줄은 블로킹 스레드에서 난다 — 아래 `correction saved`).
     let corrected = store.lock().unwrap().latest_correction(&done.id).unwrap();
-    assert_eq!(corrected.unwrap().corrected_text.expose(), EDITED);
+    assert_eq!(corrected.unwrap().corrected_text.expose(), VOICED);
     drop(dictation);
     // 쓰는 스레드를 닫아 남은 줄을 파일에 흘린다. 전역 구독자는 프로세스 끝까지 남는다.
     drop(logging);

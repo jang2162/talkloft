@@ -137,7 +137,7 @@ function previewView(output: PillOutput | null, keys: string | null): PillPrevie
 }
 
 /** 단추 옆 키. 자리가 좁아 수정 키 없는 `enter` 는 이름 대신 기호로 보인다. */
-function pillKeys(keys: string | null, mac: boolean): string | null {
+export function pillKeys(keys: string | null, mac: boolean): string | null {
   if (!keys) return null;
   return keys === "enter" ? "↵" : keyLabel(keys, mac);
 }

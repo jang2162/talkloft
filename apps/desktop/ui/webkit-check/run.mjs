@@ -1,4 +1,4 @@
-// 미리보기 에디터(src/preview/editor)를 앱과 같은 엔진(WebKit)과 같은 CSP 에서 확인한다. 화면 없이 돈다.
+// 미리보기 에디터(src/preview/editor)와 패널 전체(src/preview, 가짜 명령)를 앱과 같은 엔진(WebKit)과 같은 CSP 에서 확인한다. 화면 없이 돈다.
 //
 //   pnpm --filter talkloft-ui exec playwright install webkit   # 처음 한 번
 //   pnpm --filter talkloft-ui webkit-check [캡처를 둘 폴더]
@@ -148,7 +148,7 @@ function helpers() {
   };
 }
 
-async function open(text, { path = "/", dark = false } = {}) {
+async function open(text, { path = "/", dark = false, panel = null, lang = "ko" } = {}) {
   const page = await browser.newPage({
     viewport: { width: 560, height: 360 },
     deviceScaleFactor: 2,
@@ -158,10 +158,11 @@ async function open(text, { path = "/", dark = false } = {}) {
   page.on("pageerror", (e) => page.errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && page.errors.push(m.text()));
   await page.addInitScript(helpers);
-  await page.goto(`${origin}${path}?text=${encodeURIComponent(text)}`);
+  const query = new URLSearchParams({ text, ...(panel && { panel: "", lang, view: JSON.stringify(panel) }) });
+  await page.goto(`${origin}${path}?${query}`);
   await page.waitForSelector(".cm-content");
   await page.evaluate(async () => {
-    window.check.editor().focus();
+    window.h.view().focus();
     await window.h.settle();
   });
   return page;
@@ -474,6 +475,323 @@ try {
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".cm-selectionBackground")).backgroundColor), "rgb(31, 85, 99)");
     await shot(page, "5-dark");
   }, { dark: true });
+  // --- 패널 전체 ---
+
+  const calls = (page, ...names) =>
+    page.evaluate((list) => window.fake.calls.filter((c) => list.includes(c.cmd)), names);
+  const lastSync = (page) => page.evaluate(() => window.fake.syncs.at(-1));
+  const set = (page, patch) =>
+    page.evaluate(async (p) => {
+      await window.fake.set(p);
+      await window.h.settle();
+    }, patch);
+  const finish = (page, outcome, patch) =>
+    page.evaluate(async ([o, p]) => {
+      await window.fake.finish(o, p);
+      await window.h.settle();
+    }, [outcome, patch]);
+  const focused = (page) => page.evaluate(() => window.h.view().hasFocus);
+  const box = (page, selector) => page.evaluate((s) => document.querySelector(s)?.getBoundingClientRect().toJSON() ?? null, selector);
+  /** 넘치거나 잘린 줄이 없고, 패널이 창을 꼭 채운다. */
+  const fits = async (page) => {
+    const { x, y, width, height } = await box(page, ".preview");
+    assert.deepEqual([x, y, width, height], [0, 0, 560, 360]);
+    const over = await page.evaluate(() =>
+      [".preview-head", ".preview-keys", ".preview-voice"].filter((s) => {
+        const el = document.querySelector(s);
+        return el && el.scrollWidth > el.clientWidth;
+      }));
+    assert.deepEqual(over, []);
+    const keys = await box(page, ".preview-keys");
+    assert.ok(keys.bottom <= 360 && (await box(page, ".text-editor")).height >= 60);
+  };
+  const recording = (purpose) => ({
+    busy: { kind: "voice", purpose, stage: { kind: "recording", started_at_ms: Date.now() - 4200, finish_key: "enter" } },
+  });
+  const stage = (purpose, kind) => ({ busy: { kind: "voice", purpose, stage: { kind, loading_model: false } } });
+  const levels = (page) =>
+    page.evaluate(async () => {
+      await window.fake.emit("audio-levels", [0.1, 0.3, 0.5, 0.2, 0.6, 0.4, 0.2, 0.1, 0.3, 0.5, 0.3, 0.2, 0.1, 0.05]);
+      // 막대 높이가 움직여 간다.
+      await new Promise((done) => setTimeout(done, 120));
+    });
+  /** 상태 줄이 선택한 글의 가로 가운데에 있거나, 패널 끝에 걸려 그쪽으로 붙었다. 글이 두 줄에 걸치면 글 칸의 가운데다. */
+  const besideSelection = async (page) => {
+    const bar = await box(page, ".preview-voice.floating");
+    const [sel, lines] = [await page.evaluate(() => window.h.measured()), await box(page, ".text-editor")];
+    assert.ok(bar.top >= sel.bottom || bar.bottom <= sel.top, "선택을 덮지 않는다");
+    assert.ok(bar.left >= 8 && bar.right <= 552 && bar.top >= lines.top && bar.bottom <= lines.bottom);
+    const oneLine = sel.bottom - sel.top < 30;
+    const [left, right] = oneLine ? [sel.left, sel.right] : [lines.left, lines.right];
+    const wanted = Math.max(8, Math.min((left + right) / 2 - bar.width / 2, 552 - bar.width));
+    assert.ok(Math.abs(bar.left - wanted) <= 6, `가로 자리 ${bar.left} ≠ ${wanted}`);
+  };
+  const pick = (page, word) =>
+    page.evaluate((w) => {
+      const from = window.h.text().indexOf(w);
+      return window.h.select(from, from + w.length);
+    }, word);
+  const NOTE = "내일 오후 회의 전에 자료를 정리해서 공유해 주세요.\n로그인 화면은 리액트 훅으로 바꾸고, 테스트 코드도 추가해 주세요.";
+
+  await check("패널: 창을 꼭 채우고, 열면 에디터가 키를 받고 커서는 끝이다", NOTE, async (page) => {
+    await fits(page);
+    assert.equal(await focused(page), true);
+    await shot(page, "10-panel");
+    await page.keyboard.type("x");
+    await page.keyboard.press("Enter");
+    await page.evaluate(() => window.h.settle());
+    const sync = await lastSync(page);
+    assert.equal(sync.text, `${NOTE}x\n`);
+    assert.deepEqual([sync.ops, sync.locked], [["edit"], false]);
+    assert.deepEqual(await calls(page, "preview_submit", "preview_cancel"), []);
+  }, { panel: {} });
+
+  await check("패널: 빠르게 치고 바로 ⌘Enter, ⌘⇧Enter 는 전송까지", "가나", async (page) => {
+    await page.keyboard.type("abc");
+    await page.keyboard.press("Meta+Enter");
+    await page.keyboard.press("Meta+Enter");
+    await page.evaluate(() => window.h.settle());
+    const sent = await calls(page, "preview_submit");
+    assert.equal(sent.length, 1);
+    assert.deepEqual([sent[0].args.sync.text, sent[0].args.enter, sent[0].args.target], ["가나abc", false, null]);
+    const syncs = await page.evaluate(() => window.fake.syncs);
+    assert.ok(syncs.every((s) => s.revision !== sent[0].args.sync.revision));
+    // 답을 받은 뒤 닫히기 전에 친 글자는 들어가지 않는다.
+    await page.keyboard.type("z");
+    assert.equal(await page.evaluate(() => window.h.text()), "가나abc");
+  }, { panel: {} });
+
+  await check("패널: 조합 중의 ⌘⇧Enter 는 마지막 글자까지 싣는다", "가나", async (page) => {
+    await page.evaluate(async () => {
+      window.h.start();
+      await window.h.update("하");
+    });
+    await page.keyboard.press("Meta+Shift+Enter");
+    assert.deepEqual(await calls(page, "preview_submit"), []);
+    await page.evaluate(async () => {
+      await window.h.update("한");
+      window.h.end("한");
+      await window.h.settle();
+    });
+    const sent = await calls(page, "preview_submit");
+    assert.deepEqual([sent.length, sent[0].args.sync.text, sent[0].args.enter], [1, "가나한", true]);
+  }, { panel: {} });
+
+  await check("패널: 녹음을 시작해도 조합이 끝나지 않으면 스스로 끝내고 잠근 글을 보낸다", "가나", async (page) => {
+    await page.evaluate(async () => {
+      window.h.start();
+      await window.h.update("하");
+    });
+    await set(page, recording("append"));
+    assert.equal(await page.evaluate(() => window.h.view().state.readOnly), false);
+    await page.waitForFunction(() => window.fake.syncs.at(-1)?.locked === true, null, { timeout: 2000 });
+    assert.equal((await lastSync(page)).text, "가나하");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await focused(page), true);
+    await finish(page, { from: 3, to: 3, insert: " 추가" });
+    assert.equal(await page.evaluate(() => window.h.text()), "가나하 추가");
+    // 갇힌 조합이 뒤의 Esc 를 삼키지 않는다.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => window.fake.calls.some((c) => c.cmd === "preview_cancel"), null, { timeout: 2000 });
+  }, { panel: {} });
+
+  await check("패널: 커서에 추가는 아래쪽 줄에, 다시 녹음은 선택 옆에 상태를 보인다", NOTE, async (page) => {
+    await set(page, recording("append"));
+    await levels(page);
+    await fits(page);
+    assert.equal(await page.locator(".preview-voice.floating").count(), 0);
+    await shot(page, "11-recording-append");
+    await page.click(".preview-voice button");
+    assert.equal((await calls(page, "preview_voice_stop")).length, 1);
+    assert.equal(await focused(page), true);
+    await set(page, stage("append", "cleaning"));
+    await fits(page);
+    await shot(page, "12-cleaning-append");
+    await finish(page, { from: 0, to: 0, insert: "그리고 " });
+
+    await pick(page, "테스트 코드");
+    await set(page, recording("respeak"));
+    await levels(page);
+    await besideSelection(page);
+    assert.equal(await page.locator(".cm-selectionBackground").count() > 0, true);
+    await shot(page, "13-recording-respeak");
+    await set(page, stage("respeak", "transcribing"));
+    await besideSelection(page);
+    await shot(page, "14-transcribing-respeak");
+  }, { panel: {} });
+
+  await check("패널: 스크롤해서 선택이 사라지면 상태는 아래쪽에 남는다", LONG, async (page) => {
+    await page.evaluate(() => window.h.select(0, 5));
+    await set(page, recording("respeak"));
+    assert.equal(await page.locator(".preview-voice.floating").count(), 1);
+    await page.evaluate(async () => {
+      window.h.view().scrollDOM.scrollTop = 3000;
+      await window.h.settle();
+    });
+    assert.equal(await page.locator(".preview-voice").count(), 1);
+    assert.equal(await page.locator(".preview-voice.floating").count(), 0);
+    await fits(page);
+    await shot(page, "15-long-text");
+    // 다시 보이면 선택 옆으로 돌아온다.
+    await page.evaluate(async () => {
+      window.h.view().scrollDOM.scrollTop = 0;
+      await window.h.settle();
+    });
+    await besideSelection(page);
+  }, { panel: {}, long: true });
+
+  await check("패널: Esc 는 한 번에 하나씩 닫는다", NOTE, async (page) => {
+    const esc = async () => {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(160);
+    };
+    const cancels = async () => (await calls(page, "preview_cancel")).length;
+    await set(page, stage("append", "transcribing"));
+    await esc();
+    assert.equal(await cancels(), 1, "작업을 멈춘다");
+    await set(page, { busy: null });
+    await page.click(".preview-help-toggle");
+    assert.equal(await focused(page), true);
+    await shot(page, "16-all-keys");
+    await esc();
+    assert.equal(await page.locator(".preview-help").count(), 0);
+    assert.equal(await cancels(), 1, "겹침만 닫는다");
+
+    await page.evaluate(() => (window.fake.submit = { kind: "ask_target", original_app: "com.tinyspeck.slackmacgap", current_app: "com.apple.Safari" }));
+    await page.keyboard.press("Meta+Enter");
+    await page.waitForSelector(".preview-ask");
+    await fits(page);
+    await shot(page, "17-ask-target");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.evaluate(() => window.h.settle());
+    assert.deepEqual((await calls(page, "preview_submit")).map((c) => c.args.target), [null, "current"]);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await page.locator(".preview-ask").count(), 0);
+    assert.equal(await cancels(), 1, "묻는 안내만 닫는다");
+    assert.equal(await focused(page), true);
+    await page.keyboard.type("!");
+    assert.equal(await page.evaluate(() => window.h.text()), `${NOTE}!`);
+    await esc();
+    assert.equal(await cancels(), 2, "패널을 취소한다");
+  }, { panel: {} });
+
+  await check("패널: 작업을 멈추려던 Esc 가 그사이 끝난 작업 대신 패널을 닫지 않는다", NOTE, async (page) => {
+    await set(page, stage("append", "cleaning"));
+    await page.keyboard.press("Escape");
+    await finish(page, { from: 0, to: 0, insert: "앞 " });
+    await page.waitForTimeout(160);
+    assert.deepEqual(await calls(page, "preview_cancel"), []);
+  }, { panel: {} });
+
+  await check("패널: 다시 정리 전에 잠긴 글을 보내고, 되돌리면 앞 결과로 돌아간다", NOTE, async (page) => {
+    await page.keyboard.type("!");
+    await page.keyboard.press("Meta+2");
+    await page.waitForSelector(".preview-busy");
+    const order = (await calls(page, "preview_sync", "preview_reclean")).map((c) => (c.cmd === "preview_sync" ? c.args.sync.locked : "reclean"));
+    assert.ok(order.indexOf("reclean") > order.indexOf(true) && order.includes(true), JSON.stringify(order));
+    assert.deepEqual((await calls(page, "preview_reclean"))[0].args, { number: 2 });
+    await page.keyboard.type("x");
+    await fits(page);
+    await shot(page, "18-recleaning");
+    await finish(page, { kind: "reclean", from: 0, to: NOTE.length + 1, insert: "새로 정리한 글", result: 1 }, {
+      result: 1,
+      note: { kind: "discarded_edits", count: 1 },
+    });
+    assert.equal(await page.evaluate(() => window.h.text()), "새로 정리한 글");
+    assert.deepEqual((({ result, ops }) => ({ result, ops }))(await lastSync(page)), { result: 1, ops: [] });
+    await page.keyboard.press("Meta+z");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await page.evaluate(() => window.h.text()), `${NOTE}!`);
+    assert.deepEqual((({ result, ops }) => ({ result, ops }))(await lastSync(page)), { result: 0, ops: ["edit"] });
+  }, { panel: {} });
+
+  await check("패널: 단추와 빈 곳을 눌러도 에디터가 키를 받는다", NOTE, async (page) => {
+    for (const at of [".preview-info", ".preview-summary", ".preview-help-toggle", ".preview-help", ".preview-head-text"]) {
+      await page.click(at);
+      assert.equal(await focused(page), true, at);
+    }
+    await page.click(".preview-help-toggle");
+    await shot(page, "19-info");
+  }, { panel: {} });
+
+  await check("패널: 실패 알림과 뒤에서 끝난 받아쓰기의 알림이 안에 보인다", NOTE, async (page) => {
+    await set(page, {
+      note: { kind: "notice", notice: { kind: "not_ready", reason: { kind: "no_microphone" } } },
+      behind: [{ kind: "transcription_failed" }, { kind: "nothing_heard" }],
+      waiting: 2,
+    });
+    await fits(page);
+    assert.equal(await page.locator(".preview-note").count(), 4);
+    await shot(page, "20-failure-notices");
+    await set(page, { note: null, behind: [], waiting: 0 });
+    await set(page, stage("append", "cleaning"));
+    await finish(page, { from: 0, to: 0, insert: "들은 그대로 ", raw: true });
+    assert.match(await page.locator(".preview-notes").innerText(), /받아쓴 그대로/);
+    await page.keyboard.type("a");
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await page.locator(".preview-notes").innerText(), "");
+  }, { panel: {} });
+
+  const command = { selected_text: "로그인 화면을 리액트 훅으로 바꾸고\n테스트도 넣어 줘", replaceable: true };
+  await check("패널: 명령 방식은 원래 선택과 에디터를 나란히 두고, 다시 정리가 없다", NOTE, async (page) => {
+    await fits(page);
+    assert.equal(await page.locator(".preview-profile").count(), 0);
+    const [left, right] = [await box(page, ".preview-compare-original"), await box(page, ".text-editor")];
+    assert.ok(right.left >= left.right - 1 && right.width > 250);
+    await shot(page, "21-command");
+    await page.keyboard.press("Meta+1");
+    await page.keyboard.type("!");
+    await pick(page, "테스트 코드");
+    await set(page, recording("respeak"));
+    await levels(page);
+    await fits(page);
+    await besideSelection(page);
+    await shot(page, "22-command-recording");
+    assert.deepEqual(await calls(page, "preview_reclean"), []);
+  }, { panel: { command, profiles: [] } });
+
+  await check("패널: 바꿀 수 없는 곳의 명령 방식은 클립보드에 남긴다고 말한다", NOTE, async (page) => {
+    await fits(page);
+    assert.match(await page.locator(".preview-keys").innerText(), /클립보드에 남기기/);
+    await shot(page, "23-command-clipboard");
+  }, { panel: { command: { ...command, replaceable: false }, profiles: [] } });
+
+  await check("패널: 닫히면 사라지고, 다음 발화는 새 에디터로 열린다", NOTE, async (page) => {
+    await page.keyboard.type("앞 글에 친 것");
+    await page.evaluate(async () => {
+      await window.fake.emit("preview-panel-state", { state: "closed" });
+      await window.h.settle();
+    });
+    assert.equal(await page.locator(".preview").count(), 0);
+    await page.evaluate(async () => {
+      Object.assign(window.fake.view, { utterance_id: "b", text: "다음 글", revision: 0 });
+      await window.fake.emit("preview-panel-state", { state: "open", utterance_id: "b" });
+      await window.h.settle();
+    });
+    assert.equal(await page.evaluate(() => window.h.text()), "다음 글");
+    assert.equal(await focused(page), true);
+    await page.keyboard.press("Meta+z");
+    assert.equal(await page.evaluate(() => window.h.text()), "다음 글");
+    await page.keyboard.type("!");
+    await page.evaluate(() => window.h.settle());
+    const sync = await lastSync(page);
+    assert.deepEqual([sync.utterance_id, sync.text], ["b", "다음 글!"]);
+  }, { panel: {} });
+
+  for (const [name, dark, lang] of [["24-english", false, "en"], ["25-dark", true, "ko"], ["26-dark-english", true, "en"]]) {
+    await check(`패널: ${name.slice(3)} 모양에서 잘리는 줄이 없다`, NOTE, async (page) => {
+      await fits(page);
+      await shot(page, name);
+      await pick(page, "테스트 코드");
+      await set(page, { ...recording("respeak"), behind: [{ kind: "transcription_failed" }] });
+      await levels(page);
+      await fits(page);
+      await besideSelection(page);
+      await shot(page, `${name}-recording`);
+    }, { panel: { header: { profile: null, app_id: "com.tinyspeck.slackmacgap", llm_provider: null, llm_note: "fallback_timeout" } }, dark, lang });
+  }
 } finally {
   await browser.close();
   await new Promise((done) => server.close(done));

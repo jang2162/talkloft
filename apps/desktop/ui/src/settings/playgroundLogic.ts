@@ -9,7 +9,7 @@ import type {
   PlaygroundVariantView,
 } from "../bindings.ts";
 import { t } from "../i18n/index.ts";
-import { type DiffPart, wordDiff } from "../preview/view.ts";
+import { type DiffPart, wordDiff } from "../wordDiff.ts";
 
 // 플레이그라운드 화면(D-69, playground.md 「데스크톱 화면」)의 판단. 순수 함수이고 `playgroundLogic.test.ts` 가 시험한다.
 // 실험 값은 설정 DB 에 쓰지 않는다 — 이 파일의 값은 화면이 들고만 있다.

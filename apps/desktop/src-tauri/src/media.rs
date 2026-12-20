@@ -189,7 +189,7 @@ impl Drop for MediaHold {
 }
 
 /// `open` 으로 마이크를 열어 녹음을 시작하고, 열렸으면 `mode` 대로 미디어를 다룬다. 열지 못하면 건드리지 않는다.
-/// 받아쓰기(명령 방식·다시 말하기 포함)와 플레이그라운드 녹음이 이것으로 시작한다. 음량 확인은 쓰지 않는다.
+/// 받아쓰기(명령 방식·패널의 음성 수정 포함)와 플레이그라운드 녹음이 이것으로 시작한다. 음량 확인은 쓰지 않는다.
 pub fn record(
     media: &RecordingMedia,
     mode: MediaDuringRecording,

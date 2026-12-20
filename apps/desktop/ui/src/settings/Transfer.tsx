@@ -43,7 +43,7 @@ export function Transfer() {
 
 function PreviewList({ parts }: { parts: PartView[] }) {
   return (
-    <ul className="preview">
+    <ul className="transfer-preview">
       {parts.map((part) => {
         const summary = previewSummary(part);
         return (

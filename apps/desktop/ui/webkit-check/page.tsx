@@ -4,7 +4,8 @@ import { applyResult, highlighted, metaOf, setLocked } from "../src/preview/edit
 import { TextEditor, type TextEditorHandle } from "../src/preview/editor/TextEditor";
 import "../src/styles.css";
 
-// 확인용 페이지(`run.mjs` 가 빌드해 띄운다). 앱 빌드에는 들어가지 않는다. 글은 주소의 `?text=` 로 받는다.
+// 확인용 페이지(`run.mjs` 가 빌드해 띄운다). 앱 빌드에는 들어가지 않는다. 글은 주소의 `?text=` 로 받는다. `?panel` 이면
+// 에디터만이 아니라 패널 전체를 띄운다.
 
 const initial = new URLSearchParams(location.search).get("text") ?? "";
 const changes: unknown[] = [];
@@ -33,9 +34,10 @@ function Page() {
 document.body.classList.add("preview-window");
 const root = document.getElementById("root");
 if (root) {
+  const Screen = new URLSearchParams(location.search).has("panel") ? (await import("./panel")).PanelPage : Page;
   createRoot(root).render(
     <StrictMode>
-      <Page />
+      <Screen />
     </StrictMode>,
   );
 }

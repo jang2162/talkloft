@@ -251,9 +251,12 @@ struct FakeSttSource {
     /// 체인을 줄 때마다 이 단어들로 새 STT 를 만든다. 시험 중에 바꾸면 다음 체인부터 쓴다.
     words: Mutex<Vec<&'static str>>,
     delay: Duration,
+    /// 있으면 다음부터 시작하는 녹음의 전사가 `delay` 대신 이만큼 걸린다.
+    later_delay: Mutex<Option<Duration>>,
     ready: AtomicBool,
     asked: Mutex<Vec<String>>,
-    fail_at: Option<usize>,
+    /// 다음 체인부터 이 번째 조각에서 실패한다.
+    fail_at: Mutex<Option<usize>>,
     hang: bool,
 }
 
@@ -262,9 +265,10 @@ impl FakeSttSource {
         Self {
             words: Mutex::new(words.to_vec()),
             delay: Duration::from_millis(5),
+            later_delay: Mutex::new(None),
             ready: AtomicBool::new(true),
             asked: Mutex::new(Vec::new()),
-            fail_at: None,
+            fail_at: Mutex::new(None),
             hang: false,
         }
     }
@@ -290,8 +294,8 @@ impl SttSource for FakeSttSource {
                     .map(|w| (*w).to_owned())
                     .collect(),
             ),
-            delay: self.delay,
-            fail_at: self.fail_at,
+            delay: self.later_delay.lock().unwrap().unwrap_or(self.delay),
+            fail_at: *self.fail_at.lock().unwrap(),
             hang: self.hang,
             calls: AtomicUsize::new(0),
         });
@@ -2226,7 +2230,7 @@ async fn audio_cut_with_only_silent_chunks_is_empty() {
 #[tokio::test]
 async fn audio_cut_with_a_failed_chunk_inserts_nothing() {
     let mut stt = FakeSttSource::new(&["깃헙에", "올렸어"]);
-    stt.fail_at = Some(1);
+    stt.fail_at = Mutex::new(Some(1));
     let rig = rig(stt, FakeOutput::new(vec![slack(), slack()]));
     rig.recorder.cut.store(true, Ordering::SeqCst);
     let done = rig.dictate().await;
@@ -3217,6 +3221,84 @@ impl Rig {
         panic!("preview did not open");
     }
 
+    /// 에디터가 지금 보낼 글. 받은 결과를 모두 적용했고 손대지 않은 상태다.
+    fn copy(&self) -> PreviewSync {
+        let state = self.dictation.lock();
+        let open = state.preview.as_ref().expect("the panel is open");
+        PreviewSync {
+            utterance_id: open.id.to_string(),
+            revision: open.draft.revision + 1,
+            text: open.draft.text.expose().clone(),
+            from: open.draft.selection.from,
+            to: open.draft.selection.to,
+            head: open.draft.head,
+            result: u32::try_from(open.draft.result).unwrap(),
+            ops: open.draft.ops.clone(),
+            locked: false,
+            seq: open.outcome.as_ref().map_or(0, |outcome| outcome.seq),
+        }
+    }
+
+    /// 글을 통째로 고쳐 친다. 커서는 글 끝에 있다.
+    fn type_text(&self, text: &str) {
+        let end = u32::try_from(text.encode_utf16().count()).unwrap();
+        let mut sync = self.copy();
+        if sync.ops.last() != Some(&EditOpKind::Edit) {
+            sync.ops.push(EditOpKind::Edit);
+        }
+        self.dictation
+            .preview_sync(PreviewSync {
+                text: text.into(),
+                from: end,
+                to: end,
+                head: end,
+                ..sync
+            })
+            .unwrap();
+    }
+
+    /// 글에서 `part` 를 고른다. 빈 글이면 선택을 풀고 커서를 글 앞에 둔다.
+    fn select(&self, part: &str) {
+        let sync = self.copy();
+        let units = |text: &str| u32::try_from(text.encode_utf16().count()).unwrap();
+        let from = units(&sync.text[..sync.text.find(part).expect("the part is in the text")]);
+        let to = from + units(part);
+        self.dictation
+            .preview_sync(PreviewSync {
+                from,
+                to,
+                head: to,
+                ..sync
+            })
+            .unwrap();
+    }
+
+    /// 화면이 에디터를 잠그고 마지막 글을 보낸다.
+    fn lock_editor(&self) {
+        let locked = PreviewSync {
+            locked: true,
+            ..self.copy()
+        };
+        self.dictation.preview_sync(locked).unwrap();
+    }
+
+    fn submit(
+        &self,
+        enter: bool,
+        target: Option<PreviewTarget>,
+    ) -> Result<PreviewSubmit, PreviewError> {
+        self.dictation.preview_submit(self.copy(), enter, target)
+    }
+
+    /// 녹음 단축키로 `words` 를 말해 글을 고치고 끝나기를 기다린다.
+    async fn say(&self, words: &'static str) -> PreviewView {
+        *self.stt.words.lock().unwrap() = vec![words];
+        self.start_recording();
+        self.lock_editor();
+        self.dictation.handle(&record(CommandKind::Stop));
+        self.wait_idle().await
+    }
+
     fn corrections(&self, id: &UtteranceId) -> Vec<talkloft_store::Correction> {
         let store = self.store.lock().unwrap();
         store.latest_correction(id).unwrap().into_iter().collect()
@@ -3224,7 +3306,7 @@ impl Rig {
 }
 
 #[tokio::test]
-async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
+async fn preview_profile_shows_the_text_and_inserts_the_edited_text() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     let view = rig.wait_preview().await;
@@ -3244,16 +3326,8 @@ async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
         *rig.hotkeys.busy.lock().unwrap(),
         vec![HotkeyBusy::Recording, HotkeyBusy::CancelOnly]
     );
-    assert_eq!(
-        view.segments
-            .iter()
-            .map(|s| (s.text.as_str(), s.original.as_str()))
-            .collect::<Vec<_>>(),
-        vec![
-            ("GitHub에 코드를 올렸어.", "GitHub에 코드를 올렸어"),
-            ("확인해 줄래?", "확인해 줄래"),
-        ]
-    );
+    assert_eq!((view.text.as_str(), view.result), (CLEANED, 0));
+    assert!(view.outcome.is_none() && view.busy.is_none());
     assert_eq!(view.header.llm_provider.as_deref(), Some("anthropic-fast"));
     assert_eq!(
         view.header.app_id.as_deref(),
@@ -3269,20 +3343,10 @@ async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
     assert_eq!(view.summary.replacements[0].to, "GitHub");
     assert!(view.summary.prompt_version.is_some());
 
-    let view = rig
-        .dictation
-        .preview_apply(&PreviewOp::Edit {
-            index: 1,
-            text: "봐 줘.".into(),
-        })
-        .unwrap();
-    assert_eq!(view.text, "GitHub에 코드를 올렸어. 봐 줘.");
+    rig.type_text("GitHub에 코드를 올렸어. 봐 줘.");
     // 고치는 시간은 지연(`latency_ms`)에 넣지 않고 `preview_ms` 로 따로 남는다(floating-ui.md 「지연 기준」).
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        rig.dictation.preview_submit(false, None),
-        Ok(PreviewSubmit::Inserting)
-    );
+    assert_eq!(rig.submit(false, None), Ok(PreviewSubmit::Inserting));
     let done = processing.await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
@@ -3319,7 +3383,7 @@ async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
     );
     assert_eq!(
         corrections[0].edit_ops_json.as_ref().map(|j| j.expose()),
-        Some(r#"[{"op":"edit","segment":1}]"#)
+        Some(r#"[{"op":"edit"}]"#)
     );
 }
 
@@ -3344,7 +3408,7 @@ async fn tab_while_recording_previews_only_this_utterance() {
         .handle(&record(CommandKind::Stop))
         .expect("processing");
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let first = processing.await.unwrap();
     assert_eq!(
         rig.row(&first.id).fields.output_mode,
@@ -3423,7 +3487,7 @@ async fn a_fallback_does_not_change_the_output_mode() {
             .unwrap()
             .starts_with("fallback_")
     );
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(
         rig.row(&done.id).fields.output_mode,
@@ -3438,9 +3502,8 @@ async fn escape_keeps_the_result_for_paste_last() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation
-        .preview_apply(&PreviewOp::Revert { index: 0 })
-        .unwrap();
+    let edited = "GitHub에 코드를 올렸어 확인해 줄래?";
+    rig.type_text(edited);
     rig.dictation.preview_cancel().unwrap();
     let done = processing.await.unwrap();
 
@@ -3452,7 +3515,6 @@ async fn escape_keeps_the_result_for_paste_last() {
     assert_eq!(row.fields.preview_edit_count, Some(1));
     // 패널이 떴으면 취소여도 패널이 뜰 때까지의 지연을 남긴다(storage.md `latency_ms`).
     assert!(row.fields.latency_ms.is_some());
-    let edited = "GitHub에 코드를 올렸어 확인해 줄래?";
     assert_eq!(rig.corrections(&done.id)[0].corrected_text.expose(), edited);
 
     let pasted = rig
@@ -3485,11 +3547,11 @@ async fn cancel_before_the_panel_opens_keeps_nothing() {
 }
 
 #[tokio::test]
-async fn command_enter_presses_enter_this_time() {
+async fn command_shift_enter_presses_enter_this_time() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(true, None).unwrap();
+    rig.submit(true, None).unwrap();
     processing.await.unwrap();
     let pasted = rig.output.pasted.lock().unwrap().clone();
     assert!(pasted[0].1.paste.press_enter);
@@ -3503,7 +3565,7 @@ async fn moving_to_another_app_asks_where_to_insert() {
     *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
 
     assert_eq!(
-        rig.dictation.preview_submit(false, None),
+        rig.submit(false, None),
         Ok(PreviewSubmit::AskTarget {
             original_app: Some("com.tinyspeck.slackmacgap".into()),
             current_app: Some("com.apple.mail".into()),
@@ -3511,9 +3573,7 @@ async fn moving_to_another_app_asks_where_to_insert() {
     );
     // 묻는 동안 패널은 열려 있다.
     assert!(rig.dictation.preview_view().is_ok());
-    rig.dictation
-        .preview_submit(false, Some(PreviewTarget::Original))
-        .unwrap();
+    rig.submit(false, Some(PreviewTarget::Original)).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert_eq!(*rig.output.activated.lock().unwrap(), vec![slack()]);
@@ -3526,9 +3586,7 @@ async fn choosing_the_current_app_inserts_there() {
     let processing = rig.speak();
     rig.wait_preview().await;
     *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
-    rig.dictation
-        .preview_submit(false, Some(PreviewTarget::Current))
-        .unwrap();
+    rig.submit(false, Some(PreviewTarget::Current)).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert!(rig.output.activated.lock().unwrap().is_empty());
@@ -3545,7 +3603,7 @@ async fn the_keys_wait_until_the_panel_is_off_screen() {
     rig.ui.on_screen_for.store(3, Ordering::SeqCst);
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
@@ -3572,9 +3630,7 @@ async fn the_original_app_comes_back_after_the_panel_is_off_screen() {
     let processing = rig.speak();
     rig.wait_preview().await;
     *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
-    rig.dictation
-        .preview_submit(false, Some(PreviewTarget::Original))
-        .unwrap();
+    rig.submit(false, Some(PreviewTarget::Original)).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
@@ -3594,9 +3650,7 @@ async fn a_panel_that_stays_on_screen_holds_the_keys() {
     rig.wait_preview().await;
     *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
     let submitted = std::time::Instant::now();
-    rig.dictation
-        .preview_submit(false, Some(PreviewTarget::Original))
-        .unwrap();
+    rig.submit(false, Some(PreviewTarget::Original)).unwrap();
     let done = within(processing).await.unwrap();
 
     assert!(submitted.elapsed() >= PANEL_OFF_SCREEN_LIMIT);
@@ -3623,12 +3677,12 @@ async fn a_panel_that_stays_on_screen_holds_the_keys() {
     );
 }
 
-// --- 다시 말하기·다시 정리 (D-61) ----------------------------------------------------------
+// --- 음성 수정·다시 정리 (D-61·D-92) ----------------------------------------------------------
 
 const POLISHED: &str = "GitHub에 코드를 올렸습니다. 확인해 주시겠어요?";
 
 impl Rig {
-    /// 패널 안의 작업(다시 정리·다시 말하기)이 끝날 때까지 기다린다.
+    /// 패널 안의 작업(다시 정리·음성 수정)이 끝날 때까지 기다린다.
     async fn wait_idle(&self) -> PreviewView {
         for _ in 0..400 {
             let view = self.dictation.preview_view().expect("panel stays open");
@@ -3650,84 +3704,154 @@ impl Rig {
     }
 }
 
-fn texts(view: &PreviewView) -> Vec<&str> {
-    view.segments.iter().map(|s| s.text.as_str()).collect()
+/// 마지막 작업이 글에 한 일: 종류, 바꾼 범위, 넣은 글, 정리가 실패했는지.
+fn outcome(view: &PreviewView) -> Option<(EditKind, u32, u32, &str, bool)> {
+    let o = view.outcome.as_ref()?;
+    Some((o.kind, o.from, o.to, o.insert.as_str(), o.raw))
 }
 
-/// 패널이 열린 동안 녹음 단축키는 거절하지 않고 고른 조각의 다시 말하기다. 원래 프로필로 받아써 그 조각만 바꾸고,
-/// 수정 로그에 `respeak` 로 남는다. 새 발화 행은 생기지 않는다.
+/// 다섯 단어라 짧은 발화로 건너뛰지 않고 정리까지 간다.
+const HEARD: &str = "내일 오후 세 시에 봐요";
+
+/// 패널이 열린 동안의 녹음 단축키는 선택이 있으면 다시 녹음이다. 원래 프로필로 받아써 고른 자리만 바꾸고, 새 발화 행은
+/// 생기지 않는다.
 #[tokio::test]
-async fn a_record_hotkey_while_a_preview_is_open_respeaks_the_selected_segment() {
+async fn respeak_returns_the_selected_range() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
     *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
-    rig.dictation
-        .preview_apply(&PreviewOp::Select { index: 1 })
-        .unwrap();
+    // 이모지는 UTF-16 으로 두 자리다. 화면의 자리를 글자 수로 세면 뒤가 깨진다.
+    rig.type_text("🙂 코드를 올렸어. 확인해 줄래? 고마워");
+    rig.select("확인해 줄래?");
 
     assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
     assert!(rig.dictation.is_recording());
     let view = rig.dictation.preview_view().unwrap();
-    assert_eq!(
-        view.busy,
-        Some(PreviewBusy::Respeaking {
-            index: 1,
-            recording: true
-        })
-    );
-    // 다시 말하기도 녹음이라 `cancel`·`Tab` 이 모두 등록된다. 패널 뒤에 기다리는 받아쓰기로 세지 않는다.
+    let Some(PreviewBusy::Voice {
+        purpose: EditPurpose::Respeak,
+        stage: VoiceStage::Recording { finish_key, .. },
+    }) = &view.busy
+    else {
+        panic!("{:?}", view.busy);
+    };
+    assert_eq!(finish_key.as_deref(), Some("enter"));
+    // 음성 수정도 녹음이라 `cancel`·`Tab` 이 모두 등록된다. 패널 뒤에 기다리는 받아쓰기로 세지 않는다.
     assert_eq!(
         rig.hotkeys.busy.lock().unwrap().last(),
         Some(&HotkeyBusy::Recording)
     );
     assert_eq!(view.waiting, 0);
-    assert!(matches!(
-        rig.ui.pills.lock().unwrap().last(),
-        Some(PillState::Recording { .. })
-    ));
-    // 화면이 다시 말하는 중에는 다른 조작을 받지 않는다.
-    assert_eq!(
-        rig.dictation.preview_submit(false, None),
-        Err(PreviewError::Busy)
-    );
+    // 그동안 다른 조작을 받지 않는다.
+    assert_eq!(rig.submit(false, None), Err(PreviewError::Busy));
     assert_eq!(
         rig.dictation.preview_reclean(2).map(|_| ()),
         Err(PreviewError::Busy)
     );
 
+    rig.lock_editor();
     rig.dictation.handle(&record(CommandKind::Stop));
     let view = rig.wait_idle().await;
-    assert_eq!(texts(&view), vec!["GitHub에 코드를 올렸어.", "확인 부탁해"]);
-    assert_eq!(view.segments[1].op.as_deref(), Some("respeak"));
-    // 원문은 처음 LLM 입력의 그 부분 그대로다.
-    assert_eq!(view.segments[1].original, "확인해 줄래");
-    assert!(!rig.ui.changed.lock().unwrap().is_empty());
     assert_eq!(
-        warmed(&rig).len(),
-        2,
-        "the respeak warms the original profile"
+        outcome(&view),
+        Some((EditKind::Respeak, 12, 19, "확인 부탁해", false))
     );
+    assert_eq!(view.text, "🙂 코드를 올렸어. 확인 부탁해 고마워");
+    assert_eq!(view.ops, vec![EditOpKind::Edit, EditOpKind::Respeak]);
+    assert!(!rig.ui.changed.lock().unwrap().is_empty());
+    assert_eq!(warmed(&rig).len(), 2, "the original profile is warmed");
     assert_eq!(warmed(&rig)[1].as_deref(), Some("messenger"));
 
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(
         rig.output.pasted_texts(),
-        vec!["GitHub에 코드를 올렸어. 확인 부탁해"]
+        vec!["🙂 코드를 올렸어. 확인 부탁해 고마워"]
     );
     assert_eq!(rig.utterance_count(), 1);
-    let row = rig.row(&done.id);
-    assert_eq!(row.fields.preview_edit_count, Some(1));
-    let corrections = rig.corrections(&done.id);
-    let ops: serde_json::Value =
-        serde_json::from_str(corrections[0].edit_ops_json.as_ref().unwrap().expose()).unwrap();
-    assert_eq!(ops, serde_json::json!([{ "segment": 1, "op": "respeak" }]));
+    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(2));
 }
 
-/// 프로필 전용 단축키도 다시 말하기이고, 그 프로필이 아니라 원래 발화의 프로필로 받아쓴다.
+/// 선택이 없으면 커서 자리에 끼우고, 앞뒤 글자와 띄운다.
 #[tokio::test]
-async fn a_profile_hotkey_while_a_preview_is_open_respeaks_with_the_original_profile() {
+async fn record_key_without_a_selection_appends_at_the_cursor() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("오늘 봐요.");
+    let view = rig.say("내일도요").await;
+    assert_eq!(
+        outcome(&view),
+        Some((EditKind::Append, 6, 6, " 내일도요", false))
+    );
+    assert_eq!(view.text, "오늘 봐요. 내일도요");
+    // 커서는 넣은 글 뒤로 간다. 이어 말하면 그 뒤에 붙는다.
+    let view = rig.say("모레도요").await;
+    assert_eq!(view.text, "오늘 봐요. 내일도요 모레도요");
+    assert_eq!(view.outcome.unwrap().seq, 2);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 녹음이 끝난 뒤에도 조합이 끝나야 에디터가 잠긴다. 글과 목적은 잠긴 뒤의 글로 정한다.
+#[tokio::test]
+async fn the_voice_edit_uses_the_text_the_editor_locked_with() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("오늘 보");
+    *rig.stt.words.lock().unwrap() = vec!["내일도요"];
+    rig.start_recording();
+    rig.type_text("오늘 봐");
+    rig.dictation.handle(&record(CommandKind::Stop));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(rig.dictation.preview_view().unwrap().busy.is_some());
+    rig.type_text("오늘 봐요");
+    rig.lock_editor();
+    // 정한 뒤에 온 글은 버린다.
+    rig.type_text("버릴 글");
+    let view = rig.wait_idle().await;
+    assert_eq!(view.text, "오늘 봐요 내일도요");
+
+    // 단축키를 누른 순간에는 선택이 없었지만 잠긴 글에는 있다.
+    rig.start_recording();
+    rig.select("오늘");
+    rig.lock_editor();
+    assert!(matches!(
+        rig.dictation.preview_view().unwrap().busy,
+        Some(PreviewBusy::Voice {
+            purpose: EditPurpose::Respeak,
+            ..
+        })
+    ));
+    rig.dictation.handle(&record(CommandKind::Stop));
+    assert_eq!(rig.wait_idle().await.text, "내일도요 봐요 내일도요");
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 화면이 잠긴 글을 끝내 보내지 않아도 음성 수정과 패널이 멈추지 않는다. 마지막으로 받은 글로 한다.
+#[tokio::test]
+async fn an_editor_that_never_locks_does_not_hold_the_panel() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.stt.words.lock().unwrap() = vec!["내일도요"];
+    rig.start_recording();
+    rig.type_text("오늘 봐요");
+    let revision = rig.copy().revision - 1;
+    rig.dictation.handle(&record(CommandKind::Stop));
+    let view = within(rig.wait_idle()).await;
+    assert_eq!(view.text, "오늘 봐요 내일도요");
+    // 에디터는 이 번호로 그 뒤에 글이 바뀌었는지 안다.
+    assert_eq!(view.outcome.unwrap().revision, revision);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 프로필 전용 단축키도 같고, 그 프로필이 아니라 원래 발화의 프로필로 받아쓴다.
+#[tokio::test]
+async fn a_profile_hotkey_while_a_preview_is_open_keeps_the_original_profile() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
@@ -3735,6 +3859,7 @@ async fn a_profile_hotkey_while_a_preview_is_open_respeaks_with_the_original_pro
     let hotkey = |kind| command(HotkeyAction::Profile("ai_coding".into()), kind);
     rig.dictation.handle(&hotkey(CommandKind::Start));
     assert!(rig.dictation.is_recording());
+    rig.lock_editor();
     rig.dictation.handle(&hotkey(CommandKind::Stop));
     rig.wait_idle().await;
     let asked = rig.stt.asked.lock().unwrap()[asked..].to_vec();
@@ -3747,77 +3872,388 @@ async fn a_profile_hotkey_while_a_preview_is_open_respeaks_with_the_original_pro
     processing.await.unwrap();
 }
 
-/// 다시 말하는 동안의 `cancel`(전역이든 패널의 `Esc` 든)은 다시 말하기만 멈추고 패널과 조각을 남긴다(D-59 의 예외).
+/// 녹음·처리 중의 `cancel`(전역이든 패널의 `Esc` 든)은 그것만 멈추고 패널과 글을 남긴다(D-59 의 예외).
 #[tokio::test]
-async fn cancel_during_respeak_keeps_the_panel_and_the_segment() {
+async fn global_cancel_stops_only_the_voice_edit() {
     let rig = preview_rig("preview", vec![slack()]);
+    let slow = LlmStep {
+        delay: Duration::from_secs(30),
+        result: Ok(POLISHED),
+    };
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED), slow]));
     let processing = rig.speak();
-    let before = texts(&rig.wait_preview().await)
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    *rig.stt.words.lock().unwrap() = vec!["다른 말을 아주 길게 해 봤어"];
+    rig.wait_preview().await;
+    rig.type_text("고친 글");
+    *rig.stt.words.lock().unwrap() = vec![HEARD];
 
-    rig.dictation.handle(&record(CommandKind::Start));
-    rig.dictation
-        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    let ended = rig.ended();
+    rig.start_recording();
+    rig.press(HotkeyAction::Cancel);
     assert!(!rig.dictation.is_recording());
-    let view = rig.wait_idle().await;
-    assert_eq!(texts(&view), before);
-    assert!(view.segments.iter().all(|s| s.op.is_none()));
+    assert_eq!(rig.ended(), ended + 1);
+    let view = rig.dictation.preview_view().unwrap();
+    assert!(view.busy.is_none() && view.outcome.is_none());
+    assert_eq!(view.text, "고친 글");
 
-    // 다시 말하기 처리 중(키를 뗀 뒤)의 패널 `Esc` 도 그것만 멈춘다.
-    rig.stt.words.lock().unwrap().clear();
-    rig.dictation.preview_respeak_start().unwrap();
-    rig.dictation.preview_respeak_stop();
+    // 정리 중(녹음이 끝난 뒤)의 패널 `Esc` 도 그것만 멈춘다.
+    rig.dictation
+        .preview_voice_start(EditPurpose::Append)
+        .unwrap();
+    rig.lock_editor();
+    rig.dictation.preview_voice_stop();
+    until("the voice edit is being cleaned", || {
+        matches!(
+            rig.dictation.preview_view().unwrap().busy,
+            Some(PreviewBusy::Voice {
+                stage: VoiceStage::Cleaning { .. },
+                ..
+            })
+        )
+    })
+    .await;
     rig.dictation.preview_cancel().unwrap();
-    rig.wait_idle().await;
-    assert!(rig.dictation.preview_view().is_ok(), "the panel stays open");
+    let view = rig.dictation.preview_view().unwrap();
+    assert!(view.busy.is_none() && view.outcome.is_none() && view.note.is_none());
+    assert_eq!(view.text, "고친 글");
+    // 잠금이 풀려 다시 고칠 수 있다.
+    rig.type_text("다시 고친 글");
 
-    // 그 뒤의 `Esc` 가 패널을 닫는다(D-52 대로 결과가 남는다).
-    rig.dictation.preview_cancel().unwrap();
-    let done = processing.await.unwrap();
+    // 그 뒤의 `cancel` 이 패널을 닫는다(D-52 대로 지금 글이 남는다).
+    rig.press(HotkeyAction::Cancel);
+    let done = within(processing).await.unwrap();
     assert_eq!(done.status, UtteranceStatus::Cancelled);
     assert!(rig.output.pasted_texts().is_empty());
+    assert_eq!(
+        rig.corrections(&done.id)[0].corrected_text.expose(),
+        "다시 고친 글"
+    );
 }
 
-/// 다시 말한 것에서 받아쓴 것이 없으면 조각은 그대로이고 알림을 남긴다. `Space` 길게(화면이 재는 명령)도 같은 길이다.
+/// 처리 중에 앱을 끝내면 시작 전 글이 남고, 늦게 온 결과는 버린다.
 #[tokio::test]
-async fn a_respeak_that_hears_nothing_keeps_the_segment() {
+async fn closing_the_panel_drops_a_late_outcome() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let slow = LlmStep {
+        delay: Duration::from_millis(200),
+        result: Ok(POLISHED),
+    };
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED), slow]));
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("고친 글");
+    *rig.stt.words.lock().unwrap() = vec![HEARD];
+    rig.start_recording();
+    rig.lock_editor();
+    rig.dictation.handle(&record(CommandKind::Stop));
+    rig.dictation
+        .close_preview_on_exit(Duration::from_secs(5))
+        .await;
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    let changed = rig.ui.changed.lock().unwrap().len();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(rig.ui.changed.lock().unwrap().len(), changed);
+    let corrections = rig.corrections(&done.id);
+    assert_eq!(corrections[0].corrected_text.expose(), "고친 글");
+    assert_eq!(
+        corrections[0].edit_ops_json.as_ref().unwrap().expose(),
+        r#"[{"op":"edit"}]"#
+    );
+}
+
+/// 음성 수정을 녹음하는 중에 앱을 끝내면 그 녹음도 끝난다.
+#[tokio::test]
+async fn closing_the_panel_stops_the_voice_recording() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
-    let first = rig.wait_preview().await;
-    *rig.stt.words.lock().unwrap() = vec![""];
-    rig.dictation.preview_respeak_start().unwrap();
-    assert!(rig.dictation.is_recording());
+    rig.wait_preview().await;
+    rig.type_text("고친 글");
+    rig.start_recording();
+    let ended = rig.ended();
+    rig.dictation
+        .close_preview_on_exit(Duration::from_secs(5))
+        .await;
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(rig.ended(), ended + 1);
+    let done = within(processing).await.unwrap();
     assert_eq!(
-        rig.dictation.preview_respeak_start(),
-        Err(PreviewError::Busy)
+        rig.corrections(&done.id)[0].corrected_text.expose(),
+        "고친 글"
     );
-    rig.dictation.preview_respeak_stop();
+}
+
+/// 에디터는 `\r\n` 을 글자 하나로 센다. 패널의 글과 바꿀 자리도 그렇게 센다.
+#[tokio::test]
+async fn windows_line_breaks_count_as_one_character() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let broken = LlmStep {
+        delay: Duration::from_millis(5),
+        result: Ok("GitHub에 코드를 올렸어.\r\n확인해 줄래?"),
+    };
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![broken.clone(), broken]));
+    let text = "GitHub에 코드를 올렸어.\n확인해 줄래?";
+    let processing = rig.speak();
+    assert_eq!(rig.wait_preview().await.text, text);
+    rig.dictation.preview_reclean(3).unwrap();
     let view = rig.wait_idle().await;
-    assert!(view.segments == first.segments);
+    assert_eq!(view.text, text);
+    let outcome = view.outcome.unwrap();
+    assert_eq!((outcome.from, outcome.to), (0, 24));
+    assert_eq!(outcome.insert, text);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 받아쓴 것이 없으면 글은 그대로이고 알림을 남긴다. 다음에 글을 고치면 알림이 사라진다.
+#[tokio::test]
+async fn a_voice_edit_that_hears_nothing_keeps_the_text() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let view = rig.say("").await;
+    assert_eq!(view.text, CLEANED);
+    assert!(view.outcome.is_none());
     assert_eq!(view.note, Some(PreviewNote::NothingHeard));
-    // 다음 조작이 알림을 지운다.
-    let view = rig
-        .dictation
-        .preview_apply(&PreviewOp::Revert { index: 0 })
-        .unwrap();
+    let changed = rig.ui.changed.lock().unwrap().len();
+    rig.type_text("고친 글");
+    assert_eq!(rig.dictation.preview_view().unwrap().note, None);
+    assert_eq!(rig.ui.changed.lock().unwrap().len(), changed + 1);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_stt_returns_no_outcome() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.stt.fail_at.lock().unwrap() = Some(0);
+    let view = rig.say(HEARD).await;
+    assert_eq!(view.text, CLEANED);
+    assert!(view.outcome.is_none());
+    assert_eq!(view.note, Some(PreviewNote::VoiceFailed));
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 정리만 실패하면 사전 치환까지 한 말을 넣는다. 사용자가 한 말이라 잃지 않는다(규칙 10).
+#[tokio::test]
+async fn failed_cleanup_returns_the_heard_text_as_raw() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![
+            llm_ok(CLEANED),
+            llm_err(ProviderError::unavailable("http 503")),
+        ],
+    ));
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("");
+    let view = rig.say("깃헙에 올린 코드를 한번 확인해 주세요").await;
+    let heard = "GitHub에 올린 코드를 한번 확인해 주세요";
+    assert_eq!(outcome(&view), Some((EditKind::Append, 0, 0, heard, true)));
     assert_eq!(view.note, None);
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
 }
 
-/// 다시 말한 녹음은 `retry_last` 의 녹음이 아니다 — 패널을 닫은 뒤 `retry_last` 는 원래 발화를 다시 처리한다.
+/// 마이크를 열지 못하면 패널에 까닭을 보이고 단축키를 놓는다. 글은 계속 고칠 수 있다.
 #[tokio::test]
-async fn a_respeak_does_not_replace_the_retry_audio() {
+async fn a_voice_edit_that_cannot_start_tells_why_in_the_panel() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
-    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
-    rig.dictation.preview_respeak_start().unwrap();
-    rig.dictation.preview_respeak_stop();
-    rig.wait_idle().await;
+    rig.recorder.fail.store(true, Ordering::SeqCst);
+    let (pills, ended) = (rig.ui.pills.lock().unwrap().len(), rig.ended());
+    rig.dictation.handle(&record(CommandKind::Start));
+    let view = rig.dictation.preview_view().unwrap();
+    assert_eq!(
+        view.note,
+        Some(PreviewNote::Notice {
+            notice: Notice::NotReady {
+                reason: NotReadyReason::NoMicrophone
+            }
+        })
+    );
+    assert!(view.busy.is_none());
+    assert_eq!(rig.ended(), ended + 1);
+    assert_eq!(rig.ui.pills.lock().unwrap().len(), pills);
+    rig.type_text("고친 글");
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 지시로 고치는 목적은 아직 받지 않고, 다시 녹음은 선택이 있어야 한다. 어느 쪽도 녹음을 시작하지 않는다.
+#[tokio::test]
+async fn a_purpose_that_cannot_run_does_not_record() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    for purpose in [
+        EditPurpose::All,
+        EditPurpose::Selection,
+        EditPurpose::Respeak,
+    ] {
+        assert_eq!(
+            rig.dictation.preview_voice_start(purpose),
+            Err(PreviewError::Purpose)
+        );
+    }
+    assert_eq!(rig.recorder.sources.lock().unwrap().len(), 1);
+    rig.select("확인해");
+    rig.dictation
+        .preview_voice_start(EditPurpose::Respeak)
+        .unwrap();
+    assert_eq!(
+        rig.dictation.preview_voice_start(EditPurpose::Respeak),
+        Err(PreviewError::Busy)
+    );
+    rig.dictation.preview_cancel().unwrap();
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 낡은 번호로 온 글은 버린다. 다른 패널의 글과 없는 정리 결과의 글은 오류다.
+#[tokio::test]
+async fn an_old_revision_is_ignored() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let stale = PreviewSync {
+        text: "앞 글".into(),
+        ..rig.copy()
+    };
+    rig.type_text("마지막 글");
+    rig.dictation.preview_sync(stale.clone()).unwrap();
+    assert_eq!(rig.dictation.preview_view().unwrap().text, "마지막 글");
+    let next = rig.copy();
+    assert_eq!(
+        rig.dictation.preview_sync(PreviewSync {
+            utterance_id: UtteranceId::new().to_string(),
+            ..next.clone()
+        }),
+        Err(PreviewError::NotOpen)
+    );
+    assert_eq!(
+        rig.dictation.preview_sync(PreviewSync {
+            result: 1,
+            ..next.clone()
+        }),
+        Err(PreviewError::NoResult)
+    );
+    // 제출이 앞질러 온 뒤에 도착한 앞 글이 넣을 글을 바꾸지 않는다.
+    rig.dictation
+        .preview_submit(
+            PreviewSync {
+                text: "넣을 글".into(),
+                ..next
+            },
+            false,
+            None,
+        )
+        .unwrap();
+    assert!(rig.dictation.preview_sync(stale).is_err());
+    processing.await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["넣을 글"]);
+}
+
+/// 에디터가 보지 못한 결과가 있으면 그 전의 글을 받지 않고, 넣지도 않는다. 결과는 사본에 이미 있다.
+#[tokio::test]
+async fn a_text_from_before_the_outcome_is_not_taken() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let mut before = rig.copy();
+    let view = rig.say("내일도요").await;
+    before.revision += 10;
+    rig.dictation.preview_sync(before.clone()).unwrap();
+    assert_eq!(rig.dictation.preview_view().unwrap().text, view.text);
+    assert_eq!(
+        rig.dictation.preview_submit(before, false, None),
+        Err(PreviewError::Busy)
+    );
+    // 에디터가 결과를 적용하기 전에 앱이 끝나도 말한 것을 잃지 않는다.
+    rig.dictation
+        .close_preview_on_exit(Duration::from_secs(5))
+        .await;
+    let done = within(processing).await.unwrap();
+    assert_eq!(
+        rig.corrections(&done.id)[0].corrected_text.expose(),
+        &view.text
+    );
+}
+
+/// 기록하는 조작은 일어난 순서이고 글이 들어 있지 않다. 직접 고친 것은 몇 번이든 하나로 센다.
+#[tokio::test]
+async fn ops_are_in_order_and_hold_no_text() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("오늘 봐요.");
+    rig.say("내일도요").await;
+    rig.select("오늘");
+    rig.say("어제").await;
+    rig.type_text("어제 봐요. 내일도요!");
+    rig.submit(false, None).unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(
+        rig.corrections(&done.id)[0]
+            .edit_ops_json
+            .as_ref()
+            .unwrap()
+            .expose(),
+        r#"[{"op":"edit"},{"op":"append"},{"op":"respeak"},{"op":"edit"}]"#
+    );
+    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(3));
+}
+
+/// 고쳤다가 정리 결과와 같은 글로 돌아왔으면 고치지 않은 것이다.
+#[tokio::test]
+async fn editing_back_to_the_result_is_not_a_correction() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.type_text("고친 글");
+    rig.type_text(CLEANED);
+    rig.submit(false, None).unwrap();
+    let done = processing.await.unwrap();
+    assert!(rig.corrections(&done.id).is_empty());
+    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(0));
+}
+
+/// 정리가 실패해 원문으로 연 패널도 고치고 넣을 수 있다.
+#[tokio::test]
+async fn a_panel_with_the_raw_text_can_be_edited() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_err(ProviderError::unavailable("http 503"))],
+    ));
+    let processing = rig.speak();
+    let view = rig.wait_preview().await;
+    assert_eq!(view.text, LONG_REPLACED);
+    assert!(view.header.llm_note.unwrap().starts_with("fallback_"));
+    rig.type_text("고친 글");
+    rig.submit(false, None).unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["고친 글"]);
+    assert_eq!(
+        rig.corrections(&done.id)[0].corrected_text.expose(),
+        "고친 글"
+    );
+}
+
+/// 음성 수정의 녹음은 `retry_last` 의 녹음이 아니다 — 패널을 닫은 뒤 `retry_last` 는 원래 발화를 다시 처리한다.
+#[tokio::test]
+async fn retry_last_still_has_the_first_recording() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.say("확인 부탁해").await;
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
 
@@ -3829,110 +4265,142 @@ async fn a_respeak_does_not_replace_the_retry_audio() {
     retried.await.unwrap();
     let replays = rig.recorder.replays.lock().unwrap();
     assert_eq!(replays.len(), 1);
-    // 첫 녹음(원래 발화)의 값이다. 다시 말한 녹음은 둘째 녹음이다.
+    // 첫 녹음(원래 발화)의 값이다. 음성 수정의 녹음은 둘째 녹음이다.
     assert_eq!(replays[0].pcm.as_slice(), &recorded_pcm(0.25)[..]);
     assert_eq!(rig.recorder.sources.lock().unwrap().len(), 2);
 }
 
-/// 다시 말하기도 같은 전사기를 지나므로, 짧은 조각이 앞 문맥을 되풀이하면 지운다(D-61, 결함 2).
+/// 음성 수정도 같은 전사기를 지나므로, 짧은 조각이 앞 문맥을 되풀이하면 지운다(D-61, 결함 2).
 #[tokio::test]
-async fn a_respeak_chunk_repeating_its_context_is_dropped() {
+async fn a_voice_edit_chunk_repeating_its_context_is_dropped() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
+    rig.type_text("");
     // 가짜 녹음의 조각은 100ms 씩이다. 둘째 조각이 첫째 문장을 되풀이한다.
     *rig.stt.words.lock().unwrap() = vec!["확인 부탁해", "확인 부탁해"];
-    rig.dictation
-        .preview_apply(&PreviewOp::Select { index: 1 })
-        .unwrap();
-    rig.dictation.preview_respeak_start().unwrap();
-    rig.dictation.preview_respeak_stop();
-    let view = rig.wait_idle().await;
-    assert_eq!(view.segments[1].text, "확인 부탁해");
+    rig.start_recording();
+    rig.lock_editor();
+    rig.dictation.handle(&record(CommandKind::Stop));
+    assert_eq!(rig.wait_idle().await.text, "확인 부탁해");
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
 }
 
-/// 전체 편집 뒤에는 조각이 하나라 다시 말하기가 그 전체를 바꾼다(D-61). 전체 편집 전에 고른 조각(1)이 남아 있으면
-/// 없는 조각을 다시 말해 아무것도 바뀌지 않았다(리뷰 반영 1회차).
+/// 글을 모두 고르고 말하면 글 전체가 바뀐다.
 #[tokio::test]
-async fn a_respeak_after_editing_all_replaces_the_whole_text() {
+async fn a_respeak_of_the_whole_text_replaces_it() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation
-        .preview_apply(&PreviewOp::Select { index: 1 })
-        .unwrap();
-    let view = rig
-        .dictation
-        .preview_apply(&PreviewOp::EditAll {
-            text: "전부 고친 글".into(),
-        })
-        .unwrap();
-    assert!(view.whole);
-
-    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
-    rig.dictation.preview_respeak_start().unwrap();
-    assert_eq!(
-        rig.dictation.preview_view().unwrap().busy,
-        Some(PreviewBusy::Respeaking {
-            index: 0,
-            recording: true
-        })
-    );
-    rig.dictation.preview_respeak_stop();
-    let view = rig.wait_idle().await;
+    rig.type_text("전부 고친 글\n둘째 줄");
+    rig.select("전부 고친 글\n둘째 줄");
+    let view = rig.say("확인 부탁해").await;
     assert_eq!(view.note, None);
     assert_eq!(view.text, "확인 부탁해");
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     processing.await.unwrap();
     assert_eq!(rig.output.pasted_texts(), vec!["확인 부탁해"]);
 }
 
-/// 뒤 발화가 처리 중(패널 차례를 기다림)일 때 다시 말하기 녹음이 끝나면 알약은 그 처리 상태로 돌아간다. 닫으면 뒤
-/// 발화의 「정리 중」 표시까지 사라졌다(리뷰 반영 1회차).
+/// 패널이 열린 동안에는 같은 자리의 알약을 띄우지 않는다 — 음성 수정의 녹음과 처리, 뒤 발화의 처리, 거절한 단축키의 알림
+/// 모두. 패널이 닫히면 아직 처리 중인 뒤 발화의 알약이 돌아온다.
 #[tokio::test]
-async fn a_respeak_hands_the_pill_back_to_a_later_utterance() {
-    let rig = preview_rig("preview", vec![slack()]);
-    rig.llm.set(FakeLlm::new(
-        "anthropic-fast",
-        vec![LlmStep {
-            delay: Duration::from_millis(100),
-            result: Ok(CLEANED),
-        }],
-    ));
-    let first = rig.speak();
+async fn no_pill_while_the_panel_is_open() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.llm.set(slow_llm(&[5, 600, 5]));
+    let first = rig.speak_with_tab();
+    *rig.stt.later_delay.lock().unwrap() = Some(Duration::from_millis(100));
     let second = rig.speak();
+    *rig.stt.later_delay.lock().unwrap() = None;
     rig.wait_preview().await;
-    // 뒤 발화도 정리를 마치고 패널 차례를 기다린다.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-
-    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
-    rig.dictation.preview_respeak_start().unwrap();
-    assert!(matches!(
-        rig.ui.pills.lock().unwrap().last(),
-        Some(PillState::Recording { .. })
-    ));
-    rig.dictation.preview_respeak_stop();
-    rig.wait_idle().await;
-    let pills = rig.ui.pills.lock().unwrap().clone();
-    assert!(
-        matches!(
-            pills.last(),
-            Some(PillState::Processing {
-                profile: Some(p),
-                stage: PillStage::Cleaning { llm: Some(llm), .. },
-                ..
-            }) if p.id == "messenger" && llm.provider == "anthropic-fast"
-        ),
-        "{pills:?}"
-    );
+    until("the pill is hidden", || {
+        rig.last_pill() == Some(PillState::Hidden)
+    })
+    .await;
+    let pills = rig.ui.pills.lock().unwrap().len();
+    let cleaning = || {
+        let state = rig.dictation.lock();
+        let cleaning = state.processing_pills.values().filter(|pill| {
+            matches!(
+                pill,
+                PillState::Processing {
+                    stage: PillStage::Cleaning { llm: Some(_), .. },
+                    ..
+                }
+            )
+        });
+        cleaning.count() == 2
+    };
+    until("the later one is being cleaned too", cleaning).await;
+    rig.say("확인 부탁해").await;
+    assert!(rig.retry().is_none());
+    rig.press(HotkeyAction::EditSelection);
+    assert_eq!(rig.ui.pills.lock().unwrap().len(), pills);
 
     rig.dictation.preview_cancel().unwrap();
     finished(first).await;
+    let shown = rig.ui.pills.lock().unwrap()[pills..].to_vec();
+    assert!(
+        matches!(
+            shown.first(),
+            Some(PillState::Processing {
+                profile: Some(p),
+                stage: PillStage::Cleaning { .. },
+                ..
+            }) if p.id == "messenger"
+        ),
+        "{shown:?}"
+    );
+    assert_eq!(finished(second).await.status, UtteranceStatus::Inserted);
+}
+
+/// 음성 수정을 녹음하는 동안 뒤 발화의 글이 패널을 기다리기 시작해도 녹음 알약이 패널을 덮지 않는다.
+#[tokio::test]
+async fn a_text_waiting_behind_a_voice_edit_shows_no_pill() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(slow_llm(&[5, 200, 5]));
+    let first = rig.speak();
+    let second = rig.speak();
     rig.wait_preview().await;
+    until("the pill is hidden", || {
+        rig.last_pill() == Some(PillState::Hidden)
+    })
+    .await;
+    let pills = rig.ui.pills.lock().unwrap().len();
+    rig.start_recording();
+    assert_eq!(rig.waiting(Waiting::Panel), 0);
+    rig.wait_panels_waiting(1).await;
+    assert!(rig.dictation.is_recording());
+    assert_eq!(rig.ui.pills.lock().unwrap().len(), pills);
     rig.dictation.preview_cancel().unwrap();
-    finished(second).await;
+    rig.submit_next(first).await;
+    rig.submit_next(second).await;
+}
+
+/// 패널이 열린 동안 끝난 다른 발화의 실패는 패널 안에 보이고, 기다리는 수도 다시 읽게 한다.
+#[tokio::test]
+async fn a_failure_behind_the_panel_shows_inside_it() {
+    let rig = preview_rig("auto", vec![slack()]);
+    let first = rig.speak_with_tab();
+    // 녹음이 끝나는 순간 앞 발화의 패널이 열리므로 이 발화는 패널이 열린 동안 끝난다.
+    rig.stt.words.lock().unwrap().clear();
+    rig.start_recording();
+    rig.wait_panels_waiting(1).await;
+    let second = rig.press(HotkeyAction::Finish).expect("processing");
+    rig.wait_preview().await;
+    assert_eq!(finished(second).await.status, UtteranceStatus::Empty);
+    let view = rig.dictation.preview_view().unwrap();
+    assert_eq!(view.behind, vec![Notice::NothingHeard]);
+    assert_eq!(view.waiting, 0);
+    assert!(!rig.ui.changed.lock().unwrap().is_empty());
+    let pills = rig.ui.pills.lock().unwrap().clone();
+    assert!(
+        !pills.iter().any(|p| matches!(p, PillState::Notice { .. })),
+        "{pills:?}"
+    );
+    rig.dictation.preview_cancel().unwrap();
+    finished(first).await;
 }
 
 /// `1`~`9` 는 지금 설정의 켜진 프로필 앞 9개이고 지금 결과를 낸 프로필을 표시한다.
@@ -4048,27 +4516,19 @@ async fn reclean_with_another_profile_replaces_the_result() {
     rig.llm.set(Arc::clone(&llm));
     let processing = rig.speak();
     let first = rig.wait_preview().await;
-    rig.dictation
-        .preview_apply(&PreviewOp::Edit {
-            index: 0,
-            text: "고친 문장.".into(),
-        })
-        .unwrap();
-    rig.dictation
-        .preview_apply(&PreviewOp::Select { index: 1 })
-        .unwrap();
+    rig.type_text("고친 문장.");
     let changed = rig.ui.changed.lock().unwrap().len();
 
     let view = rig.dictation.preview_reclean(3).unwrap();
     assert!(matches!(view.busy, Some(PreviewBusy::Recleaning { .. })));
     let view = rig.wait_idle().await;
     assert_eq!(
-        texts(&view),
-        vec!["GitHub에 코드를 올렸습니다.", "확인해 주시겠어요?"]
+        outcome(&view),
+        Some((EditKind::Reclean, 0, 6, POLISHED, false))
     );
-    assert!(view.segments.iter().all(|s| s.op.is_none()));
+    assert_eq!((view.text.as_str(), view.result), (POLISHED, 1));
+    assert!(view.ops.is_empty());
     assert_eq!(view.note, Some(PreviewNote::DiscardedEdits { count: 1 }));
-    assert_eq!(view.edit_count, 0);
     assert_eq!(
         view.header.profile.as_ref().map(|p| p.id.as_str()),
         Some("document")
@@ -4091,7 +4551,7 @@ async fn reclean_with_another_profile_replaces_the_result() {
         Some(true)
     );
 
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(rig.output.pasted_texts(), vec![POLISHED]);
     let row = rig.row(&done.id);
@@ -4106,6 +4566,75 @@ async fn reclean_with_another_profile_replaces_the_result() {
     assert!(rig.corrections(&done.id).is_empty());
 }
 
+/// 다시 정리를 되돌리면 글과 함께 프로필 표시와 기록에 남을 정리도 앞의 것이 된다. 다시 하면 뒤의 것이고, 또 정리하면
+/// 새 번호다.
+#[tokio::test]
+async fn undoing_a_reclean_submits_the_earlier_result_and_profile() {
+    let rig = preview_rig("preview", vec![slack()]);
+    const THIRD: &str = "GitHub에 코드 올렸어. 확인 좀.";
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_ok(CLEANED), llm_ok(POLISHED), llm_ok(THIRD)],
+    ));
+    let current = |view: &PreviewView| {
+        let shown = view.header.profile.as_ref().map(|p| p.id.clone());
+        let numbered = view.profiles.iter().find(|p| p.current);
+        assert_eq!(numbered.map(|p| p.id.clone()), shown);
+        shown.unwrap()
+    };
+    // 에디터의 되돌리기는 글·결과 번호·조작을 함께 되돌린다.
+    let go_to = |text: &str, result: u32, ops: Vec<EditOpKind>| {
+        let sync = PreviewSync {
+            text: text.into(),
+            from: 0,
+            to: 0,
+            head: 0,
+            result,
+            ops,
+            ..rig.copy()
+        };
+        rig.dictation.preview_sync(sync).unwrap();
+        rig.dictation.preview_view().unwrap()
+    };
+    let processing = rig.speak();
+    let first = rig.wait_preview().await;
+    rig.type_text("고친 글");
+    rig.dictation.preview_reclean(3).unwrap();
+    let second = rig.wait_idle().await;
+    assert_eq!(current(&second), "document");
+
+    let changed = rig.ui.changed.lock().unwrap().len();
+    let undone = go_to("고친 글", 0, vec![EditOpKind::Edit]);
+    assert_eq!(current(&undone), "messenger");
+    assert_eq!(undone.summary.prompt_version, first.summary.prompt_version);
+    assert_eq!(undone.note, None);
+    assert_eq!(rig.ui.changed.lock().unwrap().len(), changed + 1);
+    let redone = go_to(POLISHED, 1, vec![]);
+    assert_eq!(current(&redone), "document");
+    go_to("고친 글", 0, vec![EditOpKind::Edit]);
+
+    rig.dictation.preview_reclean(3).unwrap();
+    let third = rig.wait_idle().await;
+    assert_eq!((third.text.as_str(), third.result), (THIRD, 2));
+    let undone = go_to("고친 글", 0, vec![EditOpKind::Edit]);
+    assert_eq!(current(&undone), "messenger");
+
+    rig.submit(false, None).unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["고친 글"]);
+    let row = rig.row(&done.id);
+    assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
+    assert_eq!(
+        row.fields.prompt_version_id.map(|v| v.to_string()),
+        first.summary.prompt_version
+    );
+    assert_eq!(row.fields.preview_edit_count, Some(1));
+    assert_eq!(
+        rig.corrections(&done.id)[0].corrected_text.expose(),
+        "고친 글"
+    );
+}
+
 /// 고른 프로필의 체인이 모두 실패하면 앞 결과를 그대로 두고 알린다. 지금 프로필 번호는 같은 프로필로 다시 정리한다.
 #[tokio::test]
 async fn a_failed_reclean_keeps_the_previous_result() {
@@ -4115,7 +4644,8 @@ async fn a_failed_reclean_keeps_the_previous_result() {
     // `ai_coding` 의 체인은 `local` 뿐이고 그 칸은 키 없는 가짜다.
     rig.dictation.preview_reclean(1).unwrap();
     let view = rig.wait_idle().await;
-    assert!(view.segments == first.segments);
+    assert_eq!(view.text, first.text);
+    assert!(view.outcome.is_none());
     assert_eq!(view.note, Some(PreviewNote::RecleanFailed));
     assert_eq!(view.header, first.header);
 
@@ -4127,7 +4657,7 @@ async fn a_failed_reclean_keeps_the_previous_result() {
     let view = rig.wait_idle().await;
     assert_eq!(view.text, "GitHub에 코드 올렸어. 확인해 줄래?");
     assert_eq!(view.note, None);
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(
         final_text(&rig.row(&done.id)).as_deref(),
@@ -4159,7 +4689,7 @@ async fn reclean_with_a_profile_without_cleanup_shows_the_replaced_text() {
     let view = rig.wait_idle().await;
     assert_eq!(view.text, LONG_REPLACED);
     assert_eq!(view.header.llm_note.as_deref(), Some("disabled"));
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = processing.await.unwrap();
     let row = rig.row(&done.id);
     assert_eq!(final_text(&row).as_deref(), Some(LONG_REPLACED));
@@ -4167,7 +4697,7 @@ async fn reclean_with_a_profile_without_cleanup_shows_the_replaced_text() {
     assert_eq!(row.fields.llm_provider, None);
 }
 
-/// 다시 정리하는 동안 고르기 말고는 받지 않고, 그동안의 `Esc` 는 다시 정리만 멈춰 앞 결과를 둔다.
+/// 다시 정리하는 동안 다른 작업을 받지 않고, 그동안의 `Esc` 는 다시 정리만 멈춰 앞 결과를 둔다.
 #[tokio::test]
 async fn cancel_during_reclean_keeps_the_previous_result() {
     let rig = preview_rig("preview", vec![slack()]);
@@ -4181,15 +4711,8 @@ async fn cancel_during_reclean_keeps_the_previous_result() {
     let first = rig.wait_preview().await;
     rig.dictation.preview_reclean(3).unwrap();
     assert_eq!(
-        rig.dictation
-            .preview_apply(&PreviewOp::Delete { index: 0 })
-            .map(|_| ()),
+        rig.dictation.preview_voice_start(EditPurpose::Append),
         Err(PreviewError::Busy)
-    );
-    assert!(
-        rig.dictation
-            .preview_apply(&PreviewOp::Select { index: 1 })
-            .is_ok()
     );
     // 정리 요청이 나갈 때까지 기다린 뒤 멈춘다.
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -4197,10 +4720,36 @@ async fn cancel_during_reclean_keeps_the_previous_result() {
     let view = tokio::time::timeout(Duration::from_secs(5), rig.wait_idle())
         .await
         .unwrap();
-    assert!(view.segments == first.segments);
-    rig.dictation.preview_submit(false, None).unwrap();
+    assert_eq!(view.text, first.text);
+    assert!(view.outcome.is_none());
+    rig.submit(false, None).unwrap();
     processing.await.unwrap();
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+/// 멈춘 다시 정리가 늦게 끝나도 그 뒤에 바로 시작한 작업을 끝내지 않는다.
+#[tokio::test]
+async fn a_stopped_reclean_does_not_end_the_next_one() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let step = |ms, text| LlmStep {
+        delay: Duration::from_millis(ms),
+        result: Ok(text),
+    };
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![step(5, CLEANED), step(30_000, CLEANED), step(300, POLISHED)],
+    ));
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation.preview_reclean(3).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    rig.dictation.preview_cancel().unwrap();
+    rig.dictation.preview_reclean(3).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rig.dictation.preview_view().unwrap().busy.is_some());
+    assert_eq!(rig.wait_idle().await.text, POLISHED);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
 }
 
 /// 다시 정리가 체인 맨 앞의 준비 운전을 기다리는 동안 패널에 「모델을 올리는 중」을 보인다(D-60).
@@ -4252,10 +4801,8 @@ async fn deleting_everything_and_entering_inserts_nothing() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation
-        .preview_apply(&PreviewOp::EditAll { text: "  ".into() })
-        .unwrap();
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.type_text(" \n ");
+    rig.submit(false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(done.status, UtteranceStatus::Cancelled);
     assert!(rig.output.pasted_texts().is_empty());
@@ -4287,7 +4834,7 @@ async fn the_global_cancel_closes_the_panel_and_the_waiting_panel_opens_next() {
     assert_eq!(final_text(&rig.row(&first.id)).as_deref(), Some(CLEANED));
     let next = rig.wait_preview().await;
     assert_ne!(next.utterance_id, view.utterance_id);
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let second = finished(second).await;
     assert_eq!(second.status, UtteranceStatus::Inserted);
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
@@ -4390,7 +4937,7 @@ async fn cancel_twice_closes_the_panel_once_and_spares_the_next_utterance() {
     assert_eq!(first.status, UtteranceStatus::Cancelled);
     let next = rig.wait_preview().await;
     assert_ne!(next.utterance_id, view.utterance_id);
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let second = finished(second).await;
     assert_eq!(second.status, UtteranceStatus::Inserted);
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
@@ -4623,17 +5170,16 @@ async fn the_preview_key_changes_nothing_when_the_mode_is_already_decided() {
     within(processing).await.unwrap();
 }
 
-/// 패널의 다시 말하기 녹음도 `Enter` 로 끝난다. 패널은 열린 채이고 새 발화는 없다.
+/// 패널의 음성 수정 녹음도 `Enter` 로 끝난다. 패널은 열린 채이고 새 발화는 없다.
 #[tokio::test]
-async fn enter_finishes_a_respeak() {
+async fn enter_finishes_a_voice_edit() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
     *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
-    rig.dictation
-        .preview_apply(&PreviewOp::Select { index: 1 })
-        .unwrap();
+    rig.select("확인해 줄래?");
     rig.start_recording();
+    rig.lock_editor();
     let ended = rig.ended();
     assert!(rig.press(HotkeyAction::Finish).is_some());
     assert!(!rig.dictation.is_recording());
@@ -4641,9 +5187,14 @@ async fn enter_finishes_a_respeak() {
     // 이어서 온 녹음 키의 뗌은 아무 일도 하지 않는다.
     assert!(rig.dictation.handle(&record(CommandKind::Stop)).is_none());
     let view = rig.wait_idle().await;
-    assert_eq!(view.segments[1].text, "확인 부탁해");
-    assert_eq!(view.segments[1].op.as_deref(), Some("respeak"));
-    rig.dictation.preview_submit(false, None).unwrap();
+    assert_eq!(view.text, "GitHub에 코드를 올렸어. 확인 부탁해");
+    // 패널의 「완료」도 단축키가 시작한 녹음을 끝내고 단축키 상태를 되돌린다.
+    rig.start_recording();
+    rig.lock_editor();
+    rig.dictation.preview_voice_stop();
+    assert_eq!(rig.ended(), ended + 2);
+    rig.wait_idle().await;
+    rig.submit(false, None).unwrap();
     within(processing).await.unwrap();
     assert_eq!(rig.utterance_count(), 1);
 }
@@ -4730,14 +5281,13 @@ async fn the_pill_shows_when_the_output_mode_is_already_decided() {
     rig.wait_preview().await;
 
     rig.start_recording();
-    rig.dictation
-        .toggle_preview_this_time(Some(&rig.pill_utterance()));
+    rig.press(HotkeyAction::Preview);
     assert_eq!(
         rig.pill_outputs(),
-        [Some(PillOutput::Always), None],
-        "다시 말하기"
+        [Some(PillOutput::Always)],
+        "패널의 음성 수정은 알약에 보이지 않는다"
     );
-    assert_eq!(rig.pill_keys().finish.as_deref(), Some("enter"));
+    assert!(rig.dictation.is_recording());
     rig.press(HotkeyAction::Cancel);
     rig.wait_idle().await;
     rig.dictation.preview_cancel().unwrap();
@@ -5009,9 +5559,9 @@ async fn the_pill_shows_only_the_keys_that_are_registered() {
     );
 }
 
-/// 패널의 다시 말하기는 원래 발화의 구성으로 받아쓰지만, 알약의 키는 지금 등록된 것이다.
+/// 패널의 음성 수정은 원래 발화의 구성으로 받아쓰지만, 「완료」 옆의 키는 지금 등록된 것이다.
 #[tokio::test]
-async fn a_respeak_pill_shows_the_keys_of_the_current_settings() {
+async fn a_voice_edit_shows_the_keys_of_the_current_settings() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
@@ -5023,7 +5573,17 @@ async fn a_respeak_pill_shows_the_keys_of_the_current_settings() {
         fs::write(path, changed).unwrap();
     });
     rig.start_recording();
-    assert_eq!(rig.pill_keys().finish.as_deref(), Some("f5"));
+    let busy = rig.dictation.preview_view().unwrap().busy;
+    assert!(
+        matches!(
+            &busy,
+            Some(PreviewBusy::Voice {
+                stage: VoiceStage::Recording { finish_key: Some(key), .. },
+                ..
+            }) if key == "f5"
+        ),
+        "{busy:?}"
+    );
     rig.press(HotkeyAction::Cancel);
     rig.wait_idle().await;
     rig.dictation.preview_cancel().unwrap();
@@ -5057,13 +5617,8 @@ async fn another_utterance_waits_for_the_open_panel_before_inserting() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(rig.output.pasted_texts().is_empty());
     assert!(!second.is_finished());
-    rig.dictation
-        .preview_apply(&PreviewOp::Edit {
-            index: 1,
-            text: "봐 줘.".into(),
-        })
-        .unwrap();
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.type_text("GitHub에 코드를 올렸어. 봐 줘.");
+    rig.submit(false, None).unwrap();
     let (first, second) = (first.await.unwrap(), second.await.unwrap());
     assert_eq!(first.status, UtteranceStatus::Inserted);
     assert_eq!(second.status, UtteranceStatus::Inserted);
@@ -5084,13 +5639,6 @@ async fn finished(processing: JoinHandle<Processed>) -> Processed {
         .unwrap()
 }
 
-fn preview_open_notice() -> PillState {
-    PillState::Notice {
-        notice: Notice::PreviewOpen,
-        earlier: false,
-    }
-}
-
 /// 패널이 열린 동안 `paste_last` 는 기다리지 않고 거절하고 알린다 — 패널을 오래 두면 누른 것이 보이지 않게 기다린다.
 #[tokio::test]
 async fn paste_last_is_refused_while_a_preview_is_open() {
@@ -5103,10 +5651,7 @@ async fn paste_last_is_refused_while_a_preview_is_open() {
             .handle(&command(HotkeyAction::PasteLast, CommandKind::Trigger))
             .is_none()
     );
-    assert_eq!(
-        rig.ui.pills.lock().unwrap().last(),
-        Some(&preview_open_notice())
-    );
+    assert_eq!(rig.panel_note(), Some(Notice::PreviewOpen));
     rig.dictation.preview_cancel().unwrap();
     assert_eq!(first.await.unwrap().status, UtteranceStatus::Cancelled);
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
@@ -5119,10 +5664,7 @@ async fn retry_last_is_refused_while_a_preview_is_open() {
     let first = rig.speak_with_tab();
     rig.wait_preview().await;
     assert!(rig.retry().is_none());
-    assert_eq!(
-        rig.ui.pills.lock().unwrap().last(),
-        Some(&preview_open_notice())
-    );
+    assert_eq!(rig.panel_note(), Some(Notice::PreviewOpen));
     rig.dictation.preview_cancel().unwrap();
     assert_eq!(first.await.unwrap().status, UtteranceStatus::Cancelled);
     assert!(rig.output.pasted_texts().is_empty());
@@ -5192,7 +5734,7 @@ async fn a_recording_in_progress_counts_as_waiting_behind_the_panel() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(rig.output.pasted_texts().is_empty());
     assert!(!second.is_finished());
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let (first, second) = (finished(first).await, finished(second).await);
     assert_eq!(first.status, UtteranceStatus::Inserted);
     assert_eq!(second.status, UtteranceStatus::Inserted);
@@ -5207,27 +5749,26 @@ async fn waiting_for_the_previous_panel_is_not_preview_latency() {
     let second = rig.speak();
     rig.wait_preview().await;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let first = first.await.unwrap();
     let view = rig.wait_preview().await;
     assert_ne!(view.utterance_id, first.id.to_string());
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let second = second.await.unwrap();
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED, CLEANED]);
     let latency = rig.row(&second.id).fields.latency_ms.unwrap();
     assert!(latency < 300, "{latency}");
 }
 
-/// 패널을 연 채 앱을 끝내면 `Esc` 처럼 남긴다(D-52): `cancelled`, 패널에 띄운 결과, 고친 것은 수정 행. 기록을 마치면
-/// 바로 돌아온다.
+/// 패널을 연 채 앱을 끝내면 `Esc` 처럼 남긴다(D-52): `cancelled`, 패널에 띄운 결과, 마지막으로 받은 글은 수정 행. 기록을
+/// 마치면 바로 돌아온다.
 #[tokio::test]
-async fn quitting_with_the_panel_open_keeps_the_result() {
+async fn exit_records_the_last_synced_text() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     let view = rig.wait_preview().await;
-    rig.dictation
-        .preview_apply(&PreviewOp::Revert { index: 0 })
-        .unwrap();
+    rig.type_text("고친");
+    rig.type_text("고친 글");
     let started = std::time::Instant::now();
     rig.dictation
         .close_preview_on_exit(Duration::from_secs(5))
@@ -5238,7 +5779,7 @@ async fn quitting_with_the_panel_open_keeps_the_result() {
     let row = rig.row(&id);
     assert_eq!(row.fields.status, UtteranceStatus::Cancelled);
     assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
-    assert_eq!(rig.corrections(&id).len(), 1);
+    assert_eq!(rig.corrections(&id)[0].corrected_text.expose(), "고친 글");
     assert!(rig.output.pasted_texts().is_empty());
     assert_eq!(processing.await.unwrap().id, id);
     // 패널이 없으면 바로 돌아온다.
@@ -5250,6 +5791,14 @@ async fn quitting_with_the_panel_open_keeps_the_result() {
 // --- 녹음이 끝날 때까지 미루는 패널 -------------------------------------------------------------
 
 impl Rig {
+    /// 열린 패널에 보이는 알림.
+    fn panel_note(&self) -> Option<Notice> {
+        match self.dictation.preview_view().unwrap().note {
+            Some(PreviewNote::Notice { notice }) => Some(notice),
+            _ => None,
+        }
+    }
+
     /// `waiting` 을 기다리는 처리 중 발화 수.
     fn waiting(&self, waiting: Waiting) -> usize {
         let state = self.dictation.lock();
@@ -5287,7 +5836,7 @@ impl Rig {
     /// 뜬 패널을 입력하고 그 발화가 끝나기를 기다린다.
     async fn submit_next(&self, processing: JoinHandle<Processed>) -> UtteranceId {
         let view = self.wait_preview().await;
-        self.dictation.preview_submit(false, None).unwrap();
+        self.submit(false, None).unwrap();
         let done = finished(processing).await;
         assert_eq!(done.id.to_string(), view.utterance_id);
         assert_eq!(done.status, UtteranceStatus::Inserted);
@@ -5481,13 +6030,14 @@ async fn pill_says_a_text_is_waiting() {
     assert_eq!(rig.pill_waiting().len(), 4, "nothing changed on the pill");
     rig.press(HotkeyAction::Cancel);
 
-    // 패널의 다시 말하기 뒤에서 기다리는 것은 앞 글이 아니다.
+    // 패널의 음성 수정 녹음은 알약에 보이지 않는다.
     rig.wait_preview().await;
     rig.wait_panels_waiting(1).await;
+    let shown = rig.pill_waiting().len();
     rig.start_recording();
-    assert_eq!(rig.pill_waiting().last(), Some(&false));
     rig.press(HotkeyAction::Cancel);
     rig.wait_idle().await;
+    assert_eq!(rig.pill_waiting().len(), shown);
     rig.submit_next(first).await;
     rig.submit_next(second).await;
 }
@@ -5589,7 +6139,7 @@ fn outside_runtime() -> (tokio::runtime::Runtime, Rig, JoinHandle<Processed>) {
     (runtime, rig, processing)
 }
 
-/// 다시 정리(`1`~`9`)를 런타임 밖에서 불러도 패닉하지 않고 정리가 끝난다.
+/// 다시 정리(`⌘1`~`⌘9`)를 런타임 밖에서 불러도 패닉하지 않고 정리가 끝난다.
 #[test]
 fn reclean_from_a_thread_outside_the_runtime() {
     let (runtime, rig, processing) = outside_runtime();
@@ -5598,36 +6148,36 @@ fn reclean_from_a_thread_outside_the_runtime() {
         .set(FakeLlm::new("anthropic-fast", vec![llm_ok(POLISHED)]));
     rig.dictation.preview_reclean(3).unwrap();
     let view = runtime.block_on(rig.wait_idle());
-    assert_eq!(
-        texts(&view),
-        vec!["GitHub에 코드를 올렸습니다.", "확인해 주시겠어요?"]
-    );
+    assert_eq!(view.text, POLISHED);
     rig.dictation.preview_cancel().unwrap();
     runtime.block_on(processing).unwrap();
 }
 
-/// 다시 말하기 시작·끝(`Space` 길게·뗌)을 런타임 밖에서 불러도 패닉하지 않고 조각이 바뀐다.
+/// 음성 수정의 시작·끝을 런타임 밖에서 불러도 패닉하지 않고 글이 바뀐다.
 #[test]
-fn respeak_from_a_thread_outside_the_runtime() {
+fn voice_edit_from_a_thread_outside_the_runtime() {
     let (runtime, rig, processing) = outside_runtime();
     *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
+    rig.select("확인해 줄래?");
     rig.dictation
-        .preview_apply(&PreviewOp::Select { index: 1 })
+        .preview_voice_start(EditPurpose::Respeak)
         .unwrap();
-    rig.dictation.preview_respeak_start().unwrap();
+    rig.lock_editor();
     assert!(rig.dictation.is_recording());
-    rig.dictation.preview_respeak_stop();
+    rig.dictation.preview_voice_stop();
     let view = runtime.block_on(rig.wait_idle());
-    assert_eq!(view.segments[1].text, "확인 부탁해");
+    assert_eq!(view.text, "GitHub에 코드를 올렸어. 확인 부탁해");
     rig.dictation.preview_cancel().unwrap();
     runtime.block_on(processing).unwrap();
 }
 
-/// 다시 말하는 중의 패널 `Esc` 를 런타임 밖에서 불러도 패닉하지 않고 그 작업만 멈춘다.
+/// 음성 수정 중의 패널 `Esc` 를 런타임 밖에서 불러도 패닉하지 않고 그 작업만 멈춘다.
 #[test]
-fn cancel_during_respeak_from_a_thread_outside_the_runtime() {
+fn cancel_during_voice_edit_from_a_thread_outside_the_runtime() {
     let (runtime, rig, processing) = outside_runtime();
-    rig.dictation.preview_respeak_start().unwrap();
+    rig.dictation
+        .preview_voice_start(EditPurpose::Append)
+        .unwrap();
     rig.dictation.preview_cancel().unwrap();
     assert!(!rig.dictation.is_recording());
     runtime.block_on(rig.wait_idle());
@@ -5636,24 +6186,25 @@ fn cancel_during_respeak_from_a_thread_outside_the_runtime() {
     assert_eq!(done.status, UtteranceStatus::Cancelled);
 }
 
-/// 다시 말하기 끝(`Space` 뗌)만 런타임 밖에서 부른다. 시작은 런타임 안에서 해서 `preview_respeak_stop` 의 `entered()`
+/// 음성 수정의 끝만 런타임 밖에서 부른다. 시작은 런타임 안에서 해서 `preview_voice_stop` 의 `entered()`
 /// 하나만 잡는다(위 시험은 시작의 `entered()` 가 먼저 패닉해 끝의 것을 따로 보지 못한다).
 #[test]
-fn respeak_stop_alone_from_a_thread_outside_the_runtime() {
+fn voice_stop_alone_from_a_thread_outside_the_runtime() {
     let (runtime, rig, processing) = outside_runtime();
     *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
     {
         let _entered = runtime.enter();
+        rig.select("확인해 줄래?");
         rig.dictation
-            .preview_apply(&PreviewOp::Select { index: 1 })
+            .preview_voice_start(EditPurpose::Respeak)
             .unwrap();
-        rig.dictation.preview_respeak_start().unwrap();
+        rig.lock_editor();
     }
     assert!(rig.dictation.is_recording());
     assert!(tokio::runtime::Handle::try_current().is_err());
-    rig.dictation.preview_respeak_stop();
+    rig.dictation.preview_voice_stop();
     let view = runtime.block_on(rig.wait_idle());
-    assert_eq!(view.segments[1].text, "확인 부탁해");
+    assert_eq!(view.text, "GitHub에 코드를 올렸어. 확인 부탁해");
     {
         let _entered = runtime.enter();
         rig.dictation.preview_cancel().unwrap();
@@ -5661,14 +6212,16 @@ fn respeak_stop_alone_from_a_thread_outside_the_runtime() {
     runtime.block_on(processing).unwrap();
 }
 
-/// 다시 말하는 중의 패널 `Esc` 만 런타임 밖에서 부른다. 시작과 패널 닫기는 런타임 안에서 해서 `preview_cancel` 의
+/// 음성 수정 중의 패널 `Esc` 만 런타임 밖에서 부른다. 시작과 패널 닫기는 런타임 안에서 해서 `preview_cancel` 의
 /// `entered()` 하나만 잡는다.
 #[test]
-fn cancel_alone_during_respeak_from_a_thread_outside_the_runtime() {
+fn cancel_alone_during_voice_edit_from_a_thread_outside_the_runtime() {
     let (runtime, rig, processing) = outside_runtime();
     {
         let _entered = runtime.enter();
-        rig.dictation.preview_respeak_start().unwrap();
+        rig.dictation
+            .preview_voice_start(EditPurpose::Append)
+            .unwrap();
     }
     assert!(tokio::runtime::Handle::try_current().is_err());
     rig.dictation.preview_cancel().unwrap();
@@ -5803,7 +6356,7 @@ async fn a_selection_where_nothing_can_be_typed_forces_the_preview() {
     );
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
@@ -5827,7 +6380,7 @@ async fn preview_into_the_editable_field_collapses_the_selection() {
     );
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     within(processing).await.unwrap();
     assert_eq!(
         rig.output.pasted_options()[0].paste.keep_selection,
@@ -5844,9 +6397,7 @@ async fn preview_into_another_app_does_not_collapse_its_selection() {
     let processing = rig.speak();
     rig.wait_preview().await;
     *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
-    rig.dictation
-        .preview_submit(false, Some(PreviewTarget::Current))
-        .unwrap();
+    rig.submit(false, Some(PreviewTarget::Current)).unwrap();
     within(processing).await.unwrap();
     assert_eq!(
         rig.output.pasted_options()[0].paste.keep_selection,
@@ -5972,7 +6523,7 @@ async fn the_copy_fallback_reads_after_the_recording_starts_and_previews() {
     );
     let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(rig.output.copies.load(Ordering::SeqCst), 1);
@@ -6004,9 +6555,7 @@ async fn the_copy_fallback_selection_is_not_collapsed_in_another_app() {
     let processing = rig.speak();
     rig.wait_preview().await;
     *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
-    rig.dictation
-        .preview_submit(false, Some(PreviewTarget::Current))
-        .unwrap();
+    rig.submit(false, Some(PreviewTarget::Current)).unwrap();
     within(processing).await.unwrap();
     assert_eq!(
         rig.output.pasted_options()[0].paste.keep_selection,
@@ -6038,7 +6587,7 @@ async fn a_copy_fallback_that_lands_after_release_is_still_used() {
     );
     let processing = rig.speak();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
     assert!(last_user(&rig).contains(SELECTED));
     assert_eq!(
@@ -6360,14 +6909,13 @@ async fn a_command_rewrites_the_selection_and_replaces_it_after_the_preview() {
     let processing = rig.speak_command().expect("processing starts");
     let view = rig.wait_preview().await;
 
-    // 늘 미리보기다(메신저는 `auto`). 원래 선택과 새 텍스트를 나란히 보이고 `1`~`9` 는 없다.
+    // 늘 미리보기다(메신저는 `auto`). 원래 선택과 새 텍스트를 나란히 보이고 `⌘1`~`⌘9` 는 없다.
     assert_eq!(
         view.command.as_ref().map(|c| c.selected_text.as_str()),
         Some(SELECTED)
     );
     assert_eq!(view.text, REWRITTEN);
     assert!(view.profiles.is_empty());
-    assert!(view.segments.iter().all(|s| s.original == s.text));
     assert!(rig.output.pasted_texts().is_empty());
     // 명령 프롬프트: 지시(사전 치환 뒤)와 다시 쓸 선택 텍스트.
     assert_eq!(
@@ -6386,7 +6934,7 @@ async fn a_command_rewrites_the_selection_and_replaces_it_after_the_preview() {
         })]
     );
 
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
@@ -6442,7 +6990,7 @@ async fn a_short_instruction_still_calls_the_llm() {
     );
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
     assert_eq!(rig.output.pasted_texts(), vec![REWRITTEN]);
     let row = rig.row(&done.id);
@@ -6469,7 +7017,7 @@ async fn a_command_uses_the_profile_command_chain() {
         .set(FakeLlm::new("local", vec![llm_ok("로컬이 다시 씀")]));
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
     assert_eq!(rig.output.pasted_texts(), vec!["로컬이 다시 씀"]);
     assert_eq!(
@@ -6498,7 +7046,7 @@ async fn a_changed_selection_is_not_replaced() {
         text: "다른 문장".into(),
         editable: Some(true),
     };
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
@@ -6522,7 +7070,7 @@ async fn a_selection_that_went_away_is_not_replaced() {
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
     *rig.output.selection.lock().unwrap() = SelectionRead::Nothing;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
     assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
     assert!(rig.output.pasted_texts().is_empty());
@@ -6534,7 +7082,7 @@ async fn a_copied_selection_is_checked_by_copying_again() {
         command_rig(FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(10)));
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert_eq!(rig.output.pasted_texts(), vec![REWRITTEN]);
@@ -6554,7 +7102,7 @@ async fn a_copied_selection_is_checked_by_copying_again() {
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
     *rig.output.copied.lock().unwrap() = Some("지금 줄 전체");
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
     assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
     assert!(rig.output.pasted_texts().is_empty());
@@ -6567,10 +7115,7 @@ async fn a_command_goes_back_to_the_starting_app_without_asking() {
     let rig = command_rig(FakeOutput::new(vec![slack(), mail()]).selecting(SELECTED, true));
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-    assert_eq!(
-        rig.dictation.preview_submit(false, None),
-        Ok(PreviewSubmit::Inserting)
-    );
+    assert_eq!(rig.submit(false, None), Ok(PreviewSubmit::Inserting));
     let done = within(processing).await.unwrap();
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert_eq!(*rig.output.activated.lock().unwrap(), vec![slack()]);
@@ -6640,7 +7185,7 @@ async fn context_off_does_not_turn_off_the_command() {
     );
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     assert_eq!(
         within(processing).await.unwrap().status,
         UtteranceStatus::Inserted
@@ -6737,52 +7282,41 @@ async fn an_explanation_falls_back_to_the_next_provider() {
     within(processing).await.unwrap();
 }
 
+/// 명령 방식의 패널은 다시 정리와 새 명령을 받지 않는다. 직접 고치기와 음성 수정은 되고, 고친 글은 수정 로그에 남아
+/// `paste_last` 가 그것을 붙인다. 정리 예시 후보로는 쓰지 않는다.
 #[tokio::test]
-async fn the_command_panel_refuses_revert_reclean_and_respeak() {
+async fn command_panel_records_the_corrected_text() {
     let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-
-    assert_eq!(
-        rig.dictation.preview_apply(&PreviewOp::Revert { index: 0 }),
-        Err(PreviewError::NotInCommand)
-    );
     assert_eq!(
         rig.dictation.preview_reclean(1).map(|_| ()),
         Err(PreviewError::NotInCommand)
     );
-    assert_eq!(
-        rig.dictation.preview_respeak_start(),
-        Err(PreviewError::NotInCommand)
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Start))
+            .is_none()
     );
-    // 녹음 단축키도 다시 말하기가 되지 않고, 새 명령도 받지 않는다.
-    for key in [
-        record(CommandKind::Start),
-        edit_selection(CommandKind::Start),
-    ] {
-        assert!(rig.dictation.handle(&key).is_none());
-        assert!(!rig.dictation.is_recording());
-        assert_eq!(
-            rig.last_pill(),
-            Some(PillState::Notice {
-                notice: Notice::PreviewOpen,
-                earlier: false
-            })
-        );
-    }
-    // 고치기는 된다. 고친 것은 수정 로그에 남기지 않는다(LLM 입력이 지시다).
-    let view = rig
-        .dictation
-        .preview_apply(&PreviewOp::EditAll {
-            text: "고친 글".into(),
-        })
-        .unwrap();
-    assert_eq!(view.text, "고친 글");
-    rig.dictation.preview_submit(false, None).unwrap();
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(rig.panel_note(), Some(Notice::PreviewOpen));
+
+    rig.type_text("고친 글");
+    let view = rig.say("내일도요").await;
+    assert_eq!(view.text, "고친 글 내일도요");
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
-    assert_eq!(rig.output.pasted_texts(), vec!["고친 글"]);
-    assert!(rig.corrections(&done.id).is_empty());
-    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(1));
+    assert_eq!(rig.output.pasted_texts(), vec!["고친 글 내일도요"]);
+    let corrections = rig.corrections(&done.id);
+    assert_eq!(corrections[0].corrected_text.expose(), "고친 글 내일도요");
+    assert!(!corrections[0].use_as_example);
+    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(2));
+
+    rig.press(HotkeyAction::PasteLast).unwrap().await.unwrap();
+    assert_eq!(
+        rig.output.pasted_texts().last().unwrap(),
+        "고친 글 내일도요"
+    );
 }
 
 #[tokio::test]
@@ -6864,7 +7398,7 @@ async fn a_selection_that_cannot_be_edited_is_rewritten_to_the_clipboard() {
     let processing = rig.speak_command().unwrap();
     let view = rig.wait_preview().await;
     assert_eq!(view.command.as_ref().map(|c| c.replaceable), Some(false));
-    rig.dictation.preview_submit(true, None).unwrap();
+    rig.submit(true, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
@@ -6906,7 +7440,7 @@ async fn a_panel_that_stays_on_screen_is_not_reread_for_a_command() {
         rig.ui.on_screen_for.store(usize::MAX, Ordering::SeqCst);
         let processing = rig.speak_command().unwrap();
         rig.wait_preview().await;
-        rig.dictation.preview_submit(false, None).unwrap();
+        rig.submit(false, None).unwrap();
         let done = within(processing).await.unwrap();
         assert_eq!(done.status, UtteranceStatus::ClipboardOnly, "{editable}");
         assert_eq!(
@@ -7024,7 +7558,7 @@ async fn a_command_recording_is_kept_but_not_for_retry() {
     );
     let processing = rig.speak_command().unwrap();
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     let row = rig.row(&done.id);
@@ -7451,7 +7985,7 @@ async fn a_selection_command_never_goes_to_the_relay() {
     let processing = rig.speak_command().expect("processing starts");
     let view = rig.wait_preview().await;
     assert_eq!(view.text, REWRITTEN);
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     within(processing).await.unwrap();
     assert_eq!(relay.opens(), 0);
     assert_eq!(llm_calls(&rig), 1);
@@ -7512,7 +8046,7 @@ async fn a_copied_selection_within_the_wait_rides_in_the_bundle() {
         .expect("stop starts processing");
     // 복사로 읽은 선택은 편집 가능한 칸인지 몰라 미리보기로 간다(규칙 8). 넣기를 고른다.
     rig.wait_preview().await;
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     let done = within(processing).await.unwrap();
 
     assert_eq!(rig.output.copies.load(Ordering::SeqCst), 1);
@@ -7618,7 +8152,7 @@ async fn busy_while_recording_or_previewing_and_idle_after() {
     rig.wait_preview().await;
     assert!(rig.dictation.is_busy(), "preview panel open");
 
-    rig.dictation.preview_submit(false, None).unwrap();
+    rig.submit(false, None).unwrap();
     processing.await.unwrap();
     assert!(!rig.dictation.is_busy());
 }
@@ -7711,17 +8245,19 @@ async fn media_is_restored_when_a_command_is_refused() {
     assert!(matches!(os.acts().len(), 0 | 2), "{:?}", os.acts());
 }
 
-/// 다시 말하기(D-61)도 녹음이라 시작할 때 멈추고 끝날 때 되돌린다.
+/// 음성 수정(D-61)도 녹음이라 시작할 때 멈추고 끝날 때 되돌린다.
 #[tokio::test]
-async fn media_is_paused_only_while_respeaking() {
+async fn media_is_paused_only_while_recording_a_voice_edit() {
     let rig = preview_rig("preview", vec![slack()]);
     let processing = rig.speak();
     rig.wait_preview().await;
     let (os, media) = pausing(&rig);
-    rig.dictation.preview_respeak_start().unwrap();
+    rig.dictation
+        .preview_voice_start(EditPurpose::Append)
+        .unwrap();
     settle_media(&media);
     assert_eq!(os.acts(), ["pause"]);
-    rig.dictation.preview_respeak_stop();
+    rig.dictation.preview_voice_stop();
     settle_media(&media);
     assert_eq!(os.acts(), ["pause", "play"]);
     rig.wait_idle().await;

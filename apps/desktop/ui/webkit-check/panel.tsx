@@ -1,0 +1,101 @@
+import { EditorView } from "@codemirror/view";
+import { emit } from "@tauri-apps/api/event";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { PreviewOutcome, PreviewSync, PreviewView } from "../src/bindings";
+import { setLang } from "../src/i18n";
+import { Preview } from "../src/preview/Preview";
+
+// 패널 전체를 가짜 명령으로 띄운다. Rust 가 하는 일은 `run.mjs` 가 `window.fake` 로 그때그때 시킨다.
+
+const params = new URLSearchParams(location.search);
+
+const view: PreviewView = {
+  utterance_id: "a",
+  header: {
+    profile: { id: "default", name: "기본", name_is_default: true, color: null, icon: null, source: "default" },
+    app_id: "com.tinyspeck.slackmacgap",
+    llm_provider: "anthropic-fast",
+    llm_note: null,
+  },
+  summary: {
+    stt_provider: "local",
+    stt_model: "qwen3-asr-1.7b",
+    replacements: [{ from: "깃헙", to: "GitHub" }],
+    prompt_version: "0123456789abcdef",
+    base_prompt_version: "3",
+  },
+  text: params.get("text") ?? "",
+  result: 0,
+  ops: [],
+  revision: 0,
+  outcome: null,
+  waiting: 0,
+  profiles: ["기본", "AI 코딩 도구", "메신저", "문서"].map((name, i) => ({
+    number: i + 1,
+    id: `p${i}`,
+    name,
+    name_is_default: false,
+    color: null,
+    current: i === 0,
+  })),
+  busy: null,
+  note: null,
+  behind: [],
+  command: null,
+};
+
+const fake = {
+  view,
+  calls: [] as { cmd: string; args: unknown }[],
+  syncs: [] as PreviewSync[],
+  /** `preview_submit` 의 답. */
+  submit: { kind: "inserting" } as unknown,
+  /** 패널의 상태를 바꾸고 알린다. */
+  async set(patch: Partial<PreviewView>) {
+    Object.assign(view, patch);
+    await emit("preview-panel-changed", { utterance_id: view.utterance_id });
+  },
+  /** 작업을 끝내고 결과를 내놓는다. 자리는 마지막으로 받은 글로 잰다. */
+  async finish(outcome: Partial<PreviewOutcome>, patch: Partial<PreviewView> = {}) {
+    const revision = fake.syncs.at(-1)?.revision ?? 0;
+    const seq = (view.outcome?.seq ?? 0) + 1;
+    const base = { seq, revision, kind: "append", from: 0, to: 0, insert: "", result: view.result, raw: false } as const;
+    await fake.set({ busy: null, outcome: { ...base, ...outcome }, ...patch });
+  },
+  emit,
+};
+/** `run.mjs` 의 도우미가 에디터를 찾는 길. 패널이 닫혀 있으면 없다. */
+const editor = () => ({ view: () => EditorView.findFromDOM(document.body) });
+Object.assign(window, { fake, check: { editor } });
+
+mockIPC(
+  (cmd, args) => {
+    if (cmd !== "preview_key_trace") fake.calls.push({ cmd, args });
+    switch (cmd) {
+      case "preview_panel_state":
+        return { state: "open", utterance_id: view.utterance_id };
+      case "preview_view":
+        return structuredClone(view);
+      case "preview_sync":
+        fake.syncs.push((args as { sync: PreviewSync }).sync);
+        return null;
+      case "preview_submit":
+        return fake.submit;
+      case "preview_reclean":
+        view.busy = { kind: "recleaning", profile_id: "p1", profile: "AI 코딩 도구", name_is_default: false, loading_model: false };
+        return structuredClone(view);
+      case "installed_apps":
+        return [{ bundle_id: "com.tinyspeck.slackmacgap", name: "Slack" }];
+      default:
+        return null;
+    }
+  },
+  { shouldMockEvents: true },
+);
+
+setLang(params.get("lang") === "en" ? "en" : "ko");
+Object.assign(view, JSON.parse(params.get("view") ?? "{}"));
+
+export function PanelPage() {
+  return <Preview />;
+}

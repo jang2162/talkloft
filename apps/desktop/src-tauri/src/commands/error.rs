@@ -81,13 +81,15 @@ pub enum CommandError {
     FileWrite { detail: String },
     /// 미리보기 패널이 열려 있지 않다(이미 입력·취소했다).
     PreviewClosed,
-    /// 미리보기에 그 조각이 없다.
-    PreviewSegment,
-    /// 미리보기 패널이 다시 정리·다시 말하기 중이다(D-61).
+    /// 미리보기에 그 번호의 정리 결과가 없다.
+    PreviewResult,
+    /// 지금 이 목적으로 말로 고칠 수 없다(선택 없이 다시 녹음).
+    PreviewPurpose,
+    /// 미리보기 패널이 다시 정리·음성 수정 중이다(D-61).
     PreviewBusy,
-    /// 그 번호(`1`~`9`)의 프로필이 없다(D-61).
+    /// 그 번호(`⌘1`~`⌘9`)의 프로필이 없다(D-61).
     PreviewProfile,
-    /// 명령 방식(D-20)의 미리보기라 그 조작(원문으로·다시 정리·다시 말하기)을 받지 않는다.
+    /// 명령 방식(D-20)의 미리보기라 다시 정리를 받지 않는다.
     PreviewCommand,
     /// 통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등).
     StatsPeriod,
@@ -140,7 +142,8 @@ impl CommandError {
     pub fn of_preview(error: crate::dictation::PreviewError) -> Self {
         match error {
             crate::dictation::PreviewError::NotOpen => Self::PreviewClosed,
-            crate::dictation::PreviewError::NoSegment => Self::PreviewSegment,
+            crate::dictation::PreviewError::NoResult => Self::PreviewResult,
+            crate::dictation::PreviewError::Purpose => Self::PreviewPurpose,
             crate::dictation::PreviewError::Busy => Self::PreviewBusy,
             crate::dictation::PreviewError::NoProfile => Self::PreviewProfile,
             crate::dictation::PreviewError::NotInCommand => Self::PreviewCommand,

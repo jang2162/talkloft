@@ -139,8 +139,16 @@ const keys = keymap.of([
   ...standardKeymap,
 ]);
 
-/** `readOnlyLabel` 은 잠긴 동안 화면 낭독기가 읽을 설명이다. 처음 글은 되돌리기 기록에 들지 않는다. */
-export function createState(doc: string, readOnlyLabel: string, extra: Extension = []): EditorState {
+/**
+ * `readOnlyLabel` 은 잠긴 동안 화면 낭독기가 읽을 설명이다. 처음 글은 되돌리기 기록에 들지 않는다. `meta` 는 그 글이 나온
+ * 결과와 조작이다(화면을 다시 읽었을 때 이어서 센다).
+ */
+export function createState(
+  doc: string,
+  readOnlyLabel: string,
+  extra: Extension = [],
+  meta: Meta = { result: 0, ops: [] },
+): EditorState {
   const text = Text.of(doc.split(/\r\n?|\n/));
   return EditorState.create({
     doc: text,
@@ -148,7 +156,7 @@ export function createState(doc: string, readOnlyLabel: string, extra: Extension
     extensions: [
       history(),
       undoMeta,
-      metaField,
+      metaField.init(() => meta),
       highlightField,
       lockField,
       rejectWhenLocked,

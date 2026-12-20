@@ -16,7 +16,7 @@ import {
 import { commandErrorText } from "../format";
 import { formatDateTime, formatNumber, lookup, t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
-import type { DiffPart } from "../preview/view";
+import type { DiffPart } from "../wordDiff";
 import { setLeaveGuard } from "./leave";
 import { parseRoute, sectionOf } from "./logic";
 import {

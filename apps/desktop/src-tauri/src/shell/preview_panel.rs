@@ -35,7 +35,7 @@ use super::pill;
 use crate::events::PreviewPanelState;
 
 pub const LABEL: &str = "preview";
-/// 논리 픽셀. 화면(`ui/src/styles.css` 「미리보기 패널」)이 창을 가득 채운다. 조각이 많으면 패널 안에서 스크롤한다.
+/// 논리 픽셀. 화면(`ui/src/styles.css` 「미리보기 패널」)이 창을 가득 채운다. 글이 길면 패널 안에서 스크롤한다.
 const WIDTH: f64 = 560.0;
 const HEIGHT: f64 = 360.0;
 
@@ -340,7 +340,7 @@ fn hide(window: &WebviewWindow) {
     ns_window.orderOut(None);
 }
 
-/// 패널 편집 칸(조각 고치기·전체 편집)에 포커스가 간 뒤 화면이 부른다(`preview_editor_focused`). 웹뷰의 입력 문맥을
+/// 패널의 에디터에 포커스가 간 뒤 화면이 부른다(`preview_editor_focused`). 웹뷰의 입력 문맥을
 /// 현재 문맥으로 만든다([`input_context::ensure`]) — 편집 칸을 열자마자 첫 글자부터 조합되게 한다. 키마다 부르는
 /// `sendEvent:` 쪽과 같은 일을 미리 한 번 한다. 실제 앱 확인 4회차(2026-11-11)에 두 길이 모두 있는 채로 첫 글자부터
 /// 조합됨을 확인했다.

@@ -17,7 +17,7 @@ const { KeycapRow } = await import("./HotkeyRecorder.tsx");
 const { ConfirmStep, Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
 const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
-const { SyncScreen } = await import("./Sync.tsx");
+const { DisconnectBlocked, DisconnectConfirm, RelayOfferChoice, SharedRelayNote, SyncScreen } = await import("./Sync.tsx");
 const { KeyRow } = await import("./ApiKeys.tsx");
 const { commandGate } = await import("./logic.ts");
 const { PipelineModeRow } = await import("./Profiles.tsx");
@@ -303,9 +303,11 @@ const syncScreen = (over: Record<string, unknown>) =>
     flow: null,
     origin: "invite",
     notice: null,
+    relayNotice: null,
     onView: noop,
     onFlow: noop,
     onNotice: noop,
+    onRelayNotice: noop,
     ...over,
   });
 
@@ -359,6 +361,7 @@ test("릴레이: 처음 연결한 뒤 연결 뒤 화면에 결과가 남는다",
     createElement(RelayScreen, {
       view: relayView,
       check: null,
+      shared: [],
       notice: { tone: "ok", text: "연결했어요. 아래 「연결 확인」이 릴레이에 한 번 물어봐요." },
       onView: noop,
       onCheck: noop,
@@ -409,6 +412,8 @@ function syncCalls(over: Record<string, unknown>) {
     onView: noop,
     onFlow: (...args: unknown[]) => flows.push(args),
     onNotice: (notice: unknown) => notices.push(notice),
+    relayNotice: null,
+    onRelayNotice: noop,
     ...over,
   });
   return { tree, notices, flows };
@@ -466,6 +471,7 @@ function relayCalls(view: unknown) {
   const tree = RelayScreen({
     view,
     check: null,
+    shared: [],
     notice: { tone: "ok", text: "앞 알림" },
     onView: noop,
     onCheck: noop,
@@ -488,4 +494,57 @@ test("API 키 「지우기」: 바로 지우지 않고 확인 단계를 여는 �
   const apiKey = { name: "anthropic", source: "keychain", providers: ["Anthropic"], state: { kind: "present" } };
   const html = render("ko", createElement(KeyRow, { apiKey, gate: commandGate(), onChanged: noop }));
   assert.match(html, /<button type="button" class="secondary" aria-haspopup="dialog">지우기<\/button>/);
+});
+
+const offerView = {
+  status: "offer",
+  host: "home.ts.net",
+  disclosure: { ...relayView.disclosure, relay_host: "home.ts.net" },
+  preselected: true,
+  already_used: false,
+};
+
+test("연결 흐름: 제안이 있을 때만 「이 서버의 릴레이도 쓰기」와 전송 표시를 보이고 처음 값을 따른다", () => {
+  const choice = (offer: unknown, checked: boolean) => createElement(RelayOfferChoice, { offer, checked, onChange: noop });
+  const ko = render("ko", choice(offerView, true));
+  assert.ok(ko.includes("이 서버의 릴레이도 쓰기"));
+  assert.ok(ko.includes("릴레이(home.ts.net)로 전송돼요"), ko);
+  assert.match(ko, /<input type="checkbox" checked=""/);
+  assert.match(ko, /통합 처리를 고른 것이 있으면, 연결하는 즉시/);
+  assert.doesNotMatch(render("ko", choice({ ...offerView, preselected: false }, false)), /checked=""/);
+  for (const offer of [{ status: "none", code: "no_relay" }, { ...offerView, already_used: true }]) {
+    assert.equal(render("ko", choice(offer, false)), "");
+  }
+  assert.ok(render("ko", choice(null, false)).includes("확인하는 중…"));
+  assert.ok(render("ko", choice({ status: "none", code: "connect" }, false)).includes("「릴레이」 화면에서 다시"));
+  assert.doesNotMatch(render("en", choice(offerView, true)), /\p{Script=Hangul}/u);
+});
+
+test("동기화 끊기: 함께 끊기는 릴레이와, 끊지 못했을 때의 「그래도 끊기」", () => {
+  const shared = render("ko", createElement(SharedRelayNote, { shared: { relays: ["home"], keyless_providers: ["gw"] }, error: null }));
+  assert.match(shared, /릴레이\(home\)도 함께 끊겨요/);
+  assert.match(shared, /제공자\(gw\)는 끊으면 키가 없어져요/);
+  assert.equal(render("ko", createElement(SharedRelayNote, { shared: { relays: [], keyless_providers: [] }, error: null })), "");
+  const blocked = createElement(DisconnectBlocked, { reason: "키체인 오류", busy: false, onForce: noop, onCancel: noop });
+  const ko = render("ko", blocked);
+  for (const text of ["키체인 오류", "그래도 끊기", "릴레이 토큰이 이 기기에 남을 수 있어요"]) assert.ok(ko.includes(text), text);
+  assert.ok(render("en", blocked).includes("Disconnect anyway"));
+});
+
+test("릴레이: 동기화에 연결했고 그 릴레이를 안 쓸 때만 「동기화 서버의 릴레이 쓰기」 카드가 있다", () => {
+  const screen = (view: unknown, inUse: boolean | null) =>
+    createElement(RelayScreen, { view, check: null, notice: null, shared: ["home"], inUse, onView: noop, onCheck: noop, onNotice: noop });
+  const synced = { ...relayView, sync_connected: true };
+  assert.ok(render("ko", screen(synced, false)).includes("동기화 서버의 릴레이 쓰기"));
+  assert.ok(!render("ko", screen(synced, true)).includes("동기화 서버의 릴레이 쓰기"));
+  assert.ok(!render("ko", screen(relayView, false)).includes("동기화 서버의 릴레이 쓰기"));
+});
+
+test("동기화 끊기 확인: 함께 끊기는 릴레이를 읽기 전에는 「끊기」만 잠근다", () => {
+  const confirm = (shared: { relays: string[]; keyless_providers: string[] } | null, error: string | null) =>
+    render("ko", createElement(DisconnectConfirm, { shared, error, busy: false, onConfirm: noop, onCancel: noop }));
+  assert.match(confirm(null, null), /class="danger" disabled="">끊기<\/button><button type="button" class="secondary">/);
+  for (const html of [confirm({ relays: [], keyless_providers: [] }, null), confirm(null, "오류")]) {
+    assert.match(html, /class="danger">끊기<\/button>/);
+  }
 });

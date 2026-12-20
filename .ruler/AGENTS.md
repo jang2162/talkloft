@@ -1,6 +1,6 @@
 # talkloft 작업 안내 (에이전트용)
 
-단축키를 누르고 말하면 한국어·영어 개발 용어가 섞인 발화를 정리해 지금 쓰는 앱에 입력하는 로컬 받아쓰기 앱이다. macOS 앱(`apps/desktop`)은 공개했고, Android 앱(`apps/android`)과 서버(`apps/sync-server`, `apps/relay`)가 같은 저장소에 있다.
+단축키를 누르고 말하면 한국어·영어 개발 용어가 섞인 발화를 정리해 지금 쓰는 앱에 입력하는 로컬 받아쓰기 앱이다. macOS 앱(`apps/desktop`)은 공개했고, Android 앱(`apps/android`)과 서버(`apps/server`)가 같은 저장소에 있다. `apps/sync-server`·`apps/relay` 는 그 서버가 쓰는 라이브러리다.
 
 - 정확도 작업([D-47](docs/adr/d-47-feature-first-roadmap.md) 순서 7)은 보류다. 다시 여는 때는 사용자가 정한다.
 - 스피커·마이크가 필요한 확인(음성 트랙)과 그렇지 않은 작업(무음 트랙)을 함께 돌릴 때는 [D-53](docs/adr/d-53-two-track-roadmap.md) 「두 트랙이 부딪히지 않게」를 지킨다. Android 빌드·JVM 시험은 무음 트랙이고, Android 기기 확인은 사람이 기기로 한다.

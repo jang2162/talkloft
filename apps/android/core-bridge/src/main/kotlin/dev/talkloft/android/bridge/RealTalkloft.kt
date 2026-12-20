@@ -1,5 +1,8 @@
 package dev.talkloft.android.bridge
 
+import dev.talkloft.ffi.SyncRelayOfferView
+import dev.talkloft.ffi.SyncDisconnectView
+import dev.talkloft.ffi.RelayUseView
 import dev.talkloft.ffi.ApiKeyDeleted
 import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
@@ -31,6 +34,7 @@ import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
 import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncRunView
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.SyncStatusView
@@ -114,7 +118,7 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
     }
 
     override fun pipelineSettings(): PipelineSettingsView = core.pipelineSettings()
-    override suspend fun connectRelay(relayId: String, uri: CharSequence): SettingsWriteResult =
+    override suspend fun connectRelay(relayId: String, uri: CharSequence): RelayUseView =
         SensitiveText(uri.toString()).use { core.connectRelay(relayId, it) }
     override suspend fun disconnectRelay(relayId: String): ApiKeyDeleted = core.disconnectRelay(relayId)
     override suspend fun checkRelay(relayId: String): RelayCheckView = core.checkRelay(relayId)
@@ -203,7 +207,12 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
     override suspend fun syncRecoverKey(passphrase: CharSequence): SyncUnlockView =
         SensitiveText(passphrase.toString()).use { core.syncRecoverKey(it) }
 
-    override suspend fun syncDisconnect(): Boolean = core.syncDisconnect()
+    override suspend fun syncDisconnect(force: Boolean): SyncDisconnectView = core.syncDisconnect(force)
+    override suspend fun syncRelayOffer(): SyncRelayOfferView? = core.syncRelayOffer()
+    override suspend fun syncUseRelay(relayId: String): RelayUseView = core.syncUseRelay(relayId)
+    override suspend fun syncSharedRelays(): SyncSharedRelays = core.syncSharedRelays()
+
+    override suspend fun syncRelayInUse(): Boolean = core.syncRelayInUse()
 
     override fun close() = core.close()
 }

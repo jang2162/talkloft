@@ -6,10 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- One self-hosted server, `talkloft-server`, replaces the sync server and the model relay: one container, one address, one device list, and one device token for both. `TALKLOFT_ROLES` turns either side off.
+- A web admin console (off by default) manages accounts, devices, invites, inference servers, and API keys.
+- Connect the relay from the app in one step: **Also use this server's relay** while you connect sync, or **Use the sync server's relay** on the **Relay** screen.
+
+### Changed
+
+- The app sends a relay token only to the server that issued it. If the server address changes, even from an IP address to a name or from `http` to `https`, connect to the relay again.
+- Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app and can no longer be used for API keys.
+- Sync now reports an error if the server address you connected with redirects to another address. Make that address answer directly, or disconnect each Mac and connect it again with the final address. See [Move sync to a new address](docs/manual/en/how-to/self-host-server.md#move-sync-to-a-new-address).
+
+### Removed
+
+- The `talkloft-sync-server` and `talkloft-relay` images and programs, and the `.env` variables `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL`, `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND`, and `TALKLOFT_RELAY_CONFIG_FILE`.
+- **If you run a server from an earlier version, move your data before you update it.** Stop the old containers without `-v`, run `talkloft-server migrate`, turn the relay on for the moved accounts, and keep the old addresses working. Do not go back to the old servers afterwards. See [Move from the two old servers](docs/manual/en/how-to/self-host-server.md#move-from-the-two-old-servers).
+
 ### Fixed
 
 - Cleanup with Claude Haiku 5.5, the default API model, no longer fails on some short dictations. The model's thinking used up the output limit, so the cleaned text was cut off and Talkloft fell back to your next provider or to the text without cleanup. Talkloft now turns thinking off for this model, unless `effort` is `xhigh` or `max`.
 - Other Claude models that may think before they answer get a higher output limit.
+
+### Security
+
+- If you imported a settings file that named the sync token or the encryption key as an API key, the app could send that value to the server written in the settings. This affects 0.2.0 and earlier releases with sync. Those names are now refused.
+- If the sync server, or a proxy in front of it, redirected a request, the app followed it to an address you did not set. With a 307 or 308 redirect, it sent the request body there, including any invite, link, or recovery code in it. A redirect within the same server address also received the device token. This affects 0.2.0 and earlier. The app no longer follows these redirects.
 
 ## [0.2.0] - 2026-12-20
 

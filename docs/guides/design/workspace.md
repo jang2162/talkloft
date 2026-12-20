@@ -3,7 +3,7 @@
 - 상태: 확정 (2026-10-10). 저장소 라이선스: MIT(루트 `LICENSE`)
 - 관련 결정: [D-21](../../adr/d-21-workspace.md), [D-72 Android FFI](../../adr/d-72-android-ffi-boundary.md), [D-04 Handy 부품](../../adr/d-04-handy-reuse.md), [D-08 제공자](providers.md), [D-17 플레이그라운드](playground.md)
 
-Cargo 워크스페이스 하나에 라이브러리 크레이트 16개와 실행 파일 4개(데스크톱 앱, CLI, 동기화 서버, 모델 릴레이)를 둔다. 핵심 규칙은 하나다: **`talkloft-core`는 OS와 UI를 모른다.** 오디오 입력, STT 엔진, LLM 호출, 저장소는 core가 정의한 trait을 통해서만 쓰고, 실제 구현은 바깥 크레이트가 넣어 준다. 그래야 데스크톱 앱, CLI, 평가 도구, 2단계 모바일(UniFFI)이 같은 core를 그대로 쓴다. 16개 가운데 동기화 둘(`talkloft-sync-proto`·`talkloft-sync`, [D-71](../../adr/d-71-self-hosted-sync.md) 작업 A), `talkloft-opus`(릴레이 업로드의 Opus, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md) 작업 B), `talkloft-relay-proto`(릴레이 와이어 타입, D-74 작업 A), `talkloft-host`(runtime 에서 뗀 호스트 중립 조립, [D-72](../../adr/d-72-android-ffi-boundary.md) 작업 A)와 `talkloft-ffi`(Android 겉면, D-72 작업 B, 아래 「2단계에서 더하는 크레이트」)는 2단계에서 더한 것이다.
+Cargo 워크스페이스 하나에 라이브러리 크레이트(`crates/` 16개와 서버의 `apps/sync-server`·`apps/relay`·`apps/server`)와 실행 파일 3개(데스크톱 앱, CLI, 통합 서버)를 둔다. 핵심 규칙은 하나다: **`talkloft-core`는 OS와 UI를 모른다.** 오디오 입력, STT 엔진, LLM 호출, 저장소는 core가 정의한 trait을 통해서만 쓰고, 실제 구현은 바깥 크레이트가 넣어 준다. 그래야 데스크톱 앱, CLI, 평가 도구, 2단계 모바일(UniFFI)이 같은 core를 그대로 쓴다. `crates/` 가운데 동기화 둘(`talkloft-sync-proto`·`talkloft-sync`, [D-71](../../adr/d-71-self-hosted-sync.md) 작업 A), `talkloft-opus`(릴레이 업로드의 Opus, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md) 작업 B), `talkloft-relay-proto`(릴레이 와이어 타입, D-74 작업 A), `talkloft-host`(runtime 에서 뗀 호스트 중립 조립, [D-72](../../adr/d-72-android-ffi-boundary.md) 작업 A)와 `talkloft-ffi`(Android 겉면, D-72 작업 B, 아래 「2단계에서 더하는 크레이트」)는 2단계에서 더한 것이다.
 
 ## 디렉터리
 
@@ -12,7 +12,7 @@ talkloft/
 ├── Cargo.toml                 # 워크스페이스, 공통 의존성 버전 고정
 ├── rust-toolchain.toml        # Rust stable 버전 고정
 ├── mise.toml                  # node·pnpm·cmake 버전 고정
-├── pnpm-workspace.yaml        # pnpm 워크스페이스 (apps/desktop/ui)
+├── pnpm-workspace.yaml        # pnpm 워크스페이스 (apps/desktop/ui·apps/server/ui)
 ├── crates/
 │   ├── config/                # talkloft-config  설정 타입·검증·버전 변환·YAML 가져오기·내보내기
 │   ├── store/                 # talkloft-store   SQLite 스키마·마이그레이션·쿼리 (기록 DB, 설정 DB)
@@ -33,8 +33,10 @@ talkloft/
 │   │   ├── src-tauri/         # 실행 파일 talkloft-app (Tauri 2)
 │   │   └── ui/                # React + TypeScript + Vite (설정 창, 플로팅 UI, 기록, 통계)
 │   ├── cli/                   # 실행 파일 talkloft (clap)
-│   ├── sync-server/           # 실행 파일 talkloft-sync-server (axum, SQLite, 컨테이너 이미지·compose 예시, D-71)
-│   ├── relay/                 # 실행 파일 talkloft-relay (axum, 토큰 SQLite, 통합 처리·게이트웨이, 컨테이너 이미지, D-74)
+│   ├── sync-server/           # talkloft-sync-server (라이브러리: 동기화 HTTP, 계정 DB, D-71)
+│   ├── relay/                 # talkloft-relay (라이브러리: 통합 처리·게이트웨이, D-74)
+│   ├── server/                # 실행 파일 talkloft-server (위 둘을 한 포트로, 명령, 컨테이너 이미지·compose 예시, D-91)
+│   │   └── ui/                # React + TypeScript + Vite (관리자 콘솔 화면, 실행 파일에 넣는다)
 │   └── android/               # (2단계, D-75) Android 앱 Gradle 프로젝트: `:app`(IME·화면) · `:core-bridge`(ffi 파사드) · `:lint-rules`(lint 규칙)
 ├── scripts/                   # 개발 보조 스크립트 (macOS 개발 빌드 서명, Silero VAD 모델 받기 등)
 ├── skills/
@@ -52,7 +54,7 @@ flowchart TB
     subgraph bins[실행 파일]
         app["talkloft-app<br/>(Tauri)"]
         cli["talkloft<br/>(CLI)"]
-        syncserver["talkloft-sync-server<br/>(동기화 서버)"]
+        server["talkloft-server<br/>(통합 서버)"]
     end
     runtime[talkloft-runtime]
     host[talkloft-host]
@@ -110,10 +112,12 @@ flowchart TB
     store --> config
     sync --> store
     sync --> syncproto
+    server --> syncserver["talkloft-sync-server"]
+    server --> relay["talkloft-relay"]
     syncserver --> syncproto
 ```
 
-`talkloft-sync` 는 `llm` 과 같은 줄이고(아래로 store, 위에서 동기화를 구동하는 크레이트), `talkloft-sync-proto` 는 config 와 같이 맨 아래다(D-71 「크레이트 배치」). 구동하는 간선은 D-72 대로 `host --> sync` 다(runtime·앱·CLI 는 host 를 거쳐 쓴다, D-71 작업 C) — 아래 「host 에 들어올 것」. 서버 실행 파일 `talkloft-sync-server`(`apps/sync-server`)는 talkloft 크레이트 가운데 `sync-proto` 만 의존한다 — 평문을 다루지 않으므로 store·config·core·sync 를 링크하지 않는다. 클라이언트와 맞물리는 시험만 dev-dependencies 로 sync·store 를 쓴다. D-71 표의 `sync --> config` 는 작업 A 가 config 를 쓰지 않아 아직 없다([동기화](sync.md) 「크레이트와 할 일」).
+`talkloft-sync` 는 `llm` 과 같은 줄이고(아래로 store, 위에서 동기화를 구동하는 크레이트), `talkloft-sync-proto` 는 config 와 같이 맨 아래다(D-71 「크레이트 배치」). 구동하는 간선은 D-72 대로 `host --> sync` 다(runtime·앱·CLI 는 host 를 거쳐 쓴다, D-71 작업 C) — 아래 「host 에 들어올 것」. 동기화 서버 라이브러리 `talkloft-sync-server`(`apps/sync-server`)는 talkloft 크레이트 가운데 `sync-proto` 만 의존한다 — 평문을 다루지 않으므로 store·config·core·sync 를 링크하지 않는다. 클라이언트와 맞물리는 시험만 dev-dependencies 로 sync·store 를 쓴다. D-71 표의 `sync --> config` 는 작업 A 가 config 를 쓰지 않아 아직 없다([동기화](sync.md) 「크레이트와 할 일」). 통합 서버 `talkloft-server`(`apps/server`)만 동기화 서버와 릴레이 라이브러리를 함께 안다([통합 서버](server.md) 「크레이트」).
 
 화살표는 "의존한다"이다. 아래로만 흐르고, 같은 줄의 크레이트끼리는 서로 모른다. 아래층으로 건너뛰는 직접 의존(`audio --> config`처럼 core를 거치지 않고 config 타입을 쓰는 것)은 허용한다. 위로 향하거나 같은 줄끼리 잇는 의존은 허용하지 않는다.
 
@@ -166,7 +170,7 @@ host 의 모양은 아래를 받도록 잡았다. 들어온 것은 그렇게 적
 
 ## 2단계에서 더하는 크레이트
 
-[D-72](../../adr/d-72-android-ffi-boundary.md)가 정한 Android 경계다. ffi 는 작업 B 가 `TalkloftCore`(설정 읽기·쓰기·API 키)·콜백·`SensitiveText`·`TalkloftError`·생성 Kotlin 까지, 작업 C 가 받아쓰기 세션(`DictationSession`, audio 의 `StreamResampler`, host 의 원격 STT 체인)까지 만들었고, Android 빌드와 JVM 시험(작업 E)도 됐다. 동기화 겉면(작업 D)은 아직이다. Silero VAD 가 ONNX Runtime 을 들이므로 Android 빌드는 ABI 마다 `scripts/fetch-onnxruntime-android.sh` 가 받은 `libonnxruntime.so` 에 링크한다([FFI](ffi.md) 「ONNX Runtime」). 겉면과 규칙은 [FFI](ffi.md)가 원본이다. host 와 audio 의 `capture` 기능은 작업 A 가 만들어 위 크레이트 표·그림에 있고, 동기화 크레이트(`talkloft-sync-proto`·`talkloft-sync`)도 위에 있다([동기화](sync.md)). 서버 `talkloft-sync-server` 는 위 그림의 실행 파일이다. 아래 그림은 ffi 가 들어온 뒤의 모양이고, `host --> sync` 는 D-71 작업 C 가 이었다(위 「host 에 들어올 것」).
+[D-72](../../adr/d-72-android-ffi-boundary.md)가 정한 Android 경계다. ffi 는 작업 B 가 `TalkloftCore`(설정 읽기·쓰기·API 키)·콜백·`SensitiveText`·`TalkloftError`·생성 Kotlin 까지, 작업 C 가 받아쓰기 세션(`DictationSession`, audio 의 `StreamResampler`, host 의 원격 STT 체인)까지 만들었고, Android 빌드와 JVM 시험(작업 E)도 됐다. 동기화 겉면(작업 D)은 아직이다. Silero VAD 가 ONNX Runtime 을 들이므로 Android 빌드는 ABI 마다 `scripts/fetch-onnxruntime-android.sh` 가 받은 `libonnxruntime.so` 에 링크한다([FFI](ffi.md) 「ONNX Runtime」). 겉면과 규칙은 [FFI](ffi.md)가 원본이다. host 와 audio 의 `capture` 기능은 작업 A 가 만들어 위 크레이트 표·그림에 있고, 동기화 크레이트(`talkloft-sync-proto`·`talkloft-sync`)도 위에 있다([동기화](sync.md)). 서버 `talkloft-server` 는 위 그림의 실행 파일이다. 아래 그림은 ffi 가 들어온 뒤의 모양이고, `host --> sync` 는 D-71 작업 C 가 이었다(위 「host 에 들어올 것」).
 
 ```mermaid
 flowchart TB
@@ -192,7 +196,7 @@ flowchart TB
 - Android 대상은 `aarch64-linux-android`·`x86_64-linux-android` 이고 `rust-toolchain.toml` 의 `targets` 에 둔다(그래서 모든 CI 잡의 `rustup toolchain install` 이 두 대상의 표준 라이브러리도 받는다). 빌드는 `cargo-ndk` 4.1.2(`mise.toml`), NDK 는 r28c `28.2.13676358`(`apps/android/gradle/libs.versions.toml` 의 `ndk` 하나 — AGP 와 CI 가 그 값을 읽는다), ffi 의 NDK API 수준은 26 이다. 릴리스 `.so` 는 `scripts/build-android-ffi.sh` 가 빌드·strip 하고 크기를 적는다(값은 [Android 앱](android.md) 「빌드」).
 - ffi 의 Android 전용 코드(TLS 검증기 초기화, `crates/ffi/src/android.rs`)와 그 의존(`jni`·`rustls-platform-verifier`)은 `cfg(target_os = "android")` 뒤에 있다([FFI](ffi.md) 「Android TLS 초기화」).
 - 생성된 Kotlin 바인딩은 커밋한다(`bindings.ts` 와 같은 규칙: Rust 문서 주석만 고쳐도 다시 생성해 함께 커밋한다).
-- 모델 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), 설계는 [모델 릴레이와 통합 처리](relay.md). `talkloft-opus`·`talkloft-relay-proto`·core 의 `PipelineProvider`·릴레이 서버 `apps/relay`(작업 C, [relay.md](relay.md) 「릴레이 서버」)가 모두 구현돼 있다): 크레이트 `talkloft-relay-proto`(와이어 타입·프로토콜 판·`talkloft-relay:` URI, serde 만)와 `talkloft-opus`(Opus 인코드·디코드·조각 본문 틀, 아래 「`talkloft-opus`」), 실행 파일 `apps/relay`(`talkloft-relay`, axum, 컨테이너 이미지는 동기화 서버와 따로). `apps/relay` 는 core·llm·config·relay-proto·opus 에 의존하고 store·sync·host·runtime 을 모른다(store 는 core 를 거쳐 들어오므로 직접 의존하지 않는다는 뜻이다). `talkloft-llm` 은 `RelayPipeline`(core `PipelineProvider` 구현)을 위해 relay-proto·opus 를 더하고, 제공자 만들기를 공개 함수로 내어 host 와 릴레이가 같이 쓴다. host 는 설정 묶음·통합 처리 고르기·`PipelineDisclosure` 를 맡는다.
+- 모델 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), 설계는 [모델 릴레이와 통합 처리](relay.md). `talkloft-opus`·`talkloft-relay-proto`·core 의 `PipelineProvider`·릴레이 라이브러리 `apps/relay`(작업 C, [relay.md](relay.md) 「릴레이 서버」)가 모두 구현돼 있다): 크레이트 `talkloft-relay-proto`(와이어 타입·프로토콜 판·`talkloft-relay:` URI, serde 만)와 `talkloft-opus`(Opus 인코드·디코드·조각 본문 틀, 아래 「`talkloft-opus`」), 라이브러리 `apps/relay`(`talkloft-relay`, axum, 실행 파일과 이미지는 [통합 서버](server.md)). `apps/relay` 는 core·llm·config·relay-proto·opus 에 의존하고 store·sync·host·runtime 을 모른다(store 는 core 를 거쳐 들어오므로 직접 의존하지 않는다는 뜻이다). `talkloft-llm` 은 `RelayPipeline`(core `PipelineProvider` 구현)을 위해 relay-proto·opus 를 더하고, 제공자 만들기를 공개 함수로 내어 host 와 릴레이가 같이 쓴다. host 는 설정 묶음·통합 처리 고르기·`PipelineDisclosure` 를 맡는다.
 
 ### `talkloft-opus`
 
@@ -211,8 +215,9 @@ D-74 「Opus 압축 업로드」의 틀을 코드로 정한 것이다. 기기(`R
 | --- | --- | --- |
 | `talkloft-app` | `apps/desktop/src-tauri` | 데스크톱 앱. 단축키 대기, 플로팅 UI, 설정 창 |
 | `talkloft` | `apps/cli` | CLI: `eval`, `traces`, `settings`(`export`·`import`·`history`·`undo`·`schema`, D-27·D-36), `models`(`list`·`download`·`verify`, D-22), `diagnostics`(`export`, D-24), `replay`, `compare`, `prompt`, `examples`, `dict`, `stats`, `mcp`, `skill` (D-14, D-17, D-18) |
+| `talkloft-server` | `apps/server` | 사용자가 띄우는 서버. 동기화와 모델 릴레이를 한 포트로 연다([통합 서버](server.md)) |
 
-두 실행 파일 모두 첫 줄에서 엔진 워커 호출인지 확인한다(`--transcribe-worker`, Handy 방식). STT를 쓰는 실행 파일은 자기 자신을 워커로 다시 띄우므로, 엔진이 죽어도 앱이나 CLI는 살아 있다.
+`talkloft-app`·`talkloft` 는 모두 첫 줄에서 엔진 워커 호출인지 확인한다(`--transcribe-worker`, Handy 방식). STT를 쓰는 실행 파일은 자기 자신을 워커로 다시 띄우므로, 엔진이 죽어도 앱이나 CLI는 살아 있다.
 
 CLI를 앱과 같은 실행 파일에 넣지 않는 이유:
 
@@ -293,12 +298,12 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 | --- | --- | --- |
 | 전 크레이트 공통 | macOS(Apple Silicon) | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다) |
 | 전 크레이트 컴파일 | Windows | 링크하지 않는 `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`만. `cargo test`와 링크(`vulkan-1.lib`를 찾지 못해 실패한다)는 Windows 지원 단계에서 다시 켠다([D-40](../../adr/d-40-defer-windows-support.md)). 빌드 스크립트가 쓰는 Vulkan SDK를 판 고정으로 깐다 |
-| core·config·store·eval·sync-proto·sync·sync-server·opus·relay-proto·relay | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외. 동기화 서버·모델 릴레이 컨테이너 이미지가 빌드되는지(`docker build -f apps/sync-server/Dockerfile .`, `docker build -f apps/relay/Dockerfile .`, 올리지 않음) |
-| 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트(sync 포함)가, platform 에 Tauri·core 가, sync-proto 에 다른 talkloft 크레이트·암호·HTTP 크레이트가, sync 에 core·Tauri·keyring 이, sync-server 에 sync-proto 밖의 talkloft 크레이트(허용 목록으로 본다)·봉투를 열 암호 크레이트·reqwest 가 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다. host 에 cpal·transcribe-cpp·keyring·Tauri·`tracing-appender`·gethostname·audio·engine·runtime 이 없는지, `audio` 를 기본 기능 없이(`--no-default-features`) 보면 cpal 이 없는지, ffi 에 runtime·engine·platform·mcp·eval·keyring·cpal·Tauri·`tracing-appender`·gethostname 이 없는지도 본다(D-72). 의존 목록만 보고 빌드하지 않으므로 `capture` 를 끈 audio 가 컴파일되는지는 보지 않는다. 워크스페이스 빌드도 runtime 이 켠 기본 기능과 합쳐 빌드하므로 보지 못한다 — 그래서 Linux 잡이 `cargo check -p talkloft-audio --no-default-features --all-targets` 를 따로 돌린다. 릴레이(D-74): `talkloft-relay-proto` 에 다른 talkloft 크레이트와 HTTP 크레이트가, core 에 `talkloft-relay-proto` 가 없는지 본다(작업 A). `apps/relay` 에 sync·sync-proto·host·runtime·engine·platform·audio·eval·mcp·ffi·transcribe-cpp·cpal·keyring·Tauri·봉투 암호 크레이트가 없는지, store 에 직접 의존하지 않는지(core 가 store 를 끌어오므로 일반 의존 전체로는 막지 못한다) 본다. `apps/sync-server` 에 core·relay 크레이트가 없는 것은 sync-server 의 허용 목록(sync-proto 만)이 본다(작업 C). `talkloft-opus` 에 다른 talkloft 크레이트와 C 빌드(`cmake`·`cc`)·libopus 바인딩(`opus`·`opusic-sys`·`audiopus_sys`)이 없는지 본다(libopus 는 시험 전용 의존이라 보지 않는다) |
+| core·config·store·eval·sync-proto·sync·sync-server·opus·relay-proto·relay·server | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외. 서버 컨테이너 이미지가 빌드되는지(`docker build -f apps/server/Dockerfile .`, 올리지 않음) |
+| 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트(sync 포함)가, platform 에 Tauri·core 가, sync-proto 에 다른 talkloft 크레이트·암호·HTTP 크레이트가, sync 에 core·Tauri·keyring 이, sync-server 에 sync-proto 밖의 talkloft 크레이트(허용 목록으로 본다)·봉투를 열 암호 크레이트·reqwest 가 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다. host 에 cpal·transcribe-cpp·keyring·Tauri·`tracing-appender`·gethostname·audio·engine·runtime 이 없는지, `audio` 를 기본 기능 없이(`--no-default-features`) 보면 cpal 이 없는지, ffi 에 runtime·engine·platform·mcp·eval·keyring·cpal·Tauri·`tracing-appender`·gethostname 이 없는지도 본다(D-72). 의존 목록만 보고 빌드하지 않으므로 `capture` 를 끈 audio 가 컴파일되는지는 보지 않는다. 워크스페이스 빌드도 runtime 이 켠 기본 기능과 합쳐 빌드하므로 보지 못한다 — 그래서 Linux 잡이 `cargo check -p talkloft-audio --no-default-features --all-targets` 를 따로 돌린다. 릴레이(D-74): `talkloft-relay-proto` 에 다른 talkloft 크레이트와 HTTP 크레이트가, core 에 `talkloft-relay-proto` 가 없는지 본다(작업 A). `apps/relay` 에 sync·sync-proto·host·runtime·engine·platform·audio·eval·mcp·ffi·transcribe-cpp·cpal·keyring·Tauri·봉투 암호 크레이트가 없는지, store 에 직접 의존하지 않는지(core 가 store 를 끌어오므로 일반 의존 전체로는 막지 못한다) 본다. `apps/sync-server` 에 core·relay 크레이트가 없는 것은 sync-server 의 허용 목록(sync-proto 만)이 본다(작업 C). `apps/server` 에 `argon2`·`chacha20poly1305`·`hkdf`·`hmac`·`keyring`·`tauri` 와 기기 쪽 talkloft 크레이트가 없는지 본다(D-91). `talkloft-opus` 에 다른 talkloft 크레이트와 C 빌드(`cmake`·`cc`)·libopus 바인딩(`opus`·`opusic-sys`·`audiopus_sys`)이 없는지 본다(libopus 는 시험 전용 의존이라 보지 않는다) |
 | Android 빌드 (2단계, D-72) | Linux | CI `android` 잡 앞부분: NDK(`sdkmanager`, 판은 `libs.versions.toml`), Android 대상 clippy(`cargo ndk -t arm64-v8a clippy -p talkloft-ffi`), `scripts/build-android-ffi.sh`(`talkloft-ffi` 릴리스를 `arm64-v8a`·`x86_64` 로 빌드만 하고 strip 한 `.so` 크기를 잡 요약에), `talkloft-opus` 의 Android 두 대상 교차 빌드. 시험은 호스트에서 돈다(에뮬레이터 없음) |
 | FFI 바인딩 (2단계, D-72) | macOS | `ffi-bindings` 잡: `scripts/gen-ffi-bindings.sh` 뒤 생성 Kotlin(`crates/ffi/bindings/kotlin/`)이 커밋본과 같은지(`git diff --exit-code`, 새 파일도), `scripts/check-ffi-sensitive.sh`(레코드·오류 갈래의 `String` 필드 이름이 내용을 뜻하는 목록에 걸리는지, `SensitiveText` 의 `toString` 덮어쓰기. 이름으로 고른 목록이라 리뷰를 대신하지 않는다, [FFI](ffi.md) 「검사」). 이어서 그 호스트 라이브러리(`target/debug/libtalkloft_ffi.dylib`)를 생성 바인딩·JNA 로 부르는 JVM 시험(`apps/android` `:core-bridge` 의 `RealFfiTest`, `-Ptalkloft.hostFfiDir=target/debug`). JDK 는 `mise.toml`, Kotlin 은 Gradle 판 목록(`libs.versions.toml`)이 고정한다([D-77](../../adr/d-77-kotlin-version-in-gradle-catalog.md)) |
 | Android 앱 (2단계, D-75) | Linux | `apps/android` 의 `-Ptalkloft.rust=true assembleDebug`(cargo ndk 로 빌드한 `.so` 를 APK 에), JVM 단위 시험·Robolectric(입력·화면 시험, 에뮬레이터 없음), Android lint(`MissingTranslation`·사용자 규칙 `TalkloftSensitiveLog` 등 오류로, 그 규칙의 시험 `:lint-rules:test`), Silero 모델 자산(`scripts/fetch-silero-vad.sh`), 디버그 APK·릴리스 `.so` 산출물(CI `android` 잡). 실제 기기 확인은 사람([D-75](../../adr/d-75-android-ime-app.md) 작업 F, [Android 앱](android.md) 「릴리스 확인」) |
-| UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
+| UI | macOS | 데스크톱 UI 의 `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」). 콘솔 화면(`talkloft-server-ui`)의 typecheck·lint·test·build([통합 서버](server.md) 「화면」) |
 | 엔진 연기 시험 | macOS (Windows는 Windows 지원 단계, D-40) | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |
 

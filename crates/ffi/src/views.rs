@@ -131,6 +131,12 @@ pub enum KeyState {
     /// 저장소가 잠겼거나 Keystore 키를 잃는 등 읽지 못했다. 「없음」과 갈라 둔다 — 사용자가 이미 넣은 키를 다시
     /// 넣으려 하지 않게.
     Unreadable,
+    /// 릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다.
+    OtherServer,
+    /// 앱이 제 비밀을 두는 이름이라 키로 쓰지 않는다(D-94).
+    Reserved,
+    /// 릴레이 토큰(이나 그 기록)을 읽지 못했다. 다시 연결한다.
+    TokenUnreadable,
 }
 
 /// LLM 제공자와 원격 STT 제공자(`stt.remote`)가 참조하는 키 하나. 데스크톱 설정 화면의 `api_key_status` 와 같은 규칙이다.
@@ -141,6 +147,8 @@ pub struct ApiKeyView {
     pub source: KeySource,
     /// 이 키를 쓰는 제공자 ID.
     pub providers: Vec<String>,
+    /// `state` 가 `OtherServer` 일 때 다른 서버를 가리키는 제공자(D-93).
+    pub other_server_providers: Vec<String>,
     pub state: KeyState,
 }
 
@@ -351,6 +359,9 @@ pub(crate) fn api_keys(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
             let state = match status.state {
                 Ok(()) => KeyState::Present,
                 Err(error) if error.is_missing() => KeyState::Missing,
+                Err(talkloft_host::SecretError::OtherServer { .. }) => KeyState::OtherServer,
+                Err(talkloft_host::SecretError::Reserved { .. }) => KeyState::Reserved,
+                Err(error) if error.is_token_unreadable() => KeyState::TokenUnreadable,
                 Err(error) => {
                     tracing::warn!(error = %error, "API 키를 읽지 못했다");
                     KeyState::Unreadable
@@ -360,6 +371,7 @@ pub(crate) fn api_keys(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
                 name,
                 source,
                 providers: status.providers,
+                other_server_providers: status.other_server,
                 state,
             }
         })

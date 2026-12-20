@@ -18,7 +18,7 @@ use talkloft_core::{
 };
 use talkloft_llm::BuildError;
 
-use crate::secrets::{SecretError, Secrets};
+use crate::secrets::{SecretError, Secrets, llm_destination, stt_destination};
 
 /// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-28 에서 Qwen3-ASR-1.7B(D-44 기본) 지연 측정으로 다시 정한다.
 ///
@@ -49,6 +49,26 @@ pub enum AssemblyError {
         provider: String,
         source: BuildError,
     },
+}
+
+impl AssemblyError {
+    /// 화면이 문구를 고르는 코드(D-70). ffi 의 `assemblyCode` 와 릴레이 적용 실패의 까닭이 같은 값이다.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownLlmProvider(_) => "unknown_llm_provider",
+            Self::LlmProvider { .. } => "llm_provider",
+            Self::UnknownRemoteStt(_) => "unknown_remote_stt",
+            Self::RemoteStt { .. } => "remote_stt",
+        }
+    }
+
+    /// 까닭이 된 제공자 ID.
+    pub fn provider(&self) -> &str {
+        match self {
+            Self::UnknownLlmProvider(provider) | Self::UnknownRemoteStt(provider) => provider,
+            Self::LlmProvider { provider, .. } | Self::RemoteStt { provider, .. } => provider,
+        }
+    }
 }
 
 /// STT 경로 이름을 푼 칸(D-55, providers.md 「STT 방식과 체인」). 이름만으로 풀리므로 받아쓰기 흐름이 쥔 구성과
@@ -630,7 +650,11 @@ fn build_remote_stt(
         .get(name)
         .filter(|p| p.kind.is_remote())
         .ok_or_else(|| AssemblyError::UnknownRemoteStt(name.to_owned()))?;
-    let (key, problem) = match provider.api_key.as_ref().map(|r| secrets.resolve(r)) {
+    let (key, problem) = match provider
+        .api_key
+        .as_ref()
+        .map(|r| secrets.resolve(r, stt_destination(provider)))
+    {
         None => (None, None),
         Some(Ok(key)) => (Some(key), None),
         Some(Err(error)) => {
@@ -677,7 +701,11 @@ fn build_llm_provider(
         .providers
         .get(name)
         .ok_or_else(|| AssemblyError::UnknownLlmProvider(name.to_owned()))?;
-    let (key, problem) = match provider.api_key.as_ref().map(|r| secrets.resolve(r)) {
+    let (key, problem) = match provider
+        .api_key
+        .as_ref()
+        .map(|r| secrets.resolve(r, llm_destination(provider)))
+    {
         None => (None, None),
         Some(Ok(key)) => (Some(key), None),
         Some(Err(error)) => {

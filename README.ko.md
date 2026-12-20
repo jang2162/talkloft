@@ -25,7 +25,7 @@
 - 미리보기 패널에서 문장 단위로 확인하고, 문장을 고치거나 다시 말한 뒤 입력합니다.
 - 선택 텍스트를 답장의 맥락으로 쓰거나, 바꿀 내용을 말해 선택 영역을 다시 씁니다.
 - 플레이그라운드에서 정리를 다듬어 프로필로 저장하고, 통계 화면에서 사용량·아낀 시간·비용을 봅니다.
-- 내 서버를 붙입니다: 원격·클라우드 음성 인식(Deepgram, ElevenLabs), 종단간 암호화하는 자체 동기화 서버, 자체 모델 릴레이.
+- 내 서버를 붙입니다: 원격·클라우드 음성 인식(Deepgram, ElevenLabs), 종단간 암호화 동기화와 모델 릴레이를 함께 하는 자체 서버 하나(웹 관리자 콘솔 포함).
 
 내장 언어 팩은 한국어(안정, 영어 용어 섞임)와 영어(실험)입니다. 앱 화면은 한국어와 영어로 볼 수 있습니다.
 
@@ -76,8 +76,7 @@ Talkloft 는 사용자가 시킬 때만 새 판을 확인합니다. 하루 한 �
 - [선택 텍스트 쓰기](docs/manual/ko/how-to/use-selected-text.md)
 - [플레이그라운드에서 정리 다듬기](docs/manual/ko/how-to/tune-cleanup-in-the-playground.md)
 - [받아쓰기 언어 바꾸기](docs/manual/ko/how-to/change-the-dictation-language.md)
-- [내 서버로 설정 동기화하기](docs/manual/ko/how-to/self-host-sync.md)
-- [모델 릴레이 띄우기](docs/manual/ko/how-to/self-host-relay.md)
+- [내 Talkloft 서버 띄우기](docs/manual/ko/how-to/self-host-server.md)
 - [문제 해결](docs/manual/ko/troubleshooting.md)
 
 ## 기여하기

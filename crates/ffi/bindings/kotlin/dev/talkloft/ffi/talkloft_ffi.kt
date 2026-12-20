@@ -964,6 +964,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_recover_key(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_relay_in_use(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_relay_offer(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_revoke(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_rotate_key(
@@ -972,7 +976,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_set_scope(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_shared_relays(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_status(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_use_relay(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_previewdraft_edit_count(
     ): Int
@@ -1129,7 +1137,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_devices(`ptr`: Long,
     ): Long
-    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_disconnect(`ptr`: Long,
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_disconnect(`ptr`: Long,`force`: Byte,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_first(`ptr`: Long,`mode`: RustBuffer.ByValue,
     ): Long
@@ -1145,6 +1153,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_recover_key(`ptr`: Long,`passphrase`: Long,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_relay_in_use(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_relay_offer(`ptr`: Long,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_revoke(`ptr`: Long,`deviceId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_rotate_key(`ptr`: Long,`passphrase`: RustBuffer.ByValue,
@@ -1153,8 +1165,12 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_set_scope(`ptr`: Long,`scope`: RustBuffer.ByValue,`enabled`: Byte,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_shared_relays(`ptr`: Long,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_status(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_use_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_clone_previewdraft(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_talkloft_ffi_fn_free_previewdraft(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1349,7 +1365,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys() and 0xFFFF) != 3014) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay() and 0xFFFF) != 26772) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay() and 0xFFFF) != 34025) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_stt() and 0xFFFF) != 17685) {
@@ -1358,7 +1374,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile() and 0xFFFF) != 48135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 2955) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 53051) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
@@ -1463,7 +1479,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_devices() and 0xFFFF) != 46539) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_disconnect() and 0xFFFF) != 4163) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_disconnect() and 0xFFFF) != 52723) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_first() and 0xFFFF) != 64674) {
@@ -1487,6 +1503,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_recover_key() and 0xFFFF) != 14808) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_relay_in_use() and 0xFFFF) != 34800) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_relay_offer() and 0xFFFF) != 26122) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_revoke() and 0xFFFF) != 38786) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1499,7 +1521,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_set_scope() and 0xFFFF) != 27363) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_shared_relays() and 0xFFFF) != 26631) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_status() and 0xFFFF) != 42029) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_use_relay() and 0xFFFF) != 902) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_previewdraft_edit_count() and 0xFFFF) != 28975) {
@@ -3176,7 +3204,7 @@ public interface TalkloftCoreInterface {
     
     /**
      * 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
-     * `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+     * `Config { unknown_relay }`, `Config { token_other_server }`(토큰을 받은 서버가 아님, D-93), `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
      * `connect`·`timeout`·`status`·`protocol`·`malformed`).
      */
     suspend fun `checkRelay`(`relayId`: kotlin.String): RelayCheckView
@@ -3200,9 +3228,11 @@ public interface TalkloftCoreInterface {
      * `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」를 사람이 확인하면
      * `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
      * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
-     * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
+     * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 이 토큰을 필수 키로 쓰는 다른 주소의
+     * 제공자가 있으면 `RelayKeyRequired`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
+     * 남기지 않는다.
      */
-    suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText): SettingsWriteResult
+    suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText): RelayUseView
     
     /**
      * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
@@ -3389,10 +3419,11 @@ public interface TalkloftCoreInterface {
     suspend fun `syncDevices`(): SyncDevicesView
     
     /**
-     * 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을
-     * 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`. Kotlin 은 끊은 뒤 주기 작업을 지운다.
+     * 「연결 끊기」: 같은 기기 토큰을 쓰는 릴레이를 먼저 끊고(끊고 나면 견줄 토큰이 없다), 서버에 이 기기의 해제를 한 번
+     * 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을 지운다. 로컬 값은 남는다. 릴레이를 끊지 못하면
+     * `RelayBlocked` 로 동기화를 두고, `force` 면 이어 간다(릴레이 토큰이 남을 수 있다). Kotlin 은 끊은 뒤 주기 작업을 지운다.
      */
-    suspend fun `syncDisconnect`(): kotlin.Boolean
+    suspend fun `syncDisconnect`(`force`: kotlin.Boolean): SyncDisconnectView
     
     /**
      * 연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기). 끝나면 첫 동기화 고르기를 그만 기다린다.
@@ -3435,6 +3466,17 @@ public interface TalkloftCoreInterface {
     suspend fun `syncRecoverKey`(`passphrase`: SensitiveText): SyncUnlockView
     
     /**
+     * 이 서버의 릴레이를 지금 쓰는 중인가. 네트워크를 쓰지 않는다.
+     */
+    suspend fun `syncRelayInUse`(): kotlin.Boolean
+    
+    /**
+     * 동기화 서버에 릴레이가 있는지 기기 토큰으로 한 번 묻는다(D-91 「앱의 연결」). 쓸 릴레이가 없으면 `None`. 연결 흐름과
+     * 사람이 누른 때에만 부른다(규칙 11). 설정은 쓰지 않는다.
+     */
+    suspend fun `syncRelayOffer`(): SyncRelayOfferView?
+    
+    /**
      * 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다) — 기기 목록이 키 교체를
      * 권한다(D-79).
      */
@@ -3458,9 +3500,21 @@ public interface TalkloftCoreInterface {
     suspend fun `syncSetScope`(`scope`: SyncScope, `enabled`: kotlin.Boolean): SyncStatusView
     
     /**
+     * 이 기기의 동기화 토큰을 쓰는 릴레이와, 동기화를 끊으면 키를 잃는 제공자.
+     */
+    suspend fun `syncSharedRelays`(): SyncSharedRelays
+    
+    /**
      * 지금 상태. 설정 DB 와 이 프로세스의 기억만 읽고 서버에 묻지 않는다(홈 준비 상태가 연 때마다 부른다).
      */
     fun `syncStatus`(): SyncStatusView
+    
+    /**
+     * 동기화 서버의 릴레이를 쓴다: 기기 토큰을 `relay-<relay_id>` 에 복사하고 `pipeline.relays.<relay_id>` 와
+     * `pipeline.relay` 를 쓴다. `relay_id` 는 쓰는 릴레이, 없으면 `home` 이다. `pipeline.mode` 는 바꾸지 않는다(규칙 6).
+     * 실패해도 동기화 연결은 남는다. 거절은 [`TalkloftCore::connect_relay`] 와 같다.
+     */
+    suspend fun `syncUseRelay`(`relayId`: kotlin.String): RelayUseView
     
     companion object
 }
@@ -3658,7 +3712,7 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     
     /**
      * 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
-     * `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+     * `Config { unknown_relay }`, `Config { token_other_server }`(토큰을 받은 서버가 아님, D-93), `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
      * `connect`·`timeout`·`status`·`protocol`·`malformed`).
      */
     @Throws(TalkloftException::class)
@@ -3735,11 +3789,13 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
      * `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」를 사람이 확인하면
      * `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
      * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
-     * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
+     * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 이 토큰을 필수 키로 쓰는 다른 주소의
+     * 제공자가 있으면 `RelayKeyRequired`, 설정을 바꾼 뒤의 실패는 `RelayUnfinished`. 값은 받자마자 감싸고
+     * 남기지 않는다.
      */
     @Throws(TalkloftException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText) : SettingsWriteResult {
+    override suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText) : RelayUseView {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(
@@ -3753,7 +3809,7 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
         { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
         { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
         // lift function
-        { FfiConverterTypeSettingsWriteResult.lift(it) },
+        { FfiConverterTypeRelayUseView.lift(it) },
         // Error FFI converter
         TalkloftException.ErrorHandler,
     )
@@ -4556,24 +4612,26 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
-     * 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을
-     * 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`. Kotlin 은 끊은 뒤 주기 작업을 지운다.
+     * 「연결 끊기」: 같은 기기 토큰을 쓰는 릴레이를 먼저 끊고(끊고 나면 견줄 토큰이 없다), 서버에 이 기기의 해제를 한 번
+     * 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을 지운다. 로컬 값은 남는다. 릴레이를 끊지 못하면
+     * `RelayBlocked` 로 동기화를 두고, `force` 면 이어 간다(릴레이 토큰이 남을 수 있다). Kotlin 은 끊은 뒤 주기 작업을 지운다.
      */
     @Throws(TalkloftException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `syncDisconnect`() : kotlin.Boolean {
+    override suspend fun `syncDisconnect`(`force`: kotlin.Boolean) : SyncDisconnectView {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_disconnect(
                 uniffiHandle,
                 
+        FfiConverterBoolean.lower(`force`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
-        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
         // lift function
-        { FfiConverterBoolean.lift(it) },
+        { FfiConverterTypeSyncDisconnectView.lift(it) },
         // Error FFI converter
         TalkloftException.ErrorHandler,
     )
@@ -4749,6 +4807,55 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 이 서버의 릴레이를 지금 쓰는 중인가. 네트워크를 쓰지 않는다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncRelayInUse`() : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_relay_in_use(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 동기화 서버에 릴레이가 있는지 기기 토큰으로 한 번 묻는다(D-91 「앱의 연결」). 쓸 릴레이가 없으면 `None`. 연결 흐름과
+     * 사람이 누른 때에만 부른다(규칙 11). 설정은 쓰지 않는다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncRelayOffer`() : SyncRelayOfferView? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_relay_offer(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeSyncRelayOfferView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다) — 기기 목록이 키 교체를
      * 권한다(D-79).
      */
@@ -4855,6 +4962,30 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 이 기기의 동기화 토큰을 쓰는 릴레이와, 동기화를 끊으면 키를 잃는 제공자.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncSharedRelays`() : SyncSharedRelays {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_shared_relays(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncSharedRelays.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * 지금 상태. 설정 DB 와 이 프로세스의 기억만 읽고 서버에 묻지 않는다(홈 준비 상태가 연 때마다 부른다).
      */
     @Throws(TalkloftException::class)override fun `syncStatus`(): SyncStatusView {
@@ -4869,6 +5000,33 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     )
     }
     
+
+    
+    /**
+     * 동기화 서버의 릴레이를 쓴다: 기기 토큰을 `relay-<relay_id>` 에 복사하고 `pipeline.relays.<relay_id>` 와
+     * `pipeline.relay` 를 쓴다. `relay_id` 는 쓰는 릴레이, 없으면 `home` 이다. `pipeline.mode` 는 바꾸지 않는다(규칙 6).
+     * 실패해도 동기화 연결은 남는다. 거절은 [`TalkloftCore::connect_relay`] 와 같다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncUseRelay`(`relayId`: kotlin.String) : RelayUseView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_use_relay(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`relayId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeRelayUseView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
 
     
 
@@ -4973,6 +5131,11 @@ data class ApiKeyView (
      */
     var `providers`: List<kotlin.String>
     , 
+    /**
+     * `state` 가 `OtherServer` 일 때 다른 서버를 가리키는 제공자(D-93).
+     */
+    var `otherServerProviders`: List<kotlin.String>
+    , 
     var `state`: KeyState
     
 ){
@@ -4993,6 +5156,7 @@ public object FfiConverterTypeApiKeyView: FfiConverterRustBuffer<ApiKeyView> {
             FfiConverterString.read(buf),
             FfiConverterTypeKeySource.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
             FfiConverterTypeKeyState.read(buf),
         )
     }
@@ -5001,6 +5165,7 @@ public object FfiConverterTypeApiKeyView: FfiConverterRustBuffer<ApiKeyView> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeKeySource.allocationSize(value.`source`) +
             FfiConverterSequenceString.allocationSize(value.`providers`) +
+            FfiConverterSequenceString.allocationSize(value.`otherServerProviders`) +
             FfiConverterTypeKeyState.allocationSize(value.`state`)
     )
 
@@ -5008,6 +5173,7 @@ public object FfiConverterTypeApiKeyView: FfiConverterRustBuffer<ApiKeyView> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterTypeKeySource.write(value.`source`, buf)
             FfiConverterSequenceString.write(value.`providers`, buf)
+            FfiConverterSequenceString.write(value.`otherServerProviders`, buf)
             FfiConverterTypeKeyState.write(value.`state`, buf)
     }
 }
@@ -6455,6 +6621,60 @@ public object FfiConverterTypeRelayUpstreamView: FfiConverterRustBuffer<RelayUps
 
 
 
+/**
+ * 연결한 결과(연결 링크와 동기화 서버의 릴레이가 같다).
+ */
+data class RelayUseView (
+    var `written`: SettingsWriteResult
+    , 
+    /**
+     * 주소가 새 서버가 아니라 `api_key` 를 지운 제공자(`stt.providers.<id>`·`llm.providers.<id>`).
+     */
+    var `keysRemoved`: List<kotlin.String>
+    , 
+    /**
+     * 동기화 서버의 릴레이가 다른 릴레이 자리를 바꿨다(주소의 origin 이 다르거나 이 기기 토큰이 아닌 토큰이 있었다).
+     * 옛 릴레이의 기기 해제는 그 운영자의 몫이다.
+     * 연결 링크로 이은 때는 늘 거짓이다.
+     */
+    var `replacedOther`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayUseView: FfiConverterRustBuffer<RelayUseView> {
+    override fun read(buf: ByteBuffer): RelayUseView {
+        return RelayUseView(
+            FfiConverterTypeSettingsWriteResult.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RelayUseView) = (
+            FfiConverterTypeSettingsWriteResult.allocationSize(value.`written`) +
+            FfiConverterSequenceString.allocationSize(value.`keysRemoved`) +
+            FfiConverterBoolean.allocationSize(value.`replacedOther`)
+    )
+
+    override fun write(value: RelayUseView, buf: ByteBuffer) {
+            FfiConverterTypeSettingsWriteResult.write(value.`written`, buf)
+            FfiConverterSequenceString.write(value.`keysRemoved`, buf)
+            FfiConverterBoolean.write(value.`replacedOther`, buf)
+    }
+}
+
+
+
 data class RelayView (
     var `id`: kotlin.String
     , 
@@ -6753,8 +6973,9 @@ public object FfiConverterTypeStartupView: FfiConverterRustBuffer<StartupView> {
 
 /**
  * 원격 STT 연결 확인(누를 때만, 규칙 11). `code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·
- * `server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)이거나, 확인할 원격이
- * 없으면 `not_configured` 다. 문구는 Kotlin 이 이 코드로 고른다.
+ * `server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)·
+ * `token_other_server`(토큰을 받은 서버가 아니라 보내지 않음, D-93)·`token_unreadable`(릴레이 토큰이나 그 기록을 읽지
+ * 못함)·`secret_name_reserved`(앱이 쓰는 키 이름, D-94)이거나, 확인할 원격이 없으면 `not_configured` 다. 문구는 Kotlin 이 이 코드로 고른다.
  */
 data class SttCheckView (
     var `code`: kotlin.String
@@ -7192,6 +7413,58 @@ public object FfiConverterTypeSyncLinkCodeView: FfiConverterRustBuffer<SyncLinkC
 
 
 
+/**
+ * 「이 서버의 릴레이도 쓰기」의 제안(D-91 「앱의 연결」).
+ */
+data class SyncRelayOfferView (
+    var `disclosure`: PipelineDisclosureView
+    , 
+    /**
+     * 켜짐의 처음 값: 쓰는 릴레이가 없으면 참.
+     */
+    var `preselected`: kotlin.Boolean
+    , 
+    /**
+     * 지금 쓰는 릴레이가 이미 이 서버의 것이다. 화면은 제안하지 않는다.
+     */
+    var `alreadyUsed`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncRelayOfferView: FfiConverterRustBuffer<SyncRelayOfferView> {
+    override fun read(buf: ByteBuffer): SyncRelayOfferView {
+        return SyncRelayOfferView(
+            FfiConverterTypePipelineDisclosureView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncRelayOfferView) = (
+            FfiConverterTypePipelineDisclosureView.allocationSize(value.`disclosure`) +
+            FfiConverterBoolean.allocationSize(value.`preselected`) +
+            FfiConverterBoolean.allocationSize(value.`alreadyUsed`)
+    )
+
+    override fun write(value: SyncRelayOfferView, buf: ByteBuffer) {
+            FfiConverterTypePipelineDisclosureView.write(value.`disclosure`, buf)
+            FfiConverterBoolean.write(value.`preselected`, buf)
+            FfiConverterBoolean.write(value.`alreadyUsed`, buf)
+    }
+}
+
+
+
 data class SyncRotateView (
     var `keyVersion`: kotlin.UInt
     , 
@@ -7383,6 +7656,47 @@ public object FfiConverterTypeSyncScopeView: FfiConverterRustBuffer<SyncScopeVie
             FfiConverterTypeSyncScope.write(value.`scope`, buf)
             FfiConverterBoolean.write(value.`enabled`, buf)
             FfiConverterOptionalTypeSyncHoldView.write(value.`held`, buf)
+    }
+}
+
+
+
+/**
+ * 동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자.
+ */
+data class SyncSharedRelays (
+    var `relays`: List<kotlin.String>
+    , 
+    var `keylessProviders`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncSharedRelays: FfiConverterRustBuffer<SyncSharedRelays> {
+    override fun read(buf: ByteBuffer): SyncSharedRelays {
+        return SyncSharedRelays(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncSharedRelays) = (
+            FfiConverterSequenceString.allocationSize(value.`relays`) +
+            FfiConverterSequenceString.allocationSize(value.`keylessProviders`)
+    )
+
+    override fun write(value: SyncSharedRelays, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`relays`, buf)
+            FfiConverterSequenceString.write(value.`keylessProviders`, buf)
     }
 }
 
@@ -7765,7 +8079,19 @@ enum class KeyState {
      * 저장소가 잠겼거나 Keystore 키를 잃는 등 읽지 못했다. 「없음」과 갈라 둔다 — 사용자가 이미 넣은 키를 다시
      * 넣으려 하지 않게.
      */
-    UNREADABLE;
+    UNREADABLE,
+    /**
+     * 릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다.
+     */
+    OTHER_SERVER,
+    /**
+     * 앱이 제 비밀을 두는 이름이라 키로 쓰지 않는다(D-94).
+     */
+    RESERVED,
+    /**
+     * 릴레이 토큰(이나 그 기록)을 읽지 못했다. 다시 연결한다.
+     */
+    TOKEN_UNREADABLE;
 
     
 
@@ -8654,6 +8980,150 @@ public object FfiConverterTypeSttDestinationView : FfiConverterRustBuffer<SttDes
 
 
 /**
+ * 「연결 끊기」의 결과.
+ */
+sealed class SyncDisconnectView {
+    
+    data class Disconnected(
+        /**
+         * 서버에서 이 기기를 해제했다.
+         */
+        val `revoked`: kotlin.Boolean, 
+        /**
+         * 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
+         */
+        val `keylessProviders`: List<kotlin.String>) : SyncDisconnectView()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다.
+     */
+    data class RelayBlocked(
+        val `cause`: dev.talkloft.ffi.SyncRelayBlock, 
+        /**
+         * 막히기 전에 끊은 릴레이의 토큰을 키로 쓰던 제공자.
+         */
+        val `keylessProviders`: List<kotlin.String>) : SyncDisconnectView()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * 릴레이를 끊은 뒤 동기화를 끊지 못했다. `code` 는 동기화 오류의 종류, `relays` 는 이미 끊은 릴레이다.
+     */
+    data class SyncFailed(
+        val `code`: kotlin.String, 
+        val `relays`: List<kotlin.String>, 
+        /**
+         * 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
+         */
+        val `keylessProviders`: List<kotlin.String>) : SyncDisconnectView()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDisconnectView>{
+    override fun read(buf: ByteBuffer): SyncDisconnectView {
+        return when(buf.getInt()) {
+            1 -> SyncDisconnectView.Disconnected(
+                FfiConverterBoolean.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            2 -> SyncDisconnectView.RelayBlocked(
+                FfiConverterTypeSyncRelayBlock.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            3 -> SyncDisconnectView.SyncFailed(
+                FfiConverterString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SyncDisconnectView): ULong = when(value) {
+        is SyncDisconnectView.Disconnected -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`revoked`)
+                + FfiConverterSequenceString.allocationSize(value.`keylessProviders`)
+            )
+        }
+        is SyncDisconnectView.RelayBlocked -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSyncRelayBlock.allocationSize(value.`cause`)
+                + FfiConverterSequenceString.allocationSize(value.`keylessProviders`)
+            )
+        }
+        is SyncDisconnectView.SyncFailed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`code`)
+                + FfiConverterSequenceString.allocationSize(value.`relays`)
+                + FfiConverterSequenceString.allocationSize(value.`keylessProviders`)
+            )
+        }
+    }
+
+    override fun write(value: SyncDisconnectView, buf: ByteBuffer) {
+        when(value) {
+            is SyncDisconnectView.Disconnected -> {
+                buf.putInt(1)
+                FfiConverterBoolean.write(value.`revoked`, buf)
+                FfiConverterSequenceString.write(value.`keylessProviders`, buf)
+                Unit
+            }
+            is SyncDisconnectView.RelayBlocked -> {
+                buf.putInt(2)
+                FfiConverterTypeSyncRelayBlock.write(value.`cause`, buf)
+                FfiConverterSequenceString.write(value.`keylessProviders`, buf)
+                Unit
+            }
+            is SyncDisconnectView.SyncFailed -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`code`, buf)
+                FfiConverterSequenceString.write(value.`relays`, buf)
+                FfiConverterSequenceString.write(value.`keylessProviders`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
  * 보류 사유(sync.md 「보류」). `Rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이고,
  * `missing_language_packs` 는 받은 값이 고른, 이 기기에 없는 언어 팩 `id` 다(D-76 작업 F).
  */
@@ -8792,6 +9262,49 @@ public object FfiConverterTypeSyncHoldView : FfiConverterRustBuffer<SyncHoldView
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * 릴레이를 끊지 못한 자리.
+ */
+
+enum class SyncRelayBlock {
+    
+    /**
+     * 보안 저장소.
+     */
+    SECRET,
+    /**
+     * 설정 읽기·쓰기.
+     */
+    SETTINGS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncRelayBlock: FfiConverterRustBuffer<SyncRelayBlock> {
+    override fun read(buf: ByteBuffer) = try {
+        SyncRelayBlock.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SyncRelayBlock) = 4UL
+
+    override fun write(value: SyncRelayBlock, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -8962,6 +9475,38 @@ sealed class TalkloftException: kotlin.Exception() {
     }
     
     /**
+     * 설정은 바뀌었는데 릴레이 토큰이 없다: `relay_not_applied`(앱이 설정을 적용하지 못함, `reason` 은 구성 오류 코드, `provider` 는 그 제공자 ID)·
+     * `relay_token_not_stored`(보안 저장소에 넣지 못함). `keys_removed` 는 `api_key` 를 지운 제공자의 키 경로,
+     * `replaced_other` 는 `RelayUseView` 와 같은 뜻이다.
+     */
+    class RelayUnfinished(
+        
+        val `code`: kotlin.String, 
+        
+        val `reason`: kotlin.String?, 
+        
+        val `provider`: kotlin.String?, 
+        
+        val `keysRemoved`: List<kotlin.String>, 
+        
+        val `replacedOther`: kotlin.Boolean
+        ) : TalkloftException() {
+        override val message
+            get() = "code=${ `code` }, reason=${ `reason` }, provider=${ `provider` }, keysRemoved=${ `keysRemoved` }, replacedOther=${ `replacedOther` }"
+    }
+    
+    /**
+     * 릴레이 토큰을 필수 키로 쓰는 다른 주소의 제공자가 있다. 아무것도 바꾸지 않았다. `providers` 는 제공자 ID.
+     */
+    class RelayKeyRequired(
+        
+        val `providers`: List<kotlin.String>
+        ) : TalkloftException() {
+        override val message
+            get() = "providers=${ `providers` }"
+    }
+    
+    /**
      * 녹음 중에 취소한 세션을 `finish` 했다.
      */
     class Cancelled(
@@ -9019,8 +9564,18 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
             6 -> TalkloftException.Sync(
                 FfiConverterString.read(buf),
                 )
-            7 -> TalkloftException.Cancelled()
-            8 -> TalkloftException.Internal(
+            7 -> TalkloftException.RelayUnfinished(
+                FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            8 -> TalkloftException.RelayKeyRequired(
+                FfiConverterSequenceString.read(buf),
+                )
+            9 -> TalkloftException.Cancelled()
+            10 -> TalkloftException.Internal(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -9059,6 +9614,20 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
                 + FfiConverterString.allocationSize(value.`code`)
+            )
+            is TalkloftException.RelayUnfinished -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`code`)
+                + FfiConverterOptionalString.allocationSize(value.`reason`)
+                + FfiConverterOptionalString.allocationSize(value.`provider`)
+                + FfiConverterSequenceString.allocationSize(value.`keysRemoved`)
+                + FfiConverterBoolean.allocationSize(value.`replacedOther`)
+            )
+            is TalkloftException.RelayKeyRequired -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`providers`)
             )
             is TalkloftException.Cancelled -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -9105,12 +9674,26 @@ public object FfiConverterTypeTalkloftError : FfiConverterRustBuffer<TalkloftExc
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }
-            is TalkloftException.Cancelled -> {
+            is TalkloftException.RelayUnfinished -> {
                 buf.putInt(7)
+                FfiConverterString.write(value.`code`, buf)
+                FfiConverterOptionalString.write(value.`reason`, buf)
+                FfiConverterOptionalString.write(value.`provider`, buf)
+                FfiConverterSequenceString.write(value.`keysRemoved`, buf)
+                FfiConverterBoolean.write(value.`replacedOther`, buf)
+                Unit
+            }
+            is TalkloftException.RelayKeyRequired -> {
+                buf.putInt(8)
+                FfiConverterSequenceString.write(value.`providers`, buf)
+                Unit
+            }
+            is TalkloftException.Cancelled -> {
+                buf.putInt(9)
                 Unit
             }
             is TalkloftException.Internal -> {
-                buf.putInt(8)
+                buf.putInt(10)
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }
@@ -9917,6 +10500,38 @@ public object FfiConverterOptionalTypeSyncErrorView: FfiConverterRustBuffer<Sync
         } else {
             buf.put(1)
             FfiConverterTypeSyncErrorView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSyncRelayOfferView: FfiConverterRustBuffer<SyncRelayOfferView?> {
+    override fun read(buf: ByteBuffer): SyncRelayOfferView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSyncRelayOfferView.read(buf)
+    }
+
+    override fun allocationSize(value: SyncRelayOfferView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSyncRelayOfferView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SyncRelayOfferView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSyncRelayOfferView.write(value, buf)
         }
     }
 }

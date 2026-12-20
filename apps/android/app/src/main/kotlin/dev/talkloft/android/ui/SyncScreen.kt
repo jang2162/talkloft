@@ -7,6 +7,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,7 +25,11 @@ import dev.talkloft.android.bridge.Talkloft
 import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
+import dev.talkloft.ffi.SyncDisconnectView
+import dev.talkloft.ffi.SyncRelayBlock
+import dev.talkloft.ffi.SyncRelayOfferView
 import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncStatusView
 import kotlinx.coroutines.launch
 
@@ -41,6 +46,7 @@ import kotlinx.coroutines.launch
 fun SyncScreen(talkloft: Talkloft, env: AppEnv, onBack: () -> Unit) {
     val leave = {
         if (talkloft.syncLeaveFlow()) env.sync.requestSync()
+        env.sync.tasks.forget()
         onBack()
     }
     BackHandler(onBack = leave)
@@ -61,24 +67,39 @@ fun SyncEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
     var origin by remember { mutableStateOf(ConnectOrigin.LINK) }
     // 첫 동기화 고르기를 기다리면(연결 직후, 또는 그 사이 화면을 다시 엶) 흐름을 보인다.
     var flow by remember { mutableStateOf(if (status?.firstPending == true) SyncFlow.SCOPES else null) }
+    // 연결 흐름에서 릴레이를 쓴 결과와 끊은 결과. 흐름의 단계나 카드가 갈려도, 화면이 다시 만들어져도 남는다.
+    val tasks = env.sync.tasks
+    val notice by tasks.notice.collectAsState()
+    val finished by tasks.finished.collectAsState()
     val refresh: () -> Unit = {
         version++
         env.sync.ensureSchedule()
         onChanged()
+    }
+    // 화면이 있는 동안 끝난 일만 다시 읽는다. 다시 만들어진 화면은 처음부터 새 상태를 읽는다.
+    var seen by remember { mutableIntStateOf(tasks.finished.value) }
+    LaunchedEffect(finished) {
+        if (finished != seen) {
+            seen = finished
+            refresh()
+        }
     }
     if (status == null) {
         MessageLine(Message(R.string.sync_problem_store), error = true)
         return
     }
     val trouble = keyTrouble(status)
+    NoticeLines(notice)
     when {
         status.connection == null -> {
             ConnectCard(talkloft, env) { how ->
+                tasks.notice.value = null
                 origin = how
                 flow = SyncFlow.SCOPES
                 refresh()
             }
             RecoverCard(talkloft) { connected ->
+                tasks.notice.value = null
                 if (connected) {
                     // 복구본은 이미 서버에 있다 — ③ 을 지나지 않는다.
                     origin = ConnectOrigin.LINK
@@ -95,9 +116,9 @@ fun SyncEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
                 }
                 refresh()
             }
-            DisconnectCard(talkloft, refresh)
+            DisconnectCard(talkloft, env)
         }
-        flow != null && status.firstPending -> ConnectFlow(talkloft, status, flow!!, origin, refresh) { next ->
+        flow != null && status.firstPending -> ConnectFlow(talkloft, env, status, flow!!, origin, refresh) { next ->
             flow = next
             refresh()
         }
@@ -220,6 +241,7 @@ private fun UnlockCard(talkloft: Talkloft, trouble: KeyTrouble, onUnlocked: (Boo
 @Composable
 private fun ConnectFlow(
     talkloft: Talkloft,
+    env: AppEnv,
     status: SyncStatusView,
     step: SyncFlow,
     origin: ConnectOrigin,
@@ -229,7 +251,7 @@ private fun ConnectFlow(
     when (step) {
         SyncFlow.SCOPES -> {
             ScopeList(talkloft, status, refresh, title = R.string.sync_scopes_title, hint = R.string.sync_scopes_hint)
-            ActionButton(stringResource(R.string.sync_next), tag = "sync_next") { onStep(stepAfterScopes(origin)) }
+            RelayOfferStep(talkloft, env.sync.tasks) { onStep(stepAfterScopes(origin)) }
         }
         SyncFlow.RECOVERY -> RecoveryForm(
             talkloft,
@@ -238,6 +260,53 @@ private fun ConnectFlow(
             skippable = true,
         ) { onStep(SyncFlow.FIRST) }
         SyncFlow.FIRST -> FirstSync(talkloft) { onStep(null) }
+    }
+}
+
+/**
+ * ② 끝의 「이 서버의 릴레이도 쓰기」와 「다음」(D-91). 「다음」을 눌러야 릴레이를 쓴다(규칙 6). 묻지 못했거나 잇지 못해도
+ * 동기화 연결은 남고 다음으로 간다.
+ */
+@Composable
+private fun RelayOfferStep(talkloft: Talkloft, tasks: SyncTasks, onNext: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    // 묻는 중에는 `null`. 묻지 못해도 동기화 연결은 잇는다.
+    var asked by remember { mutableStateOf<Result<SyncRelayOfferView?>?>(null) }
+    var choice by remember { mutableStateOf<Boolean?>(null) }
+    val busy by tasks.busy.collectAsState()
+    LaunchedEffect(Unit) { asked = runCatching { talkloft.syncRelayOffer() } }
+    val shown = asked?.getOrNull()?.takeIf { !it.alreadyUsed }
+    val wanted = shown != null && (choice ?: shown.preselected)
+    if (shown != null) {
+        SectionTitle(stringResource(R.string.sync_relay_title))
+        SwitchRow(stringResource(R.string.sync_relay_choose), wanted, tag = "sync_use_relay_choice") { choice = it }
+        Hint(stringResource(R.string.relay_side_effect_synced))
+        PipelineDisclosureCard(shown.disclosure)
+    }
+    when {
+        asked == null -> Hint(stringResource(R.string.sync_relay_asking))
+        asked?.isFailure == true -> Hint(stringResource(R.string.sync_relay_offer_failed))
+    }
+    ActionButton(stringResource(if (busy) R.string.sync_relay_using else R.string.sync_next), tag = "sync_next", enabled = !busy) {
+        if (!wanted) {
+            onNext()
+            return@ActionButton
+        }
+        val used = tasks.run {
+            runCatching { talkloft.syncUseRelay(talkloft.pipelineSettings().relay ?: "home") }
+                .onSuccess {
+                    tasks.notice.value =
+                        Notice(listOf(Message(R.string.sync_relay_connected)) + relayUsedMessages(it), error = false)
+                }
+                .onFailure {
+                    tasks.notice.value =
+                        Notice(listOf(Message(R.string.sync_relay_only_failed)) + relayFailureMessages(it), error = true)
+                }
+        }
+        scope.launch {
+            used.join()
+            onNext()
+        }
     }
 }
 
@@ -378,7 +447,13 @@ private fun RecoveryForm(talkloft: Talkloft, title: Int, hint: Int, skippable: B
 
 /** 연결 뒤. */
 @Composable
-private fun Connected(talkloft: Talkloft, env: AppEnv, status: SyncStatusView, trouble: KeyTrouble?, refresh: () -> Unit) {
+private fun Connected(
+    talkloft: Talkloft,
+    env: AppEnv,
+    status: SyncStatusView,
+    trouble: KeyTrouble?,
+    refresh: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Message?>(null) }
@@ -421,7 +496,7 @@ private fun Connected(talkloft: Talkloft, env: AppEnv, status: SyncStatusView, t
     LinkDevice(talkloft, env)
     RecoveryForm(talkloft, title = R.string.sync_recovery_change_title, hint = R.string.sync_recovery_change_hint, skippable = false) {}
     RotateKey(talkloft, refresh)
-    DisconnectCard(talkloft, refresh)
+    DisconnectCard(talkloft, env)
 }
 
 /** 기기 목록. 서버에 묻는 일이라 누를 때만 읽는다. */
@@ -439,6 +514,7 @@ private fun Devices(talkloft: Talkloft) {
     }
     SectionTitle(stringResource(R.string.sync_devices_title))
     Hint(stringResource(R.string.sync_devices_revoke_hint))
+    Hint(stringResource(R.string.sync_devices_relay_note))
     val l = list
     if (l == null) {
         OutlinedButton(onClick = ::load, modifier = Modifier.testTag("sync_devices_load")) { Text(stringResource(R.string.sync_devices_load)) }
@@ -561,36 +637,88 @@ private fun RotateKey(talkloft: Talkloft, refresh: () -> Unit) {
     for (m in messages) MessageLine(m, error = failed)
 }
 
-/** 「연결 끊기」. 끊으면 주기 작업도 지운다([AppEnv.sync] 의 `ensureSchedule`). */
+/**
+ * 「연결 끊기」. 끊으면 주기 작업도 지운다([AppEnv.sync] 의 `ensureSchedule`). 같은 기기 토큰의 릴레이는 함께 끊기고, 못 끊으면
+ * 까닭을 보이고 「그래도 끊기」를 받는다(D-91). 끊기는 화면보다 오래 사는 [SyncTasks] 에서 돈다. 어느 결과든 화면이 상태를
+ * 다시 읽는다 — 실패해도 host 가 연결을 먼저 지웠거나 릴레이 일부를 끊었을 수 있다. 그러면 이 카드가 사라질 수 있어 결과
+ * 문구는 화면 위의 알림이 된다.
+ */
 @Composable
-private fun DisconnectCard(talkloft: Talkloft, refresh: () -> Unit) {
+private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
     val scope = rememberCoroutineScope()
+    val tasks = env.sync.tasks
     var confirming by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<Message?>(null) }
-    var failed by remember { mutableStateOf(false) }
+    // 함께 끊기는 릴레이. 읽기 전에는 `null` 이고, 목록이나 그 오류가 올 때까지 「끊기」를 잠근다.
+    var shared by remember { mutableStateOf<SyncSharedRelays?>(null) }
+    var sharedError by remember { mutableStateOf<Message?>(null) }
+    val blocked by tasks.blocked.collectAsState()
+    val busy by tasks.busy.collectAsState()
+    fun ask() {
+        confirming = true
+        shared = null
+        sharedError = null
+        scope.launch {
+            runCatching { talkloft.syncSharedRelays() }
+                .onSuccess { shared = it }
+                .onFailure { sharedError = errorMessage(it) }
+        }
+    }
+    fun disconnect(force: Boolean) {
+        tasks.blocked.value = null
+        tasks.run {
+            runCatching { talkloft.syncDisconnect(force) }
+                .onSuccess { result ->
+                    when (result) {
+                        is SyncDisconnectView.RelayBlocked -> tasks.blocked.value = result
+                        is SyncDisconnectView.Disconnected, is SyncDisconnectView.SyncFailed -> tasks.notice.value = Notice(
+                            syncDisconnectMessages(result, force),
+                            error = result is SyncDisconnectView.SyncFailed,
+                        )
+                    }
+                }
+                .onFailure { tasks.notice.value = Notice(listOf(errorMessage(it)), error = true) }
+            env.sync.ensureSchedule()
+            confirming = false
+        }
+    }
     SectionTitle(stringResource(R.string.sync_disconnect_title))
     Hint(stringResource(R.string.sync_disconnect_hint))
-    if (!confirming) {
-        OutlinedButton(onClick = { confirming = true }, modifier = Modifier.testTag("sync_disconnect")) {
+    val stopped = blocked
+    if (stopped != null) {
+        val cause = stopped.cause
+        keylessMessages(stopped.keylessProviders).forEach { MessageLine(it) }
+        MessageLine(
+            Message(if (cause == SyncRelayBlock.SECRET) R.string.sync_disconnect_blocked_secret else R.string.sync_disconnect_blocked_settings),
+            error = true,
+        )
+        Hint(stringResource(R.string.sync_disconnect_blocked_hint))
+        Row {
+            ActionButton(stringResource(R.string.sync_disconnect_force), tag = "sync_disconnect_force", enabled = !busy) {
+                disconnect(force = true)
+            }
+            TextButton(onClick = { tasks.blocked.value = null }, enabled = !busy) { Text(stringResource(R.string.sync_keep)) }
+        }
+    } else if (!confirming) {
+        OutlinedButton(onClick = ::ask, modifier = Modifier.testTag("sync_disconnect")) {
             Text(stringResource(R.string.sync_disconnect_title))
         }
     } else {
+        shared?.let { found ->
+            if (found.relays.isNotEmpty()) Hint(stringResource(R.string.sync_disconnect_shared, found.relays.joinToString(", ")))
+            if (found.keylessProviders.isNotEmpty()) {
+                Hint(stringResource(R.string.sync_disconnect_shared_keys, found.keylessProviders.joinToString(", ")))
+            }
+        }
+        sharedError?.let {
+            Hint(stringResource(R.string.sync_disconnect_shared_unknown, stringResource(it.resId, *it.args)))
+        }
         Text(stringResource(R.string.sync_disconnect_confirm))
         Row {
-            ActionButton(stringResource(R.string.sync_disconnect_title), tag = "sync_disconnect_yes") {
-                scope.launch {
-                    runCatching { talkloft.syncDisconnect() }
-                        .onSuccess { revoked ->
-                            failed = false
-                            message = Message(if (revoked) R.string.sync_disconnect_done else R.string.sync_disconnect_done_not_revoked)
-                        }
-                        .onFailure { failed = true; message = errorMessage(it) }
-                    confirming = false
-                    refresh()
-                }
+            val known = shared != null || sharedError != null
+            ActionButton(stringResource(R.string.sync_disconnect_title), tag = "sync_disconnect_yes", enabled = !busy && known) {
+                disconnect(force = false)
             }
             TextButton(onClick = { confirming = false }, modifier = Modifier.testTag("sync_disconnect_no")) { Text(stringResource(R.string.sync_keep)) }
         }
     }
-    MessageLine(message, error = failed)
 }

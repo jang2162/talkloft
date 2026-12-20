@@ -13,16 +13,19 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use talkloft_host::relay::{RelayLinkError, SyncReleased};
 
 use secrecy::SecretString;
 use talkloft_host::Host;
+use talkloft_host::relay as host_relay;
 use talkloft_host::sync::{
-    FirstSync, FirstSyncCounts, FirstSyncPreview, HoldReason, LINK_CODE_SCHEME, Scope, SyncDriver,
-    SyncOutcome, SyncProblem, SyncStatus,
+    FirstSync, FirstSyncCounts, FirstSyncPreview, HoldReason, LINK_CODE_SCHEME, RelayOfferFailure,
+    Scope, SyncDriver, SyncOutcome, SyncProblem, SyncStatus,
 };
 
 use crate::core::TalkloftCore;
 use crate::error::TalkloftError;
+use crate::relay::{self, RelayUseView, SyncRelayOfferView};
 use crate::sensitive::SensitiveText;
 
 /// IME 가 뜰 때·설정 화면을 열 때의 동기화는 마지막으로 서버에 물은 때에서 이만큼 지났을 때만 한다(D-72 「동기화를 Android
@@ -206,6 +209,46 @@ pub struct SyncDeviceView {
     pub connected_at_ms: i64,
     pub last_seen_at_ms: i64,
     pub this_device: bool,
+}
+
+/// 릴레이를 끊지 못한 자리.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncRelayBlock {
+    /// 보안 저장소.
+    Secret,
+    /// 설정 읽기·쓰기.
+    Settings,
+}
+
+/// 동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncSharedRelays {
+    pub relays: Vec<String>,
+    pub keyless_providers: Vec<String>,
+}
+
+/// 「연결 끊기」의 결과.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncDisconnectView {
+    Disconnected {
+        /// 서버에서 이 기기를 해제했다.
+        revoked: bool,
+        /// 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
+        keyless_providers: Vec<String>,
+    },
+    /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다.
+    RelayBlocked {
+        cause: SyncRelayBlock,
+        /// 막히기 전에 끊은 릴레이의 토큰을 키로 쓰던 제공자.
+        keyless_providers: Vec<String>,
+    },
+    /// 릴레이를 끊은 뒤 동기화를 끊지 못했다. `code` 는 동기화 오류의 종류, `relays` 는 이미 끊은 릴레이다.
+    SyncFailed {
+        code: String,
+        relays: Vec<String>,
+        /// 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
+        keyless_providers: Vec<String>,
+    },
 }
 
 /// 기기 목록과 「해제 뒤 키 교체」 권고(D-79).
@@ -697,16 +740,130 @@ impl TalkloftCore {
         })
     }
 
-    /// 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을
-    /// 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`. Kotlin 은 끊은 뒤 주기 작업을 지운다.
-    pub async fn sync_disconnect(&self) -> Result<bool, TalkloftError> {
-        let revoked = self
-            .on_sync(|host| async move { driver(&host)?.disconnect().await.map_err(problem) })
+    /// 동기화 서버에 릴레이가 있는지 기기 토큰으로 한 번 묻는다(D-91 「앱의 연결」). 쓸 릴레이가 없으면 `None`. 연결 흐름과
+    /// 사람이 누른 때에만 부른다(규칙 11). 설정은 쓰지 않는다.
+    pub async fn sync_relay_offer(&self) -> Result<Option<SyncRelayOfferView>, TalkloftError> {
+        self.on_sync(|host| async move {
+            match driver(&host)?.relay_offer().await {
+                Ok(offer) => Ok(relay::offer_view(&host.stored_settings()?.set, offer)),
+                Err(RelayOfferFailure::NoRelay) => Ok(None),
+                Err(RelayOfferFailure::NotConnected) => Err(problem(SyncProblem::NotConnected)),
+                Err(RelayOfferFailure::Problem(error)) => Err(problem(error)),
+                Err(RelayOfferFailure::Check(error)) => {
+                    tracing::warn!(code = error.code(), "relay offer failed");
+                    Err(TalkloftError::Network {
+                        kind: error.code().to_owned(),
+                    })
+                }
+            }
+        })
+        .await
+    }
+
+    /// 동기화 서버의 릴레이를 쓴다: 기기 토큰을 `relay-<relay_id>` 에 복사하고 `pipeline.relays.<relay_id>` 와
+    /// `pipeline.relay` 를 쓴다. `relay_id` 는 쓰는 릴레이, 없으면 `home` 이다. `pipeline.mode` 는 바꾸지 않는다(규칙 6).
+    /// 실패해도 동기화 연결은 남는다. 거절은 [`TalkloftCore::connect_relay`] 와 같다.
+    pub async fn sync_use_relay(&self, relay_id: String) -> Result<RelayUseView, TalkloftError> {
+        self.blocking(move |host| {
+            let (server_url, token) = driver(host)?.relay_credentials().map_err(problem)?;
+            relay::use_sync_relay(host, &relay_id, &server_url, token)
+        })
+        .await
+    }
+
+    /// 이 기기의 동기화 토큰을 쓰는 릴레이와, 동기화를 끊으면 키를 잃는 제공자.
+    pub async fn sync_shared_relays(&self) -> Result<SyncSharedRelays, TalkloftError> {
+        self.blocking(|host| {
+            host_relay::release_preview(host)
+                .map(|preview| SyncSharedRelays {
+                    relays: preview.relays,
+                    keyless_providers: preview.keyless_providers,
+                })
+                .map_err(relay::link_error)
+        })
+        .await
+    }
+
+    /// 이 서버의 릴레이를 지금 쓰는 중인가. 네트워크를 쓰지 않는다.
+    pub async fn sync_relay_in_use(&self) -> Result<bool, TalkloftError> {
+        self.blocking(|host| Ok(driver(host)?.relay_in_use())).await
+    }
+
+    /// 「연결 끊기」: 같은 기기 토큰을 쓰는 릴레이를 먼저 끊고(끊고 나면 견줄 토큰이 없다), 서버에 이 기기의 해제를 한 번
+    /// 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을 지운다. 로컬 값은 남는다. 릴레이를 끊지 못하면
+    /// `RelayBlocked` 로 동기화를 두고, `force` 면 이어 간다(릴레이 토큰이 남을 수 있다). Kotlin 은 끊은 뒤 주기 작업을 지운다.
+    pub async fn sync_disconnect(&self, force: bool) -> Result<SyncDisconnectView, TalkloftError> {
+        // 두 단계를 이 코어의 런타임에 띄운 한 작업으로 돌린다. 부른 쪽이 사라져도(화면 회전) 릴레이만 끊기고 동기화가
+        // 남지 않는다.
+        let done = self
+            .on_sync(move |host| async move {
+                let blocking_host = Arc::clone(&host);
+                let (released, failed) = tokio::task::spawn_blocking(move || {
+                    match host_relay::release_synced(&*blocking_host) {
+                        Ok(released) => {
+                            // 설정을 쓰지 않고 토큰만 지웠으면 구성이 앞 토큰을 쥐고 있다.
+                            if released.removed_copies {
+                                blocking_host.reload();
+                            }
+                            (released, None)
+                        }
+                        Err(failed) => {
+                            let cause = match failed.error {
+                                RelayLinkError::Secret(_) | RelayLinkError::Restore(_) => {
+                                    SyncRelayBlock::Secret
+                                }
+                                _ => SyncRelayBlock::Settings,
+                            };
+                            let released = SyncReleased {
+                                relays: failed.released,
+                                keyless_providers: failed.keyless_providers,
+                                ..SyncReleased::default()
+                            };
+                            (released, Some((cause, relay::link_error(failed.error))))
+                        }
+                    }
+                })
+                .await?;
+                if let Some((cause, _)) = failed {
+                    if !force {
+                        return Ok(Err(SyncDisconnectView::RelayBlocked {
+                            cause,
+                            keyless_providers: released.keyless_providers,
+                        }));
+                    }
+                    tracing::warn!("sync disconnect goes on with a relay token left");
+                }
+                let SyncReleased {
+                    relays,
+                    keyless_providers,
+                    ..
+                } = released;
+                match driver(&host)?.disconnect().await.map_err(problem) {
+                    Ok(revoked) => Ok(Ok((revoked, keyless_providers))),
+                    Err(TalkloftError::Sync { code })
+                        if !relays.is_empty() || !keyless_providers.is_empty() =>
+                    {
+                        Ok(Err(SyncDisconnectView::SyncFailed {
+                            code,
+                            relays,
+                            keyless_providers,
+                        }))
+                    }
+                    Err(error) => Err(error),
+                }
+            })
             .await?;
+        let (revoked, keyless_providers) = match done {
+            Ok(done) => done,
+            Err(view) => return Ok(view),
+        };
         self.sync_state()
             .first_pending
             .store(false, Ordering::SeqCst);
-        Ok(revoked)
+        Ok(SyncDisconnectView::Disconnected {
+            revoked,
+            keyless_providers,
+        })
     }
 }
 

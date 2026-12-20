@@ -57,7 +57,15 @@ impl Server {
     fn invite(&self) -> String {
         let code = self
             .db
-            .create_invite(talkloft_sync_server::now_ms(), 3_600_000, "")
+            .create_invite(
+                talkloft_sync_server::now_ms(),
+                &talkloft_sync_server::db::NewInvite {
+                    account_name: "",
+                    note: "",
+                    relay_enabled: true,
+                    ttl_ms: 3_600_000,
+                },
+            )
             .unwrap()
             .1;
         format!("{}/invite/{code}", self.url)
@@ -376,7 +384,13 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
         Some("unauthorized".to_owned())
     );
     // 연결 끊기: 서버에서는 이미 해제돼 `false`, 이 기기의 키·토큰은 지운다. 로컬 값은 남는다.
-    assert!(!b.core.sync_disconnect().await.unwrap());
+    assert_eq!(
+        b.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: false,
+            keyless_providers: Vec::new()
+        }
+    );
     assert!(b.secrets.names().is_empty());
     assert_eq!(b.core.sync_status().unwrap().connection, None);
     assert!(
@@ -422,7 +436,13 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
     );
 
     // 첫 기기의 연결 끊기: 서버에서 해제되고 키·토큰이 지워진다.
-    assert!(a.core.sync_disconnect().await.unwrap());
+    assert_eq!(
+        a.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: Vec::new()
+        }
+    );
     for name in SYNC_SECRETS {
         assert_eq!(a.secrets.value(name), None, "{name}");
     }
@@ -430,6 +450,261 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
 }
 
 const LOG_CHILD: &str = "sync_tests::sync_secrets_stay_out_of_the_log_child";
+
+// ---- 동기화 서버의 릴레이(D-91 「앱의 연결」) ----
+
+/// 초대 링크로 붙은 기기 하나.
+async fn connected(server: &Server) -> crate::tests::Opened {
+    let device = open().await;
+    device
+        .core
+        .sync_connect(text(&server.invite()))
+        .await
+        .unwrap();
+    device
+}
+
+/// 다른 주소의 게이트웨이 제공자(`relay-home` 토큰을 키로 쓴다).
+async fn add_old_gateway(device: &crate::tests::Opened) {
+    device
+        .core
+        .connect_relay(
+            "home".into(),
+            SensitiveText::new(
+                "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://old.example.com".into(),
+            ),
+        )
+        .await
+        .unwrap();
+    device
+        .core
+        .set_setting(
+            "llm.providers.gw".into(),
+            SettingValue::Map {
+                entries: [
+                    ("type", "openai_compatible"),
+                    ("base_url", "https://old.example.com/v1"),
+                    ("model", "m"),
+                    ("api_key", "keychain:relay-home"),
+                ]
+                .into_iter()
+                .map(|(key, value)| SettingEntry {
+                    key: key.to_owned(),
+                    value: SettingValue::Text {
+                        value: value.to_owned(),
+                    },
+                })
+                .collect(),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_a_relay_offers_nothing() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    assert_eq!(device.core.sync_relay_offer().await.unwrap(), None);
+    // 연결하지 않았으면 묻지 않고 거절한다.
+    let other = open().await;
+    assert_eq!(
+        other.core.sync_relay_offer().await.unwrap_err(),
+        sync_error("not_connected")
+    );
+    assert!(
+        other
+            .core
+            .sync_shared_relays()
+            .await
+            .unwrap()
+            .relays
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn using_the_sync_relay_copies_the_token_and_disconnecting_sync_removes_it_first() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    let used = device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(used.written.applied && !used.replaced_other);
+    assert!(used.keys_removed.is_empty());
+    let pipeline = device.core.pipeline_settings().unwrap();
+    assert_eq!(pipeline.mode, "steps");
+    assert_eq!(pipeline.relay.as_deref(), Some("home"));
+    assert_eq!(pipeline.relays[0].base_url, server.url);
+    assert_eq!(
+        device.secrets.value("relay-home"),
+        device.secrets.value("talkloft-sync-device-token")
+    );
+    assert_eq!(
+        device.core.sync_shared_relays().await.unwrap().relays,
+        ["home"]
+    );
+    // 릴레이를 먼저 끊는다 — 동기화를 먼저 끊으면 견줄 토큰이 없어 사본이 남는다.
+    assert_eq!(
+        device.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: Vec::new()
+        }
+    );
+    assert!(device.core.pipeline_settings().unwrap().relays.is_empty());
+    assert!(device.secrets.names().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_connect_paths_report_the_removed_keys_and_the_replaced_relay() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    add_old_gateway(&device).await;
+    let used = device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(used.replaced_other);
+    assert_eq!(used.keys_removed, ["llm.providers.gw"]);
+
+    let other = open().await;
+    add_old_gateway(&other).await;
+    let linked = other
+        .core
+        .connect_relay(
+            "home".into(),
+            SensitiveText::new(
+                "talkloft-relay:1:AbCdEfGh_ijklmnop-9876543210:https://new.example.com".into(),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(linked.keys_removed, ["llm.providers.gw"]);
+    assert!(!linked.replaced_other);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_cannot_be_stored_is_told_apart_and_sync_stays() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    add_old_gateway(&device).await;
+    device.secrets.refuse_writes("relay-home");
+    assert_eq!(
+        device.core.sync_use_relay("home".into()).await.unwrap_err(),
+        TalkloftError::RelayUnfinished {
+            code: "relay_token_not_stored".into(),
+            reason: None,
+            provider: None,
+            keys_removed: vec!["llm.providers.gw".into()],
+            replaced_other: true,
+        }
+    );
+    assert!(device.core.sync_status().unwrap().connection.is_some());
+    // 같은 주소에 토큰만 없으면 앞 연결이 두지 못한 것이다 — 옛 릴레이 해제를 부탁하지 않는다.
+    device.secrets.allow_writes();
+    let again = device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(!again.replaced_other);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_disconnect_that_fails_after_the_relays_says_which_are_gone() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    device.secrets.break_name("talkloft-sync-key");
+    let view = device.core.sync_disconnect(false).await.unwrap();
+    assert!(
+        matches!(&view, SyncDisconnectView::SyncFailed { relays, .. } if relays == &["home"]),
+        "{view:?}"
+    );
+    assert!(device.core.pipeline_settings().unwrap().relays.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_relay_token_blocks_disconnecting_sync_until_forced() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    device.secrets.break_name("relay-home");
+    assert_eq!(
+        device.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::RelayBlocked {
+            cause: SyncRelayBlock::Secret,
+            keyless_providers: Vec::new()
+        }
+    );
+    assert!(device.core.sync_status().unwrap().connection.is_some());
+    assert_eq!(
+        device.core.sync_disconnect(true).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: Vec::new()
+        }
+    );
+    assert_eq!(device.core.sync_status().unwrap().connection, None);
+    // 릴레이 토큰은 이 기기에 남는다.
+    assert!(device.secrets.value("relay-home").is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_relay_is_in_use_only_while_its_token_goes_there_and_disconnecting_names_who_loses_it()
+{
+    let server = Server::start();
+    let device = connected(&server).await;
+    assert!(!device.core.sync_relay_in_use().await.unwrap());
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(device.core.sync_relay_in_use().await.unwrap());
+    // 릴레이 주소만 바뀌면 토큰을 보내지 않으므로 「쓰는 중」이 아니고, 다시 쓰면 돌아온다.
+    device
+        .core
+        .set_setting(
+            "pipeline.relays.home.base_url".into(),
+            SettingValue::Text {
+                value: "https://old.example.com".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!device.core.sync_relay_in_use().await.unwrap());
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(device.core.sync_relay_in_use().await.unwrap());
+
+    device
+        .core
+        .set_setting(
+            "llm.providers.gw".into(),
+            SettingValue::Map {
+                entries: [
+                    ("type", "openai_compatible"),
+                    ("base_url", server.url.as_str()),
+                    ("model", "m"),
+                    ("api_key", "keychain:relay-home"),
+                ]
+                .into_iter()
+                .map(|(key, value)| SettingEntry {
+                    key: key.to_owned(),
+                    value: SettingValue::Text {
+                        value: value.to_owned(),
+                    },
+                })
+                .collect(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        device
+            .core
+            .sync_shared_relays()
+            .await
+            .unwrap()
+            .keyless_providers,
+        ["gw"]
+    );
+    assert_eq!(
+        device.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: vec!["gw".into()]
+        }
+    );
+}
 
 /// 동기화 비밀(초대 코드, 복구 초대 코드, 연결 코드와 그 안의 연결 토큰·동기화 키, 보안 저장소의 동기화 키·기기 토큰,
 /// 맞는·틀린 복구 암호문구)이 `TRACE` 까지의 어느 로그 줄에도 없다. 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워
@@ -523,9 +798,21 @@ fn sync_secrets_stay_out_of_the_log_child() {
             .await
             .unwrap_err();
         d.core.sync_recover_key(text(PASSPHRASE)).await.unwrap();
+        // 동기화 서버의 릴레이: 쓰기의 성공과 토큰 저장 실패, 제안의 성공·401·5xx 도 토큰을 남기지 않는다.
+        a.core.sync_use_relay("home".into()).await.unwrap();
+        a.secrets.refuse_writes("relay-home");
+        a.core.sync_use_relay("home".into()).await.unwrap_err();
+        a.secrets.allow_writes();
+        let account = account_id(&b);
+        for (status, offered) in [(200, true), (401, false), (503, false)] {
+            let relay = info_server(status).await;
+            point_sync_at(&b, &relay.uri(), &account);
+            let offer = b.core.sync_relay_offer().await;
+            assert_eq!(matches!(offer, Ok(Some(_))), offered, "{offer:?}");
+        }
         secrets.push(("wrong passphrase", WRONG.to_owned()));
         secrets.push(("passphrase", PASSPHRASE.to_owned()));
-        a.core.sync_disconnect().await.unwrap();
+        a.core.sync_disconnect(false).await.unwrap();
         drop(server);
     });
     let lines = lines.lock().unwrap();
@@ -547,4 +834,141 @@ fn sync_secrets_stay_out_of_the_log_child() {
             );
         }
     }
+}
+
+/// 끊기를 부른 쪽이 사라져도(화면 회전으로 코루틴 취소) 릴레이만 끊기고 동기화가 남지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_disconnect_still_finishes_both_steps() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    // 한 번만 폴링하고 버린다.
+    let dropped = tokio::time::timeout(Duration::ZERO, device.core.sync_disconnect(false)).await;
+    assert!(dropped.is_err());
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while device.core.sync_status().unwrap().connection.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("sync disconnect goes on after the caller is gone");
+    assert!(device.core.pipeline_settings().unwrap().relays.is_empty());
+}
+
+fn account_id(device: &crate::tests::Opened) -> String {
+    let status = device.core.host().sync().unwrap().status().unwrap();
+    status.connection.unwrap().account_id
+}
+
+/// 붙은 기기의 동기화 서버 주소를 바꾼다(시험 서버에는 릴레이가 없다). 토큰은 그대로다.
+fn point_sync_at(device: &crate::tests::Opened, url: &str, account: &str) {
+    let path = std::path::Path::new(&device.data_dir).join("settings.db");
+    let id = device.core.host().device_id();
+    let now = talkloft_store::UnixMillis::now();
+    talkloft_store::SettingsStore::open_existing(path)
+        .unwrap()
+        .write_at(id, now, |w| w.set_sync_connection(url, account, id, now))
+        .unwrap();
+}
+
+/// `/v1/info` 만 있는 릴레이 흉내.
+async fn info_server(status: u16) -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
+    let body = serde_json::json!({
+        "protocol": 1, "relay_version": "0.1.1", "bundle_schema": 1,
+        "upstreams": [{ "id": "stt", "role": "stt", "destination": { "kind": "own_server" },
+            "host": "127.0.0.1:1", "retention": "not_stored", "status": "up" }]
+    });
+    wiremock::Mock::given(wiremock::matchers::path("/v1/info"))
+        .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(body))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_offer_comes_from_the_server_and_its_refusals_are_told_apart() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    let account = account_id(&device);
+    let relay = info_server(200).await;
+    point_sync_at(&device, &relay.uri(), &account);
+    let offer = device.core.sync_relay_offer().await.unwrap().unwrap();
+    assert!(offer.preselected && !offer.already_used);
+    assert_eq!(offer.disclosure.relay, "home");
+
+    let relay = info_server(401).await;
+    point_sync_at(&device, &relay.uri(), &account);
+    assert_eq!(device.core.sync_relay_offer().await.unwrap(), None);
+
+    let relay = info_server(503).await;
+    point_sync_at(&device, &relay.uri(), &account);
+    assert_eq!(
+        device.core.sync_relay_offer().await.unwrap_err(),
+        TalkloftError::Network {
+            kind: "status".into()
+        }
+    );
+}
+
+/// 되돌리기 등으로 릴레이 칸만 사라진 사본도 지우고, 그것을 키로 쓰던 제공자를 알린다(D-93 결정 5).
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnecting_sync_names_the_providers_that_lost_a_leftover_copy() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    let entry = |key: &str, value: &str| crate::views::SettingEntry {
+        key: key.into(),
+        value: crate::views::SettingValue::Text {
+            value: value.into(),
+        },
+    };
+    device
+        .core
+        .set_setting(
+            "llm.providers.gw".into(),
+            crate::views::SettingValue::Map {
+                entries: vec![
+                    entry("type", "openai_compatible"),
+                    entry("base_url", &server.url),
+                    entry("model", "m"),
+                    entry("api_key", "keychain:relay-home"),
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    device
+        .core
+        .set_setting(
+            "llm.chain".into(),
+            crate::views::SettingValue::TextList {
+                values: vec!["gw".into()],
+            },
+        )
+        .await
+        .unwrap();
+    device
+        .core
+        .remove_setting("pipeline.relay".into())
+        .await
+        .unwrap();
+    device
+        .core
+        .remove_setting("pipeline.relays.home".into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        device.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: vec!["gw".into()]
+        }
+    );
+    assert!(device.secrets.value("relay-home").is_none());
+    // 설정은 쓰지 않고 토큰만 지웠으므로, 구성을 다시 만들어야 그 제공자가 키 없음이 된다.
+    let host = device.core.host();
+    let problems = host.assembly();
+    assert!(problems.key_problems().iter().any(|p| p.provider == "gw"));
 }

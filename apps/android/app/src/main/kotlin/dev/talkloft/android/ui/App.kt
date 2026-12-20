@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import dev.talkloft.ffi.TalkloftException
 import dev.talkloft.android.R
 import dev.talkloft.android.bridge.Talkloft
 
@@ -132,10 +133,13 @@ fun HomeScreen(talkloft: Talkloft, env: AppEnv, nav: Navigator) {
         if (settings == null || pipeline == null) return@LaunchedEffect
         val keys = runCatching { talkloft.apiKeys() }.getOrDefault(emptyList())
         val relay = pipeline.relay?.takeIf { pipeline.mode == "integrated" }
-        val reachable = relay?.let { id -> runCatching { talkloft.checkRelay(id) }.isSuccess }
+        val check = relay?.let { id -> runCatching { talkloft.checkRelay(id) } }
+        // 키 때문에 묻지 않은 것은 「닿지 않음」이 아니다(D-93).
+        val keyCode = (check?.exceptionOrNull() as? TalkloftException.Config)?.code?.takeIf { it in RELAY_KEY_CODES }
+        val reachable = check?.takeIf { keyCode == null }?.isSuccess
         val sync = runCatching { talkloft.syncStatus() }.getOrNull()
         items = readiness(
-            ReadinessInput(env.device.keyboardEnabled(), env.device.micGranted(), settings, pipeline, keys, reachable, sync),
+            ReadinessInput(env.device.keyboardEnabled(), env.device.micGranted(), settings, pipeline, keys, reachable, sync, keyCode),
         )
     }
     ScreenFrame(stringResource(R.string.app_name), onBack = null) {

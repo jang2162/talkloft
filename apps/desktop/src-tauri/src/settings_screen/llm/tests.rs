@@ -661,7 +661,7 @@ fn memory_store(
 fn stored_key(secrets: &Secrets) -> Option<String> {
     use secrecy::ExposeSecret;
     secrets
-        .resolve(&SecretRef::Keychain("anthropic".into()))
+        .resolve(&SecretRef::Keychain("anthropic".into()), "")
         .ok()
         .map(|k| k.expose_secret().to_owned())
 }

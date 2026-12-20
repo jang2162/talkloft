@@ -44,7 +44,10 @@ pub use host::{
 };
 pub use remote_stt::{NoRemoteStt, RemoteSttSource};
 pub use secrets::{ApiKeyStatus, SecretError, Secrets, api_key_status};
-pub use stt_check::{SttCheckRequest, stt_check_code, stt_check_status, stt_check_target};
+pub use stt_check::{
+    SttCheckRequest, SttCheckResult, SttKeyRefused, stt_check_code, stt_check_status,
+    stt_check_target,
+};
 pub use stt_disclosure::{SttDestination, SttDisclosure, stt_disclosure};
 pub use stt_slots::{SttSlots, SttSlotsError};
 // 연결 확인 결과와 전송 표시의 보존 값. 화면·ffi 가 talkloft-llm·relay-proto 를 따로 의존하지 않게 다시 내보낸다.

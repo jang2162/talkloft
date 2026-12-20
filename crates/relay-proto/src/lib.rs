@@ -259,7 +259,7 @@ pub struct AttemptRecord {
 #[serde(deny_unknown_fields)]
 pub struct RelayInfo {
     pub protocol: u32,
-    /// 릴레이 실행 파일의 판(`talkloft-relay --version`).
+    /// 릴레이 라이브러리의 판(`talkloft-relay` 크레이트 판).
     pub relay_version: String,
     /// 릴레이가 읽는 가장 새 설정 묶음 스키마 판.
     pub bundle_schema: u32,
@@ -396,8 +396,8 @@ pub const URI_VERSION: u32 = 1;
 pub const TOKEN_MIN_CHARS: usize = 16;
 pub const TOKEN_MAX_CHARS: usize = 128;
 
-/// 연결 URI(`talkloft-relay:<판>:<토큰>:<릴레이 주소>`). `token create` 가 글자와 QR 로 한 번 보이고, Android 는 QR 로,
-/// 데스크톱은 글자 붙여넣기로 읽는다. 주소를 맨 뒤에 두어 주소 안의 `:` 를 따로 감싸지 않는다(토큰에는 `:` 가 없다).
+/// 연결 URI(`talkloft-relay:<판>:<토큰>:<릴레이 주소>`). 서버의 `device create` 가 공개 주소가 있으면 글자와 QR 로 한 번 보이고,
+/// Android 는 QR 로, 데스크톱은 글자 붙여넣기로 읽는다. 주소를 맨 뒤에 두어 주소 안의 `:` 를 따로 감싸지 않는다(토큰에는 `:` 가 없다).
 ///
 /// 주소가 `https` 가 아니어도 되는지(루프백·사설망만)는 여기서 보지 않는다 — 설정 검증(`talkloft-config`)이 본다.
 #[derive(Clone, PartialEq, Eq)]

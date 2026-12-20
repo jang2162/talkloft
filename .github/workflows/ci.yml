@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server -p talkloft-opus -p talkloft-relay-proto -p talkloft-relay
+      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server -p talkloft-opus -p talkloft-relay-proto -p talkloft-relay -p talkloft-server
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: rustup toolchain install
@@ -105,10 +105,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: scripts/check-pack-revisions.sh --range "$BEFORE" "$AFTER"
-      # 동기화 서버 이미지가 빌드되는지 본다(D-71 「서버」). 올리지는 않는다.
-      - run: docker build -f apps/sync-server/Dockerfile -t talkloft-sync-server .
-      # 모델 릴레이 이미지(D-74 「배포」). 릴레이는 Linux 컨테이너로 도는 것이라 시험도 여기서 함께 돈다.
-      - run: docker build -f apps/relay/Dockerfile -t talkloft-relay .
+      # 서버 이미지(D-91)가 빌드되는지 본다. 올리지는 않는다. 서버는 Linux 컨테이너로 도는 것이라 시험도 이 잡에서 함께 돈다.
+      - run: docker build -f apps/server/Dockerfile -t talkloft-server .
 
   # talkloft-ffi 의 생성 Kotlin 바인딩이 Rust 겉면과 같은지, 내용이 평범한 String 으로 새지 않는지 보고, 그 바인딩으로
   # 호스트 라이브러리를 JVM 에서 부른다(D-72 사용자 결정 5, ffi.md 「시험」). 바인딩이 다르면
@@ -221,6 +219,20 @@ jobs:
       - run: pnpm --filter talkloft-ui lint
       - run: pnpm --filter talkloft-ui test
       - run: pnpm --filter talkloft-ui build
+      # 서버 콘솔 화면(apps/server/ui). 빌드한 것은 apps/server/build.rs 가 서버 실행 파일에 넣는다.
+      - run: pnpm --filter talkloft-server-ui typecheck
+      - run: pnpm --filter talkloft-server-ui lint
+      - run: pnpm --filter talkloft-server-ui test
+      - run: pnpm --filter talkloft-server-ui build
+      # 빌드한 화면이 서버에 들어가 나오는지. 다른 Rust 잡에는 화면이 없어 자산 단언을 건너뛴다. 화면이 없으면 여기서는
+      # 빌드부터 실패한다.
+      # 이름이 바뀌어 0개가 골라져도 cargo test 는 성공하므로 실행 개수까지 본다.
+      - shell: bash
+        run: |
+          cargo test -p talkloft-server --test admin_login screen_files_carry_the_security_headers -- --exact | tee "$RUNNER_TEMP/ui-assets.log"
+          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/ui-assets.log"
+        env:
+          TALKLOFT_REQUIRE_UI: "1"
       # 출시 번들에 싣는 Cargo·npm 의존 라이선스 목록(notices/)이 잠금 파일과 맞는지, 번들 설정이 고지를 모두 싣는지
       # (distribution.md 「라이선스 고지」). 다르면 `scripts/gen-licenses.sh` 로 다시 만들어 커밋한다.
       - run: scripts/gen-licenses.sh --check

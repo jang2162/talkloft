@@ -168,10 +168,15 @@ struct Message<'a> {
 #[derive(Deserialize)]
 struct MessagesResponse {
     model: Option<String>,
-    #[serde(default)]
-    content: Vec<Block>,
+    #[serde(default, deserialize_with = "present")]
+    content: Option<Vec<Block>>,
     stop_reason: Option<String>,
     usage: Option<Usage>,
+}
+
+/// 칸이 있는지를 남긴다. 값은 `Vec` 로만 받는다(`null` 은 `malformed response` 다).
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Block>>, D::Error> {
+    Vec::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -225,11 +230,21 @@ impl LlmProvider for AnthropicLlm {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
+        self.answer(req, cancel).await.map_err(|f| f.error)
+    }
+}
+
+impl AnthropicLlm {
+    pub(crate) async fn answer(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+    ) -> Result<LlmResult, http::Failure> {
         if cancel.is_cancelled() {
-            return Err(ProviderError::Cancelled);
+            return Err(ProviderError::Cancelled.into());
         }
         let Some(key) = &self.api_key else {
-            return Err(ProviderError::auth(http::MISSING_API_KEY));
+            return Err(ProviderError::auth(http::MISSING_API_KEY).into());
         };
         let started = Instant::now();
         let body = MessagesRequest {
@@ -251,22 +266,27 @@ impl LlmProvider for AnthropicLlm {
             .header("x-api-key", http::secret_header("", key)?)
             .header("anthropic-version", API_VERSION)
             .json(&body);
-        let response: MessagesResponse = http::send_json(request, &cancel).await?;
+        let response: MessagesResponse = http::send_answer(request, &cancel).await?;
 
         // 거절·문맥 초과는 일부 내용과 함께 올 수 있다. 내용보다 종료 사유를 먼저 본다.
         if let Some(reason) = response.stop_reason.as_deref().and_then(abnormal_stop) {
-            return Err(ProviderError::invalid_output(reason));
+            return Err(ProviderError::invalid_output(reason).into());
         }
+        let shaped = response.content.is_some() || response.stop_reason.is_some();
         let text: String = response
             .content
             .into_iter()
+            .flatten()
             .filter_map(|block| match block {
                 Block::Text { text } => Some(text),
                 Block::Other => None,
             })
             .collect();
         if text.trim().is_empty() {
-            return Err(ProviderError::invalid_output(http::EMPTY_RESPONSE));
+            return Err(http::Failure {
+                error: ProviderError::invalid_output(http::EMPTY_RESPONSE),
+                unrecognized: !shaped,
+            });
         }
         let usage = response.usage;
         Ok(LlmResult {

@@ -1,5 +1,8 @@
 package dev.talkloft.android.bridge
 
+import dev.talkloft.ffi.SyncRelayOfferView
+import dev.talkloft.ffi.SyncDisconnectView
+import dev.talkloft.ffi.RelayUseView
 import dev.talkloft.ffi.ApiKeyDeleted
 import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
@@ -22,6 +25,7 @@ import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
 import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncRunView
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.SyncStatusView
@@ -105,7 +109,7 @@ interface Talkloft : AutoCloseable {
      * `relay_id`, `invalid`(`pipeline.relays.<id>.base_url`, `http` 인데 루프백·사설망이 아님). [uri] 를 로그에 넣지 않는다 —
      * 토큰이 든 비밀이라 동기화 연결 코드처럼 `CharSequence` 로 받아 ffi 에는 `SensitiveText` 로 넘긴다.
      */
-    suspend fun connectRelay(relayId: String, uri: CharSequence): SettingsWriteResult
+    suspend fun connectRelay(relayId: String, uri: CharSequence): RelayUseView
 
     /** 연결을 끊는다: 쓰이고 있으면 `pipeline.mode` 를 `steps` 로, 설정의 릴레이와 토큰을 지운다. */
     suspend fun disconnectRelay(relayId: String): ApiKeyDeleted
@@ -127,7 +131,7 @@ interface Talkloft : AutoCloseable {
     /**
      * 원격 STT 연결 확인(누를 때만): [remote](없으면 기기 `stt.remote`)의 키만 읽어 무음 요청 하나. 결과 `code` 는
      * `connected`·`auth_failed`·`not_found`·`server_error`·`connect_failed`·`timed_out`·`malformed_response`·
-     * `missing_key`·`invalid_address`·`not_configured`.
+     * `missing_key`·`invalid_address`·`token_other_server`·`token_unreadable`·`secret_name_reserved`·`not_configured`.
      */
     suspend fun checkStt(remote: String?): SttCheckView
 
@@ -210,5 +214,23 @@ interface Talkloft : AutoCloseable {
     suspend fun syncRecoverKey(passphrase: CharSequence): SyncUnlockView
 
     /** 「연결 끊기」. 서버에서 해제됐으면 `true`. 끊은 뒤 부르는 쪽이 주기 작업을 지운다. */
-    suspend fun syncDisconnect(): Boolean
+    suspend fun syncDisconnect(force: Boolean = false): SyncDisconnectView
+
+    /**
+     * 동기화 서버에 릴레이가 있는지 기기 토큰으로 한 번 묻는다(D-91). 없으면 `null`. 연결 흐름과 사람이 누른 때에만 부른다
+     * (규칙 11).
+     */
+    suspend fun syncRelayOffer(): SyncRelayOfferView?
+
+    /**
+     * 동기화 서버의 릴레이를 `relayId`(쓰는 릴레이, 없으면 `home`)로 쓴다. `pipeline.mode` 는 바꾸지 않는다. 거절은
+     * [connectRelay] 와 같고, 설정을 바꾼 뒤의 실패는 `TalkloftException.RelayUnfinished` 다. 동기화 연결은 남는다.
+     */
+    suspend fun syncUseRelay(relayId: String): RelayUseView
+
+    /** 이 기기의 동기화 토큰을 쓰는 릴레이와, 동기화를 끊으면 키를 잃는 제공자. */
+    suspend fun syncSharedRelays(): SyncSharedRelays
+
+    /** 동기화 서버의 릴레이를 지금 쓰는 중인가. 네트워크를 쓰지 않는다. */
+    suspend fun syncRelayInUse(): Boolean
 }

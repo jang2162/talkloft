@@ -3,15 +3,12 @@
 
 pub mod db;
 pub mod http;
-mod token;
+pub mod token;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 pub use db::Db;
-
-/// 기본 듣기 주소. 컨테이너는 `0.0.0.0:8787` 로 바꾼다(Dockerfile).
-pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 
 /// 지금 시각(유닉스 밀리초).
 pub fn now_ms() -> i64 {

@@ -1,5 +1,5 @@
 //! 릴레이 연결 겉면(D-74 작업 F)을 Rust 라이브러리로 부르는 시험. 릴레이는 시험 안에서 루프백 임의 포트에 띄운 실제
-//! `talkloft-relay`(임시 데이터 폴더)이고, 그 뒤의 업스트림은 가짜 서버(wiremock)다. 실제 STT·LLM·키체인은 쓰지 않는다.
+//! `talkloft-relay`(메모리의 토큰 표)이고, 그 뒤의 업스트림은 가짜 서버(wiremock)다. 실제 STT·LLM·키체인은 쓰지 않는다.
 //! 받아쓰기 세션이 릴레이를 거쳐 끝까지 도는 시험은 `session_tests.rs` 에 있고 여기의 [`RunningRelay`] 를 쓴다.
 
 use std::path::Path;
@@ -20,14 +20,12 @@ pub(crate) struct RunningRelay {
     pub(crate) token: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
-    _dir: tempfile::TempDir,
 }
 
 impl RunningRelay {
     pub(crate) async fn start(upstream: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = std::sync::Arc::new(talkloft_relay::Db::open_in(dir.path()).unwrap());
-        let token = db.create("ffi", talkloft_relay::now_ms()).unwrap().token;
+        let auth = std::sync::Arc::new(talkloft_relay::test_support::StaticTokens::default());
+        let token = auth.issue("acct", "ffi");
         let yaml = format!(
             "stt:\n  - id: gpu\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-whisper\n    timeout_ms: 3000\n\
              llm:\n  - id: gpu-llm\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-llm\n    timeout_ms: 3000\n"
@@ -40,7 +38,7 @@ impl RunningRelay {
             timeout: Duration::from_secs(2),
         });
         let state = talkloft_relay::AppState::new(
-            db,
+            auth,
             upstreams,
             talkloft_relay::SessionSettings::default(),
         );
@@ -59,11 +57,10 @@ impl RunningRelay {
             token,
             stop: Some(stop),
             task,
-            _dir: dir,
         }
     }
 
-    /// `token create` 가 보이는 연결 URI.
+    /// `device create` 가 보이는 연결 URI.
     pub(crate) fn uri(&self) -> String {
         format!("talkloft-relay:1:{}:{}", self.token, self.url)
     }
@@ -164,7 +161,7 @@ async fn connect_puts_the_token_in_the_secret_store_and_a_reference_in_the_setti
         )
         .await
         .unwrap();
-    assert!(result.applied);
+    assert!(result.written.applied);
     assert_eq!(opened.secrets.value("relay-home").as_deref(), Some(TOKEN));
     let pipeline = stored_pipeline(&opened);
     assert_eq!(
@@ -550,7 +547,7 @@ fn fail_settings_writes_when(opened: &Opened, when: &str) {
     .unwrap();
 }
 
-/// 설정 쓰기가 실패하면 넣은 토큰을 지운다. 연결은 `pipeline.relays.<id>` 와 `pipeline.relay` 를 한 번의 쓰기로 쓰므로(host
+/// 설정 쓰기가 실패하면 토큰을 넣지 않는다. 연결은 `pipeline.relays.<id>` 와 `pipeline.relay` 를 한 번의 쓰기로 쓰므로(host
 /// `relay::connect`) 어느 칸이 걸려도 쓰기 전체가 버려진다 — 토큰 없는 릴레이가 남지 않는다. 두 조건은 그 두 칸이다.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
@@ -575,7 +572,7 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
             },
             "{step}"
         );
-        assert_eq!(opened.secrets.set_calls(), ["relay-home"], "{step}");
+        assert!(opened.secrets.set_calls().is_empty(), "{step}");
         assert!(opened.secrets.names().is_empty(), "{step}: token left");
         assert_eq!(
             stored_pipeline(&opened),
@@ -587,6 +584,75 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
             "{step}"
         );
     }
+}
+
+/// 설정이 바뀐 뒤의 실패는 까닭과 지운 키를 싣고, 필수 키 거절은 그 제공자의 칸을 가리킨다.
+#[test]
+fn link_failures_keep_what_the_screen_has_to_tell() {
+    use talkloft_host::relay::RelayLinkError;
+    let removed = vec![("stt", "gpu".to_owned())];
+    assert_eq!(
+        crate::relay::link_error(RelayLinkError::NotApplied {
+            reason: Some(talkloft_host::AssemblyError::UnknownLlmProvider(
+                "gw".into()
+            )),
+            keys_removed: removed.clone(),
+        }),
+        TalkloftError::RelayUnfinished {
+            code: "relay_not_applied".into(),
+            reason: Some("unknown_llm_provider".into()),
+            provider: Some("gw".into()),
+            keys_removed: vec!["stt.providers.gpu".into()],
+            replaced_other: false,
+        }
+    );
+    assert_eq!(
+        crate::relay::link_error(RelayLinkError::TokenNotStored {
+            source: talkloft_host::SecretError::EmptyName,
+            keys_removed: removed,
+        }),
+        TalkloftError::RelayUnfinished {
+            code: "relay_token_not_stored".into(),
+            reason: None,
+            provider: None,
+            keys_removed: vec!["stt.providers.gpu".into()],
+            replaced_other: false,
+        }
+    );
+    assert_eq!(
+        crate::relay::link_error(RelayLinkError::KeyRequired {
+            providers: vec!["dg".into()]
+        }),
+        TalkloftError::RelayKeyRequired {
+            providers: vec!["dg".into()]
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_shows_what_would_be_sent_without_writing_settings() {
+    use talkloft_host::relay::relay_proto::RelayInfo;
+    use talkloft_host::sync::RelayOffer;
+    let opened = open().await;
+    let set = opened.core.host().stored_settings().unwrap().set;
+    let view = crate::relay::offer_view(
+        &set,
+        RelayOffer {
+            server_url: "https://sync.example.com".into(),
+            info: RelayInfo {
+                protocol: 1,
+                relay_version: "1".into(),
+                bundle_schema: 1,
+                upstreams: Vec::new(),
+            },
+            preselected: true,
+            already_used: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(view.disclosure.relay_host, "sync.example.com");
+    assert!(view.disclosure.sends.audio && view.preselected && !view.already_used);
+    assert!(opened.core.pipeline_settings().unwrap().relays.is_empty());
 }
 
 const LOG_CHILD: &str =
@@ -736,4 +802,112 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
             .unwrap_err(),
         config_error("relay_id", "pipeline.relays")
     );
+}
+
+/// 연결한 뒤 주소가 바뀌면 키 상태·릴레이 연결 확인·원격 STT 연결 확인이 「키 없음」이 아닌 「다른 서버」를 낸다(D-93).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_address_reports_another_server_not_a_missing_key() {
+    let opened = open().await;
+    let link = "talkloft-relay:1:DeviceTokenDeviceToken01:http://127.0.0.1:1";
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(link.into()))
+        .await
+        .unwrap();
+    for (key_path, value) in [
+        ("pipeline.relays.home.base_url", "http://127.0.0.1:2"),
+        ("stt.providers.gw.type", "openai_compatible"),
+    ] {
+        if key_path.ends_with(".type") {
+            let entry = |key: &str, value: &str| SettingEntry {
+                key: key.into(),
+                value: SettingValue::Text {
+                    value: value.into(),
+                },
+            };
+            opened
+                .core
+                .set_setting(
+                    "stt.providers.gw".into(),
+                    SettingValue::Map {
+                        entries: vec![
+                            entry("type", value),
+                            entry("base_url", "http://127.0.0.1:2/v1"),
+                            entry("model", "m"),
+                            entry("api_key", "keychain:relay-home"),
+                        ],
+                    },
+                )
+                .await
+                .unwrap();
+        } else {
+            opened
+                .core
+                .set_setting(
+                    key_path.into(),
+                    SettingValue::Text {
+                        value: value.into(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    }
+    opened
+        .core
+        .set_setting(
+            "stt.remote".into(),
+            SettingValue::Text { value: "gw".into() },
+        )
+        .await
+        .unwrap();
+
+    match opened.core.check_relay(RELAY_ID.into()).await {
+        Err(TalkloftError::Config { code, .. }) => assert_eq!(code, "token_other_server"),
+        other => panic!("{other:?}"),
+    }
+    let check = opened.core.check_stt(None).await.unwrap();
+    assert_eq!(check.code, "token_other_server");
+    let key = opened
+        .core
+        .api_keys()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|k| k.name == "relay-home")
+        .unwrap();
+    assert_eq!(key.state, KeyState::OtherServer);
+    assert_eq!(key.other_server_providers, ["gw"]);
+}
+
+/// 예약 이름은 「앱이 쓰는 이름」(D-94), 읽지 못한 릴레이 기록은 「토큰을 읽지 못함」이다. 둘 다 「키 없음」이 아니다.
+#[tokio::test(flavor = "multi_thread")]
+async fn reserved_names_and_unreadable_tokens_have_their_own_codes() {
+    let opened = open().await;
+    let link = "talkloft-relay:1:DeviceTokenDeviceToken01:http://127.0.0.1:1";
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(link.into()))
+        .await
+        .unwrap();
+    for name in ["talkloft-sync-key", "relay_origin.home"] {
+        assert_eq!(
+            opened
+                .core
+                .set_api_key(name.into(), TOKEN.into())
+                .await
+                .unwrap_err(),
+            config_error("secret_name_reserved", "")
+        );
+        assert_eq!(
+            opened.core.delete_api_key(name.into()).await.unwrap_err(),
+            config_error("secret_name_reserved", "")
+        );
+    }
+    crate::callbacks::SecretStore::set(&opened.secrets, "relay_origin.home".into(), "{}".into())
+        .unwrap();
+    match opened.core.check_relay(RELAY_ID.into()).await {
+        Err(TalkloftError::Config { code, .. }) => assert_eq!(code, "token_unreadable"),
+        other => panic!("{other:?}"),
+    }
 }

@@ -48,7 +48,7 @@ flowchart LR
 | 동기화 서버 | 계정·기기 연결, 설정·기록 암호문 동기화 | 이 프로젝트의 서버(GPU 불필요, NAS·VPS) | 기기 간 연동 |
 | 추론 서버(LLM) | 정리 단계 LLM | Ollama, LM Studio, llama.cpp 서버, vLLM 등 OpenAI 호환 서버 | 로컬 대신 내 GPU를 쓸 때 |
 | 추론 서버(STT) | 음성 인식 | whisper.cpp 서버, faster-whisper 기반 서버 등 OpenAI 호환 전사 서버 | 로컬 대신 내 GPU를 쓸 때 |
-| 모델 릴레이 | 통합 처리 조율, 인증, 여러 서버 라우팅·폴백 | 이 프로젝트의 얇은 게이트웨이(GPU 불필요, 동기화 서버와 다른 이미지 `talkloft-relay`, D-74) | 통합 처리, 외부 접근, 서버가 여러 대일 때 |
+| 모델 릴레이 | 통합 처리 조율, 인증, 여러 서버 라우팅·폴백 | 이 프로젝트의 얇은 게이트웨이(GPU 불필요, 동기화 서버와 한 이미지 `talkloft-server`, D-74·D-91) | 통합 처리, 외부 접근, 서버가 여러 대일 때 |
 
 대표적인 배치는 세 가지다.
 
@@ -185,7 +185,7 @@ MVP부터 핵심 로직을 Tauri와 독립된 코어 크레이트로 만들어 �
 1. 코어 확장: MVP의 코어 크레이트에 동기화 클라이언트를 더하고 UniFFI 바인딩을 만들어, MVP 평가 세트로 데스크톱과 모바일 결과가 같은지 확인한다. Android 경계와 공용 FFI 크레이트(`talkloft-ffi`, 호스트 중립 조립 `talkloft-host`), 「같다」의 기준(결정적 단계는 글자 일치, 모델 단계는 데스크톱 두 번 실행의 폭 안)은 [D-72](../../adr/d-72-android-ffi-boundary.md).
 2. 제공자 확장: MVP의 LLM 제공자(로컬·프론티어 API)에 클라우드 STT API와 셀프 호스팅 서버를 더하고, 라우팅·폴백을 플랫폼 공통 코어로 옮긴다. 데스크톱의 원격 STT 제공자(OpenAI 전사 API 형식)·STT 방식(체인)·원격 LLM 주소는 MVP에 있다([D-53](../../adr/d-53-two-track-roadmap.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md)). 2단계는 그것을 모바일과 릴레이로 넓힌다. 클라우드 STT(Deepgram·ElevenLabs), 프로필별 원격 서버, 라우팅을 `talkloft-host` 로 옮기는 범위와 전송 표시는 [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md), 원격 둘 이상을 잇는 라우팅·상태 확인과 Opus 업로드는 모델 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)).
 3. 데스크톱 배포판: Tauri 앱으로 macOS 설치 파일, 설정 UI, 키 보안 저장소 연동. Windows 설치 파일은 아래 Windows 지원과 함께 낸다.
-4. 동기화 서버와 모델 릴레이: 동기화 서버(Docker 이미지, 계정·초대, QR 기기 연결, 종단간 암호화 동기화)를 먼저 만든다. 추론 서버는 Ollama·LM Studio·whisper 서버 주소를 등록해 연결하고, 모델 릴레이(통합 처리 조율, 인증, 라우팅·폴백)는 그다음 선택 단계로 만든다. 릴레이는 동기화 서버와 다른 이미지 `talkloft-relay` 이고 통합 처리(받아쓰기 방식만)·게이트웨이·업스트림 상태 확인을 맡는다([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)).
+4. 동기화 서버와 모델 릴레이: 동기화 서버(Docker 이미지, 계정·초대, QR 기기 연결, 종단간 암호화 동기화)를 먼저 만든다. 추론 서버는 Ollama·LM Studio·whisper 서버 주소를 등록해 연결하고, 모델 릴레이(통합 처리 조율, 인증, 라우팅·폴백)는 그다음 선택 단계로 만든다. 릴레이는 통합 처리(받아쓰기 방식만)·게이트웨이·업스트림 상태 확인을 맡는다([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)). 두 서버는 `talkloft-server` 하나로 띄운다([D-91](../../adr/d-91-unified-server-admin-console.md), [통합 서버](../design/server.md)).
 5. Android IME: 서버·API 제공자 기본, 소형 로컬 STT 선택([D-75](../../adr/d-75-android-ime-app.md): 첫 판은 GitHub Releases 서명 APK, 로컬 STT 는 조건부).
 6. iOS 키보드: 본 앱 녹음 흐름 프로토타입 검증 후 본 개발.
 7. 다국어 언어 팩: 한국어·영어 팩을 기준 형식으로 공개하고 기여 가이드 작성([D-76](../../adr/d-76-language-packs.md): 한국어 팩 rev 1 은 지금 내장과 같게, 영어 팩은 합성 음성 평가로 `experimental`).

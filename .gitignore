@@ -28,11 +28,18 @@ node_modules/
 # 데스크톱 UI 빌드 산출물과 Tauri가 빌드 때 만드는 스키마
 /apps/desktop/ui/dist/
 /apps/desktop/src-tauri/gen/
+# 콘솔 화면의 빌드 산출물. 폴더는 남긴다 — 없으면 cargo 가 매번 다시 빌드한다(apps/server/build.rs).
+/apps/server/ui/dist/*
+!/apps/server/ui/dist/.gitkeep
 # Silero VAD 모델은 scripts/fetch-silero-vad.sh 가 받는다(저장소에 넣지 않는다)
 /apps/desktop/src-tauri/resources/silero_vad_v4.onnx
 /apps/desktop/src-tauri/resources/*.part
 
-# 셀프 호스팅 서버의 실제 설정(주소·키 참조). 예시(.env.example, apps/relay/relay.example.yaml)만 커밋한다
+# 셀프 호스팅 서버의 실제 설정(주소·키 참조). 예시(apps/server 의 .env.example, relay.example.yaml)만 커밋한다
+/apps/server/.env
+/apps/server/relay.yaml
+/apps/server/compose.override.yaml
+# 옛 서버 둘의 자리. 손으로 만든 파일이 남아 있을 수 있어 계속 뺀다.
 /apps/sync-server/.env
 /apps/sync-server/relay.yaml
 

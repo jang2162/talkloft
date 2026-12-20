@@ -18,7 +18,10 @@ English source terms and the Korean terms used in the Korean manual. Names shown
 | language pack | 언어 팩 | |
 | dictation language | 받아쓰기 언어 | |
 | app language | 화면 언어 | |
-| sync server | 동기화 서버 | |
+| Talkloft server | Talkloft 서버 | One server with the sync and relay roles |
+| admin console | 관리자 콘솔 | |
+| admin key | 관리자 키 | |
+| sync server | 동기화 서버 | The sync role, or the old separate server |
 | model relay | 모델 릴레이 | |
 | integrated processing | 통합 처리 | |
 | invite link | 초대 링크 | |

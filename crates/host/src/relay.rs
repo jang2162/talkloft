@@ -1,6 +1,6 @@
 //! 통합 처리의 기기 쪽 조립(D-74 「크레이트 배치」의 host 줄, relay.md 「기기 쪽 설정」): 설정 묶음 만들기, 그 발화를
 //! 통합 처리로 할지 고르기, 릴레이 토큰 읽기, 전송 표시([`PipelineDisclosure`]), 연결 확인, 연결·끊기([`connect`]·
-//! [`disconnect`]).
+//! [`disconnect`], 동기화 토큰의 [`connect_token`]·[`synced_relays`]).
 //!
 //! 데스크톱(`talkloft-runtime` 위의 받아쓰기 흐름)과 Android(`talkloft-ffi`)가 같은 함수를 쓴다. 녹음을 어느 길로 시작할지
 //! (`RecordingSession::start` 또는 `start_integrated`)는 부르는 쪽이 [`Assembly::integrated_pipeline`] 의 값으로 정한다.
@@ -31,10 +31,13 @@ use crate::Assembly;
 use crate::secrets::SecretError;
 
 mod link;
+pub use crate::secrets::same_origin;
 pub use link::{
-    Connected, Disconnected, RelayLinkError, RelaySettings, connect, disconnect, gateway_users,
-    token_name, token_reference, uri_code,
+    Connected, Disconnected, RelayLinkError, RelaySettings, connect, connect_token, disconnect,
+    disconnect_synced, gateway_users, synced_relays, token_name, token_reference, uri_code,
 };
+pub use link::{DEFAULT_RELAY_ID, ReleaseFailed, SyncReleased, release_synced, replaces_other};
+pub use link::{release_preview, sync_relay_in_use};
 
 /// 프로필이 없는 발화의 프로필(`{"id": ""}`, 데스크톱 받아쓰기 흐름의 `profile_defaults` 와 같다).
 pub fn no_profile() -> Profile {
@@ -232,7 +235,7 @@ impl Assembly {
     }
 
     fn relay_token(&self, relay: &RelayConfig) -> Result<SecretString, SecretError> {
-        self.secrets().resolve(&relay.token)
+        self.secrets().resolve(&relay.token, &relay.base_url)
     }
 }
 
@@ -288,7 +291,7 @@ pub async fn check(
         .get(id)
         .ok_or_else(|| RelayCheckFailure::UnknownRelay(id.to_owned()))?;
     let token = secrets
-        .resolve(&relay.token)
+        .resolve(&relay.token, &relay.base_url)
         .map_err(RelayCheckFailure::Token)?;
     talkloft_llm::relay_info(&relay.base_url, Some(&token))
         .await
@@ -335,7 +338,7 @@ impl RelayCheckFailure {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnknownRelay(_) => "unknown_relay",
-            Self::Token(_) => "missing_token",
+            Self::Token(error) => error.screen_code().unwrap_or("missing_token"),
             Self::Check(error) => error.code(),
         }
     }

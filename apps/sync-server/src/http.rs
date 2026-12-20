@@ -101,7 +101,9 @@ impl From<db::Error> for ApiError {
             db::Error::StaleKey => Self::new(ErrorCode::StaleKey, e.to_string()),
             db::Error::KeyConflict => Self::new(ErrorCode::KeyConflict, e.to_string()),
             db::Error::NoRecoveryKey => Self::new(ErrorCode::NoRecoveryKey, e.to_string()),
-            db::Error::UnknownKeyVersion => Self::bad(e.to_string()),
+            db::Error::UnknownKeyVersion | db::Error::BadName | db::Error::NotRelayDevice => {
+                Self::bad(e.to_string())
+            }
             other => {
                 // DB 오류 문구에는 묶은 값이 들지 않는다(rusqlite 는 SQL 과 코드만 낸다).
                 tracing::error!(error = %other, "storage error");

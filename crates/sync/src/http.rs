@@ -43,7 +43,10 @@ impl std::fmt::Debug for HttpTransport {
 impl HttpTransport {
     /// 연결 전(초대·연결 토큰으로 기기 토큰을 받을 때)의 전송.
     pub fn new(server_url: &str) -> Result<Self, TransportError> {
+        // 리다이렉트는 따라가지 않는다. 따라가면 연결 코드·봉투·기기 토큰이 사용자가 설정하지 않은 주소로 간다
+        // (규칙 11). 3xx 는 `post` 에서 `Server` 가 된다.
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|e| TransportError::Unreachable(e.to_string()))?;

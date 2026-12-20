@@ -228,7 +228,8 @@ fn refuse_used_target(target: &Path) -> anyhow::Result<()> {
         // `relay` 가 파일이면 그 아래는 없는 것이다. 마지막 단계에서 걸린다.
         ensure!(
             !target.join(&name).exists(),
-            "{} already has `{name}`; move into an empty data folder",
+            "{} already has `{name}`; this command moves only into a data folder that no server has \
+             used (do not delete data in use to make room)",
             target.display()
         );
     }

@@ -218,6 +218,9 @@ async fn an_unfinished_move_is_refused() {
             .err()
             .expect("an unfinished move must be refused");
         assert!(error.to_string().contains("did not finish"), "{error}");
+        // 안내서처럼 남은 폴더만 지우게 한다. 통째로 비우면 키와 설정까지 지워진다.
+        assert!(error.to_string().contains(".migrate-"), "{error}");
+        assert!(!error.to_string().contains("empty this folder"), "{error}");
         assert!(!dir.path().join("server.db").exists());
         assert!(!dir.path().join("server.db.lock").exists());
     }

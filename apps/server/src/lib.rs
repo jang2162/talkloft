@@ -153,7 +153,8 @@ fn refuse_legacy_folder(dir: &Path) -> anyhow::Result<()> {
     if !migrate::unfinished(dir)?.is_empty() {
         bail!(
             "a move into {} did not finish or is still running. If no `talkloft-server migrate` is \
-             running, empty this folder and migrate again",
+             running, stop the server, remove only the leftover `.migrate-*` folders there, and \
+             migrate again",
             dir.display()
         );
     }

@@ -8,11 +8,14 @@ use std::time::Duration;
 
 use talkloft_config::config_file::MediaDuringRecording;
 use talkloft_config::profiles::FocusChange;
-use talkloft_config::{HotkeyAction, Platform};
+use talkloft_config::{
+    FileKind, HotkeyAction, HotkeyMode, HotkeyOrigin, KeyPath, Platform, RegisteredHotkey,
+};
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, ProviderError, Sensitive,
     SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, TraceRecorder, async_trait,
 };
+use talkloft_platform::hotkey::{HotkeyRouter, KeyEdge, KeyRegistrar};
 use talkloft_platform::insert::{InsertPlan, plan_with_options};
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
@@ -581,6 +584,8 @@ struct FakeOutput {
     while_waiting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// 다음 붙여넣기가 `receipt` 대신 돌려줄 영수증(한 번).
     next_receipt: Mutex<Option<Box<dyn PendingReceipt>>>,
+    /// 포커스 앱을 읽는 동안 한 번 돈다.
+    while_focusing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// `activate` 로 앞으로 가져온 앱. 가져오면 그 앱이 앞에 있는 것으로 바꾼다.
     activated: Mutex<Vec<FocusedApp>>,
     /// 녹음을 시작할 때 접근성 API 로 읽힐 선택 텍스트(D-20).
@@ -605,6 +610,7 @@ impl FakeOutput {
             clipboard: Mutex::new(Vec::new()),
             while_waiting: Mutex::new(None),
             next_receipt: Mutex::new(None),
+            while_focusing: Mutex::new(None),
             activated: Mutex::new(Vec::new()),
             selection: Mutex::new(SelectionRead::Nothing),
             selection_reads: AtomicUsize::new(0),
@@ -661,6 +667,10 @@ impl PendingReceipt for FixedReceipt {
 
 impl Output for FakeOutput {
     fn focused_app(&self) -> Result<FocusedApp, FocusError> {
+        let focusing = self.while_focusing.lock().unwrap().take();
+        if let Some(focusing) = focusing {
+            focusing();
+        }
         let mut focus = self.focus.lock().unwrap();
         if focus.len() > 1 {
             focus.pop_front().unwrap()
@@ -5798,6 +5808,285 @@ async fn enter_finishes_a_voice_edit() {
     rig.submit(false, None).unwrap();
     within(processing).await.unwrap();
     assert_eq!(rig.utterance_count(), 1);
+}
+
+// --- 녹음 단축키로 패널의 녹음 끝내기 ------------------------------------------------------------
+
+/// 등록만 받아 주는 등록기.
+struct AnyKeys(u32);
+
+impl KeyRegistrar for AnyKeys {
+    type Id = u32;
+
+    fn register(&mut self, _hotkey: handy_keys::Hotkey) -> Result<u32, String> {
+        self.0 += 1;
+        Ok(self.0)
+    }
+
+    fn unregister(&mut self, _id: u32) {}
+}
+
+/// 실제 단축키 상태 기계를 거쳐 녹음 단축키를 누른다. 앱처럼 명령을 넘긴 뒤에 「녹음이 끝났다」를 상태 기계에 알린다.
+struct Keyboard<'a> {
+    rig: &'a Rig,
+    router: HotkeyRouter<AnyKeys>,
+    mode: HotkeyMode,
+    now: std::time::Instant,
+}
+
+impl<'a> Keyboard<'a> {
+    fn new(rig: &'a Rig, mode: HotkeyMode) -> Self {
+        let now = std::time::Instant::now();
+        let mut router = HotkeyRouter::new(AnyKeys(0), Platform::MacOs);
+        let bindings = record_actions()
+            .into_iter()
+            .zip(["right_option", "right_cmd", "ctrl+alt+e"])
+            .map(|(action, keys)| RegisteredHotkey {
+                action,
+                keys: keys.into(),
+                mode,
+                origin: HotkeyOrigin {
+                    file: FileKind::Config,
+                    path: KeyPath::root(),
+                },
+            })
+            .collect();
+        let reports = router.set_bindings(bindings, now);
+        assert!(reports.iter().all(|r| r.result.is_ok()), "{reports:?}");
+        Self {
+            rig,
+            router,
+            mode,
+            now,
+        }
+    }
+
+    fn edge(&mut self, action: &HotkeyAction, edge: KeyEdge, after_ms: u64) {
+        self.now += Duration::from_millis(after_ms);
+        let ended = self.rig.ended();
+        if let Some(mut command) = self.router.on_action(action, edge, self.now) {
+            command.at = std::time::Instant::now();
+            drop(self.rig.dictation.handle(&command));
+        }
+        if self.rig.ended() != ended {
+            self.router.recording_ended();
+        }
+    }
+
+    /// 그 단축키로 녹음을 시작하거나 끝내는 짧은 누름 한 번(`double_tap` 은 두 번 탭).
+    fn tap(&mut self, action: &HotkeyAction) {
+        self.edge(action, KeyEdge::Pressed, 1000);
+        self.edge(action, KeyEdge::Released, 80);
+        if self.mode == HotkeyMode::DoubleTap {
+            self.edge(action, KeyEdge::Pressed, 80);
+            self.edge(action, KeyEdge::Released, 80);
+        }
+    }
+
+    /// 누르고 말하는 방식이면 누른 채 두고, 아니면 [`Self::tap`] 으로 시작한다.
+    fn begin(&mut self, action: &HotkeyAction) {
+        if self.mode == HotkeyMode::PushToTalk {
+            self.edge(action, KeyEdge::Pressed, 1000);
+        } else {
+            self.tap(action);
+        }
+    }
+}
+
+fn record_actions() -> [HotkeyAction; 3] {
+    [
+        HotkeyAction::Record,
+        HotkeyAction::Profile("ai_coding".into()),
+        HotkeyAction::EditSelection,
+    ]
+}
+
+const HOTKEY_MODES: [HotkeyMode; 4] = [
+    HotkeyMode::Hybrid,
+    HotkeyMode::PushToTalk,
+    HotkeyMode::Toggle,
+    HotkeyMode::DoubleTap,
+];
+
+impl Rig {
+    fn recordings(&self) -> usize {
+        self.recorder.sources.lock().unwrap().len()
+    }
+
+    /// 녹음이 끝났고 새로 시작되지 않았다. 패널의 작업이 끝날 때까지 기다린다.
+    async fn ended_once(&self, recordings: usize, what: &str) {
+        assert!(!self.dictation.is_recording(), "{what}: 끝나야 한다");
+        assert_eq!(self.recordings(), recordings, "{what}: 새 녹음");
+        within(self.wait_idle()).await;
+    }
+}
+
+/// `⌘K`·`⌘J`·`⌘R`·단추로 시작한 녹음도 어느 녹음 단축키든 한 번 누르면 끝난다. 길게 눌러도 뗌은 아무 일도 하지 않고,
+/// 다음 누름 한 번이 새 녹음을 시작한다.
+#[tokio::test]
+async fn one_press_of_any_record_key_ends_a_voice_edit_started_in_the_panel() {
+    for mode in HOTKEY_MODES {
+        for action in record_actions() {
+            let what = format!("{mode:?} {action:?}");
+            let rig = preview_rig("preview", vec![slack()]);
+            let processing = rig.speak();
+            rig.wait_preview().await;
+            let mut keys = Keyboard::new(&rig, mode);
+            for held_ms in [80, 2000] {
+                rig.type_text("고칠 글 둘");
+                rig.select("글");
+                rig.dictation.preview_voice_start(EditPurpose::All).unwrap();
+                rig.lock_editor();
+                let recordings = rig.recordings();
+                if mode == HotkeyMode::DoubleTap {
+                    keys.tap(&action);
+                } else {
+                    keys.edge(&action, KeyEdge::Pressed, 1000);
+                    assert!(!rig.dictation.is_recording(), "{what}: 누르는 순간 끝난다");
+                    keys.edge(&action, KeyEdge::Released, held_ms);
+                }
+                rig.ended_once(recordings, &what).await;
+
+                rig.type_text("고칠 글 둘");
+                rig.select("글");
+                keys.begin(&action);
+                assert!(rig.dictation.is_recording(), "{what}: 다음 누름 한 번");
+                rig.lock_editor();
+                match mode {
+                    HotkeyMode::PushToTalk => keys.edge(&action, KeyEdge::Released, 900),
+                    _ => keys.tap(&action),
+                }
+                rig.ended_once(recordings + 1, &what).await;
+            }
+            rig.close(processing).await;
+        }
+    }
+}
+
+/// 한 녹음 단축키로 시작한 음성 수정을 다른 녹음 단축키로도 끝낸다. 시작한 키를 누른 채여도 같고, 그 키를 떼도 아무 일이
+/// 없다.
+#[tokio::test]
+async fn another_record_key_ends_a_voice_edit_started_by_a_record_key() {
+    for mode in HOTKEY_MODES {
+        for starter in record_actions() {
+            for ender in record_actions().into_iter().filter(|a| *a != starter) {
+                let what = format!("{mode:?} {starter:?} → {ender:?}");
+                let rig = preview_rig("preview", vec![slack()]);
+                let processing = rig.speak();
+                rig.wait_preview().await;
+                let mut keys = Keyboard::new(&rig, mode);
+                rig.select("확인해");
+                keys.begin(&starter);
+                assert!(rig.dictation.is_recording(), "{what}");
+                rig.lock_editor();
+                let recordings = rig.recordings();
+                keys.tap(&ender);
+                if mode == HotkeyMode::PushToTalk {
+                    keys.edge(&starter, KeyEdge::Released, 500);
+                }
+                rig.ended_once(recordings, &what).await;
+
+                rig.type_text("고칠 글");
+                rig.select("글");
+                keys.begin(&starter);
+                assert!(rig.dictation.is_recording(), "{what}: 다음 누름 한 번");
+                rig.dictation.preview_cancel().unwrap();
+                rig.close(processing).await;
+            }
+        }
+    }
+}
+
+/// 패널이 없는 받아쓰기는 시작한 단축키로만 끝난다. 다른 녹음 단축키를 눌러도 이어지고, 시작한 키는 한 번에 끝낸다.
+#[tokio::test]
+async fn another_record_key_does_not_end_a_dictation() {
+    for mode in HOTKEY_MODES {
+        let [record, profile, edit] = record_actions();
+        let rig = preview_rig("auto", vec![slack()]);
+        let mut keys = Keyboard::new(&rig, mode);
+        keys.begin(&record);
+        for other in [&profile, &edit] {
+            keys.tap(other);
+            assert!(rig.dictation.is_recording(), "{mode:?} {other:?}");
+        }
+        assert_eq!((rig.recordings(), rig.ended()), (1, 0), "{mode:?}");
+        match mode {
+            HotkeyMode::PushToTalk => keys.edge(&record, KeyEdge::Released, 100),
+            _ => keys.tap(&record),
+        }
+        assert!(!rig.dictation.is_recording(), "{mode:?}");
+        wait_finished(&rig, 1).await;
+        assert_eq!(rig.output.pasted_texts(), vec![CLEANED], "{mode:?}");
+    }
+}
+
+/// 멈추려던 작업이 화면이 모르는 사이 끝났으면 「멈추기」는 아무것도 하지 않는다. 패널과 결과가 남는다.
+#[tokio::test]
+async fn stopping_a_task_that_already_ended_keeps_the_panel() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.answers(vec![llm_ok(POLISHED)]);
+    rig.dictation.preview_reclean(3).unwrap();
+    assert_eq!(rig.wait_idle().await.text, POLISHED);
+    rig.dictation.preview_stop();
+    rig.submit(false, None).unwrap();
+    within(processing).await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec![POLISHED]);
+    // 패널이 닫힌 뒤에 늦게 와도 아무 일이 없다.
+    rig.dictation.preview_stop();
+}
+
+/// 도는 작업은 「멈추기」로 멈추고 글은 그대로다. 녹음이면 마이크도 멈춘다.
+#[tokio::test]
+async fn stopping_a_running_task_keeps_the_text() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let text = rig.copy().text;
+    let idle = || {
+        let view = rig.dictation.preview_view().unwrap();
+        assert!(view.busy.is_none() && view.outcome.is_none());
+        assert_eq!(view.text, text);
+    };
+    rig.answers(vec![LlmStep {
+        delay: Duration::from_secs(30),
+        result: Ok(POLISHED),
+    }]);
+    rig.dictation.preview_reclean(3).unwrap();
+    rig.dictation.preview_stop();
+    idle();
+
+    let ended = rig.ended();
+    rig.start_recording();
+    rig.dictation.preview_stop();
+    assert!(!rig.dictation.is_recording());
+    assert!(rig.recorder.last().stopped.load(Ordering::SeqCst));
+    assert_eq!(rig.ended(), ended + 1);
+    idle();
+    rig.close(processing).await;
+}
+
+/// `⌘Enter` 가 포커스 앱을 읽는 사이 녹음 단축키가 음성 수정을 시작했으면 넣지 않는다. 넣으면 말하던 수정이 버려진다.
+#[tokio::test]
+async fn a_voice_edit_started_while_submitting_stops_the_submission() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.stt.words.lock().unwrap() = vec!["내일도요"];
+    let dictation = Arc::clone(&rig.dictation);
+    *rig.output.while_focusing.lock().unwrap() = Some(Box::new(move || {
+        dictation.handle(&record(CommandKind::Start));
+    }));
+    assert_eq!(rig.submit(false, None), Err(PreviewError::Busy));
+    assert!(rig.dictation.is_recording());
+    rig.lock_editor();
+    rig.dictation.handle(&record(CommandKind::Stop));
+    let text = within(rig.wait_idle()).await.text;
+    assert!(text.ends_with("내일도요"), "{text}");
+    rig.submit(false, None).unwrap();
+    within(processing).await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec![text]);
 }
 
 // --- 녹음 알약의 단추(「미리보기」·「완료」) -------------------------------------------------------

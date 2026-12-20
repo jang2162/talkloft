@@ -430,6 +430,15 @@ impl State {
         Some(active)
     }
 
+    /// 패널 안의 작업을 멈춘다. 작업이 실제로 멈추기를 기다리지 않고 바로 비운다 — 늦게 온 결과는 작업이 없어 버려진다.
+    /// 음성 수정을 녹음하던 중이면 그 녹음도 꺼낸다. 부른 쪽은 [`Dictation::panel_task_stopped`] 를 부른다.
+    fn stop_panel_task(&mut self) -> Option<(UtteranceId, Option<Active>)> {
+        let open = self.preview.as_mut()?;
+        let panel = open.id;
+        open.end_task()?.cancel.cancel();
+        Some((panel, self.end_recording(|active| active.job.voice)))
+    }
+
     /// 패널이 열리기를 기다리는 발화가 있다(알약의 「앞 글이 확인을 기다려요」, `paste_last` 거절).
     fn panel_waiting(&self) -> bool {
         self.processing
@@ -937,6 +946,12 @@ impl Dictation {
     /// 명령은 받은 순서대로 하나씩 부른다 — 시작이 끝나기 전에 종료가 오면 종료가 녹음을 찾지 못한다.
     pub fn handle(self: &Arc<Self>, command: &HotkeyCommand) -> Option<JoinHandle<Processed>> {
         let _entered = self.entered();
+        // 패널의 음성 수정을 녹음하는 중이면 어느 녹음 단축키의 누름이든 그 녹음을 끝낸다. 무엇으로 시작했는지는 보지 않는다.
+        if matches!(command.kind, CommandKind::Start | CommandKind::StartBlocked)
+            && let Some(processing) = self.end_voice_recording(Instant::from_std(command.at))
+        {
+            return Some(processing);
+        }
         match (&command.action, command.kind) {
             (HotkeyAction::Record, CommandKind::Start) => self.start(None, false),
             (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id), false),
@@ -1798,26 +1813,16 @@ impl Dictation {
     fn cancel(self: &Arc<Self>) {
         let (active, processing) = {
             let mut state = self.lock();
+            // 패널 안의 다시 정리·음성 수정이 돌면 그것만 멈추고 패널은 남긴다(D-61, D-59 의 예외).
+            if let Some(stopped) = state.stop_panel_task() {
+                drop(state);
+                return self.panel_task_stopped(stopped);
+            }
             if let Some(open) = state.preview.as_mut() {
-                let panel = open.id;
-                // 패널 안의 다시 정리·음성 수정이 돌면 그것만 멈추고 패널은 남긴다(D-61, D-59 의 예외). 작업이 멈추기를
-                // 기다리지 않고 바로 비운다 — 늦게 온 결과는 작업이 없어 버려진다.
-                if let Some(task) = open.end_task() {
-                    task.cancel.cancel();
-                    tracing::info!(utterance = %panel, "global cancel stops the panel task");
-                    let voice = state.end_recording(|active| active.job.voice);
-                    drop(state);
-                    if let Some(active) = voice {
-                        self.drop_voice(active);
-                    }
-                    self.sync_busy();
-                    self.ports.ui.preview_changed(panel);
-                    return;
-                }
                 if let Some(decide) = open.decision.take() {
                     let _ = decide.send(Decision::Cancel);
                 }
-                tracing::info!(utterance = %panel, "global cancel closes the preview");
+                tracing::info!(utterance = %open.id, "global cancel closes the preview");
                 return;
             }
             let recording = state.recording.is_some();
@@ -1839,6 +1844,16 @@ impl Dictation {
             self.ports.hotkeys.recording_ended();
             drop(self.finish(active, Instant::now()));
         }
+    }
+
+    /// [`State::stop_panel_task`] 으로 멈춘 작업의 뒤처리.
+    fn panel_task_stopped(self: &Arc<Self>, (panel, voice): (UtteranceId, Option<Active>)) {
+        tracing::info!(utterance = %panel, "panel task stopped");
+        if let Some(active) = voice {
+            self.drop_voice(active);
+        }
+        self.sync_busy();
+        self.ports.ui.preview_changed(panel);
     }
 
     /// 음성 수정의 녹음을 버린다([`State::end_recording`] 으로 꺼낸 것).
@@ -2714,20 +2729,28 @@ impl Dictation {
         Ok(PreviewSubmit::Inserting)
     }
 
-    /// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). 다시 정리·음성 수정 중이면 그 작업만 멈추고
-    /// 패널은 남긴다(D-61) — 전역 `cancel` 과 같다.
+    /// 패널을 취소한다(`Esc`). 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). 화면이 아직 모르는 다시 정리·음성
+    /// 수정이 막 시작됐으면 그 작업만 멈추고 패널은 남긴다(D-61) — 전역 `cancel` 과 같다.
     pub fn preview_cancel(self: &Arc<Self>) -> Result<(), PreviewError> {
-        let _entered = self.entered();
-        let busy = {
-            let state = self.lock();
-            let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
-            open.task.is_some()
-        };
-        if busy {
-            self.cancel();
+        if self.stop_panel_task() {
             return Ok(());
         }
         self.decide_preview(Decision::Cancel)
+    }
+
+    /// 패널 안에서 도는 작업만 멈춘다(작업 중의 `Esc`). 작업이 이미 끝났으면 아무것도 하지 않는다 —
+    /// [`Self::preview_cancel`] 로 보내면 화면이 끝난 것을 받기 전에 누른 `Esc` 가 패널을 닫는다.
+    pub fn preview_stop(self: &Arc<Self>) {
+        self.stop_panel_task();
+    }
+
+    fn stop_panel_task(self: &Arc<Self>) -> bool {
+        let _entered = self.entered();
+        let Some(stopped) = self.lock().stop_panel_task() else {
+            return false;
+        };
+        self.panel_task_stopped(stopped);
+        true
     }
 
     /// `⌘1`~`⌘9`: 전체를 그 번호의 프로필로 다시 정리한다(D-61). 번호는 지금 구성의 켜진 프로필 앞 9개다. 정리는 따로
@@ -2972,12 +2995,17 @@ impl Dictation {
     /// 음성 수정의 녹음을 끝낸다(패널의 「완료」). 그런 녹음이 없으면 아무것도 하지 않는다.
     pub fn preview_voice_stop(self: &Arc<Self>) {
         let _entered = self.entered();
-        if let Some(mut active) = self.end_recording(|active| active.job.voice) {
-            active.job.record_style = Some(RecordStyle::Tapped);
-            // 녹음 단축키가 시작한 녹음일 수 있다([`Self::finish_recording`] 과 같다).
-            self.ports.hotkeys.recording_ended();
-            drop(self.finish(active, Instant::now()));
-        }
+        drop(self.end_voice_recording(Instant::now()));
+    }
+
+    /// 음성 수정을 녹음하는 중이면 `at` 에 끝내고 처리한다.
+    fn end_voice_recording(self: &Arc<Self>, at: Instant) -> Option<JoinHandle<Processed>> {
+        let mut active = self.end_recording(|active| active.job.voice)?;
+        active.job.record_style = Some(RecordStyle::Tapped);
+        // 시작한 단축키와 방금 누른 단축키의 상태를 되돌린다. 안 그러면 다음 누름이 새 녹음 대신 종료가 된다
+        // ([`Self::finish_recording`] 과 같다).
+        self.ports.hotkeys.recording_ended();
+        Some(self.finish(active, at))
     }
 
     /// 음성 수정의 녹음을 시작한다(D-61). 원래 발화의 구성·프로필로 받아쓴다. `purpose` 가 없으면(녹음 단축키) 선택이 있는지로

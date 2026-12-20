@@ -51,6 +51,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::preview_sync,
             commands::preview_submit,
             commands::preview_cancel,
+            commands::preview_stop,
             commands::preview_reclean,
             commands::preview_voice_start,
             commands::preview_voice_stop,

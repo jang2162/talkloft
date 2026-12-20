@@ -25,6 +25,9 @@ pub trait KeyRegistrar {
 pub enum CommandKind {
     /// 녹음 시작(`record`, 프로필 전용, `edit_selection`).
     Start,
+    /// 다른 녹음 단축키가 시작한 녹음 중에 이 녹음 단축키로 시작하려 했다. 받아쓰기면 무시하고, 미리보기 패널의 음성 수정이면
+    /// 그 녹음을 끝낸다. 누른 쪽의 상태는 남지 않는다.
+    StartBlocked,
     /// 녹음 종료.
     Stop,
     /// 한 번에 끝나는 동작(`cancel`, `paste_last`, `retry_last`, `fix_last`). 누를 때 낸다.
@@ -148,6 +151,9 @@ pub struct HotkeyRouter<R: KeyRegistrar> {
     busy: HotkeyBusy,
     /// 지금 녹음을 시작한 녹음 단축키.
     owner: Option<R::Id>,
+    /// `owner` 의 녹음 중에 누른 다른 녹음 단축키와 그 누름의 상태([`CommandKind::StartBlocked`]). 그 단축키의 제 상태에
+    /// 섞으면 녹음이 끝난 뒤의 첫 누름이 떨림이나 두 번째 탭으로 읽힌다.
+    blocked: Option<(R::Id, RecordTrigger)>,
     /// 마지막으로 받은 목록과 그 결과. 같은 목록이 다시 오면 아무것도 바꾸지 않는다.
     last: Option<(Vec<RegisteredHotkey>, Vec<RegistrationReport>)>,
 }
@@ -170,6 +176,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
             lingering: Vec::new(),
             busy: HotkeyBusy::Idle,
             owner: None,
+            blocked: None,
             last: None,
         }
     }
@@ -389,6 +396,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
     /// 녹음이 바깥에서 끝났다(취소, 처리 실패 등). 모든 녹음 단축키를 처음 상태로 되돌린다.
     pub fn recording_ended(&mut self) {
         self.owner = None;
+        self.blocked = None;
         for entry in self.entries.values_mut() {
             if let Behavior::Record(trigger) = &mut entry.behavior {
                 trigger.recording_ended();
@@ -398,8 +406,8 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
 
     /// 등록기가 알린 눌림·뗌 하나를 명령으로 바꾼다.
     ///
-    /// 녹음은 한 번에 하나다. 한 녹음 단축키가 시작한 녹음이 끝나기 전에는 다른 녹음 단축키의
-    /// 눌림을 무시한다.
+    /// 녹음은 한 번에 하나다. 한 녹음 단축키가 시작한 녹음이 끝나기 전에는 다른 녹음 단축키가 녹음을 시작하지 못하고
+    /// [`CommandKind::StartBlocked`] 만 낸다.
     pub fn on_key(&mut self, id: R::Id, edge: KeyEdge, at: Instant) -> Option<HotkeyCommand> {
         if let Some(i) = self.lingering.iter().position(|l| l.id == id) {
             if edge == KeyEdge::Released {
@@ -419,11 +427,24 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
         }
         if self.owner.is_some_and(|owner| owner != id) {
             if let Some(Entry {
+                action,
+                mode,
                 behavior: Behavior::Record(_),
                 ..
             }) = self.entries.get(&id)
             {
-                return None;
+                let (_, trigger) = match &mut self.blocked {
+                    Some(blocked) if blocked.0 == id => blocked,
+                    blocked => blocked.insert((id, RecordTrigger::new(*mode))),
+                };
+                trigger.on_edge(edge, at)?;
+                trigger.recording_ended();
+                return Some(HotkeyCommand {
+                    action: action.clone(),
+                    kind: CommandKind::StartBlocked,
+                    at,
+                    held: false,
+                });
             }
         }
         let entry = self.entries.get_mut(&id)?;
@@ -446,6 +467,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
                 }
                 TriggerCommand::Stop { held } => {
                     self.owner = None;
+                    self.blocked = None;
                     (CommandKind::Stop, held)
                 }
             },
@@ -864,7 +886,10 @@ mod tests {
             cmd(ai.clone(), CommandKind::Start)
         );
         assert_eq!(r.on_key(profile, Released, ms(50)).strip(), None);
-        assert_eq!(r.on_key(record, Pressed, ms(1000)).strip(), None);
+        assert_eq!(
+            r.on_key(record, Pressed, ms(1000)).strip(),
+            cmd(HotkeyAction::Record, CommandKind::StartBlocked)
+        );
         assert_eq!(r.on_key(record, Released, ms(3000)).strip(), None);
         // 시작한 단축키로만 끝낸다. 끝난 뒤에는 record가 다시 먹는다.
         assert_eq!(
@@ -873,6 +898,88 @@ mod tests {
         );
         assert_eq!(
             r.on_key(record, Pressed, ms(5000)).strip(),
+            cmd(HotkeyAction::Record, CommandKind::Start)
+        );
+    }
+
+    /// 다른 녹음 단축키가 시작한 녹음 중의 누름은 [`CommandKind::StartBlocked`] 하나만 내고, 그 단축키의 상태는 건드리지
+    /// 않는다. 녹음이 끝난 뒤에는 누른 적이 없는 것과 같다.
+    #[test]
+    fn a_blocked_start_leaves_no_state_behind() {
+        for mode in [
+            HotkeyMode::Hybrid,
+            HotkeyMode::PushToTalk,
+            HotkeyMode::Toggle,
+        ] {
+            let mut r = router();
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            r.set_bindings(
+                vec![
+                    binding(HotkeyAction::Record, "right_option", mode),
+                    binding(HotkeyAction::EditSelection, "right_cmd", HotkeyMode::Toggle),
+                ],
+                t0,
+            );
+            let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+            let edit = r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None));
+            r.on_key(edit, Pressed, ms(0));
+            r.on_key(edit, Released, ms(50));
+            assert_eq!(
+                r.on_key(record, Pressed, ms(1000)).strip(),
+                cmd(HotkeyAction::Record, CommandKind::StartBlocked),
+                "{mode:?}"
+            );
+            assert_eq!(r.on_key(record, Pressed, ms(1100)), None, "{mode:?}: 떨림");
+            assert_eq!(r.on_key(record, Released, ms(1200)), None, "{mode:?}");
+            // 시작한 단축키는 그대로 끝낸다.
+            assert_eq!(
+                r.on_key(edit, Pressed, ms(1300)).strip(),
+                cmd(HotkeyAction::EditSelection, CommandKind::Stop),
+                "{mode:?}"
+            );
+            assert_eq!(
+                r.on_key(record, Pressed, ms(1400)).strip(),
+                cmd(HotkeyAction::Record, CommandKind::Start),
+                "{mode:?}"
+            );
+        }
+    }
+
+    /// `double_tap` 은 두 번 탭해야 시작하려 한 것이다. 앞 녹음 중의 탭은 다음 녹음의 탭과 짝이 되지 않는다.
+    #[test]
+    fn a_double_tap_key_is_blocked_on_the_second_tap() {
+        let mut r = router();
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        r.set_bindings(
+            vec![
+                binding(HotkeyAction::Record, "right_option", HotkeyMode::DoubleTap),
+                binding(HotkeyAction::EditSelection, "right_cmd", HotkeyMode::Toggle),
+            ],
+            t0,
+        );
+        let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+        let edit = r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None));
+        let tap = |r: &mut HotkeyRouter<FakeRegistrar>, at| {
+            r.on_key(record, Pressed, ms(at));
+            r.on_key(record, Released, ms(at + 50)).strip()
+        };
+        r.on_key(edit, Pressed, ms(0));
+        assert_eq!(tap(&mut r, 1000), None);
+        assert_eq!(
+            tap(&mut r, 1200),
+            cmd(HotkeyAction::Record, CommandKind::StartBlocked)
+        );
+        assert_eq!(tap(&mut r, 1400), None);
+        // 앞 녹음이 끝나고 바로 시작한 다음 녹음에서도 짝이 되지 않는다.
+        r.on_key(edit, Pressed, ms(1500));
+        r.on_key(edit, Pressed, ms(2000));
+        assert_eq!(tap(&mut r, 2050), None);
+        r.on_key(edit, Pressed, ms(2500));
+        assert_eq!(tap(&mut r, 2600), None);
+        assert_eq!(
+            tap(&mut r, 2800),
             cmd(HotkeyAction::Record, CommandKind::Start)
         );
     }
@@ -1133,8 +1240,8 @@ mod tests {
         let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
         assert_eq!(
             r.on_key(record, Pressed, ms(1000)).strip(),
-            None,
-            "녹음 중에는 다른 녹음 단축키를 무시한다"
+            cmd(HotkeyAction::Record, CommandKind::StartBlocked),
+            "다른 녹음 단축키가 녹음을 새로 시작하지 않는다"
         );
         // 성공해 있던 단축키는 내리지 않아 녹음 상태가 이어진다.
         assert_eq!(r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None)), profile);

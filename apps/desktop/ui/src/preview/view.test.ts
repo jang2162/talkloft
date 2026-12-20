@@ -173,6 +173,48 @@ test("escape_closes_one_thing_at_a_time", () => {
   assert.deepEqual(panelKey(escape(), panel({ command: true })), { kind: "cancel" });
 });
 
+test("a_held_escape_closes_only_one_thing", () => {
+  const states = [
+    panel(),
+    panel({ busy: true }),
+    panel({ busy: true, recording: "edit_all" }),
+    panel({ help: true }),
+    panel({ popup: true }),
+    panel({ mode: "ask_target" }),
+    panel({ command: true }),
+  ];
+  for (const state of states) {
+    assert.deepEqual(panelKey(escape({ repeat: true }), state), { kind: "ignore" }, JSON.stringify(state));
+    // 조합 중이면 되풀이된 것도 입력기가 쓴다.
+    assert.equal(panelKey(escape({ repeat: true, composing: true }), state), null);
+  }
+});
+
+test("held_panel_keys_run_once_and_held_editing_keys_repeat", () => {
+  for (const state of [panel(), panel({ busy: true }), panel({ mode: "ask_target" })]) {
+    for (const over of [{}, { shift: true }, { composing: true, key: "Process" }, { code: "NumpadEnter" }]) {
+      assert.deepEqual(panelKey(enter({ mod: true, repeat: true, ...over }), state), { kind: "ignore" }, JSON.stringify([over, state]));
+    }
+  }
+  for (let n = 1; n <= 9; n += 1) assert.deepEqual(panelKey(digit(n, { repeat: true }), panel()), { kind: "ignore" });
+  // `⌘Enter` 를 누른 채 `⌘` 만 먼저 떼도, 방금 뜬 안내의 단추를 저절로 고르지 않는다.
+  const asking = panel({ mode: "ask_target" });
+  assert.deepEqual(panelKey(enter({ repeat: true }), asking), { kind: "ignore" });
+  assert.deepEqual(panelKey(key({ key: " ", code: "Space", repeat: true }), asking), { kind: "ignore" });
+
+  const editing = [
+    enter(),
+    key({ key: "Backspace", code: "Backspace" }),
+    key({ key: "ArrowLeft", code: "ArrowLeft" }),
+    key({ key: "a", code: "KeyA" }),
+    key({ key: "z", code: "KeyZ", mod: true, meta: true }),
+    key({ key: "z", code: "KeyZ", mod: true, meta: true, shift: true }),
+    key({ key: "Backspace", code: "Backspace", mod: true, meta: true }),
+    key({ key: "ArrowLeft", code: "ArrowLeft", mod: true, meta: true }),
+  ];
+  for (const input of editing) assert.equal(panelKey({ ...input, repeat: true }, panel({ keys: KEYS })), null, input.code);
+});
+
 test("어디에 넣을지 묻는 동안: 키보드만으로 단추를 고르고 누른다(포커스가 루트에 있어도, 앱 확인 2회차)", () => {
   const asking = panel({ mode: "ask_target" });
   assert.deepEqual(panelKey(key({ key: "Escape" }), asking), { kind: "back" });

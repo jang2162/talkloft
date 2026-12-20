@@ -43,8 +43,10 @@ export const commands = {
 	 *  `target` 으로 다시 부른다. 포커스 앱을 읽으므로 블로킹 스레드에서 돈다.
 	 */
 	previewSubmit: (sync: PreviewSync, enter: boolean, target: "original" | "current" | null) => typedError<PreviewSubmit, CommandError>(__TAURI_INVOKE("preview_submit", { sync, enter, target })),
-	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
+	/**  패널을 취소한다(`Esc`). 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
 	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
+	/**  패널 안에서 도는 작업만 멈춘다(작업 중의 `Esc`). 작업이 이미 끝났으면 아무것도 하지 않고 패널은 남는다. */
+	previewStop: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_stop")),
 	/**
 	 *  `⌘1`~`⌘9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면
 	 *  `preview-panel-changed` 이벤트가 온다.

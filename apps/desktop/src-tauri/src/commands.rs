@@ -232,7 +232,7 @@ pub async fn preview_submit(
         .map_err(CommandError::of_preview)
 }
 
-/// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52).
+/// 패널을 취소한다(`Esc`). 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52).
 #[tauri::command]
 #[specta::specta]
 pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
@@ -240,6 +240,14 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
         .dictation
         .preview_cancel()
         .map_err(CommandError::of_preview)
+}
+
+/// 패널 안에서 도는 작업만 멈춘다(작업 중의 `Esc`). 작업이 이미 끝났으면 아무것도 하지 않고 패널은 남는다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_stop(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?.dictation.preview_stop();
+    Ok(())
 }
 
 /// `⌘1`~`⌘9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면

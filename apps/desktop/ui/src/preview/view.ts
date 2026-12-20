@@ -29,7 +29,7 @@ export type KeyInput = {
   shift: boolean;
   alt: boolean;
   sides: ModifierSides;
-  /** 누르고 있어 되풀이된 것. 단축키를 길게 눌러도 녹음을 시작하자마자 끝내지 않게 한다. */
+  /** 누르고 있어 되풀이된 것. 패널의 조작은 한 번 누르면 한 번만 한다. 에디터의 편집 키는 되풀이된다. */
   repeat: boolean;
   /** 입력기 조합 중(`isComposing` 또는 keyCode 229). 이때의 `Enter`·`Esc`·화살표는 조합을 끝내는 키라 조작으로 쓰지 않는다. */
   composing: boolean;
@@ -98,13 +98,18 @@ export function escapeAction(panel: PanelState): EscapeAction {
  * 에디터를 잠그며 조합을 끝내므로 그 글자가 빠지지 않는다(`session.ts`).
  */
 export function panelKey(input: KeyInput, panel: PanelState): PanelAction | null {
-  if (input.key === "Escape") return input.composing ? null : escapeAction(panel);
+  const once = (action: PanelAction): PanelAction => (input.repeat ? { kind: "ignore" } : action);
+  if (input.key === "Escape") return input.composing ? null : once(escapeAction(panel));
   // AltGr 는 Windows 에서 Ctrl+Alt 로 온다. 기호를 넣는 키다.
   const mod = input.mod && !input.alt;
+  // 조합 중의 `key` 는 `Process` 일 수 있다.
+  const enter = input.key === "Enter" || input.code === "Enter" || input.code === "NumpadEnter";
   if (panel.mode === "ask_target") {
     // 단추의 기본 동작에 기대지 않는다 — 포커스가 단추 밖으로 나가면 `Enter` 가 아무 데도 닿지 않는다. 고른 단추는 상태로 든다.
+    // 안내를 띄운 `⌘Enter` 를 아직 누르고 있다. `⌘` 만 먼저 떼도 단추를 고르지 않는다.
+    if (enter && input.repeat) return { kind: "ignore" };
     if (mod || input.composing) return null;
-    if (input.key === "Enter" || input.key === " ") return { kind: "ask_confirm" };
+    if (input.key === "Enter" || input.key === " ") return once({ kind: "ask_confirm" });
     if (input.key === "Tab") return { kind: "ask_move", by: input.shift ? -1 : 1 };
     if (input.key === "ArrowLeft" || input.key === "ArrowUp") return { kind: "ask_move", by: -1 };
     if (input.key === "ArrowRight" || input.key === "ArrowDown") return { kind: "ask_move", by: 1 };
@@ -113,18 +118,14 @@ export function panelKey(input: KeyInput, panel: PanelState): PanelAction | null
   const { code, meta: cmd, ctrl, alt, shift, sides } = input;
   const purpose = panelShortcut({ code, cmd, ctrl, alt, shift, sides }, panel.keys);
   if (purpose) {
-    if (input.repeat) return { kind: "ignore" };
-    if (panel.recording === purpose) return { kind: "voice_stop" };
-    return panel.busy ? { kind: "ignore" } : { kind: "voice", purpose };
+    if (panel.recording === purpose) return once({ kind: "voice_stop" });
+    return panel.busy ? { kind: "ignore" } : once({ kind: "voice", purpose });
   }
   if (!mod) return null;
-  // 조합 중의 `key` 는 `Process` 일 수 있다.
-  if (input.key === "Enter" || input.code === "Enter" || input.code === "NumpadEnter") {
-    return panel.busy ? { kind: "ignore" } : { kind: "insert", enter: input.shift };
-  }
+  if (enter) return panel.busy ? { kind: "ignore" } : once({ kind: "insert", enter: input.shift });
   const digit = /^(?:Digit|Numpad)([1-9])$/.exec(input.code);
   if (digit && !input.shift && !panel.command) {
-    return panel.busy ? { kind: "ignore" } : { kind: "reclean", number: Number(digit[1]) };
+    return panel.busy ? { kind: "ignore" } : once({ kind: "reclean", number: Number(digit[1]) });
   }
   return null;
 }

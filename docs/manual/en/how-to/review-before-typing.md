@@ -74,7 +74,7 @@ After you cancel, the result stays in the history. You can paste it later with t
 
 1. Start with one of the keys or buttons above.
 2. Speak. You cannot type in the panel until the edit is done.
-3. To finish, press the same key again or <kbd>Enter</kbd>, or use **Done**. If you held the record shortcut to start, release it.
+3. To finish, press the same key again, the record shortcut, or <kbd>Enter</kbd>, or use **Done**. If you held the record shortcut to start, release it.
 
 Talkloft underlines the part that changed. Press <kbd>⌘</kbd><kbd>Z</kbd> to undo it.
 

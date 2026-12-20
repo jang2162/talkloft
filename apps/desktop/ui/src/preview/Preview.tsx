@@ -288,6 +288,8 @@ export function Preview() {
         reclean(action.number);
         break;
       case "stop":
+        void commands.previewStop().then((r) => r.status !== "ok" && setError(r.error));
+        break;
       case "cancel":
         void commands.previewCancel().then((r) => r.status !== "ok" && setError(r.error));
         break;
@@ -333,7 +335,7 @@ export function Preview() {
     const action = panelKey(input, panelRef.current);
     trace(e, action?.kind ?? (input.composing ? "composing" : null));
     if (!action) return;
-    if (input.key === "Escape" && mode === "edit") {
+    if (input.key === "Escape" && mode === "edit" && action.kind !== "ignore") {
       // 조합을 끝낸 `Esc` 면 그 뒤에 조합 이벤트가 올 수 있다. 기본 동작은 막지 않아 입력기가 조합을 끝내게 둔다. 그사이
       // 닫을 것이 바뀌었으면(작업이 끝났으면) 하지 않는다 — 작업을 멈추려던 키가 패널을 닫지 않게.
       const pressedAt = performance.now();

@@ -647,16 +647,17 @@ try {
       await page.waitForTimeout(160);
     };
     const cancels = async () => (await calls(page, "preview_cancel")).length;
+    const stops = async () => (await calls(page, "preview_stop")).length;
     await set(page, stage("append", "transcribing"));
     await esc();
-    assert.equal(await cancels(), 1, "작업을 멈춘다");
+    assert.deepEqual([await stops(), await cancels()], [1, 0], "작업을 멈춘다");
     await set(page, { busy: null });
     await page.click(".preview-help-toggle");
     assert.equal(await focused(page), true);
     await shot(page, "16-all-keys");
     await esc();
     assert.equal(await page.locator(".preview-help").count(), 0);
-    assert.equal(await cancels(), 1, "겹침만 닫는다");
+    assert.deepEqual([await stops(), await cancels()], [1, 0], "겹침만 닫는다");
 
     await page.evaluate(() => (window.fake.submit = { kind: "ask_target", original_app: "com.tinyspeck.slackmacgap", current_app: "com.apple.Safari" }));
     await page.keyboard.press("Meta+Enter");
@@ -670,12 +671,58 @@ try {
     await page.keyboard.press("Escape");
     await page.evaluate(() => window.h.settle());
     assert.equal(await page.locator(".preview-ask").count(), 0);
-    assert.equal(await cancels(), 1, "묻는 안내만 닫는다");
+    assert.deepEqual([await stops(), await cancels()], [1, 0], "묻는 안내만 닫는다");
     assert.equal(await focused(page), true);
     await page.keyboard.type("!");
     assert.equal(await page.evaluate(() => window.h.text()), `${NOTE}!`);
     await esc();
-    assert.equal(await cancels(), 2, "패널을 취소한다");
+    assert.deepEqual([await stops(), await cancels()], [1, 1], "패널을 취소한다");
+  }, { panel: {} });
+
+  // Playwright 는 떼지 않고 다시 누른 키를 되풀이(`repeat`)로 보낸다.
+  const hold = async (page, name, times = 3) => {
+    for (let i = 0; i < times; i += 1) {
+      await page.keyboard.down(name);
+      await page.waitForTimeout(160);
+    }
+  };
+
+  await check("패널: 누르고 있는 Esc 는 한 단계만 닫는다", NOTE, async (page) => {
+    await set(page, stage("append", "cleaning"));
+    await page.keyboard.down("Escape");
+    await page.waitForFunction(() => window.fake.calls.some((c) => c.cmd === "preview_stop"), null, { timeout: 2000 });
+    await set(page, { busy: null });
+    await hold(page, "Escape");
+    assert.equal((await calls(page, "preview_stop")).length, 1);
+    assert.deepEqual(await calls(page, "preview_cancel"), []);
+    // 떼었다 다시 누르면 다음 단계다.
+    await page.keyboard.up("Escape");
+    await hold(page, "Escape", 1);
+    assert.equal((await calls(page, "preview_cancel")).length, 1);
+  }, { panel: {} });
+
+  await check("패널: 누르고 있는 번호 키와 ⌘Enter 는 한 번만 하고, 편집 키는 되풀이된다", NOTE, async (page) => {
+    await page.keyboard.down("Meta");
+    await page.keyboard.down("2");
+    await page.waitForSelector(".preview-busy");
+    await set(page, { busy: null });
+    await hold(page, "2");
+    await page.keyboard.up("2");
+    assert.equal((await calls(page, "preview_reclean")).length, 1);
+    // 누르는 사이 안내가 떠도 저절로 고르지 않는다. `⌘` 만 먼저 떼도 같다.
+    await page.evaluate(() => (window.fake.submit = { kind: "ask_target", original_app: "com.tinyspeck.slackmacgap", current_app: "com.apple.Safari" }));
+    await page.keyboard.down("Enter");
+    await page.waitForSelector(".preview-ask");
+    await hold(page, "Enter", 2);
+    await page.keyboard.up("Meta");
+    await hold(page, "Enter", 2);
+    await page.keyboard.up("Enter");
+    assert.equal((await calls(page, "preview_submit")).length, 1);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".preview-ask", { state: "detached" });
+    await hold(page, "Backspace");
+    await page.keyboard.up("Backspace");
+    assert.equal(await page.evaluate(() => window.h.text()), NOTE.slice(0, -3));
   }, { panel: {} });
 
   await check("패널: 작업을 멈추려던 Esc 가 그사이 끝난 작업 대신 패널을 닫지 않는다", NOTE, async (page) => {
@@ -683,7 +730,7 @@ try {
     await page.keyboard.press("Escape");
     await finish(page, { from: 0, to: 0, insert: "앞 " });
     await page.waitForTimeout(160);
-    assert.deepEqual(await calls(page, "preview_cancel"), []);
+    assert.deepEqual(await calls(page, "preview_stop", "preview_cancel"), []);
   }, { panel: {} });
 
   await check("패널: 다시 정리 전에 잠긴 글을 보내고, 되돌리면 앞 결과로 돌아간다", NOTE, async (page) => {
@@ -865,11 +912,12 @@ try {
     await page.keyboard.press("Meta+j");
     await page.waitForSelector(".preview-voice.floating");
     await escape(page);
-    assert.equal((await calls(page, "preview_cancel")).length, 1);
+    assert.equal((await calls(page, "preview_stop")).length, 1);
     await set(page, { busy: null });
     assert.equal(await page.locator(".preview").count(), 1);
+    assert.deepEqual(await calls(page, "preview_cancel"), []);
     await escape(page);
-    assert.equal((await calls(page, "preview_cancel")).length, 2, "패널");
+    assert.equal((await calls(page, "preview_cancel")).length, 1, "패널");
     // 다시 고르면 다시 뜬다.
     await pick(page, "리액트 훅");
     assert.equal(await barShown(page), true);

@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::AppSet;
 use crate::diagnostic::KeyPath;
-use crate::hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
+use crate::hotkey::{
+    HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, PanelAction, PanelHotkey,
+    RegisteredHotkey,
+};
 use crate::pipeline::PipelineConfig;
 use crate::platform::Platform;
 use crate::redact::RedactedOption;
@@ -95,6 +98,12 @@ pub struct HotkeysConfig {
     pub fix_last: Option<HotkeyBinding>,
     /// 선택 텍스트 명령 편집(D-20).
     pub edit_selection: Option<HotkeyBinding>,
+    /// 미리보기 패널의 「전체 내용 수정」(D-92). 이 셋은 패널이 키를 가졌을 때 패널이 처리하고 전역으로 등록하지 않는다.
+    pub panel_edit_all: Option<HotkeyBinding>,
+    /// 미리보기 패널의 「선택영역 수정」.
+    pub panel_edit_selection: Option<HotkeyBinding>,
+    /// 미리보기 패널의 「다시 녹음」.
+    pub panel_respeak: Option<HotkeyBinding>,
     /// 프로필 전용 단축키의 기기별 덮어쓰기(`hotkeys.profiles.<id>`). `null`이면 이 기기에서 끈다.
     pub profiles: BTreeMap<String, Option<HotkeyBinding>>,
 }
@@ -138,7 +147,23 @@ impl HotkeysConfig {
         .collect()
     }
 
-    /// 그 OS의 전역 단축키 기본값. Android 는 전역 단축키가 없어 모두 비었다(D-72 「저장소」).
+    /// 키가 있는 패널 단축키. 겹쳐서 진 것을 뺀, 실제로 쓸 목록은 `ConfigSet::panel_hotkeys`.
+    pub(crate) fn panel(&self) -> Vec<PanelHotkey> {
+        PanelAction::ALL
+            .into_iter()
+            .filter_map(|action| {
+                let binding = match action {
+                    PanelAction::EditAll => &self.panel_edit_all,
+                    PanelAction::EditSelection => &self.panel_edit_selection,
+                    PanelAction::Respeak => &self.panel_respeak,
+                };
+                let keys = binding.as_ref()?.keys.clone()?;
+                Some(PanelHotkey { action, keys })
+            })
+            .collect()
+    }
+
+    /// 그 OS의 단축키 기본값. Android 는 전역 단축키도 미리보기 에디터도 없어 모두 비었다(D-72 「저장소」, D-92).
     pub fn for_platform(platform: Platform) -> Self {
         if !platform.has_global_hotkeys() {
             return Self {
@@ -150,9 +175,19 @@ impl HotkeysConfig {
                 retry_last: None,
                 fix_last: None,
                 edit_selection: None,
+                panel_edit_all: None,
+                panel_edit_selection: None,
+                panel_respeak: None,
                 profiles: BTreeMap::new(),
             };
         }
+        let panel = |key: &str| {
+            let primary = platform.primary_modifier();
+            Some(HotkeyBinding::new(
+                format!("{primary}+{key}"),
+                HotkeyMode::Hybrid,
+            ))
+        };
         Self {
             record: Some(HotkeyBinding::new(
                 platform.default_record_keys(),
@@ -165,6 +200,9 @@ impl HotkeysConfig {
             retry_last: None,
             fix_last: None,
             edit_selection: None,
+            panel_edit_all: panel("k"),
+            panel_edit_selection: panel("j"),
+            panel_respeak: panel("r"),
             profiles: BTreeMap::new(),
         }
     }
@@ -598,8 +636,16 @@ pub struct LlmConfig {
     pub timeout_ms: u32,
     /// 키를 뗀 뒤부터 잰 발화 전체 예산.
     pub budget_ms: u32,
+    /// 미리보기 패널에서 지시로 고칠 때(D-92)의 제공자 하나 타임아웃. 제공자별 `timeout_ms` 를 쓰지 않는다 — 그것은 바로
+    /// 입력의 지연 목표에서 나온 값이라 긴 글을 다시 쓰기에 짧다.
+    pub edit_timeout_ms: u32,
+    /// 지시로 고치는 수정 하나 전체의 예산.
+    pub edit_budget_ms: u32,
     pub providers: BTreeMap<String, LlmProviderConfig>,
 }
+
+/// `llm.edit_timeout_ms`·`llm.edit_budget_ms` 의 최댓값.
+pub const MAX_EDIT_TIMEOUT_MS: u32 = 120_000;
 
 impl Default for LlmConfig {
     fn default() -> Self {
@@ -644,6 +690,8 @@ impl Default for LlmConfig {
             chain: vec!["anthropic-fast".into(), "local".into()],
             timeout_ms: 2000,
             budget_ms: 3500,
+            edit_timeout_ms: 15_000,
+            edit_budget_ms: 30_000,
             providers,
         }
     }

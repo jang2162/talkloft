@@ -8,6 +8,7 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::diagnostic::KeyPath;
+use crate::platform::Platform;
 use crate::version::FileKind;
 
 /// 녹음 단축키 동작 방식.
@@ -183,6 +184,100 @@ pub(crate) fn split_yielded(
     }
     hotkeys.retain(|h| !yielded.iter().any(|y| y.action == h.action));
     (hotkeys, yielded)
+}
+
+/// 미리보기 패널 안에서만 듣는 단축키의 동작(D-92). [`HotkeyAction`] 과 다른 타입이라 전역으로 등록할 수 없다 — 등록하면
+/// 다른 앱의 `⌘R` 이 막힌다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelAction {
+    /// 전체 내용 수정.
+    EditAll,
+    /// 선택영역 수정.
+    EditSelection,
+    /// 다시 녹음.
+    Respeak,
+}
+
+impl PanelAction {
+    /// 서로 겹치면 앞의 것이 이긴다.
+    pub const ALL: [Self; 3] = [Self::EditAll, Self::EditSelection, Self::Respeak];
+
+    /// `hotkeys` 아래의 키.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::EditAll => "panel_edit_all",
+            Self::EditSelection => "panel_edit_selection",
+            Self::Respeak => "panel_respeak",
+        }
+    }
+
+    pub fn origin(self) -> HotkeyOrigin {
+        HotkeyOrigin {
+            file: FileKind::Config,
+            path: KeyPath::root().key("hotkeys").key(self.key()),
+        }
+    }
+}
+
+/// 패널 단축키 하나. `keys` 는 설정 표기 그대로다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelHotkey {
+    pub action: PanelAction,
+    pub keys: String,
+}
+
+/// 다른 단축키와 한 번의 누름에 함께 맞아 쓰지 않는 패널 단축키. `to` 는 이긴 쪽이다(전역·프로필 단축키나 다른 패널
+/// 단축키).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YieldedPanelHotkey {
+    pub action: PanelAction,
+    pub keys: String,
+    pub to: HotkeyOrigin,
+}
+
+/// `ConfigSet::panel_hotkeys` 의 결과.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PanelHotkeys {
+    /// 패널이 쓸 단축키.
+    pub active: Vec<PanelHotkey>,
+    pub yielded: Vec<YieldedPanelHotkey>,
+}
+
+/// 패널 단축키 `panel` 에서 등록된 단축키 `registered` 나 앞의 패널 단축키와 겹친 것을 떼어 낸다.
+///
+/// [`split_yielded`] 와 같은 까닭으로 오류가 아니다: 이미 `cmd+k` 를 전역 단축키로 쓰던 설정이 새 기본값과 겹쳐도
+/// 읽혀야 한다. 등록된 키는 패널에 닿기 전에 가로채지므로 패널 쪽이 진다.
+pub(crate) fn split_panel(
+    panel: Vec<PanelHotkey>,
+    registered: &[RegisteredHotkey],
+) -> PanelHotkeys {
+    let mut winners: Vec<(Chord, HotkeyOrigin)> = registered
+        .iter()
+        .filter_map(|h| Some((Chord::parse(&h.keys).ok()?, h.origin.clone())))
+        .collect();
+    let mut result = PanelHotkeys::default();
+    for hotkey in panel {
+        // 표기가 틀린 것은 검증이 오류로 알린다.
+        let Ok(chord) = Chord::parse(&hotkey.keys) else {
+            continue;
+        };
+        let to = winners
+            .iter()
+            .find(|(winner, _)| chord.overlap(winner) == Some(Overlap::Same))
+            .map(|(_, origin)| origin.clone());
+        match to {
+            Some(to) => result.yielded.push(YieldedPanelHotkey {
+                action: hotkey.action,
+                keys: hotkey.keys,
+                to,
+            }),
+            None => {
+                winners.push((chord, hotkey.action.origin()));
+                result.active.push(hotkey);
+            }
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -532,6 +627,63 @@ pub fn typing_key_refusal(keys: &str) -> Option<&'static str> {
         key if is_function_key(key) => None,
         _ => Some(TYPING_KEY_REFUSAL),
     }
+}
+
+/// 패널이 알아볼 수 없는 키를 쓸 때의 거부 이유.
+pub const PANEL_UNREADABLE_KEY_REFUSAL: &str = "패널 단축키에는 수정 키만 쓴 것, `fn`, 마우스 단추를 쓸 수 없다. 패널이 알아볼 수 없거나 다른 키를 누르는 도중에 눌리기 때문이다";
+
+/// 수정 키 없는 입력 키를 패널 단축키로 쓸 때의 거부 이유.
+pub const PANEL_TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 패널 단축키로 쓸 수 있다. 패널에서는 그 키가 글자 입력이기 때문이다";
+
+/// 에디터의 고정 키를 패널 단축키로 쓸 때의 거부 이유.
+pub const PANEL_EDITOR_KEY_REFUSAL: &str = "미리보기 에디터가 쓰는 키(복사·붙여넣기·되돌리기·입력·프로필 번호 등)는 패널 단축키로 쓸 수 없다";
+
+/// 미리보기 에디터의 고정 키(floating-ui.md, D-92). `⌘`(Windows 는 `Ctrl`)과 함께 누르는 것과 `Esc` 다.
+fn is_editor_key(chord: &Chord, platform: Platform) -> bool {
+    const WITH_PRIMARY: [&str; 18] = [
+        "c",
+        "v",
+        "x",
+        "a",
+        "z",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "enter",
+        "shift+z",
+        "shift+enter",
+        "y",
+    ];
+    // 다시 하기의 `Ctrl+Y` 는 Windows 에만 있다.
+    let count = WITH_PRIMARY.len() - usize::from(platform != Platform::Windows);
+    let primary = platform.primary_modifier();
+    WITH_PRIMARY[..count]
+        .iter()
+        .map(|key| format!("{primary}+{key}"))
+        .chain(["escape".to_owned()])
+        .any(|keys| {
+            let fixed = Chord::parse(&keys).expect("a fixed key parses");
+            chord.overlap(&fixed) == Some(Overlap::Same)
+        })
+}
+
+/// 미리보기 패널의 단축키([`PanelAction`])로 받지 않으면 그 이유. 다른 단축키와의 겹침은 보지 않는다
+/// (`ConfigSet::panel_hotkeys`). 표기가 틀렸으면 `None` 이다 — 그 오류는 표기 검사가 알린다.
+pub fn panel_key_refusal(keys: &str, platform: Platform) -> Option<&'static str> {
+    let chord = Chord::parse(keys).ok()?;
+    if is_editor_key(&chord, platform) {
+        return Some(PANEL_EDITOR_KEY_REFUSAL);
+    }
+    if chord.has_fn() || chord.key().is_none_or(|key| key.starts_with("mouse")) {
+        return Some(PANEL_UNREADABLE_KEY_REFUSAL);
+    }
+    typing_key_refusal(keys).map(|_| PANEL_TYPING_KEY_REFUSAL)
 }
 
 enum ModifierKind {

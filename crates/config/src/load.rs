@@ -14,7 +14,10 @@ use crate::de::{FileContext, ParsedFile, read_typed};
 use crate::defaults::default_text;
 use crate::diagnostic::{Diagnostic, DiagnosticKind, Diagnostics, KeyPath, Severity};
 use crate::dictionary::Dictionary;
-use crate::hotkey::{HotkeyAction, HotkeyOrigin, RegisteredHotkey, YieldedHotkey, split_yielded};
+use crate::hotkey::{
+    HotkeyAction, HotkeyOrigin, PanelHotkeys, RegisteredHotkey, YieldedHotkey, split_panel,
+    split_yielded,
+};
 use crate::packs::{self, LanguageLayer};
 use crate::platform::Platform;
 use crate::profiles::{Profile, ProfilesFile};
@@ -283,6 +286,12 @@ impl ConfigSet {
     /// 다른 단축키나 선택 텍스트 빼기의 고정 키와 겹쳐 등록하지 않는 `preview_once`·`finish_recording`.
     pub fn yielded_hotkeys(&self) -> Vec<YieldedHotkey> {
         split_yielded(self.bound_hotkeys()).1
+    }
+
+    /// 미리보기 패널이 처리할 단축키(D-92)와, 다른 단축키와 겹쳐 쓰지 않는 것. 전역으로 등록하지 않으므로
+    /// [`hotkeys`](Self::hotkeys)에는 들어 있지 않다.
+    pub fn panel_hotkeys(&self) -> PanelHotkeys {
+        split_panel(self.config.hotkeys.panel(), &self.hotkeys())
     }
 
     /// 키가 있는 단축키 전부. 겹쳐서 진 것도 들어 있다.

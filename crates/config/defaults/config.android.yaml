@@ -30,6 +30,9 @@ hotkeys:                   # Android 에는 전역 단축키가 없다(D-72). �
   retry_last: null
   fix_last: null
   edit_selection: null
+  panel_edit_all: null
+  panel_edit_selection: null
+  panel_respeak: null
 
 audio:
   input_device: default    # 기본 장치(D-72). 장치 고르기는 AudioRecord 가 한다
@@ -62,6 +65,8 @@ llm:                       # 데스크톱 기본과 같다. 기본 프로필(pro
   chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
   timeout_ms: 2000
   budget_ms: 3500
+  edit_timeout_ms: 15000
+  edit_budget_ms: 30000
   providers:
     local:
       type: openai_compatible

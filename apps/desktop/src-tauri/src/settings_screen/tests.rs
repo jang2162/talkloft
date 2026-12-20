@@ -703,6 +703,37 @@ fn a_stored_overlap_is_explained_on_its_row_and_blocks_no_save() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
+/// 이미 `cmd+k` 를 전역으로 쓰던 설정이 패널의 새 기본 단축키(D-92)와 겹쳐도, 다른 칸을 저장할 때 경고가 되풀이되지 않고
+/// 저장된 단축키도 그대로다.
+#[test]
+fn a_stored_overlap_with_a_panel_key_is_not_repeated_on_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let keys = HotkeyName::PasteLast;
+    let stored_key = format!("{}+k", Platform::current().primary_modifier());
+    import_hotkeys(&runtime, json!({ "paste_last": stored_key }));
+    let overlaps = || {
+        let warnings = runtime.stored_settings().unwrap().warnings;
+        warnings
+            .iter()
+            .filter(|d| d.path.to_string() == "hotkeys.panel_edit_all")
+            .count()
+    };
+    assert_eq!(overlaps(), 1);
+
+    let (view, warnings) = saved(set_hotkey(&runtime, HotkeyName::PreviewOnce, "f6"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        field(&view, keys).keys.as_deref(),
+        Some(stored_key.as_str())
+    );
+    assert_eq!(
+        stored(&runtime).config["hotkeys"],
+        json!({ "paste_last": stored_key, "preview_once": { "keys": "f6" } })
+    );
+    assert_eq!(overlaps(), 1);
+}
+
 /// 저장한 결과에서 빠지는 것은 진 단축키의 경고뿐이다. 같은 단축키 줄의 다른 경고(수정 키 겹침)와 다른 몫의 경고는
 /// 그대로 나온다.
 #[test]

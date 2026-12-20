@@ -189,7 +189,7 @@ impl Cleaner { pub fn edit(target: EditTarget, purpose: EditPurpose) -> Self; } 
 - 프롬프트는 전체 글, 선택 표시, 커서 표시, 지시를 태그로 나눠 싣고 글 안의 닫는 태그는 `wrap_command` 처럼 바꾼다. 선택영역 수정은 「선택한 부분을 대신할 글만」 답하게 한다. 두 목적의 프롬프트 판을 따로 둔다.
 - `max_output_tokens`: 전체 수정은 `estimate_tokens(전체 + 지시) × 3 + 256`, 선택영역 수정은 `estimate_tokens(선택 + 지시) × 3 + 256`.
 - 출력 검사는 `check_command` 를 쓴다. 선택영역 수정에서 답이 「선택 앞의 글 + 무엇 + 선택 뒤의 글」 꼴이고 앞뒤가 합쳐 20자 이상이면 가운데만 쓴다(모델이 전체를 돌려준 것). 태그를 그대로 베꼈으면 벗긴다.
-- 띄어쓰기: 앞 글자와 넣을 글, 넣을 글과 뒤 글자 사이에 공백이 없고 둘 다 글자·숫자거나 앞이 문장 부호면 한 칸 넣는다. 줄 처음이나 끝, 뒤가 문장 부호·닫는 괄호면 넣지 않는다. `selection::space_after_selection` 의 규칙을 다시 쓸 수 있으면 다시 쓴다.
+- 띄어쓰기: 선택을 대신하는 둘(다시 녹음, 선택영역 수정)은 선택이 이웃과 맞닿은 모양을 지킨다. 넣을 글의 앞뒤 공백을 다듬은 뒤 선택 안에 있던 앞뒤 공백·줄바꿈을 되살리고, 이웃 글자와의 사이에 새 공백을 넣지 않는다(「▓테스트 코드▓도」의 조사, 「3.▓14▓」, 끝에 줄바꿈이 든 한 줄 선택). 커서에 추가와 공백만 선택한 때는 앞 글자와 넣을 글, 넣을 글과 뒤 글자 사이에 공백이 없고 둘 다 글자·숫자거나 앞이 문장 부호면 한 칸 넣는다. 줄 처음이나 끝, 뒤가 문장 부호·닫는 괄호면 넣지 않는다.
 - 패널 단축키는 수정 키 없는 글자 키, 에디터 고정 키(`⌘` + `C V X A Z 1~9 Enter`, `⌘⇧Z`, `⌘⇧Enter`, `Esc`), 서로, 전역 단축키와 겹치면 새로 저장할 때 거부한다. 이미 저장된 사용자의 키와 새 기본값이 겹치면 사용자의 키가 이기고 경고만 낸다(1단계 `preview_once` 와 같은 방식).
 
 - [ ] **1단계: 범위와 띄어쓰기 시험을 쓴다.** `utf16_positions_map_across_hangul_emoji_and_newlines`, `a_position_inside_a_surrogate_pair_is_rejected`, `selection_purposes_need_a_selection`, `append_goes_to_the_cursor`, `content_is_spaced_from_its_neighbours`(앞뒤가 글자, 문장 부호, 줄 처음, 빈 글인 표).

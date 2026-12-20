@@ -1366,3 +1366,37 @@ async fn the_language_pack_is_recorded_in_stt_params() {
     );
     assert_eq!(run(None).await["language_pack"], Value::Null);
 }
+
+/// 패널의 음성 수정(D-92)의 입력은 지시다. 말투를 비교하지 않고, 걸린 응답의 다음 제공자로 간다.
+#[tokio::test(start_paused = true)]
+async fn a_voice_edit_goes_through_the_chain_without_a_tone_comparison() {
+    use crate::edit::{EditPurpose, EditTarget, Utf16Range};
+    let selection = Utf16Range { from: 3, to: 5 };
+    let target = EditTarget::new("내일 회의를 해요".into(), selection, 5).unwrap();
+    let cleaner = Cleaner::edit(target, EditPurpose::Selection);
+    let entry = |id: &str, answer: &str| {
+        let llm = FakeLlm::new(id, vec![Step::ok(answer, 10)]);
+        ChainEntry::new(llm as Arc<dyn LlmProvider>, None)
+    };
+    let chain = LlmChain::new(
+        vec![
+            entry("first", "다음은 수정된 텍스트입니다:\n모임"),
+            entry("second", "모임"),
+        ],
+        ms(30_000),
+    );
+    let cleaned = clean_when_ready(
+        &chain,
+        &cleaner,
+        &Sensitive::from("모임으로 바꿔 주세요"),
+        Instant::now(),
+        &CancelToken::new(),
+        "test",
+        std::future::ready(false),
+    )
+    .await;
+    assert!(cleaned.tone.is_none());
+    let llm = cleaned.llm.unwrap();
+    assert_eq!(llm.output.text().unwrap().expose(), "모임");
+    assert_eq!(llm.attempts.len(), 2);
+}

@@ -3,7 +3,12 @@
 
 mod support;
 
+use std::sync::{Arc, Mutex};
+
 use axum::Json;
+use axum::extract::{Path, Request};
+use axum::http::StatusCode;
+use axum::http::header::{AUTHORIZATION, LOCATION};
 use axum::routing::post;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -854,6 +859,98 @@ fn non_json_error_pages_are_reported_by_status() {
         }))
         .unwrap_err();
     assert!(matches!(err, TransportError::Unreachable(_)), "{err:?}");
+}
+
+/// 받은 요청을 메서드와 상관없이 모두 적는 자리. 301~303 을 따라가면 GET 으로 바뀌어 오므로 POST 만 세면 놓친다.
+fn landing(seen: &Arc<Mutex<Vec<String>>>) -> axum::Router {
+    let seen = seen.clone();
+    axum::Router::new().fallback(async move |request: Request| {
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        seen.lock().unwrap().push(format!(
+            "{} {} token={} body={}",
+            parts.method,
+            parts.uri.path(),
+            parts.headers.contains_key(AUTHORIZATION),
+            !body.is_empty(),
+        ));
+    })
+}
+
+/// 서버나 그 앞단이 다른 주소로 넘겨도 따라가지 않는다. 따라가면 연결 코드·봉투·기기 토큰이 사용자가 설정하지 않은
+/// 주소로 간다.
+#[test]
+fn redirects_are_reported_by_status_and_never_followed() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let elsewhere = TestServer::fake(landing(&seen));
+    let other_origin = format!("{}/elsewhere", elsewhere.url);
+    let redirect = |location: String| {
+        post(async move |Path((status, _)): Path<(u16, String)>| {
+            (
+                StatusCode::from_u16(status).unwrap(),
+                [(LOCATION, location)],
+            )
+        })
+    };
+    let front = TestServer::fake(
+        landing(&seen)
+            .route("/other-origin/{status}/{*path}", redirect(other_origin))
+            .route(
+                "/same-origin/{status}/{*path}",
+                redirect("/elsewhere".to_owned()),
+            ),
+    );
+
+    let rt = runtime();
+    let mut problems = Vec::new();
+    for to in ["other-origin", "same-origin"] {
+        for status in [301, 302, 303, 307, 308] {
+            let anonymous = HttpTransport::new(&format!("{}/{to}/{status}", front.url)).unwrap();
+            let mut device = anonymous.clone().with_device_token("made-up-token");
+            for request in ["invite", "link", "recover", "push", "pull"] {
+                let err = rt.block_on(async {
+                    match request {
+                        "invite" => anonymous
+                            .connect_invite("made-up-code", "D1", "Mac")
+                            .await
+                            .map(drop),
+                        "link" => anonymous
+                            .connect_link("made-up-code", "D1", "Mac")
+                            .await
+                            .map(drop),
+                        "recover" => anonymous
+                            .connect_recover("made-up-code", "D1", "Mac")
+                            .await
+                            .map(drop),
+                        "push" => device
+                            .push(PushRequest {
+                                protocol: PROTOCOL_VERSION,
+                                rows: vec![push_row("x", None, "x1")],
+                            })
+                            .await
+                            .map(drop),
+                        _ => device
+                            .pull(PullRequest {
+                                protocol: PROTOCOL_VERSION,
+                                since: 0,
+                                limit: 1,
+                            })
+                            .await
+                            .map(drop),
+                    }
+                });
+                let landed = std::mem::take(&mut *seen.lock().unwrap());
+                let reported = matches!(
+                    &err,
+                    Err(TransportError::Server(m)) if m.starts_with(&format!("HTTP {status}"))
+                );
+                if !landed.is_empty() || !reported {
+                    problems.push(format!("{to} {status} {request}: {landed:?} {err:?}"));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// 인증 없는 연결 주소는 작은 본문 상한이라, 누구나 큰 본문을 보내 서버 메모리를 채우지 못한다. 큰 상한은 인증된

@@ -39,7 +39,7 @@ Run every command in this guide in `apps/server`.
 
    | Variable | Default | What it sets |
    | --- | --- | --- |
-   | `TALKLOFT_PUBLIC_URL` | empty | The address your devices use to reach the server, for example `https://talk.example.ts.net`. |
+   | `TALKLOFT_PUBLIC_URL` | empty | The address your devices use to reach the server, for example `https://talk.example.ts.net`. Use the final address, not one that redirects, because the app does not follow redirects. |
    | `TALKLOFT_BIND` | `127.0.0.1` | The address of this machine that port `8787` opens on. To reach it from other machines without a proxy, use the private network address. |
    | `TALKLOFT_ROLES` | `sync,relay` | `sync`, `relay`, or both. |
 

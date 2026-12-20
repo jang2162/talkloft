@@ -40,7 +40,7 @@
 
    | 변수 | 기본값 | 정하는 것 |
    | --- | --- | --- |
-   | `TALKLOFT_PUBLIC_URL` | 빈 값 | 기기가 서버에 닿는 주소. 예: `https://talk.example.ts.net` |
+   | `TALKLOFT_PUBLIC_URL` | 빈 값 | 기기가 서버에 닿는 주소. 예: `https://talk.example.ts.net`. 앱은 리디렉션을 따라가지 않으므로, 다른 주소로 넘기지 않는 최종 주소를 넣습니다. |
    | `TALKLOFT_BIND` | `127.0.0.1` | `8787` 포트를 열 이 기계의 주소. 프록시 없이 다른 기계에서 닿게 하려면 사설망 주소를 넣습니다. |
    | `TALKLOFT_ROLES` | `sync,relay` | `sync`, `relay`, 또는 둘 다 |
 

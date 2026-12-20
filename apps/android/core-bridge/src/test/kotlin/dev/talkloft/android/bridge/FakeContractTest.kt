@@ -483,7 +483,7 @@ class FakeContractTest {
         assertTrue(link.code.expose().startsWith(SYNC_LINK_CODE_PREFIX))
         assertFalse(link.toString().contains("talkloft-sync"))
         // 끊으면 연결 전 상태로.
-        assertEquals(SyncDisconnectView.Disconnected(true), fake.syncDisconnect())
+        assertEquals(SyncDisconnectView.Disconnected(true, emptyList()), fake.syncDisconnect())
         assertEquals(null, fake.syncStatus().connection)
     }
 

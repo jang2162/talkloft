@@ -667,24 +667,10 @@ private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
             runCatching { talkloft.syncDisconnect(force) }
                 .onSuccess { result ->
                     when (result) {
-                        is SyncDisconnectView.Disconnected -> {
-                            val lines = buildList {
-                                add(
-                                    Message(
-                                        if (result.revoked) R.string.sync_disconnect_done else R.string.sync_disconnect_done_not_revoked,
-                                    ),
-                                )
-                                if (force) add(Message(R.string.sync_disconnect_token_may_remain))
-                            }
-                            tasks.notice.value = Notice(lines, error = false)
-                        }
                         is SyncDisconnectView.RelayBlocked -> tasks.blocked.value = result.cause
-                        is SyncDisconnectView.SyncFailed -> tasks.notice.value = Notice(
-                            listOf(
-                                syncProblemMessage(result.code),
-                                Message(R.string.sync_disconnect_sync_failed, result.relays.joinToString(", ")),
-                            ),
-                            error = true,
+                        is SyncDisconnectView.Disconnected, is SyncDisconnectView.SyncFailed -> tasks.notice.value = Notice(
+                            syncDisconnectMessages(result, force),
+                            error = result is SyncDisconnectView.SyncFailed,
                         )
                     }
                 }

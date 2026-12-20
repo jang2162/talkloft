@@ -8006,7 +8006,15 @@ enum class KeyState {
     /**
      * 릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다.
      */
-    OTHER_SERVER;
+    OTHER_SERVER,
+    /**
+     * 앱이 제 비밀을 두는 이름이라 키로 쓰지 않는다(D-94).
+     */
+    RESERVED,
+    /**
+     * 릴레이 토큰(이나 그 기록)을 읽지 못했다. 다시 연결한다.
+     */
+    TOKEN_UNREADABLE;
 
     
 
@@ -8903,7 +8911,11 @@ sealed class SyncDisconnectView {
         /**
          * 서버에서 이 기기를 해제했다.
          */
-        val `revoked`: kotlin.Boolean) : SyncDisconnectView()
+        val `revoked`: kotlin.Boolean, 
+        /**
+         * 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+         */
+        val `keylessProviders`: List<kotlin.String>) : SyncDisconnectView()
         
     {
         
@@ -8928,7 +8940,11 @@ sealed class SyncDisconnectView {
      */
     data class SyncFailed(
         val `code`: kotlin.String, 
-        val `relays`: List<kotlin.String>) : SyncDisconnectView()
+        val `relays`: List<kotlin.String>, 
+        /**
+         * 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+         */
+        val `keylessProviders`: List<kotlin.String>) : SyncDisconnectView()
         
     {
         
@@ -8954,12 +8970,14 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
         return when(buf.getInt()) {
             1 -> SyncDisconnectView.Disconnected(
                 FfiConverterBoolean.read(buf),
+                FfiConverterSequenceString.read(buf),
                 )
             2 -> SyncDisconnectView.RelayBlocked(
                 FfiConverterTypeSyncRelayBlock.read(buf),
                 )
             3 -> SyncDisconnectView.SyncFailed(
                 FfiConverterString.read(buf),
+                FfiConverterSequenceString.read(buf),
                 FfiConverterSequenceString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -8972,6 +8990,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
             (
                 4UL
                 + FfiConverterBoolean.allocationSize(value.`revoked`)
+                + FfiConverterSequenceString.allocationSize(value.`keylessProviders`)
             )
         }
         is SyncDisconnectView.RelayBlocked -> {
@@ -8987,6 +9006,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
                 4UL
                 + FfiConverterString.allocationSize(value.`code`)
                 + FfiConverterSequenceString.allocationSize(value.`relays`)
+                + FfiConverterSequenceString.allocationSize(value.`keylessProviders`)
             )
         }
     }
@@ -8996,6 +9016,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
             is SyncDisconnectView.Disconnected -> {
                 buf.putInt(1)
                 FfiConverterBoolean.write(value.`revoked`, buf)
+                FfiConverterSequenceString.write(value.`keylessProviders`, buf)
                 Unit
             }
             is SyncDisconnectView.RelayBlocked -> {
@@ -9007,6 +9028,7 @@ public object FfiConverterTypeSyncDisconnectView : FfiConverterRustBuffer<SyncDi
                 buf.putInt(3)
                 FfiConverterString.write(value.`code`, buf)
                 FfiConverterSequenceString.write(value.`relays`, buf)
+                FfiConverterSequenceString.write(value.`keylessProviders`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

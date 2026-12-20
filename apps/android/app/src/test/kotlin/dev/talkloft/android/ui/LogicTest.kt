@@ -1,5 +1,6 @@
 package dev.talkloft.android.ui
 
+import dev.talkloft.ffi.SyncDisconnectView
 import dev.talkloft.ffi.TalkloftException
 import dev.talkloft.android.R
 import dev.talkloft.ffi.ApiKeyView
@@ -74,7 +75,7 @@ class LogicTest {
         val keys = listOf(ApiKeyView("relay-home", KeySource.KEYCHAIN, listOf("dg"), listOf("dg"), KeyState.OTHER_SERVER))
         for (input in listOf(
             ReadinessInput(true, true, settings("dg", listOf(dg)), steps, keys, null),
-            ReadinessInput(true, true, settings("dg", listOf(dg)), steps, emptyList(), null, relayOtherServer = true),
+            ReadinessInput(true, true, settings("dg", listOf(dg)), steps, emptyList(), null, relayKeyCode = "token_other_server"),
         )) {
             assertEquals(listOf(ReadinessItem.KEY_OTHER_SERVER), readiness(input))
         }
@@ -83,6 +84,42 @@ class LogicTest {
         assertEquals(expected, readinessText(ReadinessItem.KEY_OTHER_SERVER))
         assertEquals(expected, errorMessage(TalkloftException.Config("token_other_server", "")).resId)
         assertEquals(expected, sttCheckMessage("token_other_server", null).resId)
+    }
+
+    /** D-94·D-93: 앱이 쓰는 이름과 읽지 못한 릴레이 토큰은 「키 없음」·「다시 넣기」가 아니다. */
+    @Test
+    fun reservedNamesAndUnreadableTokensHaveTheirOwnLines() {
+        val cases = listOf(
+            Triple(KeyState.RESERVED, "secret_name_reserved", R.string.err_secret_name_reserved),
+            Triple(KeyState.TOKEN_UNREADABLE, "token_unreadable", R.string.err_token_unreadable),
+        )
+        val dg = SttProviderView("dg", "deepgram", null, null, "relay-home", false, false)
+        for ((state, code, text) in cases) {
+            val keys = listOf(ApiKeyView("relay-home", KeySource.KEYCHAIN, listOf("dg"), emptyList(), state))
+            val items = readiness(ReadinessInput(true, true, settings("dg", listOf(dg)), steps, keys, null))
+            assertEquals(listOf(text), items.map(::readinessText))
+            assertEquals(text, keyStateText(keys, "relay-home", "dg"))
+            assertEquals(text, errorMessage(TalkloftException.Config(code, "")).resId)
+            assertEquals(text, sttCheckMessage(code, null).resId)
+        }
+    }
+
+    /** 같은 키를 쓰는 제공자 가운데 어긋난 것에만 다시 연결하라고 한다(D-93). */
+    @Test
+    fun onlyTheProviderPointingElsewhereIsToldToReconnect() {
+        val keys = listOf(ApiKeyView("relay-home", KeySource.KEYCHAIN, listOf("gate", "gw"), listOf("gate"), KeyState.OTHER_SERVER))
+        assertEquals(R.string.err_token_other_server, keyStateText(keys, "relay-home", "gate"))
+        assertEquals(R.string.key_present, keyStateText(keys, "relay-home", "gw"))
+    }
+
+    /** 사본을 지워 키를 잃은 제공자를 알리고, 끊은 릴레이가 없으면 릴레이 문장은 뺀다. */
+    @Test
+    fun disconnectingSyncNamesTheProvidersThatLostTheirKey() {
+        val done = syncDisconnectMessages(SyncDisconnectView.Disconnected(true, listOf("gw")), force = false)
+        assertEquals(listOf(R.string.sync_disconnect_done, R.string.sync_disconnect_keys_removed), done.map { it.resId })
+        val failed = syncDisconnectMessages(SyncDisconnectView.SyncFailed("network", emptyList(), listOf("gw")), force = false)
+        assertEquals(R.string.sync_disconnect_keys_removed, failed.last().resId)
+        assertFalse(failed.any { it.resId == R.string.sync_disconnect_sync_failed })
     }
 
     // --- 첫 실행 ---

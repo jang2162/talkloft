@@ -386,7 +386,10 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
     // 연결 끊기: 서버에서는 이미 해제돼 `false`, 이 기기의 키·토큰은 지운다. 로컬 값은 남는다.
     assert_eq!(
         b.core.sync_disconnect(false).await.unwrap(),
-        SyncDisconnectView::Disconnected { revoked: false }
+        SyncDisconnectView::Disconnected {
+            revoked: false,
+            keyless_providers: Vec::new()
+        }
     );
     assert!(b.secrets.names().is_empty());
     assert_eq!(b.core.sync_status().unwrap().connection, None);
@@ -435,7 +438,10 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
     // 첫 기기의 연결 끊기: 서버에서 해제되고 키·토큰이 지워진다.
     assert_eq!(
         a.core.sync_disconnect(false).await.unwrap(),
-        SyncDisconnectView::Disconnected { revoked: true }
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: Vec::new()
+        }
     );
     for name in SYNC_SECRETS {
         assert_eq!(a.secrets.value(name), None, "{name}");
@@ -528,7 +534,10 @@ async fn using_the_sync_relay_copies_the_token_and_disconnecting_sync_removes_it
     // 릴레이를 먼저 끊는다 — 동기화를 먼저 끊으면 견줄 토큰이 없어 사본이 남는다.
     assert_eq!(
         device.core.sync_disconnect(false).await.unwrap(),
-        SyncDisconnectView::Disconnected { revoked: true }
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: Vec::new()
+        }
     );
     assert!(device.core.pipeline_settings().unwrap().relays.is_empty());
     assert!(device.secrets.names().is_empty());
@@ -611,7 +620,10 @@ async fn an_unreadable_relay_token_blocks_disconnecting_sync_until_forced() {
     assert!(device.core.sync_status().unwrap().connection.is_some());
     assert_eq!(
         device.core.sync_disconnect(true).await.unwrap(),
-        SyncDisconnectView::Disconnected { revoked: true }
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: Vec::new()
+        }
     );
     assert_eq!(device.core.sync_status().unwrap().connection, None);
     // 릴레이 토큰은 이 기기에 남는다.
@@ -821,4 +833,52 @@ async fn the_offer_comes_from_the_server_and_its_refusals_are_told_apart() {
             kind: "status".into()
         }
     );
+}
+
+/// 되돌리기 등으로 릴레이 칸만 사라진 사본도 지우고, 그것을 키로 쓰던 제공자를 알린다(D-93 결정 5).
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnecting_sync_names_the_providers_that_lost_a_leftover_copy() {
+    let server = Server::start();
+    let device = connected(&server).await;
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    let entry = |key: &str, value: &str| crate::views::SettingEntry {
+        key: key.into(),
+        value: crate::views::SettingValue::Text {
+            value: value.into(),
+        },
+    };
+    device
+        .core
+        .set_setting(
+            "stt.providers.gw".into(),
+            crate::views::SettingValue::Map {
+                entries: vec![
+                    entry("type", "openai_compatible"),
+                    entry("base_url", &server.url),
+                    entry("model", "m"),
+                    entry("api_key", "keychain:relay-home"),
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    device
+        .core
+        .remove_setting("pipeline.relay".into())
+        .await
+        .unwrap();
+    device
+        .core
+        .remove_setting("pipeline.relays.home".into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        device.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: vec!["gw".into()]
+        }
+    );
+    assert!(device.secrets.value("relay-home").is_none());
 }

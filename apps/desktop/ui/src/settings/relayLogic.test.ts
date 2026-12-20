@@ -242,12 +242,20 @@ test("동기화 끊기의 결과: 막힌 까닭, 이미 끊은 릴레이, 「그
   const blocked = disconnectOutcome({ status: "relay_blocked", error: { kind: "keychain" }, errors: [] }, false);
   assert.equal(blocked.kind, "blocked");
   assert.match(blocked.text, /키체인/);
-  const failed = disconnectOutcome({ status: "sync_failed", error: { kind: "keychain" }, relays: ["home"] }, false);
+  const failed = disconnectOutcome({ status: "sync_failed", error: { kind: "keychain" }, relays: ["home"], keyless_providers: [] }, false);
   assert.equal(failed.kind, "failed");
   assert.match(failed.text, /키체인.*릴레이\(home\)는 이미 끊었어요/);
-  const done = disconnectOutcome({ status: "disconnected", revoked: true }, false);
+  const done = disconnectOutcome({ status: "disconnected", revoked: true, keyless_providers: [] }, false);
   assert.deepEqual(done, { kind: "done", text: "연결을 끊었어요." });
-  assert.match(disconnectOutcome({ status: "disconnected", revoked: true }, true).text, /릴레이 토큰이 이 기기에 남아/);
+  assert.match(disconnectOutcome({ status: "disconnected", revoked: true, keyless_providers: [] }, true).text, /릴레이 토큰이 이 기기에 남아/);
+});
+
+test("끊기: 설정에 없는 사본을 지워 키를 잃은 제공자를 알린다(D-93)", () => {
+  const done = disconnectOutcome({ status: "disconnected", revoked: true, keyless_providers: ["gw"] }, false);
+  assert.equal(done.text, "연결을 끊었어요. 제공자(gw)의 키는 지워졌어요.");
+  const failed = disconnectOutcome({ status: "sync_failed", error: { kind: "keychain" }, relays: [], keyless_providers: ["gw"] }, false);
+  assert.match(failed.text, /제공자\(gw\)의 키는 지워졌어요/);
+  assert.doesNotMatch(failed.text, /릴레이\(\)/);
 });
 
 test("끊기는 어느 결과든 상태를 다시 읽는다. 막힘·못 끊음·명령 오류도", async () => {
@@ -258,9 +266,9 @@ test("끊기는 어느 결과든 상태를 다시 읽는다. 막힘·못 끊음�
     return { status: "ok" as const, data: fresh };
   };
   const results = [
-    { status: "ok" as const, data: { status: "disconnected" as const, revoked: true } },
+    { status: "ok" as const, data: { status: "disconnected" as const, revoked: true, keyless_providers: [] } },
     { status: "ok" as const, data: { status: "relay_blocked" as const, error: { kind: "keychain" as const }, errors: [] } },
-    { status: "ok" as const, data: { status: "sync_failed" as const, error: { kind: "keychain" as const }, relays: ["home"] } },
+    { status: "ok" as const, data: { status: "sync_failed" as const, error: { kind: "keychain" as const }, relays: ["home"], keyless_providers: [] } },
     { status: "error" as const, error: { kind: "keychain" as const } },
   ];
   const settled = [];

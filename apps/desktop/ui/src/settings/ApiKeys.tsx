@@ -107,7 +107,7 @@ export function KeyRow({
         {text.reference}
         <code>{labels.reference}</code>
       </details>
-      {apiKey.source === "keychain" && (
+      {apiKey.source === "keychain" && apiKey.state.kind !== "reserved" && (
         <form
           className="inline-form"
           onSubmit={(e) => {

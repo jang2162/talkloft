@@ -45,7 +45,7 @@ pub use host::{
 pub use remote_stt::{NoRemoteStt, RemoteSttSource};
 pub use secrets::{ApiKeyStatus, SecretError, Secrets, api_key_status};
 pub use stt_check::{
-    SttCheckRequest, SttCheckResult, TokenOtherServer, stt_check_code, stt_check_status,
+    SttCheckRequest, SttCheckResult, SttKeyRefused, stt_check_code, stt_check_status,
     stt_check_target,
 };
 pub use stt_disclosure::{SttDestination, SttDisclosure, stt_disclosure};

@@ -251,8 +251,8 @@ pub(crate) async fn check_stt(
             code: talkloft_host::stt_check_code(&check).to_owned(),
             status: talkloft_host::stt_check_status(&check),
         },
-        Err(talkloft_host::TokenOtherServer) => SttCheckView {
-            code: "token_other_server".to_owned(),
+        Err(talkloft_host::SttKeyRefused(code)) => SttCheckView {
+            code: code.to_owned(),
             status: None,
         },
     })

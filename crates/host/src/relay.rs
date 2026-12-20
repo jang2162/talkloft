@@ -36,7 +36,7 @@ pub use link::{
     Connected, Disconnected, RelayLinkError, RelaySettings, connect, connect_token, disconnect,
     disconnect_synced, gateway_users, synced_relays, token_name, token_reference, uri_code,
 };
-pub use link::{DEFAULT_RELAY_ID, ReleaseFailed, release_synced, replaces_other};
+pub use link::{DEFAULT_RELAY_ID, ReleaseFailed, SyncReleased, release_synced, replaces_other};
 
 /// 프로필이 없는 발화의 프로필(`{"id": ""}`, 데스크톱 받아쓰기 흐름의 `profile_defaults` 와 같다).
 pub fn no_profile() -> Profile {
@@ -337,8 +337,7 @@ impl RelayCheckFailure {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnknownRelay(_) => "unknown_relay",
-            Self::Token(SecretError::OtherServer { .. }) => "token_other_server",
-            Self::Token(_) => "missing_token",
+            Self::Token(error) => error.screen_code().unwrap_or("missing_token"),
             Self::Check(error) => error.code(),
         }
     }

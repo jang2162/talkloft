@@ -120,6 +120,9 @@
     <string name="check_timed_out">서버가 너무 늦게 답했어요.</string>
     <string name="check_malformed">서버의 답을 읽지 못했어요.</string>
     <string name="err_token_other_server">이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요.</string>
+    <string name="err_token_unreadable">토큰을 읽지 못했어요. 릴레이에 다시 연결하세요.</string>
+    <string name="err_secret_name_reserved">이 이름은 앱이 쓰는 자리라 키로 쓸 수 없어요. 다른 이름을 쓰세요.</string>
+    <string name="sync_disconnect_keys_removed">제공자(%1$s)의 키는 지워졌어요.</string>
     <string name="check_missing_key">키가 없어요. 먼저 키를 저장해 주세요.</string>
     <string name="check_not_configured">먼저 서버를 저장해 주세요.</string>
     <string name="disclosure_title">보내는 곳</string>

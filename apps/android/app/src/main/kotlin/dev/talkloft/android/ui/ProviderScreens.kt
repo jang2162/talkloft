@@ -1,5 +1,6 @@
 package dev.talkloft.android.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectable
@@ -38,19 +39,24 @@ suspend fun Talkloft.apply(writes: List<SettingWrite>) {
 }
 
 @Composable
-fun KeyStateLine(keys: List<ApiKeyView>, name: String?) {
+fun KeyStateLine(keys: List<ApiKeyView>, name: String?, provider: String?) {
     if (name == null) return
-    val state = keys.firstOrNull { it.name == name }?.state
-    Hint(
-        stringResource(
-            when (state) {
-                KeyState.PRESENT -> R.string.key_present
-                KeyState.UNREADABLE -> R.string.key_unreadable
-                KeyState.OTHER_SERVER -> R.string.err_token_other_server
-                else -> R.string.key_missing
-            },
-        ),
-    )
+    Hint(stringResource(keyStateText(keys, name, provider)))
+}
+
+/** 그 제공자의 키 줄. 같은 키를 쓰는 다른 제공자만 어긋났으면 이 제공자에게는 「저장됨」이다(D-93). */
+@StringRes
+fun keyStateText(keys: List<ApiKeyView>, name: String, provider: String?): Int {
+    val key = keys.firstOrNull { it.name == name }
+    return when (key?.state) {
+        KeyState.PRESENT -> R.string.key_present
+        KeyState.UNREADABLE -> R.string.key_unreadable
+        KeyState.OTHER_SERVER ->
+            if (provider in key.otherServerProviders) R.string.err_token_other_server else R.string.key_present
+        KeyState.TOKEN_UNREADABLE -> R.string.err_token_unreadable
+        KeyState.RESERVED -> R.string.err_secret_name_reserved
+        KeyState.MISSING, null -> R.string.key_missing
+    }
 }
 
 @Composable
@@ -116,7 +122,7 @@ fun SttProviderEditor(talkloft: Talkloft, onSaved: () -> Unit = {}) {
         key = it
         form = form.copy(newKey = it.isNotBlank())
     }
-    KeyStateLine(keys, current?.keyName?.takeIf { current.kind == form.kind.wire })
+    KeyStateLine(keys, current?.keyName?.takeIf { current.kind == form.kind.wire }, current?.id)
     if (form.kind == SttKind.ELEVENLABS) {
         SwitchRow(stringResource(R.string.stt_zero_retention), form.zeroRetention, tag = "stt_zero_retention") {
             form = form.copy(zeroRetention = it)
@@ -127,9 +133,9 @@ fun SttProviderEditor(talkloft: Talkloft, onSaved: () -> Unit = {}) {
         ActionButton(stringResource(R.string.action_save), tag = "stt_save") {
             scope.launch {
                 failed = false
-                // 다른 서버의 토큰도 저장소에는 있다. 키를 넣으라고 막지 않는다(D-93).
+                // 「없음」·「읽지 못함」이 아니면 키를 넣으라고 막지 않는다(D-93·D-94).
                 val present = keys.any {
-                    it.name == current?.keyName && (it.state == KeyState.PRESENT || it.state == KeyState.OTHER_SERVER)
+                    it.name == current?.keyName && it.state != KeyState.MISSING && it.state != KeyState.UNREADABLE
                 }
                 val result = sttPlan(settings, form, present).mapCatching { plan ->
                     talkloft.apply(plan.writes)
@@ -290,7 +296,11 @@ fun LlmEditor(talkloft: Talkloft, onSaved: () -> Unit = {}) {
             key = it
             form = form.copy(newKey = it.isNotBlank())
         }
-        KeyStateLine(keys, settings.llmProviders.firstOrNull { it.id == form.choice.providerId }?.keyName ?: form.choice.keyName)
+        KeyStateLine(
+            keys,
+            settings.llmProviders.firstOrNull { it.id == form.choice.providerId }?.keyName ?: form.choice.keyName,
+            form.choice.providerId,
+        )
         TextRow(stringResource(R.string.llm_timeout), form.timeoutMs, tag = "llm_timeout", keyboard = KeyboardType.Number) {
             form = form.copy(timeoutMs = it)
         }

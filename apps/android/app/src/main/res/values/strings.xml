@@ -127,6 +127,9 @@
     <string name="check_timed_out">The server took too long to answer.</string>
     <string name="check_malformed">Couldn\'t read the server\'s answer.</string>
     <string name="err_token_other_server">This address isn\'t the server that issued the token. Reconnect to the relay.</string>
+    <string name="err_token_unreadable">Couldn\'t read the token. Reconnect to the relay.</string>
+    <string name="err_secret_name_reserved">The app uses this name itself, so it can\'t hold a key. Use another name.</string>
+    <string name="sync_disconnect_keys_removed">The key for providers (%1$s) was removed.</string>
     <string name="check_missing_key">No key. Save the key first.</string>
     <string name="check_not_configured">Save a server first.</string>
     <string name="disclosure_title">Where it goes</string>

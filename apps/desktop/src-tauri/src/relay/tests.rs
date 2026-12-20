@@ -434,7 +434,8 @@ const SERVER: &str = "https://home.ts.net";
 fn hold_device_token(runtime: &Runtime) {
     runtime
         .secrets()
-        .set_api_key(SYNC_TOKEN_SECRET, SecretString::from(DEVICE_TOKEN))
+        .store()
+        .set(SYNC_TOKEN_SECRET, &SecretString::from(DEVICE_TOKEN))
         .unwrap();
 }
 
@@ -567,7 +568,7 @@ fn releasing_before_a_sync_disconnect_removes_only_the_shared_relay() {
     let uri = SecretString::from("talkloft-relay:1:AbCdEfGhIjKlMnOpQr:https://office.ts.net");
     host_relay::connect(runtime.host(), "office", &uri).unwrap();
     assert_eq!(
-        release_synced_relays(runtime.host()).unwrap(),
+        release_synced_relays(runtime.host()).unwrap().relays,
         [DESKTOP_RELAY_ID]
     );
     assert_eq!(
@@ -602,7 +603,7 @@ async fn a_sync_disconnect_releases_the_relays_first() {
                         released: Vec::new(),
                     })
                 } else {
-                    Ok(Vec::new())
+                    Ok(SyncReleased::default())
                 })
             },
             async {
@@ -614,7 +615,7 @@ async fn a_sync_disconnect_releases_the_relays_first() {
         .unwrap();
         assert_eq!(*log.lock().unwrap(), order, "fails={fails} force={force}");
         assert_eq!(
-            matches!(view, SyncDisconnectView::Disconnected { revoked: true }),
+            matches!(view, SyncDisconnectView::Disconnected { revoked: true, .. }),
             disconnected,
             "{view:?}"
         );
@@ -629,8 +630,14 @@ async fn a_failed_sync_disconnect_says_which_relays_are_already_gone() {
     let expected = SyncDisconnectView::SyncFailed {
         error: CommandError::Keychain,
         relays: home(),
+        keyless_providers: Vec::new(),
     };
-    let view = disconnect_releasing_relays(false, async { Ok(Ok(home())) }, failed()).await;
+    let released = |relays| SyncReleased {
+        relays,
+        ..SyncReleased::default()
+    };
+    let view =
+        disconnect_releasing_relays(false, async { Ok(Ok(released(home()))) }, failed()).await;
     assert_eq!(view, Ok(expected.clone()));
     let partly = async {
         Ok(Err(RelayBlocked {
@@ -641,8 +648,24 @@ async fn a_failed_sync_disconnect_says_which_relays_are_already_gone() {
     };
     let view = disconnect_releasing_relays(true, partly, failed()).await;
     assert_eq!(view, Ok(expected));
-    let view = disconnect_releasing_relays(false, async { Ok(Ok(Vec::new())) }, failed()).await;
+    let view =
+        disconnect_releasing_relays(false, async { Ok(Ok(released(Vec::new()))) }, failed()).await;
     assert_eq!(view, Err(CommandError::Keychain));
+    // 끊은 릴레이가 없어도 키를 잃은 제공자가 있으면 알린다.
+    let lost = SyncReleased {
+        removed_copies: true,
+        keyless_providers: vec!["gw".to_owned()],
+        ..SyncReleased::default()
+    };
+    let view = disconnect_releasing_relays(false, async { Ok(Ok(lost)) }, failed()).await;
+    assert_eq!(
+        view,
+        Ok(SyncDisconnectView::SyncFailed {
+            error: CommandError::Keychain,
+            relays: Vec::new(),
+            keyless_providers: vec!["gw".to_owned()],
+        })
+    );
 }
 
 /// 첫 쓰기만 되는 설정.
@@ -774,4 +797,65 @@ async fn a_changed_address_is_shown_as_another_server_not_a_missing_key() {
         .unwrap();
     assert_eq!(key.state, crate::settings_screen::KeyState::OtherServer);
     assert_eq!(key.other_server, ["gw"]);
+}
+
+/// 예약 이름은 「키 없음」이 아니라 「쓸 수 없는 이름」이고(D-94), 기록을 읽지 못한 릴레이 토큰은 「토큰을 읽지 못함」이다.
+#[tokio::test]
+async fn reserved_names_and_unreadable_tokens_are_their_own_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    connected(connect_flow(
+        runtime.host(),
+        &SecretString::from("talkloft-relay:1:DeviceTokenDeviceToken01:http://127.0.0.1:1"),
+    ));
+    let gw = |key: &str| Change::SetKey {
+        path: KeyPath::parse("stt.providers.gw"),
+        value: json!({ "type": "openai_compatible", "base_url": "http://127.0.0.1:1/v1", "model": "m", "api_key": key }),
+    };
+    write(&runtime, gw("keychain:talkloft-sync-device-token"));
+    write(
+        &runtime,
+        Change::SetKey {
+            path: KeyPath::parse("stt.remote"),
+            value: json!("gw"),
+        },
+    );
+    let config = set(&runtime);
+    assert_eq!(
+        stt::send_check(stt::check_request(&config, runtime.secrets(), None)).await,
+        stt::RemoteCheck::SecretNameReserved
+    );
+    let states = |config: &ConfigSet| {
+        crate::settings_screen::api_key_status(config, runtime.secrets())
+            .into_iter()
+            .filter(|key| key.name == "relay-home" || key.name.starts_with("talkloft-"))
+            .map(|key| key.state)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        states(&config),
+        [crate::settings_screen::KeyState::Reserved]
+    );
+
+    write(&runtime, gw("keychain:relay-home"));
+    runtime
+        .secrets()
+        .store()
+        .set("relay_origin.home", &SecretString::from("{}"))
+        .unwrap();
+    let config = set(&runtime);
+    assert_eq!(
+        check_flow(&config, runtime.secrets()).await,
+        RelayCheckView::Failed {
+            code: "token_unreadable".to_owned()
+        }
+    );
+    assert_eq!(
+        stt::send_check(stt::check_request(&config, runtime.secrets(), None)).await,
+        stt::RemoteCheck::TokenUnreadable
+    );
+    assert_eq!(
+        states(&config),
+        [crate::settings_screen::KeyState::TokenUnreadable]
+    );
 }

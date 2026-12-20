@@ -171,10 +171,15 @@ impl From<SettingsReadError> for TalkloftError {
 
 impl From<SecretError> for TalkloftError {
     fn from(error: SecretError) -> Self {
+        if let Some(code) = error.screen_code() {
+            return logged(&error, Self::config(code, ""));
+        }
         let mapped = match &error {
             SecretError::EmptyName => Self::config("empty_key_name", ""),
             SecretError::EmptyKey => Self::config("empty_key", ""),
+            // 위에서 코드로 냈다.
             SecretError::OtherServer { .. } => Self::config("token_other_server", ""),
+            SecretError::Reserved { .. } => Self::config("secret_name_reserved", ""),
             SecretError::MissingKeychain { name } | SecretError::Store { name, .. } => Self::Auth {
                 reference: format!("keychain:{name}"),
             },

@@ -350,6 +350,10 @@ pub enum KeyState {
     },
     /// 릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다.
     OtherServer,
+    /// 앱이 제 비밀을 두는 이름이라 키로 쓰지 않는다(D-94).
+    Reserved,
+    /// 릴레이 토큰(이나 그 기록)을 읽지 못했다. 다시 연결한다.
+    TokenUnreadable,
 }
 
 /// LLM 제공자와 원격 STT 제공자(`stt.remote`, D-55)가 참조하는 API 키 하나. 값은 싣지 않는다.
@@ -608,6 +612,8 @@ fn key_state(resolved: Result<(), SecretError>) -> KeyState {
         Ok(()) => KeyState::Present,
         Err(error) if error.is_missing() => KeyState::Missing,
         Err(SecretError::OtherServer { .. }) => KeyState::OtherServer,
+        Err(SecretError::Reserved { .. }) => KeyState::Reserved,
+        Err(error) if error.is_token_unreadable() => KeyState::TokenUnreadable,
         Err(error) => KeyState::Unreadable {
             reason: error.to_string(),
         },

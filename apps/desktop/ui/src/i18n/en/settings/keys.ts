@@ -21,6 +21,7 @@ export const keys = {
     missing: "Not set",
     unreadable: "Couldn't read",
     otherServer: "Other server",
+    reserved: "Name not allowed",
     otherServerProviders: (names: string) => `(Affected providers: ${names})`,
     envPresent: (name: string) => `Read from environment variable ${name}`,
     envMissing: (name: string) => `Environment variable ${name} is not set`,

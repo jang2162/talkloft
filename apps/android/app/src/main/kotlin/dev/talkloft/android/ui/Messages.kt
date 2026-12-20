@@ -2,6 +2,7 @@ package dev.talkloft.android.ui
 
 import androidx.annotation.StringRes
 import dev.talkloft.android.R
+import dev.talkloft.ffi.SyncDisconnectView
 import dev.talkloft.ffi.RelayUseView
 import dev.talkloft.ffi.TalkloftException
 
@@ -26,6 +27,8 @@ fun errorMessage(error: Throwable): Message = when (error) {
         "relay_id" -> Message(R.string.err_relay_id)
         "unknown_relay" -> Message(R.string.err_unknown_relay)
         "token_other_server" -> Message(R.string.err_token_other_server)
+        "token_unreadable" -> Message(R.string.err_token_unreadable)
+        "secret_name_reserved" -> Message(R.string.err_secret_name_reserved)
         "empty_key" -> Message(R.string.err_empty_key)
         "empty_key_name" -> Message(R.string.err_empty_key)
         "empty_text" -> Message(R.string.err_empty_text)
@@ -80,6 +83,26 @@ fun relayUsedMessages(view: RelayUseView): List<Message> = buildList {
     if (view.replacedOther) add(Message(R.string.relay_replaced_other))
 }
 
+private fun keylessMessages(providers: List<String>): List<Message> =
+    if (providers.isEmpty()) emptyList() else listOf(Message(R.string.sync_disconnect_keys_removed, providers.joinToString(", ")))
+
+/** 동기화 끊기가 끝났거나 릴레이 뒤에 실패한 결과의 문구. `RelayBlocked` 는 알림이 아니라 빈 목록이다. */
+fun syncDisconnectMessages(result: SyncDisconnectView, force: Boolean): List<Message> = when (result) {
+    is SyncDisconnectView.Disconnected -> buildList {
+        add(Message(if (result.revoked) R.string.sync_disconnect_done else R.string.sync_disconnect_done_not_revoked))
+        addAll(keylessMessages(result.keylessProviders))
+        if (force) add(Message(R.string.sync_disconnect_token_may_remain))
+    }
+    is SyncDisconnectView.SyncFailed -> buildList {
+        add(syncProblemMessage(result.code))
+        if (result.relays.isNotEmpty()) {
+            add(Message(R.string.sync_disconnect_sync_failed, result.relays.joinToString(", ")))
+        }
+        addAll(keylessMessages(result.keylessProviders))
+    }
+    is SyncDisconnectView.RelayBlocked -> emptyList()
+}
+
 private fun keysRemovedMessages(keys: List<String>): List<Message> =
     if (keys.isEmpty()) emptyList() else listOf(Message(R.string.relay_keys_removed, keys.joinToString(", ")))
 
@@ -105,6 +128,8 @@ fun sttCheckMessage(code: String, status: Int?): Message = when (code) {
     "malformed_response" -> Message(R.string.check_malformed)
     "missing_key" -> Message(R.string.check_missing_key)
     "token_other_server" -> Message(R.string.err_token_other_server)
+    "token_unreadable" -> Message(R.string.err_token_unreadable)
+    "secret_name_reserved" -> Message(R.string.err_secret_name_reserved)
     "invalid_address" -> Message(R.string.err_invalid_address)
     "not_configured" -> Message(R.string.check_not_configured)
     else -> Message(R.string.err_unknown)
@@ -118,6 +143,8 @@ fun readinessText(item: ReadinessItem): Int = when (item) {
     ReadinessItem.STT_KEY_MISSING -> R.string.ready_stt_key
     ReadinessItem.KEY_UNREADABLE -> R.string.ready_key_unreadable
     ReadinessItem.KEY_OTHER_SERVER -> R.string.err_token_other_server
+    ReadinessItem.KEY_TOKEN_UNREADABLE -> R.string.err_token_unreadable
+    ReadinessItem.KEY_NAME_RESERVED -> R.string.err_secret_name_reserved
     ReadinessItem.RELAY_UNREACHABLE -> R.string.ready_relay_unreachable
     ReadinessItem.SYNC_ATTENTION -> R.string.ready_sync_attention
     ReadinessItem.SYNC_HELD -> R.string.ready_sync_held

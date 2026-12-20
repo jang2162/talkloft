@@ -61,6 +61,8 @@ export const relay = {
       unknown_relay: "연결한 릴레이가 없어요.",
       missing_token: "키체인에 릴레이 토큰이 없어요. 연결 링크로 다시 연결하세요.",
       token_other_server: common.tokenOtherServer,
+      secret_name_reserved: common.secretNameReserved,
+      token_unreadable: common.tokenUnreadable,
       invalid_address: "릴레이 주소를 쓸 수 없어요.",
       unauthorized: "릴레이가 토큰을 받지 않았어요(해제했거나 틀린 토큰). 새 연결 링크로 다시 연결하세요.",
       connect: "릴레이에 닿지 않아요.",

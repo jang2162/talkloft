@@ -322,6 +322,16 @@ test("API 키 상태: 다른 서버에서 받은 토큰은 「아직 없음」�
   assert.equal(remoteCheckText({ kind: "token_other_server" }).text, "이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요.");
 });
 
+test("API 키 상태: 앱이 쓰는 이름과 읽지 못한 릴레이 토큰은 「아직 없음」이 아니다(D-94)", () => {
+  const key = (kind: "reserved" | "token_unreadable") => ({ name: "n", source: "keychain" as const, providers: ["gw"], other_server: [], state: { kind } });
+  const reserved = "이 이름은 앱이 쓰는 자리라 키로 쓸 수 없어요. 다른 이름을 쓰세요.";
+  const unreadable = "토큰을 읽지 못했어요. 릴레이에 다시 연결하세요.";
+  assert.equal(apiKeyText(key("reserved")).reason, reserved);
+  assert.equal(apiKeyText(key("token_unreadable")).reason, unreadable);
+  assert.equal(remoteCheckText({ kind: "secret_name_reserved" }).text, reserved);
+  assert.equal(remoteCheckText({ kind: "token_unreadable" }).text, unreadable);
+});
+
 const debug = (over = {}) => ({ active: false, until: null, until_local: null, unavailable: false, key: "logging.content_debug_until", ...over });
 
 test("내용 디버그: 켜져 있으면 끝 시각과 끄기, 꺼져 있으면 1시간·24시간 켜기", () => {

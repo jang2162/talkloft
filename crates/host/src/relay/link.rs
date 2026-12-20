@@ -357,8 +357,19 @@ pub struct ReleaseFailed {
     pub released: Vec<String>,
 }
 
+/// [`disconnect_synced`] 가 한 일.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SyncReleased {
+    /// 끊은 릴레이.
+    pub relays: Vec<String>,
+    /// 설정에 없는 릴레이의 사본을 지웠다. 설정은 쓰지 않았으므로 부른 쪽이 키를 다시 읽는다.
+    pub removed_copies: bool,
+    /// 그 사본을 키로 쓰던 제공자. 화면이 「키가 지워졌다」고 알린다.
+    pub keyless_providers: Vec<String>,
+}
+
 /// 동기화를 끊기 전에 [`disconnect_synced`] 를 부르고, 실패하면 어디까지 끊었는지 함께 돌려준다.
-pub fn release_synced(target: &impl RelaySettings) -> Result<Vec<String>, Box<ReleaseFailed>> {
+pub fn release_synced(target: &impl RelaySettings) -> Result<SyncReleased, Box<ReleaseFailed>> {
     let nothing = |error| {
         Box::new(ReleaseFailed {
             error,
@@ -382,17 +393,22 @@ pub fn release_synced(target: &impl RelaySettings) -> Result<Vec<String>, Box<Re
     })
 }
 
-/// [`synced_relays`] 를 모두 끊는다. 동기화를 끊기 **전에** 부른다(끊고 나면 견줄 토큰이 없다). 끊은 ID 를 돌려준다.
-/// 설정에 없는 릴레이의 사본([`leftover_ids`])도 지우지만, 화면에 보일 릴레이가 아니므로 돌려주지 않는다.
-pub fn disconnect_synced(target: &impl RelaySettings) -> Result<Vec<String>, RelayLinkError> {
+/// [`synced_relays`] 를 모두 끊는다. 동기화를 끊기 **전에** 부른다(끊고 나면 견줄 토큰이 없다).
+/// 설정에 없는 릴레이의 사본([`leftover_ids`])도 지운다. 화면에 보일 릴레이가 아니므로 `relays` 에는 넣지 않는다.
+pub fn disconnect_synced(target: &impl RelaySettings) -> Result<SyncReleased, RelayLinkError> {
     let ids = synced_relays(target)?;
     // 끊으면 릴레이 칸의 참조가 사라지므로 먼저 모은다.
-    let leftovers = leftover_ids(&target.stored_settings().map_err(RelayLinkError::Read)?.set);
+    let set = target.stored_settings().map_err(RelayLinkError::Read)?.set;
+    let leftovers = leftover_ids(&set);
     for id in &ids {
         disconnect(target, id)?;
     }
-    remove_copies(target.secrets(), &leftovers);
-    Ok(ids)
+    let removed = remove_copies(target.secrets(), &leftovers);
+    Ok(SyncReleased {
+        relays: ids,
+        removed_copies: !removed.is_empty(),
+        keyless_providers: providers_using(&set, &removed),
+    })
 }
 
 /// 설정의 `pipeline.relays` 에는 없지만 토큰 사본이 있을 수 있는 ID: 제공자와 다른 릴레이 칸이 가리키는 `relay-<id>`,
@@ -424,9 +440,32 @@ fn leftover_ids(set: &talkloft_config::ConfigSet) -> BTreeSet<String> {
     ids
 }
 
-/// 동기화 토큰의 사본인 `relay-<id>` 를 지운다. 설정은 쓰지 않는다. 읽거나 지우지 못해도 끊기를 막지 않는다 — 기록이
+/// `names` 가운데 하나를 키로 쓰는 STT·LLM 제공자 ID(겹치지 않게, ID 순).
+fn providers_using(set: &talkloft_config::ConfigSet, names: &[String]) -> Vec<String> {
+    let config = &set.config;
+    let stt = config
+        .stt
+        .providers
+        .iter()
+        .map(|(id, p)| (id, p.api_key.as_ref()));
+    let llm = config
+        .llm
+        .providers
+        .iter()
+        .map(|(id, p)| (id, p.api_key.as_ref()));
+    let ids: BTreeSet<&String> = stt
+        .chain(llm)
+        .filter(|(_, reference)| {
+            matches!(reference, Some(talkloft_config::SecretRef::Keychain(name)) if names.contains(name))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    ids.into_iter().cloned().collect()
+}
+
+/// 동기화 토큰의 사본인 `relay-<id>` 를 지우고 지운 이름을 돌려준다. 설정은 쓰지 않는다. 읽거나 지우지 못해도 끊기를 막지 않는다 — 기록이
 /// 남아 있어 사본은 받은 서버로만 간다.
-fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) {
+fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) -> Vec<String> {
     let read = |name: &str| {
         secrets
             .store()
@@ -435,8 +474,9 @@ fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) {
             .ok()
             .flatten()
     };
+    let mut removed = Vec::new();
     let Some(device) = read(SYNC_TOKEN_SECRET) else {
-        return;
+        return removed;
     };
     for id in ids {
         let name = token_name(id);
@@ -446,10 +486,14 @@ fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) {
             continue;
         }
         match secrets.delete_api_key(&name) {
-            Ok(_) => secrets.forget_binding(&name),
+            Ok(_) => {
+                secrets.forget_binding(&name);
+                removed.push(name);
+            }
             Err(error) => tracing::warn!(relay = id, %error, "relay token copy not removed"),
         }
     }
+    removed
 }
 
 /// 끊은 결과.

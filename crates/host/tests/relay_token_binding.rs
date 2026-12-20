@@ -79,44 +79,44 @@ async fn send_everything(host: &Host, relay: &str) {
     let assembly = host.assembly();
     let set = assembly.config().clone();
 
-    let _ = assembly
-        .remote_stt("gw")
-        .unwrap()
-        .transcribe(
-            SttRequest {
-                pcm: vec![0.0_f32; 1600].into(),
-                language: None,
-                vocabulary: Vec::new(),
-                context_terms: 0,
-                context_prompt: None,
-            },
-            CancelToken::new(),
-        )
-        .await;
-    let _ = assembly
-        .llm_provider("gate")
-        .unwrap()
-        .complete(
-            LlmRequest {
-                system: Sensitive::new("s".to_owned()),
-                messages: vec![ChatMessage {
-                    role: ChatRole::User,
-                    content: Sensitive::new("u".to_owned()),
-                }],
-                temperature: 0.0,
-                max_output_tokens: 8,
-            },
-            CancelToken::new(),
-        )
-        .await;
-    let start = assembly
-        .integrated_pipeline_via(relay, None, None, UtteranceMeta::default())
-        .unwrap();
-    let _ = start
-        .pipeline
-        .provider
-        .open(start.pipeline.start, CancelToken::new())
-        .await;
+    if let Ok(stt) = assembly.remote_stt("gw") {
+        let _ = stt
+            .transcribe(
+                SttRequest {
+                    pcm: vec![0.0_f32; 1600].into(),
+                    language: None,
+                    vocabulary: Vec::new(),
+                    context_terms: 0,
+                    context_prompt: None,
+                },
+                CancelToken::new(),
+            )
+            .await;
+    }
+    if let Some(llm) = assembly.llm_provider("gate") {
+        let _ = llm
+            .complete(
+                LlmRequest {
+                    system: Sensitive::new("s".to_owned()),
+                    messages: vec![ChatMessage {
+                        role: ChatRole::User,
+                        content: Sensitive::new("u".to_owned()),
+                    }],
+                    temperature: 0.0,
+                    max_output_tokens: 8,
+                },
+                CancelToken::new(),
+            )
+            .await;
+    }
+    if let Ok(start) = assembly.integrated_pipeline_via(relay, None, None, UtteranceMeta::default())
+    {
+        let _ = start
+            .pipeline
+            .provider
+            .open(start.pipeline.start, CancelToken::new())
+            .await;
+    }
     let _ = check(&set, host.secrets(), relay).await;
     let _ = SttCheckRequest::resolving(&set, host.secrets(), Some("gw"))
         .unwrap()
@@ -264,4 +264,72 @@ async fn importing_an_old_backup_does_not_send_the_new_token_to_the_old_server()
     );
     send_everything(&opened.host, "home").await;
     assert_eq!(carrying(&b, TOKEN).await, Vec::<String>::new());
+}
+
+/// 예약 이름 여섯(D-94). 값은 앱이 그 이름에 둔 비밀이다.
+const RESERVED: [&str; 6] = [
+    "talkloft-sync-device-token",
+    "talkloft-sync-key",
+    "talkloft-sync-key-previous",
+    "talkloft-sync-key-next",
+    "talkloft-sync-key-next-recovery",
+    "relay_origin.home",
+];
+
+/// 예약 이름을 키로 적은 설정을 YAML 로 가져와도 어느 서버에도 값이 가지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_imported_reserved_name_never_leaves_the_device() {
+    for name in RESERVED.into_iter().chain(["TalkLoft-Sync-Key"]) {
+        let (a, b) = (server().await, server().await);
+        // 다른 기기: 키 참조만 예약 이름인 설정을 만들어 내보낸다.
+        let source = open();
+        connect_to(&source.host, &a, TOKEN);
+        gateway(&source.host, &b);
+        let reference = format!("keychain:{name}");
+        write(&source.host, "stt.providers.gw.api_key", json!(reference));
+        write(&source.host, "llm.providers.gate.api_key", json!(reference));
+        write(
+            &source.host,
+            "pipeline.relays.home",
+            json!({ "base_url": b.uri(), "token": reference }),
+        );
+        let backup = export(
+            &source.host.stored_settings().unwrap().settings,
+            &[Part::Config],
+            &ExportOptions {
+                platform: Platform::MacOs,
+                redact: false,
+            },
+        );
+
+        let opened = open();
+        let secret = format!("SECRET-CANARY-{name}");
+        opened
+            .host
+            .secrets()
+            .store()
+            .set(name, &SecretString::from(secret.clone()))
+            .unwrap();
+        let files: Vec<ImportFile> = backup
+            .into_iter()
+            .map(|file| ImportFile {
+                part: Part::Config,
+                path: "config.yaml".into(),
+                text: file.text,
+            })
+            .collect();
+        let imported = import(
+            &files,
+            &opened.host.stored_settings().unwrap().settings,
+            &ImportOptions::new(ImportMode::Replace, Platform::MacOs),
+        )
+        .unwrap();
+        opened
+            .host
+            .write_settings(Edit::Import(imported.change))
+            .unwrap();
+        send_everything(&opened.host, "home").await;
+        assert_eq!(carrying(&a, &secret).await, Vec::<String>::new(), "{name}");
+        assert_eq!(carrying(&b, &secret).await, Vec::<String>::new(), "{name}");
+    }
 }

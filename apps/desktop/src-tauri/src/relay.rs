@@ -24,7 +24,7 @@ use talkloft_runtime::relay::relay_proto::{
     Destination, RelayInfo, Retention, UpstreamRole, UpstreamStatus, UriError,
 };
 use talkloft_runtime::relay::{
-    self as host_relay, PipelineDisclosure, RelayLinkError, RelaySettings,
+    self as host_relay, PipelineDisclosure, RelayLinkError, RelaySettings, SyncReleased,
 };
 use talkloft_runtime::settings::{Edit, LoadedSettings};
 use talkloft_runtime::sync::{RelayOffer, RelayOfferFailure};
@@ -816,7 +816,7 @@ pub fn shared_relays(target: &impl RelaySettings) -> Result<Vec<String>> {
 /// 그 릴레이를 모두 끊는다. 동기화를 끊기 전에 부른다.
 pub fn release_synced_relays(
     target: &impl RelaySettings,
-) -> std::result::Result<Vec<String>, RelayBlocked> {
+) -> std::result::Result<SyncReleased, RelayBlocked> {
     host_relay::release_synced(target).map_err(|failed| RelayBlocked {
         released: failed.released,
         ..blocked(failed.error)
@@ -830,6 +830,8 @@ pub enum SyncDisconnectView {
     Disconnected {
         /// 서버에서 이 기기를 해제했다.
         revoked: bool,
+        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        keyless_providers: Vec<String>,
     },
     /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. 「그래도 끊기」(`force`)로 끊을 수 있다.
     RelayBlocked {
@@ -841,13 +843,15 @@ pub enum SyncDisconnectView {
         error: CommandError,
         /// 이미 끊은 릴레이.
         relays: Vec<String>,
+        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        keyless_providers: Vec<String>,
     },
 }
 
 /// 릴레이를 먼저 끊고(끊고 나면 견줄 토큰이 없다) 동기화를 끊는다. `force` 면 릴레이를 못 끊어도 이어 간다.
 pub async fn disconnect_releasing_relays(
     force: bool,
-    release: impl Future<Output = Result<std::result::Result<Vec<String>, RelayBlocked>>>,
+    release: impl Future<Output = Result<std::result::Result<SyncReleased, RelayBlocked>>>,
     disconnect: impl Future<Output = Result<bool>>,
 ) -> Result<SyncDisconnectView> {
     let released = match release.await? {
@@ -861,15 +865,29 @@ pub async fn disconnect_releasing_relays(
                 return Ok(SyncDisconnectView::RelayBlocked { error, errors });
             }
             tracing::warn!(kind = ?error, "sync disconnect goes on with a relay token left");
-            released
+            SyncReleased {
+                relays: released,
+                ..SyncReleased::default()
+            }
         }
     };
+    let SyncReleased {
+        relays,
+        keyless_providers,
+        ..
+    } = released;
     match disconnect.await {
-        Ok(revoked) => Ok(SyncDisconnectView::Disconnected { revoked }),
-        Err(error) if !released.is_empty() => Ok(SyncDisconnectView::SyncFailed {
-            error,
-            relays: released,
+        Ok(revoked) => Ok(SyncDisconnectView::Disconnected {
+            revoked,
+            keyless_providers,
         }),
+        Err(error) if !relays.is_empty() || !keyless_providers.is_empty() => {
+            Ok(SyncDisconnectView::SyncFailed {
+                error,
+                relays,
+                keyless_providers,
+            })
+        }
         Err(error) => Err(error),
     }
 }

@@ -13,6 +13,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use talkloft_host::relay::{RelayLinkError, SyncReleased};
 
 use secrecy::SecretString;
 use talkloft_host::Host;
@@ -225,11 +226,18 @@ pub enum SyncDisconnectView {
     Disconnected {
         /// 서버에서 이 기기를 해제했다.
         revoked: bool,
+        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        keyless_providers: Vec<String>,
     },
     /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다.
     RelayBlocked { cause: SyncRelayBlock },
     /// 릴레이를 끊은 뒤 동기화를 끊지 못했다. `code` 는 동기화 오류의 종류, `relays` 는 이미 끊은 릴레이다.
-    SyncFailed { code: String, relays: Vec<String> },
+    SyncFailed {
+        code: String,
+        relays: Vec<String>,
+        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        keyless_providers: Vec<String>,
+    },
 }
 
 /// 기기 목록과 「해제 뒤 키 교체」 권고(D-79).
@@ -769,41 +777,66 @@ impl TalkloftCore {
                 let blocking_host = Arc::clone(&host);
                 let (released, failed) = tokio::task::spawn_blocking(move || {
                     match host_relay::release_synced(&*blocking_host) {
-                        Ok(released) => (released, None),
-                        Err(failed) => (failed.released, Some(relay::link_error(failed.error))),
+                        Ok(released) => {
+                            // 설정을 쓰지 않고 토큰만 지웠으면 구성이 앞 토큰을 쥐고 있다.
+                            if released.removed_copies {
+                                blocking_host.reload();
+                            }
+                            (released, None)
+                        }
+                        Err(failed) => {
+                            let cause = match failed.error {
+                                RelayLinkError::Secret(_) | RelayLinkError::Restore(_) => {
+                                    SyncRelayBlock::Secret
+                                }
+                                _ => SyncRelayBlock::Settings,
+                            };
+                            let released = SyncReleased {
+                                relays: failed.released,
+                                ..SyncReleased::default()
+                            };
+                            (released, Some((cause, relay::link_error(failed.error))))
+                        }
                     }
                 })
                 .await?;
-                if let Some(error) = failed {
+                if let Some((cause, _)) = failed {
                     if !force {
-                        let cause = match error {
-                            TalkloftError::Auth { .. } => SyncRelayBlock::Secret,
-                            _ => SyncRelayBlock::Settings,
-                        };
                         return Ok(Err(SyncDisconnectView::RelayBlocked { cause }));
                     }
                     tracing::warn!("sync disconnect goes on with a relay token left");
                 }
+                let SyncReleased {
+                    relays,
+                    keyless_providers,
+                    ..
+                } = released;
                 match driver(&host)?.disconnect().await.map_err(problem) {
-                    Ok(revoked) => Ok(Ok(revoked)),
-                    Err(TalkloftError::Sync { code }) if !released.is_empty() => {
+                    Ok(revoked) => Ok(Ok((revoked, keyless_providers))),
+                    Err(TalkloftError::Sync { code })
+                        if !relays.is_empty() || !keyless_providers.is_empty() =>
+                    {
                         Ok(Err(SyncDisconnectView::SyncFailed {
                             code,
-                            relays: released,
+                            relays,
+                            keyless_providers,
                         }))
                     }
                     Err(error) => Err(error),
                 }
             })
             .await?;
-        let revoked = match done {
-            Ok(revoked) => revoked,
+        let (revoked, keyless_providers) = match done {
+            Ok(done) => done,
             Err(view) => return Ok(view),
         };
         self.sync_state()
             .first_pending
             .store(false, Ordering::SeqCst);
-        Ok(SyncDisconnectView::Disconnected { revoked })
+        Ok(SyncDisconnectView::Disconnected {
+            revoked,
+            keyless_providers,
+        })
     }
 }
 

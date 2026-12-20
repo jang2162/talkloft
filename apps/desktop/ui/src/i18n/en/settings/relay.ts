@@ -59,6 +59,8 @@ export const relay = {
       unknown_relay: "No relay is connected.",
       missing_token: "The relay token isn't in the keychain. Reconnect with the connection link.",
       token_other_server: common.tokenOtherServer,
+      secret_name_reserved: common.secretNameReserved,
+      token_unreadable: common.tokenUnreadable,
       invalid_address: "The relay address can't be used.",
       unauthorized: "The relay refused the token (revoked or wrong). Reconnect with a new connection link.",
       connect: "Can't reach the relay.",

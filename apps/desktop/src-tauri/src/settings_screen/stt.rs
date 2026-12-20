@@ -623,6 +623,10 @@ pub enum RemoteCheck {
     NotConfigured,
     /// 주소가 릴레이 토큰을 받은 서버가 아니라 보내지 않았다(D-93).
     TokenOtherServer,
+    /// 키 이름이 앱이 쓰는 자리다(D-94).
+    SecretNameReserved,
+    /// 릴레이 토큰을 읽지 못했다.
+    TokenUnreadable,
 }
 
 impl From<SttCheck> for RemoteCheck {
@@ -657,10 +661,14 @@ pub fn check_request(
 /// 명령의 뒤 절반: 보내고 화면 분류로 옮긴다. 요청이 없으면 「원격 서버를 먼저 저장한다」다. 누를 때만 부른다(규칙 11).
 pub async fn send_check(request: Option<SttCheckRequest>) -> RemoteCheck {
     match request {
-        Some(request) => request
-            .send()
-            .await
-            .map_or(RemoteCheck::TokenOtherServer, RemoteCheck::from),
+        Some(request) => match request.send().await {
+            Ok(check) => RemoteCheck::from(check),
+            Err(refused) => match refused.0 {
+                "secret_name_reserved" => RemoteCheck::SecretNameReserved,
+                "token_unreadable" => RemoteCheck::TokenUnreadable,
+                _ => RemoteCheck::TokenOtherServer,
+            },
+        },
         None => RemoteCheck::NotConfigured,
     }
 }

@@ -194,10 +194,13 @@ export function disconnectOutcome(
     const reason = result.errors.map((e) => fieldErrorText(e)).join(" ") || commandErrorText(result.error);
     return { kind: "blocked", text: reason };
   }
+  const keyless = result.keyless_providers.length > 0 ? [text.keysRemoved(result.keyless_providers.join(", "))] : [];
   if (result.status === "sync_failed") {
-    return { kind: "failed", text: text.syncFailed(commandErrorText(result.error), result.relays.join(", ")) };
+    const reason = commandErrorText(result.error);
+    const failed = result.relays.length > 0 ? text.syncFailed(reason, result.relays.join(", ")) : `${reason}.`;
+    return { kind: "failed", text: [failed, ...keyless].join(" ") };
   }
-  const lines = [result.revoked ? text.done : text.doneNotRevoked];
+  const lines = [result.revoked ? text.done : text.doneNotRevoked, ...keyless];
   if (force) lines.push(text.tokenMayRemain);
   return { kind: "done", text: lines.join(" ") };
 }

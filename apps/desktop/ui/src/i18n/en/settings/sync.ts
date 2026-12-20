@@ -192,5 +192,6 @@ export const sync = {
     tokenMayRemain: "A relay token may remain on this device. Check the “Relay” screen.",
     done: "Disconnected.",
     doneNotRevoked: "Cleared on this device. The server could not be reached, so it may still list this device.",
+    keysRemoved: (names: string) => `The key for providers (${names}) was removed.`,
   },
 } satisfies Messages["sync"];

@@ -658,7 +658,7 @@ fn disconnecting_sync_takes_the_shared_relay_with_it() {
     .unwrap();
     opened.write("pipeline.mode", json!("integrated"));
     assert_eq!(synced_relays(&opened.host).unwrap(), ["home"]);
-    assert_eq!(disconnect_synced(&opened.host).unwrap(), ["home"]);
+    assert_eq!(disconnect_synced(&opened.host).unwrap().relays, ["home"]);
     let pipeline = opened.pipeline();
     assert_eq!(pipeline["mode"], "steps");
     assert_eq!(pipeline.get("relay"), None);
@@ -675,7 +675,10 @@ fn a_token_that_cannot_be_read_is_an_error_not_an_empty_list() {
     for name in [crate::sync::SYNC_TOKEN_SECRET, "relay-home"] {
         put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
         opened.store.lock(Some(name));
-        for result in [synced_relays(&opened.host), disconnect_synced(&opened.host)] {
+        for result in [
+            synced_relays(&opened.host),
+            disconnect_synced(&opened.host).map(|done| done.relays),
+        ] {
             assert!(
                 matches!(result, Err(RelayLinkError::Secret(_))),
                 "{name} {result:?}"
@@ -868,7 +871,7 @@ fn a_disconnect_that_fails_halfway_can_be_run_again() {
     assert!(matches!(error, RelayLinkError::Write(_)), "{error:?}");
     assert_eq!(opened.token("relay-home").as_deref(), Some(TOKEN));
 
-    assert_eq!(disconnect_synced(&opened.host).unwrap(), ["home"]);
+    assert_eq!(disconnect_synced(&opened.host).unwrap().relays, ["home"]);
     assert_eq!(opened.token("relay-home"), None);
 }
 
@@ -1148,8 +1151,14 @@ fn disconnecting_sync_also_removes_copies_the_settings_no_longer_list() {
     assert!(synced_relays(&opened.host).unwrap().is_empty());
 
     let watching = Watching::new(&opened);
-    assert!(disconnect_synced(&watching).unwrap().is_empty());
+    let done = disconnect_synced(&watching).unwrap();
+    assert!(done.relays.is_empty());
+    // 지운 것이 있으면 부른 쪽이 키를 다시 읽고, 키를 잃은 제공자를 알린다.
+    assert!(done.removed_copies);
+    assert_eq!(done.keyless_providers, ["remote"]);
     assert_eq!(*watching.writes.lock().unwrap(), 0);
+    let again = disconnect_synced(&opened.host).unwrap();
+    assert!(!again.removed_copies && again.keyless_providers.is_empty());
     for name in ["relay-Gone.x", "relay-old", "relay-home"] {
         assert_eq!(opened.token(name), None, "{name}");
     }

@@ -726,7 +726,10 @@ pub async fn sync_disconnect(shell: State<'_, Shell>, force: bool) -> Result<Syn
             blocking(move || {
                 let released = relay::release_synced_relays(&AppSettings(&services));
                 // 일부만 끊고 실패했을 수도 있어 둘 다 키 상태를 다시 읽는다.
-                if !released.as_ref().is_ok_and(Vec::is_empty) {
+                if !released
+                    .as_ref()
+                    .is_ok_and(|done| done.relays.is_empty() && !done.removed_copies)
+                {
                     services.reload_keys();
                 }
                 released

@@ -473,9 +473,9 @@ class FakeTalkloft(
         syncDisconnectFailure?.let {
             if (syncDisconnectDropsFirst) sync.disconnect()
             if (released.isEmpty()) throw TalkloftException.Sync(it)
-            return SyncDisconnectView.SyncFailed(it, released)
+            return SyncDisconnectView.SyncFailed(it, released, emptyList())
         }
-        return SyncDisconnectView.Disconnected(sync.disconnect())
+        return SyncDisconnectView.Disconnected(sync.disconnect(), emptyList())
     }
 
     // ffi relay.rs `disconnect`: 쓰이던 릴레이면 mode → steps, `pipeline.relay` 지움, 릴레이와 토큰을 지운다.

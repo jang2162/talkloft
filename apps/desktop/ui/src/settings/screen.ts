@@ -257,6 +257,10 @@ export function apiKeyText(key: ApiKeyView): { label: string; tone: Tone; reason
         tone: "error",
         reason: `${t().common.tokenOtherServer} ${text.otherServerProviders(key.other_server.join(", "))}`,
       };
+    case "reserved":
+      return { label: text.reserved, tone: "error", reason: t().common.secretNameReserved };
+    case "token_unreadable":
+      return { label: text.unreadable, tone: "error", reason: t().common.tokenUnreadable };
   }
 }
 
@@ -725,6 +729,10 @@ export function remoteCheckText(
       return { tone: "warn", text: text.notConfigured };
     case "token_other_server":
       return { tone: "error", text: t().common.tokenOtherServer };
+    case "secret_name_reserved":
+      return { tone: "error", text: t().common.secretNameReserved };
+    case "token_unreadable":
+      return { tone: "error", text: t().common.tokenUnreadable };
   }
 }
 

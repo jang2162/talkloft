@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::secrets::{SecretError, stt_destination};
+use crate::secrets::stt_destination;
 use talkloft_config::ConfigSet;
 use talkloft_config::config_file::SttProviderConfig;
 use talkloft_llm::{SecretString, SttCheck};
@@ -31,16 +31,16 @@ pub struct SttCheckRequest {
     provider: SttProviderConfig,
     language: Option<String>,
     key: Option<SecretString>,
-    /// 키를 다른 서버에서 받아 주지 않았다(D-93). 보내지 않는다.
-    other_server: bool,
+    /// 키를 주지 않은 까닭이 「키 없음」이 아니다(D-93·D-94). 보내지 않는다.
+    refused: Option<SttKeyRefused>,
 }
 
-/// 제공자의 키(릴레이 토큰)를 그 주소에서 받지 않아 확인 요청을 보내지 않았다(D-93).
+/// 제공자의 키를 쓸 수 없어 확인 요청을 보내지 않았다. 값은 [`SecretError::screen_code`] 다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TokenOtherServer;
+pub struct SttKeyRefused(pub &'static str);
 
 /// 연결 확인의 결과.
-pub type SttCheckResult = Result<SttCheck, TokenOtherServer>;
+pub type SttCheckResult = Result<SttCheck, SttKeyRefused>;
 
 // 주소(userinfo)·키를 찍지 않는다.
 impl fmt::Debug for SttCheckRequest {
@@ -63,7 +63,7 @@ impl SttCheckRequest {
             provider: provider.clone(),
             language,
             key,
-            other_server: false,
+            refused: None,
         })
     }
 
@@ -75,16 +75,19 @@ impl SttCheckRequest {
             .api_key
             .as_ref()
             .map(|reference| secrets.resolve(reference, stt_destination(provider)));
-        let other_server = matches!(key, Some(Err(SecretError::OtherServer { .. })));
+        let refused = match &key {
+            Some(Err(error)) => error.screen_code().map(SttKeyRefused),
+            _ => None,
+        };
         let mut request = Self::new(set, remote, key.and_then(Result::ok))?;
-        request.other_server = other_server;
+        request.refused = refused;
         Some(request)
     }
 
     /// 요청을 보낸다. 로그에는 분류와 상태 코드만 남긴다.
     pub async fn send(self) -> SttCheckResult {
-        if self.other_server {
-            return Err(TokenOtherServer);
+        if let Some(refused) = self.refused {
+            return Err(refused);
         }
         let check =
             talkloft_llm::check_connection(&self.provider, self.language.as_deref(), self.key)

@@ -420,8 +420,8 @@ fn check_error(relay_id: &str, failure: &RelayCheckFailure) -> TalkloftError {
     tracing::warn!(relay = relay_id, error = %failure, code = failure.code(), "relay check failed");
     match failure {
         RelayCheckFailure::UnknownRelay(_) => config_error("unknown_relay", "pipeline.relays"),
-        RelayCheckFailure::Token(SecretError::OtherServer { .. }) => config_error(
-            "token_other_server",
+        RelayCheckFailure::Token(error) if error.screen_code().is_some() => config_error(
+            failure.code(),
             format!("pipeline.relays.{relay_id}.base_url"),
         ),
         RelayCheckFailure::Token(_) => TalkloftError::Auth {

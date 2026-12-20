@@ -879,3 +879,35 @@ async fn a_changed_address_reports_another_server_not_a_missing_key() {
     assert_eq!(key.state, KeyState::OtherServer);
     assert_eq!(key.other_server_providers, ["gw"]);
 }
+
+/// 예약 이름은 「앱이 쓰는 이름」(D-94), 읽지 못한 릴레이 기록은 「토큰을 읽지 못함」이다. 둘 다 「키 없음」이 아니다.
+#[tokio::test(flavor = "multi_thread")]
+async fn reserved_names_and_unreadable_tokens_have_their_own_codes() {
+    let opened = open().await;
+    let link = "talkloft-relay:1:DeviceTokenDeviceToken01:http://127.0.0.1:1";
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(link.into()))
+        .await
+        .unwrap();
+    for name in ["talkloft-sync-key", "relay_origin.home"] {
+        assert_eq!(
+            opened
+                .core
+                .set_api_key(name.into(), TOKEN.into())
+                .await
+                .unwrap_err(),
+            config_error("secret_name_reserved", "")
+        );
+        assert_eq!(
+            opened.core.delete_api_key(name.into()).await.unwrap_err(),
+            config_error("secret_name_reserved", "")
+        );
+    }
+    crate::callbacks::SecretStore::set(&opened.secrets, "relay_origin.home".into(), "{}".into())
+        .unwrap();
+    match opened.core.check_relay(RELAY_ID.into()).await {
+        Err(TalkloftError::Config { code, .. }) => assert_eq!(code, "token_unreadable"),
+        other => panic!("{other:?}"),
+    }
+}

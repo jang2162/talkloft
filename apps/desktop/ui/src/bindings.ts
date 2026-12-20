@@ -537,6 +537,8 @@ export type CommandError =
 { kind: "expired" } | 
 /**  보안 저장소(키체인)를 읽거나 쓰지 못했다. */
 { kind: "keychain" } | 
+/**  그 이름은 앱이 제 비밀을 두는 자리라 API 키로 넣거나 지우지 않는다(D-94). */
+{ kind: "secret_name_reserved" } | 
 /**  마이크를 열지 못했다(받아쓰기 알림과 같은 까닭). */
 { kind: "microphone"; reason: NotReadyReason } | 
 /**  입력 장치 목록을 읽지 못했다. */
@@ -1023,7 +1025,11 @@ export type KeyState = { kind: "present" } |
  */
 { kind: "unreadable"; reason: string } | 
 /**  릴레이 토큰인데 쓰는 주소가 토큰을 받은 서버가 아니다(D-93). 키를 넣으라고 하지 않고 다시 연결하라고 알린다. */
-{ kind: "other_server" };
+{ kind: "other_server" } | 
+/**  앱이 제 비밀을 두는 이름이라 키로 쓰지 않는다(D-94). */
+{ kind: "reserved" } | 
+/**  릴레이 토큰(이나 그 기록)을 읽지 못했다. 다시 연결한다. */
+{ kind: "token_unreadable" };
 
 /**
  *  키를 넣거나 지운 결과: 다시 읽은 키 상태와, 키를 다시 읽어 구성을 다시 만든 결과(`Runtime::reload`). 창 안에서 한
@@ -2373,7 +2379,11 @@ export type RemoteCheck =
 /**  원격 서버를 저장하지 않았다. */
 { kind: "not_configured" } | 
 /**  주소가 릴레이 토큰을 받은 서버가 아니라 보내지 않았다(D-93). */
-{ kind: "token_other_server" };
+{ kind: "token_other_server" } | 
+/**  키 이름이 앱이 쓰는 자리다(D-94). */
+{ kind: "secret_name_reserved" } | 
+/**  릴레이 토큰을 읽지 못했다. */
+{ kind: "token_unreadable" };
 
 /**  원격 종류 제공자 하나(프로필 「원격 서버」 목록, ID 순). */
 export type RemoteChoiceView = {
@@ -2672,13 +2682,17 @@ export type SyncDevicesView = {
 /**  동기화 끊기의 결과. */
 export type SyncDisconnectView = { status: "disconnected"; 
 /**  서버에서 이 기기를 해제했다. */
-revoked: boolean } | 
+revoked: boolean; 
+/**  설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자. */
+keyless_providers: string[] } | 
 /**  함께 끊을 릴레이를 끊지 못해 동기화를 두었다. 「그래도 끊기」(`force`)로 끊을 수 있다. */
 { status: "relay_blocked"; error: CommandError; errors: FieldError[] } | 
 /**  릴레이를 끊은 뒤 동기화를 끊지 못했다. */
 { status: "sync_failed"; error: CommandError; 
 /**  이미 끊은 릴레이. */
-relays: string[] };
+relays: string[]; 
+/**  설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자. */
+keyless_providers: string[] };
 
 export type SyncErrorView = {
 	/**  [`SyncProblem::kind`]: 화면이 문구를 고른다. */

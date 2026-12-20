@@ -205,5 +205,6 @@ export const sync = {
     tokenMayRemain: "릴레이 토큰이 이 기기에 남아 있을 수 있어요. 「릴레이」 화면에서 확인하세요.",
     done: "연결을 끊었어요.",
     doneNotRevoked: "이 기기 쪽은 지웠어요. 서버에 닿지 못해 서버의 기기 목록에는 남아 있을 수 있어요.",
+    keysRemoved: (names: string) => `제공자(${names})의 키는 지워졌어요.`,
   },
 };

@@ -20,6 +20,12 @@ enum class ReadinessItem(val target: Dest) {
 
     /** 릴레이 토큰을 받은 서버가 아닌 주소를 쓴다(D-93). 키를 넣는 것이 아니라 다시 연결한다. */
     KEY_OTHER_SERVER(Dest.Relay),
+
+    /** 릴레이 토큰(이나 받은 서버의 기록)을 읽지 못했다. 다시 연결한다. */
+    KEY_TOKEN_UNREADABLE(Dest.Relay),
+
+    /** 키 이름이 앱이 쓰는 자리다(D-94). */
+    KEY_NAME_RESERVED(Dest.Stt),
     RELAY_UNREACHABLE(Dest.Relay),
 
     /** 동기화에 할 일(해제된 기기, 판이 다름, 키가 없거나 다른 기기가 바꿈, 하루 넘게 실패 — host `needs_attention`). */
@@ -43,9 +49,18 @@ class ReadinessInput(
     val relayReachable: Boolean?,
     /** 동기화 상태(설정 DB 만 읽은 것). 읽지 못했으면 `null` — 동기화 줄을 보이지 않는다. */
     val sync: SyncStatusView? = null,
-    /** 통합 처리 릴레이의 연결 확인이 `token_other_server` 였는가. */
-    val relayOtherServer: Boolean = false,
+    /** 통합 처리 릴레이의 연결 확인이 낸 키 까닭([RELAY_KEY_CODES] 가운데 하나). */
+    val relayKeyCode: String? = null,
 )
+
+/** 「키 없음」과 가르는 까닭: 연결 확인의 코드, 키 상태, 준비 상태 줄. */
+private val KEY_PROBLEMS = listOf(
+    Triple("token_other_server", KeyState.OTHER_SERVER, ReadinessItem.KEY_OTHER_SERVER),
+    Triple("token_unreadable", KeyState.TOKEN_UNREADABLE, ReadinessItem.KEY_TOKEN_UNREADABLE),
+    Triple("secret_name_reserved", KeyState.RESERVED, ReadinessItem.KEY_NAME_RESERVED),
+)
+
+val RELAY_KEY_CODES: Set<String> = KEY_PROBLEMS.map { it.first }.toSet()
 
 /** 받아쓸 수 있는 STT 가 이 기기 설정에 있는가: 기기 `stt.remote` 의 원격 제공자, 또는 통합 처리 릴레이. */
 fun hasStt(settings: DeviceSettingsView, pipeline: PipelineSettingsView): Boolean {
@@ -61,7 +76,9 @@ fun readiness(input: ReadinessInput): List<ReadinessItem> = buildList {
     val sttKey = input.settings.sttProviders.firstOrNull { it.id == input.settings.sttRemote }?.keyName
     if (sttKey != null && input.keys.any { it.name == sttKey && it.state == KeyState.MISSING }) add(ReadinessItem.STT_KEY_MISSING)
     if (input.keys.any { it.state == KeyState.UNREADABLE }) add(ReadinessItem.KEY_UNREADABLE)
-    if (input.relayOtherServer || input.keys.any { it.state == KeyState.OTHER_SERVER }) add(ReadinessItem.KEY_OTHER_SERVER)
+    for ((code, state, item) in KEY_PROBLEMS) {
+        if (input.relayKeyCode == code || input.keys.any { it.state == state }) add(item)
+    }
     if (input.relayReachable == false) add(ReadinessItem.RELAY_UNREACHABLE)
     val sync = input.sync?.takeIf { it.connection != null } ?: return@buildList
     if (sync.needsAttention) add(ReadinessItem.SYNC_ATTENTION)

@@ -1,3 +1,4 @@
+import { common } from "./common.ts";
 import type { Messages } from "../ko/index.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -26,6 +27,7 @@ export const errors = {
     change_unreadable: "Couldn't read the earlier values of that change",
     expired: "The preview changed in the meantime. Start over",
     keychain: "Couldn't use the secure storage (Keychain)",
+    secret_name_reserved: common.secretNameReserved,
     input_devices: "Couldn't read the list of input devices",
     open_system_settings: "Couldn't open System Settings",
     open_link: "Couldn't open it in the browser",

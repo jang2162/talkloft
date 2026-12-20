@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { setLang } from "../i18n/index.ts";
 import { ModifierSides } from "./panelKeys.ts";
 import {
+  afterChord,
   allKeys,
   appName,
   askChoiceAfter,
@@ -46,8 +47,8 @@ const key = (over = {}) => ({
   composing: false,
   ...over,
 });
-const NO_KEYS = { edit_all: null, edit_selection: null, respeak: null };
-const KEYS = { edit_all: "cmd+k", edit_selection: "cmd+j", respeak: "cmd+r" };
+const NO_KEYS = { edit_all: null, edit_selection: null, respeak: null, record: [] };
+const KEYS = { edit_all: "cmd+k", edit_selection: "cmd+j", respeak: "cmd+r", record: [] };
 const panel = (over = {}) => ({
   mode: "edit",
   busy: false,
@@ -123,7 +124,7 @@ test("panel_shortcuts_follow_the_settings", () => {
   // 한글 입력기가 켜져 있고 조합 중이어도 물리 키로 알아본다.
   assert.deepEqual(panelKey(voiceKey("k", { key: "ㅏ", composing: true }), on), { kind: "voice", purpose: "edit_all" });
   // 없앤 것은 듣지 않고, 바꾼 것은 바꾼 키만 듣는다.
-  const changed = panel({ keys: { edit_all: "ctrl+alt+e", edit_selection: null, respeak: "f5" } });
+  const changed = panel({ keys: { edit_all: "ctrl+alt+e", edit_selection: null, respeak: "f5", record: [] } });
   for (const letter of ["k", "j", "r"]) assert.equal(panelKey(voiceKey(letter), changed), null, letter);
   assert.deepEqual(panelKey(key({ key: "∑", code: "KeyE", ctrl: true, alt: true }), changed), { kind: "voice", purpose: "edit_all" });
   assert.deepEqual(panelKey(key({ key: "F5", code: "F5" }), changed), { kind: "voice", purpose: "respeak" });
@@ -317,11 +318,24 @@ test("위쪽 줄 프로필 칩: 앞 셋과 「+N」, 지금 프로필은 넘쳐�
 
 const reclean = { kind: "recleaning", profile_id: "document", profile: "문서", name_is_default: false, loading_model: false } as const;
 
+test("녹음 단축키를 누른 채 온 조작: 도는 작업이 없으면 하고, 같은 목적의 녹음이면 끝내고, 다른 작업이면 하지 않는다", () => {
+  const voice = { kind: "voice", purpose: "edit_all" } as const;
+  const insert = { kind: "insert", enter: false } as const;
+  const recording = { kind: "voice", purpose: "edit_all", stage: { kind: "recording", started_at_ms: 0, finish_key: null, held: false } } as const;
+  assert.deepEqual(afterChord(voice, null), voice);
+  assert.deepEqual(afterChord(insert, null), insert);
+  assert.deepEqual(afterChord(voice, recording), { kind: "voice_stop" });
+  assert.equal(afterChord({ kind: "voice", purpose: "respeak" }, recording), null);
+  assert.equal(afterChord(insert, recording), null);
+  assert.equal(afterChord(voice, { ...recording, stage: { kind: "transcribing" } }), null);
+  assert.equal(afterChord(insert, reclean), null);
+});
+
 test("작업 표시: 다시 정리는 프로필, 음성 수정은 목적과 단계", () => {
   assert.equal(recleanText(null), null);
   assert.equal(recleanText(reclean), "정리 중 · 문서");
   assert.equal(recleanText({ ...reclean, loading_model: true }), "모델을 올리는 중 · 문서");
-  const recording = { kind: "recording", started_at_ms: 0, finish_key: "enter" } as const;
+  const recording = { kind: "recording", started_at_ms: 0, finish_key: "enter", held: false } as const;
   assert.equal(recleanText({ kind: "voice", purpose: "append", stage: recording }), null);
   assert.equal(voiceText("respeak", recording), "다시 녹음");
   assert.equal(voiceText("append", { kind: "transcribing" }), "커서에 추가 · 받아쓰는 중");

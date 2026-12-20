@@ -20,7 +20,7 @@ function render(lang: "ko" | "en", element: unknown): string {
   }
 }
 
-const keys = { edit_all: "cmd+k", edit_selection: "cmd+j", respeak: null };
+const keys = { edit_all: "cmd+k", edit_selection: "cmd+j", respeak: null, record: [] };
 const bar = (llmOff: boolean, place: unknown = { left: 10, top: 20 }) =>
   createElement(SelectionBar, { keys, mac: true, llmOff, place, onStart: () => {} } as never);
 

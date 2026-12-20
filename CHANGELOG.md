@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Cleanup with Claude Haiku 5.5, the default API model, no longer fails on some short dictations. The model's thinking used up the output limit, so the cleaned text was cut off and Talkloft fell back to your next provider or to the text without cleanup. Talkloft now turns thinking off for this model, unless `effort` is `xhigh` or `max`.
 - Other Claude models that may think before they answer get a higher output limit.
+- In the preview panel, **right ⌘** and **right Option** now work in key combinations such as **⌘Enter** even when that key alone is a record shortcut. Before, the key started a recording, so **right ⌘** and Enter did not insert the text with the default settings. Pressing the key alone still records.
 
 ### Security
 

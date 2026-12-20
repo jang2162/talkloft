@@ -482,6 +482,12 @@ pub fn canonical_keys(keys: &str) -> Result<String, KeysError> {
     Chord::parse(keys).map(|chord| chord.to_string())
 }
 
+/// 수정 키만 쓴 단축키면 정규 표기. 다른 키의 조합에 먼저 눌린다.
+pub fn modifiers_only(keys: &str) -> Option<String> {
+    let chord = Chord::parse(keys).ok()?;
+    chord.key.is_none().then(|| chord.to_string())
+}
+
 /// 수정 키 이름이면 그 묶음과 좌우. handy-keys가 읽는 이름과 설정 표기의 좌우 접두(`right_option`)를 받는다.
 fn modifier(part: &str) -> Option<(ModifierGroup, Side)> {
     if part == "altgr" {

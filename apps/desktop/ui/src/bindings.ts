@@ -56,6 +56,8 @@ export const commands = {
 	previewVoiceStart: (purpose: EditPurpose) => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_start", { purpose })),
 	/**  그 녹음을 끝낸다. */
 	previewVoiceStop: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_stop")),
+	/**  패널이 녹음 단축키의 수정 키를 누른 채 온 다른 키를 받았다. 그 누름이 방금 시작한 녹음이 있으면 버린 뒤에 답한다. */
+	previewChord: (modified: boolean) => typedError<PreviewChord, CommandError>(__TAURI_INVOKE("preview_chord", { modified })),
 	/**  실패한 음성 수정이 알아들은 말로 다시 한다. 다시 녹음하지 않는다. */
 	previewVoiceRetry: (purpose: EditPurpose) => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_retry", { purpose })),
 	/**
@@ -1971,6 +1973,15 @@ export type PreviewBusy =
  */
 { kind: "recleaning"; profile_id: string; profile: string; name_is_default: boolean; loading_model: boolean } | { kind: "voice"; purpose: EditPurpose; stage: VoiceStage };
 
+/**  녹음 단축키의 누름이 조합이었다고 알린 답. */
+export type PreviewChord = 
+/**  녹음 단축키가 한 일이 없다. */
+"none" | 
+/**  그 누름이 시작한 녹음을 버렸다. */
+"discarded" | 
+/**  그 누름은 도는 녹음을 끝냈다. 끝난 것은 그대로다. */
+"ended";
+
 /**  명령 방식 패널의 원래 선택 텍스트. 내용이라 명령 응답으로만 보낸다. */
 export type PreviewCommand = {
 	selected_text: string,
@@ -2021,6 +2032,8 @@ export type PreviewKeys = {
 	edit_all: string | null,
 	edit_selection: string | null,
 	respeak: string | null,
+	/**  수정 키만 쓴 녹음 단축키들. 패널은 이것을 누른 채 온 키를 조합으로 본다. */
+	record: string[],
 };
 
 /**  패널에 한 번 보일 알림(D-61). */
@@ -3002,7 +3015,9 @@ export type VoiceStage = { kind: "recording";
 /**  녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다. */
 started_at_ms: number | null; 
 /**  「완료」 옆에 보일 단축키(`hotkeys.finish_recording`, 설정 표기). 없앴거나 겹쳐서 진 키면 `None`. */
-finish_key: string | null } | { kind: "transcribing" } | { kind: "cleaning"; 
+finish_key: string | null; 
+/**  수정 키만 쓴 녹음 단축키를 아직 누르고 있다. 다른 키가 이어 오면 녹음이 아니라 조합이다(`preview_chord`). */
+held: boolean } | { kind: "transcribing" } | { kind: "cleaning"; 
 /**  준비 운전을 기다린다(D-60). */
 loading_model: boolean };
 

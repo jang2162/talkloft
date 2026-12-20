@@ -89,6 +89,24 @@ test("preview_sync 는 한 번에 하나만 보내고, 그 사이 것은 마지�
   assert.equal(p.sent.length, 2);
 });
 
+test("녹음 단축키를 누르고 있는 동안에는 잠그지 않고, 떼면 잠근 글을 보낸다", async () => {
+  const p = open();
+  const recording = (held: boolean) => ({ kind: "voice", purpose: "append", stage: { kind: "recording", held } });
+  p.session.receive({ outcome: null, busy: recording(true) } as never);
+  assert.equal(p.editor.state.readOnly, false);
+  p.editor.type("!");
+  p.session.receive({ outcome: null, busy: recording(false) } as never);
+  assert.equal(p.editor.state.readOnly, true);
+  await p.releaseAll();
+  assert.deepEqual([p.last().text, p.last().locked], ["처음 글!", true]);
+  p.session.receive({ outcome: null, busy: null } as never);
+  assert.equal(p.editor.state.readOnly, false);
+  // 떼는 순간 녹음이 끝나도(`push_to_talk`) 잠근다.
+  p.session.receive({ outcome: null, busy: recording(true) } as never);
+  p.session.receive({ outcome: null, busy: BUSY } as never);
+  assert.equal(p.editor.state.readOnly, true);
+});
+
 test("보내기가 실패해도 다음 글을 보낸다", async () => {
   const sent: string[] = [];
   const session = new EditorSession(viewOf() as never, (sync) => {

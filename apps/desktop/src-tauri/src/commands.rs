@@ -13,7 +13,9 @@ use tauri::State;
 
 use crate::content_debug::ContentDebugStatus;
 use crate::diagnostics::{self, DiagnosticsExported, DiagnosticsPreview};
-use crate::dictation::{EditPurpose, PreviewSubmit, PreviewSync, PreviewTarget, PreviewView};
+use crate::dictation::{
+    EditPurpose, PreviewChord, PreviewSubmit, PreviewSync, PreviewTarget, PreviewView,
+};
 use crate::events::{EditSource, PillState, PreviewPanelState};
 use crate::history::{self, HistoryDetail, HistoryItem};
 use crate::model_setup::{self, ModelStatus};
@@ -269,6 +271,14 @@ pub async fn preview_voice_start(shell: State<'_, Shell>, purpose: EditPurpose) 
     blocking(move || dictation.preview_voice_start(purpose))
         .await?
         .map_err(CommandError::of_preview)
+}
+
+/// 패널이 녹음 단축키의 수정 키를 누른 채 온 다른 키를 받았다. 그 누름이 방금 시작한 녹음이 있으면 버린 뒤에 답한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_chord(shell: State<'_, Shell>, modified: bool) -> Result<PreviewChord> {
+    let dictation = Arc::clone(&services(&shell)?.dictation);
+    Ok(dictation.preview_chord(modified).await)
 }
 
 /// 그 녹음을 끝낸다.

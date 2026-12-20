@@ -6,11 +6,12 @@ import { useT } from "../i18n/react";
 import { Icon } from "../Icon";
 import { highlighted, type Range } from "./editor/state";
 import { TextEditor, type TextEditorHandle } from "./editor/TextEditor";
-import { ModifierSides } from "./panelKeys";
+import { chordOf, ModifierSides } from "./panelKeys";
 import { placeBar } from "./place";
 import { type Place, SelectionBar, VoiceButton } from "./SelectionBar";
 import { EditorSession } from "./session";
 import {
+  afterChord,
   allKeys,
   type AskChoice,
   askChoiceAfter,
@@ -27,6 +28,7 @@ import {
   headLine,
   type KeyCap,
   keyCaps,
+  keyHeld,
   keyTrace,
   type LocalNote,
   localNoteView,
@@ -85,6 +87,10 @@ export function Preview() {
   const commanding = useRef(false);
   const asked = useRef(0);
   const shown = useRef(0);
+  /** 마지막으로 읽은 작업. 조합을 되돌린 바로 뒤에는 화면이 아직 다시 그려지지 않았다. */
+  const busyNow = useRef<PreviewView["busy"]>(null);
+  /** 조합으로 온 키들은 온 차례대로 하나씩 한다. */
+  const chords = useRef<Promise<void>>(Promise.resolve());
 
   const close = useCallback(() => {
     session.current = null;
@@ -123,7 +129,8 @@ export function Preview() {
         setLocalNote(next.outcome?.raw ? "voice_raw" : null);
         setApplied(kind && kind !== "reclean" ? kind : null);
       }
-      if (next.busy) {
+      // 녹음 단축키를 누르고 있는 동안에는 조합일 수 있어 아무것도 지우지 않는다.
+      if (next.busy && !keyHeld(next.busy)) {
         // 작업이 글을 바꾼다. 어디에 넣을지 묻던 것은 낡는다. 녹음 단축키의 작업은 묻는 중에도 시작된다.
         session.current.hold("command", false);
         setAsk(null);
@@ -133,6 +140,7 @@ export function Preview() {
         setApplied(null);
       }
     }
+    busyNow.current = next.busy;
     setView(next);
   }, [close]);
 
@@ -179,7 +187,7 @@ export function Preview() {
     help,
     popup: status?.kind === "failed" || (bar && place !== null),
     recording: voice?.stage.kind === "recording" ? voice.purpose : null,
-    keys: view?.keys ?? { edit_all: null, edit_selection: null, respeak: null },
+    keys: view?.keys ?? { edit_all: null, edit_selection: null, respeak: null, record: [] },
   };
   const panelRef = useRef(panel);
   panelRef.current = panel;
@@ -319,6 +327,24 @@ export function Preview() {
       keyTrace(e as Event & Partial<KeyboardEvent & InputEvent>, performance.now(), panelRef.current.mode, decision),
     );
 
+  // 수정 키만 쓴 녹음 단축키를 누른 채 온 키다. 그 누름이 시작한 녹음을 Rust 가 버린 뒤에 `wanted` 를 한다. 에디터의 키는
+  // 기다리지 않고 에디터가 바로 받는다(`wanted` 가 `null`).
+  const chord = (modified: boolean, wanted: PanelAction | null) => {
+    const current = session.current;
+    const turn = async () => {
+      const r = await commands.previewChord(modified);
+      // 그 누름이 녹음을 끝냈으면 그것으로 할 일을 다 했다.
+      if (!wanted || (r.status === "ok" && r.data === "ended")) return;
+      if (r.status === "ok" && r.data === "discarded") await load();
+      if (session.current !== current) return;
+      const action = afterChord(wanted, busyNow.current);
+      if (!action) return;
+      setHelp(false);
+      actRef.current(action);
+    };
+    chords.current = chords.current.then(turn).catch(() => {});
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     const input = {
       key: e.key,
@@ -332,6 +358,21 @@ export function Preview() {
       repeat: e.repeat,
       composing: composition.current.composing(e, performance.now()),
     };
+    // `Esc` 는 조합이어도 도는 녹음을 멈추는 키다.
+    const combined =
+      e.repeat || input.key === "Escape"
+        ? null
+        : chordOf({ code: e.code, cmd: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, sides: sides.current }, panel.keys.record);
+    if (combined) {
+      const wanted = panelKey(input, { ...panelRef.current, busy: false, recording: null });
+      trace(e, wanted ? `chord_${wanted.kind}` : "chord");
+      if (wanted) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      chord(combined === "modified", wanted);
+      return;
+    }
     const action = panelKey(input, panelRef.current);
     trace(e, action?.kind ?? (input.composing ? "composing" : null));
     if (!action) return;
@@ -550,7 +591,7 @@ export function Preview() {
       ) : (
         textEditor
       )}
-      {ask && (
+      {ask && !panel.busy && (
         <div className="preview-ask" role="alertdialog" aria-label={askTargetText(ask.originalApp, ask.currentApp, names)}>
           <p>{askTargetText(ask.originalApp, ask.currentApp, names)}</p>
           <div className="preview-ask-buttons">

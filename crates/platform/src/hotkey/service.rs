@@ -53,6 +53,7 @@ enum Request {
     SetBindings(Vec<RegisteredHotkey>, Sender<Vec<RegistrationReport>>),
     SetBusy(HotkeyBusy, Sender<Vec<RegistrationReport>>),
     RecordingEnded,
+    Chord(bool, Sender<Option<Instant>>),
     Inject(HotkeyAction, KeyEdge, Instant),
     Shutdown,
 }
@@ -108,6 +109,14 @@ impl HotkeyService {
     /// 녹음이 단축키 밖(취소, 처리 실패 등)에서 끝났음을 알린다.
     pub fn recording_ended(&self) -> Result<(), HotkeyError> {
         self.send(Request::RecordingEnded)
+    }
+
+    /// 화면이 다른 키를 받았다([`HotkeyRouter::chord`]). 조합이면 [`CommandKind::Chord`](super::router::CommandKind::Chord) 를
+    /// 명령 채널로 보내고 그 `at` 을 돌려준다. 앞서 보낸 명령과 차례가 지켜지도록 결과를 직접 돌려주지 않는다.
+    pub fn chord(&self, modified: bool) -> Result<Option<Instant>, HotkeyError> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Request::Chord(modified, tx))?;
+        rx.recv().map_err(|_| HotkeyError::Stopped)
     }
 
     /// handy-keys 밖에서 받은 `action` 단축키의 눌림·뗌(Secure Input 대체 등록, `secure_input`)을 같은
@@ -206,6 +215,12 @@ fn serve<R: KeyRegistrar>(
                 let _ = reply.send(reports);
             }
             Ok(Request::RecordingEnded) => router.recording_ended(),
+            Ok(Request::Chord(modified, reply)) => {
+                let command = router.chord(modified, Instant::now());
+                let at = command.as_ref().map(|c| c.at);
+                emit(command);
+                let _ = reply.send(at);
+            }
             Ok(Request::Inject(action, edge, at)) => emit(router.on_action(&action, edge, at)),
             Ok(Request::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
@@ -326,6 +341,32 @@ mod tests {
             thread::sleep(POLL_INTERVAL);
         }
         assert!(before.elapsed() >= HELD_KEY_LIMIT);
+    }
+
+    /// 조합은 앞서 보낸 명령과 같은 채널로, 그 뒤에 간다.
+    #[test]
+    fn a_chord_follows_the_commands_before_it() {
+        let (service, registrar, received) = serve_tab();
+        service
+            .set_bindings(vec![RegisteredHotkey {
+                action: HotkeyAction::Record,
+                keys: "right_cmd".into(),
+                mode: HotkeyMode::Hybrid,
+                origin: HotkeyOrigin {
+                    file: FileKind::Config,
+                    path: KeyPath::root().key("hotkeys"),
+                },
+            }])
+            .unwrap();
+        assert_eq!(service.chord(true).unwrap(), None);
+        registrar.edge(KeyEdge::Pressed);
+        let at = service.chord(true).unwrap().expect("a chord");
+        let next = || received.recv_timeout(Duration::from_secs(1)).unwrap();
+        for kind in [CommandKind::Start, CommandKind::Chord] {
+            let command = next();
+            assert_eq!((command.kind, command.at), (kind, at));
+        }
+        assert_eq!(service.chord(true).unwrap(), None);
     }
 
     /// 실제 전역 단축키를 등록한다. 사람의 키보드 입력을 가로채므로 손으로만 돌린다.

@@ -744,6 +744,8 @@ impl Output for FakeOutput {
 struct FakeHotkeys {
     busy: Mutex<Vec<HotkeyBusy>>,
     ended: AtomicUsize,
+    /// 다음 [`HotkeyControl::chord`] 의 답.
+    chord: Mutex<Option<std::time::Instant>>,
 }
 
 impl HotkeyControl for FakeHotkeys {
@@ -753,6 +755,10 @@ impl HotkeyControl for FakeHotkeys {
 
     fn recording_ended(&self) {
         self.ended.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn chord(&self, _modified: bool) -> Option<std::time::Instant> {
+        self.chord.lock().unwrap().take()
     }
 }
 
@@ -4723,6 +4729,7 @@ async fn the_panel_shows_only_the_keys_it_listens_to() {
             // 화면은 정규형만 읽는다.
             edit_selection: Some("right_alt+shift+e".into()),
             respeak: None,
+            record: vec!["right_alt".into(), "right_cmd".into()],
         }
     );
     rig.close(processing).await;
@@ -5832,6 +5839,8 @@ struct Keyboard<'a> {
     router: HotkeyRouter<AnyKeys>,
     mode: HotkeyMode,
     now: std::time::Instant,
+    /// 라우터가 찍은 시각 → 넘긴 명령의 시각. 조합은 이것으로 앞 명령을 가리킨다.
+    sent: Vec<(std::time::Instant, std::time::Instant)>,
 }
 
 impl<'a> Keyboard<'a> {
@@ -5858,14 +5867,30 @@ impl<'a> Keyboard<'a> {
             router,
             mode,
             now,
+            sent: Vec::new(),
         }
     }
 
     fn edge(&mut self, action: &HotkeyAction, edge: KeyEdge, after_ms: u64) {
         self.now += Duration::from_millis(after_ms);
+        let command = self.router.on_action(action, edge, self.now);
+        self.send(command);
+    }
+
+    /// 화면이 그 키의 수정 키를 실은 다른 키를 받았다고 알린다.
+    fn other_key(&mut self, after_ms: u64) {
+        self.now += Duration::from_millis(after_ms);
+        let command = self.router.chord(true, self.now);
+        self.send(command);
+    }
+
+    fn send(&mut self, command: Option<HotkeyCommand>) {
         let ended = self.rig.ended();
-        if let Some(mut command) = self.router.on_action(action, edge, self.now) {
-            command.at = std::time::Instant::now();
+        if let Some(mut command) = command {
+            let sent = self.sent.iter().find(|(at, _)| *at == command.at);
+            let real = sent.map_or_else(std::time::Instant::now, |(_, real)| *real);
+            self.sent.push((command.at, real));
+            command.at = real;
             drop(self.rig.dictation.handle(&command));
         }
         if self.rig.ended() != ended {
@@ -5995,6 +6020,241 @@ async fn another_record_key_ends_a_voice_edit_started_by_a_record_key() {
             }
         }
     }
+}
+
+/// 수정 키만 쓴 두 녹음 단축키. `ctrl+alt+e` 는 조합이 되지 않는다.
+fn modifier_actions() -> [HotkeyAction; 2] {
+    let [record, profile, _] = record_actions();
+    [record, profile]
+}
+
+/// 누른 채 다른 키가 오면 조합이다. 방금 시작한 녹음은 흔적 없이 사라지고 그 키의 조작이 한 번 된다. 떼어도 아무 일이 없고
+/// 다음 누름 한 번이 새 녹음을 시작한다. 알림이 뗌보다 늦게 와도 같다.
+#[tokio::test]
+async fn a_chord_drops_the_recording_its_press_started() {
+    for mode in HOTKEY_MODES {
+        for action in modifier_actions() {
+            for late in [false, true] {
+                let what = format!("{mode:?} {action:?} late={late}");
+                let rig = preview_rig("preview", vec![slack()]);
+                let processing = rig.speak();
+                rig.wait_preview().await;
+                let mut keys = Keyboard::new(&rig, mode);
+                rig.type_text("고칠 글 둘");
+                rig.select("글");
+                // 앞 수정이 실패해 같은 말로 다시 할 수 있는 채다.
+                rig.answers(vec![llm_err(ProviderError::unavailable("http 503"))]);
+                let before = rig.ask(EditPurpose::All, ASKED).await;
+                assert!(matches!(before.note, Some(PreviewNote::VoiceFailed { .. })));
+                let recordings = rig.recordings();
+                let finished = rig.ui.finished.lock().unwrap().len();
+
+                keys.edge(&action, KeyEdge::Pressed, 1000);
+                let starts = mode != HotkeyMode::DoubleTap;
+                assert_eq!(rig.dictation.is_recording(), starts, "{what}");
+                if starts {
+                    // 화면이 잠근 글을 이미 보냈다.
+                    rig.lock_editor();
+                    assert!(held(&rig), "{what}");
+                }
+                if late {
+                    keys.edge(&action, KeyEdge::Released, 40);
+                    keys.other_key(40);
+                } else {
+                    keys.other_key(40);
+                    assert!(!rig.dictation.is_recording(), "{what}");
+                    keys.edge(&action, KeyEdge::Released, 40);
+                }
+                assert!(!rig.dictation.is_recording(), "{what}");
+                let mut after = rig.dictation.preview_view().unwrap();
+                after.revision = before.revision;
+                assert!(after == before, "{what}: 글·목적·알림이 그대로다");
+                assert_eq!(rig.recordings(), recordings + usize::from(starts), "{what}");
+
+                // 조작이 된다: 이어서 시작한 음성 수정이 그 누름의 뗌에 끝나지 않는다.
+                rig.type_text("고칠 글 둘");
+                rig.answers(vec![llm_ok("새 글")]);
+                rig.dictation.preview_voice_start(EditPurpose::All).unwrap();
+                rig.lock_editor();
+                assert!(rig.dictation.is_recording(), "{what}");
+                rig.dictation.preview_voice_stop();
+                assert_eq!(within(rig.wait_idle()).await.text, "새 글", "{what}");
+
+                let recordings = rig.recordings();
+                keys.now -= Duration::from_millis(900);
+                keys.begin(&action);
+                assert_eq!(rig.recordings(), recordings + 1, "{what}: 다음 누름 한 번");
+                assert!(rig.dictation.is_recording(), "{what}");
+                rig.dictation.preview_cancel().unwrap();
+                assert_eq!(rig.ui.finished.lock().unwrap().len(), finished, "{what}");
+                assert_eq!(
+                    rig.dictation.preview_view().unwrap().ops,
+                    [EditOpKind::Edit, EditOpKind::EditAll]
+                );
+                rig.submit(false, None).unwrap();
+                within(processing).await.unwrap();
+                assert_eq!(rig.output.pasted_texts(), vec!["새 글"], "{what}");
+                assert_eq!(rig.utterance_count(), 1, "{what}");
+            }
+        }
+    }
+}
+
+/// 패널의 녹음이 녹음 키를 누른 채인 것으로 보인다.
+fn held(rig: &Rig) -> bool {
+    matches!(
+        rig.dictation.preview_view().unwrap().busy,
+        Some(PreviewBusy::Voice {
+            stage: VoiceStage::Recording { held: true, .. },
+            ..
+        })
+    )
+}
+
+/// 다른 키 없이 떼면 조합이 아니다. 짧게 누르면 이어 녹음하고 길게 누르면 뗄 때 끝난다.
+#[tokio::test]
+async fn a_record_key_alone_still_records() {
+    for mode in HOTKEY_MODES {
+        for action in modifier_actions() {
+            let what = format!("{mode:?} {action:?}");
+            let rig = preview_rig("preview", vec![slack()]);
+            let processing = rig.speak();
+            rig.wait_preview().await;
+            let mut keys = Keyboard::new(&rig, mode);
+            keys.begin(&action);
+            rig.lock_editor();
+            assert!(rig.dictation.is_recording(), "{what}");
+            assert_eq!(held(&rig), mode == HotkeyMode::PushToTalk, "{what}");
+            // 뗀 지 오래된 뒤의 키는 그 누름의 것이 아니다.
+            if mode != HotkeyMode::PushToTalk {
+                keys.other_key(600);
+                assert!(rig.dictation.is_recording(), "{what}");
+            }
+            let recordings = rig.recordings();
+            match mode {
+                HotkeyMode::PushToTalk => keys.edge(&action, KeyEdge::Released, 900),
+                _ => keys.tap(&action),
+            }
+            rig.ended_once(recordings, &what).await;
+            assert!(
+                rig.dictation.preview_view().unwrap().outcome.is_some(),
+                "{what}"
+            );
+            rig.close(processing).await;
+        }
+    }
+}
+
+/// 오른쪽 `⌘`+`K` 로 시작한 녹음을 다시 오른쪽 `⌘`+`K` 로 끝낸다. 수정 키를 누르는 순간 끝나고, 이어 온 `K` 는 새 녹음이
+/// 아니라 같은 누름의 일부라고 답한다.
+#[tokio::test]
+async fn a_chord_whose_press_ended_a_recording_is_told_so() {
+    for mode in HOTKEY_MODES
+        .into_iter()
+        .filter(|m| *m != HotkeyMode::DoubleTap)
+    {
+        for action in modifier_actions() {
+            let what = format!("{mode:?} {action:?}");
+            let rig = preview_rig("preview", vec![slack()]);
+            let processing = rig.speak();
+            rig.wait_preview().await;
+            rig.answers(vec![llm_ok("새 글")]);
+            let mut keys = Keyboard::new(&rig, mode);
+            keys.edge(&action, KeyEdge::Pressed, 1000);
+            keys.other_key(40);
+            rig.dictation.preview_voice_start(EditPurpose::All).unwrap();
+            rig.lock_editor();
+            keys.edge(&action, KeyEdge::Released, 40);
+            assert!(rig.dictation.is_recording(), "{what}");
+            let recordings = rig.recordings();
+
+            keys.edge(&action, KeyEdge::Pressed, 100);
+            assert!(!rig.dictation.is_recording(), "{what}");
+            keys.other_key(40);
+            let answer = rig.dictation.lock().chorded.map(|(_, chord)| chord);
+            assert_eq!(answer, Some(PreviewChord::Ended), "{what}");
+            keys.edge(&action, KeyEdge::Released, 40);
+            rig.ended_once(recordings, &what).await;
+            assert_eq!(
+                rig.dictation.preview_view().unwrap().text,
+                "새 글",
+                "{what}"
+            );
+
+            keys.begin(&action);
+            assert!(rig.dictation.is_recording(), "{what}: 다음 누름 한 번");
+            rig.dictation.preview_cancel().unwrap();
+            rig.close(processing).await;
+        }
+    }
+}
+
+/// 시작하지 못하고 까닭만 알린 누름도 조합이면 그 알림을 남기지 않는다. 그 사이 글을 고쳤으면 옛 알림을 되살리지 않는다.
+#[tokio::test]
+async fn a_chord_takes_back_the_note_of_its_press() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let note = || rig.dictation.preview_view().unwrap().note;
+    let press = || {
+        let start = HotkeyCommand {
+            held: true,
+            ..edit_selection(CommandKind::Start)
+        };
+        rig.dictation.handle(&start);
+        HotkeyCommand {
+            kind: CommandKind::Chord,
+            held: false,
+            ..start
+        }
+    };
+    let chord = press();
+    assert_eq!(note(), Some(PreviewNote::NeedsSelection));
+    rig.dictation.handle(&chord);
+    assert_eq!(note(), None);
+
+    rig.answers(vec![llm_err(ProviderError::unavailable("http 503"))]);
+    let failed = rig.ask(EditPurpose::All, ASKED).await.note;
+    assert!(failed.is_some());
+    let chord = press();
+    assert_eq!(note(), Some(PreviewNote::NeedsSelection));
+    rig.type_text("그 사이 고친 글");
+    rig.dictation.handle(&chord);
+    assert_eq!(note(), None);
+    rig.close(processing).await;
+}
+
+/// 화면은 앞선 명령이 처리되고 조합까지 처리된 뒤에 답을 받는다. 마이크를 여는 중에 조합이 와도 녹음이 남지 않는다.
+#[tokio::test]
+async fn the_panel_hears_back_after_the_press_is_undone() {
+    let rig = preview_rig("preview", vec![slack()]);
+    assert_eq!(rig.dictation.preview_chord(true).await, PreviewChord::None);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    assert_eq!(rig.dictation.preview_chord(true).await, PreviewChord::None);
+
+    let start = HotkeyCommand {
+        held: true,
+        ..record(CommandKind::Start)
+    };
+    *rig.hotkeys.chord.lock().unwrap() = Some(start.at);
+    let asked = rig.dictation.preview_chord(true);
+    tokio::pin!(asked);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut asked)
+            .await
+            .is_err(),
+        "아직 처리하지 않았다"
+    );
+    rig.dictation.handle(&start);
+    rig.dictation.handle(&HotkeyCommand {
+        kind: CommandKind::Chord,
+        ..start
+    });
+    assert_eq!(within(asked).await, PreviewChord::Discarded);
+    assert!(!rig.dictation.is_recording());
+    rig.submit(false, None).unwrap();
+    within(processing).await.unwrap();
 }
 
 /// 패널이 없는 받아쓰기는 시작한 단축키로만 끝난다. 다른 녹음 단축키를 눌러도 이어지고, 시작한 키는 한 번에 끝낸다.

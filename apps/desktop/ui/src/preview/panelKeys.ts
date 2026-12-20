@@ -126,6 +126,23 @@ export function panelShortcut(pressed: Pressed, keys: PreviewKeys): EditPurpose 
   return null;
 }
 
+/**
+ * 수정 키만 쓴 녹음 단축키(`record`)를 누른 채 온 다른 키인지. 그 수정 키가 실려 있으면 `modified`, 이 이벤트로는 알 수 없으면
+ * `unknown`(`fn` 은 웹뷰에 실려 오지 않는다), 아니면 `null`. 정말 누르고 있었는지는 Rust 가 안다(`preview_chord`).
+ *
+ * 녹음 단축키의 누름 자체는 앱이 가로채 웹뷰에 오지 않으므로 그것을 따라 셀 수 없다.
+ */
+export function chordOf(pressed: Pressed, record: readonly string[]): "modified" | "unknown" | null {
+  if (SIDED.test(pressed.code)) return null;
+  const held = (part: string) => {
+    const [side, group] = part.includes("_") ? part.split("_") : [null, part];
+    return pressed[group as Modifier] && (!side || pressed.sides.allows(side, group as Modifier));
+  };
+  const keys = record.map((shortcut) => shortcut.split("+"));
+  if (keys.some((parts) => !parts.includes("fn") && parts.every(held))) return "modified";
+  return keys.some((parts) => parts.includes("fn")) ? "unknown" : null;
+}
+
 const MAC_SYMBOLS: Record<string, string> = { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };
 const OTHER_NAMES: Record<string, string> = { cmd: "Win", ctrl: "Ctrl", alt: "Alt", shift: "Shift" };
 const KEY_SYMBOLS: Record<string, string> = {

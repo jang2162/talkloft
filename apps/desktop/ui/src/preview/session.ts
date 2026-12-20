@@ -1,5 +1,6 @@
 import type { EditorState, Text, TransactionSpec } from "@codemirror/state";
 import type { PreviewOutcome, PreviewSync, PreviewView } from "../bindings";
+import { keyHeld } from "./view.ts";
 import { applyResult, type Meta, metaOf, setLocked } from "./editor/state.ts";
 
 /** 세션이 쓰는 에디터의 겉면. CodeMirror 의 `EditorView` 가 그대로 맞는다. */
@@ -114,7 +115,8 @@ export class EditorSession {
   receive(view: Pick<PreviewView, "outcome" | "busy">): "applied" | "stale" | null {
     this.latest = view.outcome;
     const result = this.apply(view.outcome);
-    const busy = view.busy !== null;
+    // 녹음 단축키를 아직 누르고 있으면 다음 키가 조합일 수 있다. 잠그면 그 편집 키가 듣지 않는다.
+    const busy = view.busy !== null && !keyHeld(view.busy);
     // 잠긴 채 다음 작업이 시작됐으면 잠기는 순간이 다시 오지 않는다. 그 작업이 글을 기다리지 않게 한 번 더 보낸다.
     if (busy && this.holds.has("task") && this.editor?.state.readOnly) this.changed();
     this.hold("task", busy);

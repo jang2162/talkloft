@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keyName, ModifierSides, panelShortcut, shortcutLabel } from "./panelKeys.ts";
+import { chordOf, keyName, ModifierSides, panelShortcut, shortcutLabel } from "./panelKeys.ts";
 
 const pressed = (code: string, over = {}) => ({
   code,
@@ -11,7 +11,7 @@ const pressed = (code: string, over = {}) => ({
   sides: new ModifierSides(),
   ...over,
 });
-const only = (keys: string) => ({ edit_all: keys, edit_selection: null, respeak: null });
+const only = (keys: string) => ({ edit_all: keys, edit_selection: null, respeak: null, record: [] });
 
 test("물리 키는 설정의 정규 이름과 맞는다", () => {
   const cases = { KeyK: "k", Digit7: "7", F13: "f13", Numpad3: "keypad3", Backspace: "delete", Delete: "forwarddelete", Comma: "comma" };
@@ -27,7 +27,7 @@ test("수정 키가 모자라거나 남으면 그 단축키가 아니다", () =>
   assert.equal(panelShortcut(pressed("KeyK", { cmd: true, shift: true, alt: true }), keys), null);
   assert.equal(panelShortcut(pressed("KeyJ", { cmd: true, shift: true }), keys), null);
   // 설정이 없앤 것은 무엇을 눌러도 아니다.
-  assert.equal(panelShortcut(pressed("KeyK", { cmd: true }), { edit_all: null, edit_selection: null, respeak: null }), null);
+  assert.equal(panelShortcut(pressed("KeyK", { cmd: true }), { edit_all: null, edit_selection: null, respeak: null, record: [] }), null);
 });
 
 test("좌우를 가른 단축키는 그쪽 키로만 듣는다", () => {
@@ -44,6 +44,27 @@ test("좌우를 가른 단축키는 그쪽 키로만 듣는다", () => {
   // 패널이 키를 받기 전부터 눌려 있던 키의 좌우는 모른다. 그때는 듣는다.
   sides.clear();
   assert.equal(press(), "edit_all");
+});
+
+test("수정 키만 쓴 녹음 단축키를 누른 채 온 다른 키만 조합이다", () => {
+  const record = ["right_alt", "right_cmd"];
+  const sides = new ModifierSides();
+  // 녹음 단축키의 누름은 앱이 가로채 오지 않는다. 좌우를 모르면 Rust 에 묻는다.
+  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), record), "modified");
+  assert.equal(chordOf(pressed("Enter", { cmd: true, shift: true, sides }), record), "modified");
+  assert.equal(chordOf(pressed("Backspace", { alt: true, sides }), record), "modified");
+  assert.equal(chordOf(pressed("KeyK", { sides }), record), null);
+  assert.equal(chordOf(pressed("ShiftLeft", { cmd: true, shift: true, sides }), record), null, "수정 키는 다른 키가 아니다");
+  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), []), null);
+  sides.note("keydown", "MetaLeft");
+  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), record), null, "왼쪽 ⌘");
+  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), ["cmd"]), "modified");
+  // 여럿을 함께 누르는 단축키는 모두 눌려야 한다.
+  assert.equal(chordOf(pressed("KeyK", { ctrl: true }), ["ctrl+alt"]), null);
+  assert.equal(chordOf(pressed("KeyK", { ctrl: true, alt: true }), ["ctrl+alt"]), "modified");
+  // `fn` 은 실려 오지 않는다.
+  assert.equal(chordOf(pressed("KeyK"), ["fn"]), "unknown");
+  assert.equal(chordOf(pressed("KeyK", { cmd: true }), ["cmd+fn"]), "unknown");
 });
 
 test("보이는 표기: macOS 는 기호, 그 밖은 이름", () => {

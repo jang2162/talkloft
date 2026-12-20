@@ -275,6 +275,10 @@ impl HotkeyControl for Hotkeys {
             let _ = service.recording_ended();
         }
     }
+
+    fn chord(&self, modified: bool) -> Option<std::time::Instant> {
+        self.lock().service.as_ref()?.chord(modified).ok()?
+    }
 }
 
 pub fn action_name(action: &HotkeyAction) -> String {

@@ -55,9 +55,10 @@ use preview::{
     newlines,
 };
 pub use preview::{
-    EditKind, EditOpKind, EditPurpose, PreviewBusy, PreviewCommand, PreviewError, PreviewHeader,
-    PreviewKeys, PreviewNote, PreviewOutcome, PreviewProfile, PreviewSubmit, PreviewSync,
-    PreviewTarget, PreviewView, ReplacementHit, TraceSummary, VoiceFailure, VoiceStage,
+    EditKind, EditOpKind, EditPurpose, PreviewBusy, PreviewChord, PreviewCommand, PreviewError,
+    PreviewHeader, PreviewKeys, PreviewNote, PreviewOutcome, PreviewProfile, PreviewSubmit,
+    PreviewSync, PreviewTarget, PreviewView, ReplacementHit, TraceSummary, VoiceFailure,
+    VoiceStage,
 };
 use selection::{ReadPolicy, SELECTION_WAIT, SelectionSlot};
 
@@ -284,6 +285,9 @@ pub trait HotkeyControl: Send + Sync {
     fn set_busy(&self, busy: HotkeyBusy);
     /// 녹음이 단축키 밖에서 끝났다(취소, 시작 실패). 녹음 단축키 상태를 처음으로 되돌린다.
     fn recording_ended(&self);
+    /// 화면이 다른 키를 받았다. 수정 키만 쓴 녹음 단축키의 누름에 이어 왔고 그 누름이 명령을 냈으면, 앞선 명령 뒤에
+    /// [`CommandKind::Chord`] 가 오고 그 `at` 을 돌려준다. `modified` 는 platform `HotkeyRouter::chord` 를 본다.
+    fn chord(&self, modified: bool) -> Option<std::time::Instant>;
 }
 
 /// 화면으로 보내는 것. 실제 구현은 Tauri 이벤트와 녹음 알약 창.
@@ -351,6 +355,8 @@ pub struct Dictation {
     recording_ended: tokio::sync::Notify,
     /// 음성 수정이 쓸 글이 정해졌다([`Dictation::wait_for_text`]).
     text_locked: tokio::sync::Notify,
+    /// 조합 하나를 처리했다([`State::chorded`]).
+    chorded: tokio::sync::Notify,
     /// 발화 하나가 기록까지 마쳤다(앱 종료가 기다린다, [`Dictation::close_preview_on_exit`]).
     settled: tokio::sync::Notify,
     /// 단축키 서비스에 마지막으로 넘긴 단계. 잠금이 넘기기를 한 번에 하나로 묶는다([`Dictation::sync_busy`]).
@@ -382,6 +388,18 @@ struct State {
     /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel` 등록)에 넣지 않는다 — 패널만 열려
     /// 있고 패널이 키를 잃었으면 `cancel` 만 등록하고(D-59) 전역 `cancel` 은 패널을 `Esc` 와 같게 닫는다.
     preview: Option<OpenPreview>,
+    /// 마지막 녹음 단축키 명령이 패널에 한 일. 그 누름이 조합이었다고 알려 오면([`CommandKind::Chord`]) 본다.
+    press: Option<(std::time::Instant, PressEffect)>,
+    /// 마지막으로 처리한 조합과 그 답([`Dictation::preview_chord`] 가 기다린다).
+    chorded: Option<(std::time::Instant, PreviewChord)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressEffect {
+    /// 음성 수정을 시작했거나, 시작하려다 까닭을 알렸다.
+    Started,
+    /// 도는 음성 수정의 녹음을 끝냈다.
+    Ended,
 }
 
 /// 처리 중인 발화 하나.
@@ -935,6 +953,7 @@ impl Dictation {
             panel_gate: Arc::new(tokio::sync::RwLock::new(())),
             recording_ended: tokio::sync::Notify::new(),
             text_locked: tokio::sync::Notify::new(),
+            chorded: tokio::sync::Notify::new(),
             settled: tokio::sync::Notify::new(),
             busy: Mutex::new(None),
             runtime,
@@ -950,16 +969,31 @@ impl Dictation {
         if matches!(command.kind, CommandKind::Start | CommandKind::StartBlocked)
             && let Some(processing) = self.end_voice_recording(Instant::from_std(command.at))
         {
+            self.lock().press = Some((command.at, PressEffect::Ended));
             return Some(processing);
         }
         match (&command.action, command.kind) {
-            (HotkeyAction::Record, CommandKind::Start) => self.start(None, false),
-            (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id), false),
-            (HotkeyAction::EditSelection, CommandKind::Start) => self.start(None, true),
-            (_, CommandKind::Stop) => self.stop(
-                Instant::from_std(command.at),
-                RecordStyle::of_stop(command.held),
-            ),
+            (HotkeyAction::Record, CommandKind::Start) => self.start(None, command),
+            (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id), command),
+            (HotkeyAction::EditSelection, CommandKind::Start) => self.start(None, command),
+            (_, CommandKind::Stop) => {
+                // 떼서 끝났으면(`held`) 녹음을 시작한 그 누름이다.
+                if !command.held {
+                    self.lock().press = Some((command.at, PressEffect::Ended));
+                }
+                self.stop(
+                    Instant::from_std(command.at),
+                    RecordStyle::of_stop(command.held),
+                )
+            }
+            (_, CommandKind::Settled) => {
+                self.settle_press(command.at);
+                None
+            }
+            (_, CommandKind::Chord) => {
+                self.undo_press(command.at);
+                None
+            }
             (HotkeyAction::Cancel, _) => {
                 self.cancel();
                 None
@@ -1004,13 +1038,105 @@ impl Dictation {
         self.lock().recording.as_ref().and_then(|a| a.partial.get())
     }
 
-    /// 녹음을 시작한다. `command` 면 선택 텍스트 명령 방식(`edit_selection`, D-20)이다 — 선택 텍스트를 읽지 못하거나
+    /// 녹음 단축키를 다른 키 없이 뗐다. 그 누름이 시작한 음성 수정은 이제 조합이 될 수 없다.
+    fn settle_press(&self, at: std::time::Instant) {
+        let panel = {
+            let mut state = self.lock();
+            let Some(open) = state.live_preview() else {
+                return;
+            };
+            let Some(PanelTaskKind::Voice {
+                stage: VoiceStage::Recording { held, .. },
+                ..
+            }) = open
+                .task
+                .as_mut()
+                .filter(|task| task.press == Some(at))
+                .map(|task| &mut task.kind)
+            else {
+                return;
+            };
+            *held = false;
+            open.id
+        };
+        self.ports.ui.preview_changed(panel);
+    }
+
+    /// 명령 `at` 을 낸 누름이 조합이었다. 그 누름이 시작한 음성 수정을 버리고 알림을 누르기 전으로 되돌린다. 이미 떼서
+    /// 받아쓰는 중이어도 같다. 끝낸 녹음은 되살리지 않는다 — 말이 끝난 뒤의 누름이다.
+    ///
+    /// 단축키 명령과 같은 줄에서 온다. 마이크를 여는 중에 조합이 와도 여는 것이 끝난 뒤에 버린다.
+    fn undo_press(self: &Arc<Self>, at: std::time::Instant) {
+        let (chord, panel, stopped) = {
+            let mut state = self.lock();
+            match state.press.take_if(|(pressed, _)| *pressed == at) {
+                None => (PreviewChord::None, None, None),
+                Some((_, PressEffect::Ended)) => (PreviewChord::Ended, None, None),
+                Some((_, PressEffect::Started)) => {
+                    let task = state.live_preview().and_then(|open| open.task.as_ref());
+                    let stopped = task
+                        .is_some_and(|task| task.press == Some(at))
+                        .then(|| state.stop_panel_task())
+                        .flatten();
+                    let panel = state.live_preview().map(|open| {
+                        open.forget_press();
+                        open.id
+                    });
+                    (PreviewChord::Discarded, panel, stopped)
+                }
+            }
+        };
+        tracing::info!(?chord, "a record key press was part of a key combination");
+        if let Some(stopped) = stopped {
+            self.panel_task_stopped(stopped);
+        } else if let Some(panel) = panel {
+            self.ports.ui.preview_changed(panel);
+        }
+        self.lock().chorded = Some((at, chord));
+        self.chorded.notify_waiters();
+    }
+
+    /// 패널이 녹음 단축키의 수정 키를 실은 다른 키를 받았다(D-92). 그 누름이 한 일을 되돌린 뒤에 답한다. 화면은 답을 받고
+    /// 그 키의 조작을 한다. `modified` 는 [`HotkeyControl::chord`] 로 간다.
+    pub async fn preview_chord(self: &Arc<Self>, modified: bool) -> PreviewChord {
+        // 패널이 닫히는 중이면 그 뒤의 누름은 보통 받아쓰기다. 건드리지 않는다.
+        if self.lock().live_preview().is_none() {
+            return PreviewChord::None;
+        }
+        let this = Arc::clone(self);
+        let asked = self
+            .runtime
+            .spawn_blocking(move || this.ports.hotkeys.chord(modified));
+        let Ok(Some(at)) = asked.await else {
+            return PreviewChord::None;
+        };
+        let handled = async {
+            loop {
+                let next = self.chorded.notified();
+                tokio::pin!(next);
+                next.as_mut().enable();
+                if let Some((_, chord)) = self.lock().chorded.filter(|(done, _)| *done == at) {
+                    return chord;
+                }
+                next.await;
+            }
+        };
+        tokio::time::timeout(CHORD_LIMIT, handled)
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!("the key combination was not handled in time");
+                PreviewChord::None
+            })
+    }
+
+    /// 녹음을 시작한다. `edit_selection` 이면 선택 텍스트 명령 방식(D-20)이다 — 선택 텍스트를 읽지 못하거나
     /// 시작할 수 없는 선택이면(선택 없음·제외 앱·비밀번호 칸·길이 초과) 녹음을 기록 없이 버리고 알린다(D-66).
     fn start(
         self: &Arc<Self>,
         forced: Option<&str>,
-        command: bool,
+        pressed: &HotkeyCommand,
     ) -> Option<JoinHandle<Processed>> {
+        let command = pressed.action == HotkeyAction::EditSelection;
         // 미리보기 패널이 열려 있으면 녹음 단축키(전용 단축키도)는 패널의 글을 말로 고친다(D-61). 패널이 키를 잃었어도
         // 같다. 프로필은 원래 발화의 것이다. 명령 단축키는 패널의 선택영역 수정이다(D-92).
         let panel = {
@@ -1019,13 +1145,17 @@ impl Dictation {
                 return None;
             }
             let panel = state.preview.is_some();
+            state.press = panel.then_some((pressed.at, PressEffect::Started));
+            if let Some(open) = state.preview.as_mut() {
+                open.remember_before_press();
+            }
             // 패널이 없는 것을 본 잠금 안에서 자리를 잡는다. 마이크를 여는 동안 앞 발화의 패널이 열리지 않는다.
             state.starting = !panel;
             panel
         };
         if panel {
             let purpose = command.then_some(EditPurpose::Selection);
-            if let Err(error) = self.start_voice(purpose) {
+            if let Err(error) = self.start_voice(purpose, Some(pressed)) {
                 tracing::info!(%error, "voice edit not started");
                 self.ports.hotkeys.recording_ended();
             }
@@ -2208,6 +2338,7 @@ impl Dictation {
             outcome: None,
             note: None,
             failed: None,
+            before_press: None,
             behind: Vec::new(),
             generation: 0,
         };
@@ -2945,7 +3076,7 @@ impl Dictation {
     /// 패널의 단추·단축키로 음성 수정을 시작한다(D-92). 지금 할 수 없는 목적이면 녹음하지 않고 패널에 까닭을 보인다.
     pub fn preview_voice_start(self: &Arc<Self>, purpose: EditPurpose) -> Result<(), PreviewError> {
         let _entered = self.entered();
-        self.start_voice(Some(purpose))
+        self.start_voice(Some(purpose), None)
     }
 
     /// 실패한 음성 수정이 알아들은 말로 `purpose` 를 다시 한다. 다시 녹음하지 않는다. 글과 선택은 지금 것이다.
@@ -3009,8 +3140,13 @@ impl Dictation {
     }
 
     /// 음성 수정의 녹음을 시작한다(D-61). 원래 발화의 구성·프로필로 받아쓴다. `purpose` 가 없으면(녹음 단축키) 선택이 있는지로
-    /// 정한다. 지금 할 수 없는 목적이거나 마이크·모델 때문에 시작하지 못하면 패널에 까닭을 알린다.
-    fn start_voice(self: &Arc<Self>, purpose: Option<EditPurpose>) -> Result<(), PreviewError> {
+    /// 정한다. `pressed` 는 시작한 녹음 단축키다. 지금 할 수 없는 목적이거나 마이크·모델 때문에 시작하지 못하면 패널에 까닭을
+    /// 알린다.
+    fn start_voice(
+        self: &Arc<Self>,
+        purpose: Option<EditPurpose>,
+        pressed: Option<&HotkeyCommand>,
+    ) -> Result<(), PreviewError> {
         let now = (self.ctx.assembly)();
         let (origin, id, edit) = {
             let mut state = self.lock();
@@ -3116,10 +3252,14 @@ impl Dictation {
                     stage: VoiceStage::Recording {
                         started_at_ms: active.started_at_ms,
                         finish_key: active.keys.finish.clone(),
+                        held: pressed.is_some_and(|p| p.held),
                     },
                 },
                 active.job.cancel.clone(),
             );
+            if let Some(task) = &mut open.task {
+                task.press = pressed.map(|p| p.at);
+            }
             // `retry_last` 의 녹음은 원래 발화의 것으로 둔다 — 보통 녹음과 달리 지우지 않는다.
             state.recording = Some(active);
         }
@@ -3868,6 +4008,8 @@ const REACTIVATE_POLL: Duration = Duration::from_millis(50);
 /// 음성 수정의 녹음이 끝난 뒤 에디터가 잠긴 글을 보내기를 기다리는 상한([`Dictation::wait_for_text`]). 화면은 조합이
 /// 끝나지 않으면 그 전에 스스로 끝낸다(`TextEditor` 의 잠금).
 const TEXT_LOCK_LIMIT: Duration = Duration::from_secs(1);
+/// 조합이 처리되기를 화면이 기다리는 상한([`Dictation::preview_chord`]). 앞선 명령이 마이크를 여는 시간이 든다.
+const CHORD_LIMIT: Duration = Duration::from_secs(3);
 
 /// 처리 작업이 `settle` 에 닿지 못하고 끝나면(패닉) 그 발화를 정리한다. 안 그러면 처리 중으로 남아 `retry_last` 가
 /// 앱을 다시 켤 때까지 무시되고 단축키가 바쁨으로 남는다. 알림은 띄우지 않는다(무엇이 잘못됐는지 모른다).

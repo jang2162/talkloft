@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
 
-use talkloft_config::hotkey::{PanelAction, canonical_keys};
+use talkloft_config::HotkeyAction;
+use talkloft_config::hotkey::{PanelAction, canonical_keys, modifiers_only};
 use talkloft_core::preview::CleanedInput;
 use talkloft_core::{
     CancelToken, EditTarget, ErrorKind, FallbackReason, LlmOutput, LlmTrace, ProfileChoice,
@@ -48,6 +49,8 @@ pub(super) struct OpenPreview {
     pub note: Option<PreviewNote>,
     /// 마지막 음성 수정이 실패했으면 그것. 같은 말로 다시 실행하려고 다음 작업이나 다음 직접 입력까지만 쥔다.
     pub failed: Option<FailedVoice>,
+    /// 마지막으로 녹음 단축키를 누르기 전의 알림. 그 누름이 조합이었으면 되돌린다.
+    pub before_press: Option<BeforePress>,
     /// 패널이 열린 동안 끝난 다른 발화의 알림. 알약은 패널을 덮으므로 여기에 보인다.
     pub behind: Vec<Notice>,
     /// 패널 작업마다 하나씩 늘린다. 끝난 작업이 그 사이 시작된 다른 작업의 자리를 덮지 않게 한다.
@@ -130,7 +133,16 @@ pub(super) fn utf16_len(text: &str) -> u32 {
     u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
+/// 녹음 단축키를 누르기 전의 알림([`OpenPreview::note`]·[`OpenPreview::failed`]).
+pub(super) struct BeforePress {
+    note: Option<PreviewNote>,
+    failed: Option<FailedVoice>,
+    /// 그때까지 본 결과([`PreviewOutcome::seq`]). 그 뒤에 글이 바뀌었으면 되돌리지 않는다.
+    seq: u32,
+}
+
 /// 글을 바꾸지 못하고 끝난 음성 수정.
+#[derive(Clone)]
 pub(super) struct FailedVoice {
     /// 그 작업의 [`PanelTask::generation`].
     pub turn: u64,
@@ -211,6 +223,8 @@ pub(super) struct PanelTask {
     pub kind: PanelTaskKind,
     pub cancel: CancelToken,
     pub generation: u64,
+    /// 녹음 단축키가 시작했으면 그 명령의 시각(`HotkeyCommand::at`).
+    pub press: Option<std::time::Instant>,
     /// 바꿀 글과 자리가 정해졌다. 이 뒤로 이 작업이 끝날 때까지 온 글은 받지 않는다.
     pub frozen: bool,
 }
@@ -447,6 +461,8 @@ pub enum VoiceStage {
         started_at_ms: f64,
         /// 「완료」 옆에 보일 단축키(`hotkeys.finish_recording`, 설정 표기). 없앴거나 겹쳐서 진 키면 `None`.
         finish_key: Option<String>,
+        /// 수정 키만 쓴 녹음 단축키를 아직 누르고 있다. 다른 키가 이어 오면 녹음이 아니라 조합이다(`preview_chord`).
+        held: bool,
     },
     Transcribing,
     Cleaning {
@@ -517,11 +533,41 @@ pub struct PreviewKeys {
     pub edit_all: Option<String>,
     pub edit_selection: Option<String>,
     pub respeak: Option<String>,
+    /// 수정 키만 쓴 녹음 단축키들. 패널은 이것을 누른 채 온 키를 조합으로 본다.
+    pub record: Vec<String>,
+}
+
+/// 녹음 단축키의 누름이 조합이었다고 알린 답.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewChord {
+    /// 녹음 단축키가 한 일이 없다.
+    None,
+    /// 그 누름이 시작한 녹음을 버렸다.
+    Discarded,
+    /// 그 누름은 도는 녹음을 끝냈다. 끝난 것은 그대로다.
+    Ended,
 }
 
 impl PreviewKeys {
     pub(super) fn of(assembly: &Assembly) -> Self {
-        let mut keys = Self::default();
+        let mut keys = Self {
+            record: assembly
+                .config()
+                .hotkeys()
+                .into_iter()
+                .filter(|hotkey| {
+                    matches!(
+                        hotkey.action,
+                        HotkeyAction::Record
+                            | HotkeyAction::Profile(_)
+                            | HotkeyAction::EditSelection
+                    )
+                })
+                .filter_map(|hotkey| modifiers_only(&hotkey.keys))
+                .collect(),
+            ..Self::default()
+        };
         for hotkey in assembly.config().panel_hotkeys().active {
             let slot = match hotkey.action {
                 PanelAction::EditAll => &mut keys.edit_all,
@@ -738,12 +784,18 @@ impl OpenPreview {
         let mut view_changed = result != self.draft.result;
         if sync.text != *self.draft.text.expose() {
             view_changed |= self.note.take().is_some() | self.failed.take().is_some();
+            self.before_press = None;
         }
         let selected = sync.from < sync.to;
         if selected != self.has_selection() {
             // 실패한 말로 할 수 있는 목적이 선택에 따라 다르다.
             view_changed |= self.failed.is_some();
             if selected {
+                if let Some(before) = &mut self.before_press {
+                    before
+                        .note
+                        .take_if(|note| *note == PreviewNote::NeedsSelection);
+                }
                 view_changed |= self
                     .note
                     .take_if(|note| *note == PreviewNote::NeedsSelection)
@@ -878,6 +930,7 @@ impl OpenPreview {
             kind,
             cancel,
             generation: self.generation,
+            press: None,
             frozen: false,
         });
         if self.draft.locked {
@@ -897,6 +950,23 @@ impl OpenPreview {
     pub(super) fn end_task(&mut self) -> Option<PanelTask> {
         self.draft.locked = false;
         self.task.take()
+    }
+
+    pub(super) fn remember_before_press(&mut self) {
+        self.before_press = Some(BeforePress {
+            note: self.note.clone(),
+            failed: self.failed.clone(),
+            seq: self.outcome.as_ref().map_or(0, |o| o.seq),
+        });
+    }
+
+    /// 알림을 녹음 단축키를 누르기 전으로 되돌린다.
+    pub(super) fn forget_press(&mut self) {
+        let seq = self.outcome.as_ref().map_or(0, |o| o.seq);
+        if let Some(before) = self.before_press.take_if(|before| before.seq == seq) {
+            self.note = before.note;
+            self.failed = before.failed;
+        }
     }
 
     /// 지금 음성 수정을 실패로 끝낸다. 글은 그대로다.

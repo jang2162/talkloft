@@ -512,7 +512,15 @@ async fn a_server_without_a_relay_offers_nothing() {
         other.core.sync_relay_offer().await.unwrap_err(),
         sync_error("not_connected")
     );
-    assert!(other.core.sync_shared_relays().await.unwrap().is_empty());
+    assert!(
+        other
+            .core
+            .sync_shared_relays()
+            .await
+            .unwrap()
+            .relays
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -530,7 +538,10 @@ async fn using_the_sync_relay_copies_the_token_and_disconnecting_sync_removes_it
         device.secrets.value("relay-home"),
         device.secrets.value("talkloft-sync-device-token")
     );
-    assert_eq!(device.core.sync_shared_relays().await.unwrap(), ["home"]);
+    assert_eq!(
+        device.core.sync_shared_relays().await.unwrap().relays,
+        ["home"]
+    );
     // 릴레이를 먼저 끊는다 — 동기화를 먼저 끊으면 견줄 토큰이 없어 사본이 남는다.
     assert_eq!(
         device.core.sync_disconnect(false).await.unwrap(),
@@ -614,7 +625,8 @@ async fn an_unreadable_relay_token_blocks_disconnecting_sync_until_forced() {
     assert_eq!(
         device.core.sync_disconnect(false).await.unwrap(),
         SyncDisconnectView::RelayBlocked {
-            cause: SyncRelayBlock::Secret
+            cause: SyncRelayBlock::Secret,
+            keyless_providers: Vec::new()
         }
     );
     assert!(device.core.sync_status().unwrap().connection.is_some());
@@ -628,6 +640,70 @@ async fn an_unreadable_relay_token_blocks_disconnecting_sync_until_forced() {
     assert_eq!(device.core.sync_status().unwrap().connection, None);
     // 릴레이 토큰은 이 기기에 남는다.
     assert!(device.secrets.value("relay-home").is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_relay_is_in_use_only_while_its_token_goes_there_and_disconnecting_names_who_loses_it()
+{
+    let server = Server::start();
+    let device = connected(&server).await;
+    assert!(!device.core.sync_relay_in_use().await.unwrap());
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(device.core.sync_relay_in_use().await.unwrap());
+    // 릴레이 주소만 바뀌면 토큰을 보내지 않으므로 「쓰는 중」이 아니고, 다시 쓰면 돌아온다.
+    device
+        .core
+        .set_setting(
+            "pipeline.relays.home.base_url".into(),
+            SettingValue::Text {
+                value: "https://old.example.com".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!device.core.sync_relay_in_use().await.unwrap());
+    device.core.sync_use_relay("home".into()).await.unwrap();
+    assert!(device.core.sync_relay_in_use().await.unwrap());
+
+    device
+        .core
+        .set_setting(
+            "llm.providers.gw".into(),
+            SettingValue::Map {
+                entries: [
+                    ("type", "openai_compatible"),
+                    ("base_url", server.url.as_str()),
+                    ("model", "m"),
+                    ("api_key", "keychain:relay-home"),
+                ]
+                .into_iter()
+                .map(|(key, value)| SettingEntry {
+                    key: key.to_owned(),
+                    value: SettingValue::Text {
+                        value: value.to_owned(),
+                    },
+                })
+                .collect(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        device
+            .core
+            .sync_shared_relays()
+            .await
+            .unwrap()
+            .keyless_providers,
+        ["gw"]
+    );
+    assert_eq!(
+        device.core.sync_disconnect(false).await.unwrap(),
+        SyncDisconnectView::Disconnected {
+            revoked: true,
+            keyless_providers: vec!["gw".into()]
+        }
+    );
 }
 
 /// 동기화 비밀(초대 코드, 복구 초대 코드, 연결 코드와 그 안의 연결 토큰·동기화 키, 보안 저장소의 동기화 키·기기 토큰,

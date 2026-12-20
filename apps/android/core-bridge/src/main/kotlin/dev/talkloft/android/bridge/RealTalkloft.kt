@@ -34,6 +34,7 @@ import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
 import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncRunView
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.SyncStatusView
@@ -209,7 +210,9 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
     override suspend fun syncDisconnect(force: Boolean): SyncDisconnectView = core.syncDisconnect(force)
     override suspend fun syncRelayOffer(): SyncRelayOfferView? = core.syncRelayOffer()
     override suspend fun syncUseRelay(relayId: String): RelayUseView = core.syncUseRelay(relayId)
-    override suspend fun syncSharedRelays(): List<String> = core.syncSharedRelays()
+    override suspend fun syncSharedRelays(): SyncSharedRelays = core.syncSharedRelays()
+
+    override suspend fun syncRelayInUse(): Boolean = core.syncRelayInUse()
 
     override fun close() = core.close()
 }

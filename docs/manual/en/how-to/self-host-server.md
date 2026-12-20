@@ -206,7 +206,7 @@ The app sends a relay token only to the server that issued it. **If the server a
 If Talkloft says **This address isn't the server that issued the token. Reconnect to the relay.**:
 
 - With a link: create a new link and paste it under **Reconnect with another link** on the **Relay** screen.
-- With the sync server's relay: press **Use the sync server's relay** on the **Relay** screen. It connects the relay to **the address that sync connected with**. The button shows when the relay in use has a different address. If the sync server's address itself changed, [connect sync again](#move-sync-to-a-new-address) first.
+- With the sync server's relay: press **Use the sync server's relay** on the **Relay** screen. It connects the relay to **the address that sync connected with**. The button shows whenever the relay in use cannot send the sync token to that address, whether the address differs or the token cannot be read. If the sync server's address itself changed, [connect sync again](#move-sync-to-a-new-address) first.
 
 Keep in mind:
 

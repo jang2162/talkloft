@@ -601,6 +601,7 @@ async fn a_sync_disconnect_releases_the_relays_first() {
                         error: CommandError::Keychain,
                         errors: Vec::new(),
                         released: Vec::new(),
+                        keyless_providers: Vec::new(),
                     })
                 } else {
                     Ok(SyncReleased::default())
@@ -644,6 +645,7 @@ async fn a_failed_sync_disconnect_says_which_relays_are_already_gone() {
             error: CommandError::SettingsWrite,
             errors: Vec::new(),
             released: home(),
+            keyless_providers: Vec::new(),
         }))
     };
     let view = disconnect_releasing_relays(true, partly, failed()).await;
@@ -700,10 +702,21 @@ fn a_half_done_release_reports_only_what_it_removed() {
     for id in ["home", "office"] {
         host_relay::connect_token(runtime.host(), id, SERVER, SecretString::from(DEVICE_TOKEN))
             .unwrap();
+        // 게이트웨이는 그때 쓰는 릴레이의 토큰을 키로 쓴다 — 먼저 끊기는 `home` 에 하나 둔다.
+        if id == "home" {
+            write(&runtime, gateway_llm_change(&set(&runtime)).unwrap());
+        }
     }
+    assert!(
+        !shared_relays(runtime.host())
+            .unwrap()
+            .keyless_providers
+            .is_empty()
+    );
     let target = WritesOnce(&runtime, std::cell::Cell::new(0));
     let failure = release_synced_relays(&target).unwrap_err();
     assert_eq!(failure.released, ["home"]);
+    assert_eq!(failure.keyless_providers, ["local"]);
 }
 
 #[test]
@@ -877,5 +890,6 @@ fn keys_are_reread_only_when_the_release_may_have_removed_one() {
         error: CommandError::Keychain,
         errors: Vec::new(),
         released: Vec::new(),
+        keyless_providers: Vec::new(),
     })));
 }

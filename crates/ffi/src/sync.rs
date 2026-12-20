@@ -220,22 +220,33 @@ pub enum SyncRelayBlock {
     Settings,
 }
 
+/// 동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncSharedRelays {
+    pub relays: Vec<String>,
+    pub keyless_providers: Vec<String>,
+}
+
 /// 「연결 끊기」의 결과.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SyncDisconnectView {
     Disconnected {
         /// 서버에서 이 기기를 해제했다.
         revoked: bool,
-        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        /// 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
         keyless_providers: Vec<String>,
     },
     /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. `force` 로 다시 부르면 끊는다.
-    RelayBlocked { cause: SyncRelayBlock },
+    RelayBlocked {
+        cause: SyncRelayBlock,
+        /// 막히기 전에 끊은 릴레이의 토큰을 키로 쓰던 제공자.
+        keyless_providers: Vec<String>,
+    },
     /// 릴레이를 끊은 뒤 동기화를 끊지 못했다. `code` 는 동기화 오류의 종류, `relays` 는 이미 끊은 릴레이다.
     SyncFailed {
         code: String,
         relays: Vec<String>,
-        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        /// 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
         keyless_providers: Vec<String>,
     },
 }
@@ -760,10 +771,22 @@ impl TalkloftCore {
         .await
     }
 
-    /// 이 기기의 동기화 토큰을 쓰는 릴레이 ID. 동기화를 끊으면 함께 끊긴다.
-    pub async fn sync_shared_relays(&self) -> Result<Vec<String>, TalkloftError> {
-        self.blocking(|host| host_relay::synced_relays(host).map_err(relay::link_error))
-            .await
+    /// 이 기기의 동기화 토큰을 쓰는 릴레이와, 동기화를 끊으면 키를 잃는 제공자.
+    pub async fn sync_shared_relays(&self) -> Result<SyncSharedRelays, TalkloftError> {
+        self.blocking(|host| {
+            host_relay::release_preview(host)
+                .map(|preview| SyncSharedRelays {
+                    relays: preview.relays,
+                    keyless_providers: preview.keyless_providers,
+                })
+                .map_err(relay::link_error)
+        })
+        .await
+    }
+
+    /// 이 서버의 릴레이를 지금 쓰는 중인가. 네트워크를 쓰지 않는다.
+    pub async fn sync_relay_in_use(&self) -> Result<bool, TalkloftError> {
+        self.blocking(|host| Ok(driver(host)?.relay_in_use())).await
     }
 
     /// 「연결 끊기」: 같은 기기 토큰을 쓰는 릴레이를 먼저 끊고(끊고 나면 견줄 토큰이 없다), 서버에 이 기기의 해제를 한 번
@@ -793,6 +816,7 @@ impl TalkloftCore {
                             };
                             let released = SyncReleased {
                                 relays: failed.released,
+                                keyless_providers: failed.keyless_providers,
                                 ..SyncReleased::default()
                             };
                             (released, Some((cause, relay::link_error(failed.error))))
@@ -802,7 +826,10 @@ impl TalkloftCore {
                 .await?;
                 if let Some((cause, _)) = failed {
                     if !force {
-                        return Ok(Err(SyncDisconnectView::RelayBlocked { cause }));
+                        return Ok(Err(SyncDisconnectView::RelayBlocked {
+                            cause,
+                            keyless_providers: released.keyless_providers,
+                        }));
                     }
                     tracing::warn!("sync disconnect goes on with a relay token left");
                 }

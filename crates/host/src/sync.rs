@@ -996,6 +996,20 @@ impl SyncDriver {
         Ok((server_url, token))
     }
 
+    /// 이 서버의 릴레이를 지금 쓰는 중인가([`crate::relay::sync_relay_in_use`]). 네트워크를 쓰지 않는다. 동기화에 연결하지
+    /// 않았거나 읽지 못하면 거짓이다.
+    pub fn relay_in_use(&self) -> bool {
+        let Ok((server_url, token)) = self.relay_credentials() else {
+            return false;
+        };
+        let Ok(store) = self.sync_store() else {
+            return false;
+        };
+        crate::settings::read_checked(&store, self.platform()).is_ok_and(|loaded| {
+            crate::relay::sync_relay_in_use(self.secrets(), &loaded.set, &server_url, &token)
+        })
+    }
+
     /// 동기화 서버에 릴레이가 있는지 기기 토큰으로 `/v1/info` 를 한 번 묻는다. 사람이 누르거나 연결하는 흐름에서만
     /// 부른다(규칙 11).
     pub async fn relay_offer(&self) -> Result<RelayOffer, RelayOfferFailure> {
@@ -1013,19 +1027,10 @@ impl SyncDriver {
         let set = crate::settings::read_checked(&self.sync_store()?, self.platform())
             .map_err(|e| SyncProblem::Store(e.to_string()))?
             .set;
-        let pipeline = &set.config.pipeline;
-        let in_use = pipeline
-            .relay
-            .as_deref()
-            .and_then(|id| pipeline.relays.get(id).map(|relay| (id, relay)));
-        let already_used = match in_use {
-            Some((id, relay)) if crate::relay::same_origin(&relay.base_url, &server_url) => self
-                .read_secret(&crate::relay::token_name(id))?
-                .is_some_and(|copy| copy.expose_secret() == token.expose_secret()),
-            _ => false,
-        };
+        let already_used =
+            crate::relay::sync_relay_in_use(self.secrets(), &set, &server_url, &token);
         Ok(RelayOffer {
-            preselected: pipeline.relay.is_none(),
+            preselected: set.config.pipeline.relay.is_none(),
             already_used,
             server_url,
             info,

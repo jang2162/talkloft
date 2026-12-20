@@ -2,6 +2,7 @@ package dev.talkloft.android.ui
 
 import org.junit.Assert.assertNotNull
 import dev.talkloft.android.R
+import dev.talkloft.ffi.SyncDisconnectView
 import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.TalkloftException
 import dev.talkloft.ffi.FirstSyncMode
@@ -225,7 +226,7 @@ class ScreensTest {
         press("onb_next")
         press("onb_skip")
         env.sync.tasks.notice.value = Notice(listOf(Message(R.string.sync_disconnect_done)), error = false)
-        env.sync.tasks.blocked.value = SyncRelayBlock.SECRET
+        env.sync.tasks.blocked.value = SyncDisconnectView.RelayBlocked(SyncRelayBlock.SECRET, emptyList())
         compose.waitForIdle()
         press("onb_skip")
         compose.waitForIdle()
@@ -565,6 +566,34 @@ class ScreensTest {
         fake.syncConnect("https://sync.example.com/invite/abc")
         fake.syncFirst(FirstSyncMode.MERGE)
         fake.sync.hasRelay = true
+    }
+
+    @Test
+    fun theRelayScreenOffersToReconnectWhenTheTokenCannotBeSent() {
+        syncedWithRelay()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayTokenUnsendable = true
+        val env = env()
+        compose.setContent { RelayScreen(fake, env) {} }
+        compose.waitForIdle()
+        click("relay_sync_ask")
+        compose.waitForIdle()
+        click("relay_sync_use")
+        compose.waitForIdle()
+        assertFalse(fake.relayTokenUnsendable)
+        compose.onNodeWithTag("relay_sync_ask").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRejectedSyncTokenDoesNotAskForANewLink() {
+        syncedWithRelay()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayCheckFailure = TalkloftException.Network("unauthorized")
+        val env = env()
+        compose.setContent { RelayScreen(fake, env) {} }
+        compose.waitForIdle()
+        compose.onNodeWithText("disconnect sync and connect again", substring = true).assertExists()
+        compose.onNodeWithText("Connect again.", substring = true).assertDoesNotExist()
     }
 
     @Test

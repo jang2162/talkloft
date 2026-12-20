@@ -25,6 +25,7 @@ import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
 import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncRunView
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.SyncStatusView
@@ -227,6 +228,9 @@ interface Talkloft : AutoCloseable {
      */
     suspend fun syncUseRelay(relayId: String): RelayUseView
 
-    /** 이 기기의 동기화 토큰을 쓰는 릴레이 ID. 동기화를 끊으면 함께 끊긴다. */
-    suspend fun syncSharedRelays(): List<String>
+    /** 이 기기의 동기화 토큰을 쓰는 릴레이와, 동기화를 끊으면 키를 잃는 제공자. */
+    suspend fun syncSharedRelays(): SyncSharedRelays
+
+    /** 동기화 서버의 릴레이를 지금 쓰는 중인가. 네트워크를 쓰지 않는다. */
+    suspend fun syncRelayInUse(): Boolean
 }

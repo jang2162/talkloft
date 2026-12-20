@@ -150,6 +150,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             sync::sync_relay_offer,
             sync::sync_use_relay,
             sync::sync_shared_relays,
+            sync::sync_relay_in_use,
             relay::relay_screen,
             relay::relay_connect,
             relay::relay_check,

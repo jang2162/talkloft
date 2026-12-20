@@ -66,7 +66,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `language_settings()`·`set_dictation_language(primary, mixed)` | 동기·`suspend` | 받아쓰기 언어(사전 몫 `language`, D-76)와 고를 수 있는 팩 |
 | `history(limit)`·`history_detail(id)`·`delete_history(id)`·`save_correction(id, text)` | `suspend` | 기록 화면(D-72 「기록」, 아래 「설정 화면」) |
 | `diagnostics_settings()` | `suspend` | 진단 정보의 설정 사본(가림) |
-| `sync_status()`·`sync_connect(input)`·`sync_connect_recovery(link, passphrase)`·`sync_leave_flow()`·`sync_preview_first()`·`sync_first(mode)`·`sync_now()`·`sync_on(trigger)`·`sync_set_scope(scope, enabled)`·`sync_set_recovery(passphrase)`·`sync_link_code()`·`sync_devices()`·`sync_revoke(device_id)`·`sync_rotate_key(passphrase?)`·`sync_recover_key(passphrase)`·`sync_relay_offer()`·`sync_use_relay(relay_id)`·`sync_shared_relays()`·`sync_disconnect(force)` | 상태·흐름 기다림 풀기는 동기, 나머지 `suspend` | 동기화(host `SyncDriver`, 아래 「동기화」). 동기화 키가 든 글자와 복구 암호문구는 `SensitiveText` |
+| `sync_status()`·`sync_connect(input)`·`sync_connect_recovery(link, passphrase)`·`sync_leave_flow()`·`sync_preview_first()`·`sync_first(mode)`·`sync_now()`·`sync_on(trigger)`·`sync_set_scope(scope, enabled)`·`sync_set_recovery(passphrase)`·`sync_link_code()`·`sync_devices()`·`sync_revoke(device_id)`·`sync_rotate_key(passphrase?)`·`sync_recover_key(passphrase)`·`sync_relay_offer()`·`sync_use_relay(relay_id)`·`sync_shared_relays()`·`sync_relay_in_use()`·`sync_disconnect(force)` | 상태·흐름 기다림 풀기는 동기, 나머지 `suspend` | 동기화(host `SyncDriver`, 아래 「동기화」). 동기화 키가 든 글자와 복구 암호문구는 `SensitiveText` |
 | `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
 | `PreviewDraft` | 객체 | 미리보기 띠의 조각과 조각별 원문 되돌리기. 받아쓰기 결과가 싣고, 생성자 `PreviewDraft(output, input)` 은 세션 밖(계약 표)에서 쓴다 |
@@ -286,8 +286,9 @@ sequenceDiagram
 - **동기화 서버의 릴레이([D-91](../../adr/d-91-unified-server-admin-console.md) 「앱의 연결」):**
   - `sync_relay_offer()` 는 기기 토큰으로 `/v1/info` 를 한 번 묻는다. 쓸 릴레이가 없으면 `null`, 있으면 `SyncRelayOfferView { disclosure, preselected, alreadyUsed }` 다. 설정을 쓰지 않는다. Kotlin 은 연결 흐름과 사람이 누른 때에만 부른다(규칙 11).
   - `sync_use_relay(relay_id)` 는 동기화 서버 주소와 기기 토큰으로 `connect_relay` 와 같은 일을 한다. `relay_id` 는 쓰는 릴레이, 없으면 `home` 이다. 있던 릴레이의 주소 origin 이 다르거나 이 기기 토큰이 아닌 토큰이 있었으면 `replacedOther` 가 참이다. 실패해도 동기화 연결은 남는다.
-  - `sync_shared_relays()` 는 이 기기의 동기화 토큰을 쓰는 릴레이 ID 다.
-  - `sync_disconnect(force)` 는 그 릴레이를 먼저 끊는다(동기화를 끊고 나면 견줄 토큰이 없다). 결과 `SyncDisconnectView` 는 `Disconnected { revoked, keyless_providers }`, `RelayBlocked { cause: secret | settings }`(릴레이를 못 끊어 동기화를 둠. `force` 면 이어 가고 릴레이 토큰이 남을 수 있다), `SyncFailed { code, relays, keyless_providers }`(릴레이는 끊었는데 동기화를 못 끊음)다. `keyless_providers` 는 설정에 없는 릴레이의 토큰 사본을 지워 키를 잃은 제공자다(사본을 지우면 구성을 다시 만든다, [D-93](../../adr/d-93-bind-relay-token-to-server.md)). 두 단계는 코어 런타임의 한 작업이라 부른 코루틴이 취소돼도 끝까지 돈다.
+  - `sync_shared_relays()` 는 `SyncSharedRelays { relays, keylessProviders }` 다. 이 기기의 동기화 토큰을 쓰는 릴레이 ID 와, 동기화를 끊으면 키를 잃는 제공자다.
+  - `sync_relay_in_use()` 는 이 서버의 릴레이를 지금 쓰는 중인지다(host `sync_relay_in_use`). 네트워크를 쓰지 않는다.
+  - `sync_disconnect(force)` 는 그 릴레이를 먼저 끊는다(동기화를 끊고 나면 견줄 토큰이 없다). 결과 `SyncDisconnectView` 는 `Disconnected { revoked, keyless_providers }`, `RelayBlocked { cause: secret | settings, keyless_providers }`(릴레이를 못 끊어 동기화를 둠. `force` 면 이어 가고 릴레이 토큰이 남을 수 있다), `SyncFailed { code, relays, keyless_providers }`(릴레이는 끊었는데 동기화를 못 끊음)다. `keyless_providers` 는 끊은 릴레이의 토큰이나 설정에 없는 릴레이의 사본을 키로 쓰다가 키를 잃은 제공자다(사본을 지우면 구성을 다시 만든다, [D-93](../../adr/d-93-bind-relay-token-to-server.md)). 두 단계는 코어 런타임의 한 작업이라 부른 코루틴이 취소돼도 끝까지 돈다.
 
 | 거절 | 갈래 |
 | --- | --- |

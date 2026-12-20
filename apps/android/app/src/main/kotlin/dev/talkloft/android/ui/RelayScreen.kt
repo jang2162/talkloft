@@ -64,9 +64,12 @@ fun RelayEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
     val syncConnected = remember(version) { runCatching { talkloft.syncStatus().connection != null }.getOrDefault(false) }
     /** 동기화와 같은 기기 토큰을 쓰는 릴레이. 읽기 전에는 `null`. */
     var shared by remember { mutableStateOf<List<String>?>(null) }
+    /** 동기화 서버의 릴레이를 쓰는 중인가. 묻기 전에는 `null`. 네트워크를 쓰지 않는다. */
+    var inUse by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(version) {
+        inUse = if (syncConnected) runCatching { talkloft.syncRelayInUse() }.getOrDefault(false) else null
         // 읽지 못하면 `null`(모름) — 빈 목록으로 보면 「같은 릴레이 없음」이 된다.
-        shared = if (syncConnected) runCatching { talkloft.syncSharedRelays() }.getOrNull() else null
+        shared = if (syncConnected) runCatching { talkloft.syncSharedRelays().relays }.getOrNull() else null
     }
     fun changed() {
         check = null
@@ -145,15 +148,16 @@ fun RelayEditor(talkloft: Talkloft, env: AppEnv, onChanged: () -> Unit = {}) {
             OutlinedButton(onClick = { scope.launch { runCheck(active) } }, modifier = Modifier.testTag("relay_check")) {
                 Text(stringResource(R.string.relay_check))
             }
-            MessageLine(checkMessage)
+            // 동기화와 같은 토큰은 연결 링크가 없고, 새 링크로 풀리지도 않는다.
+            val rejected = checkMessage?.resId == R.string.net_unauthorized && shared?.contains(active) == true
+            MessageLine(if (rejected) Message(R.string.relay_unauthorized_synced) else checkMessage)
             check?.let { UpstreamList(it) }
             runCatching { talkloft.pipelineDisclosure(null, check) }.getOrNull()?.let { PipelineDisclosureCard(it) }
         }
     }
 
     // 동기화에 연결했고 그 서버의 릴레이를 쓰고 있지 않을 때(D-91). 누를 때만 서버에 묻는다.
-    val used = shared
-    if (used != null && !(active != null && active in used)) {
+    if (inUse == false) {
         SyncRelayCard(
             talkloft,
             relayId = active ?: "home",

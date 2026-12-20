@@ -315,6 +315,43 @@ class SyncScreensTest {
     }
 
     @Test
+    fun disconnectingNamesTheProvidersThatLoseTheirKeyBeforeAndAfter() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayGatewayUsers = listOf("llm.providers.gw")
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        text("(llm.providers.gw) lose their key").assertExists()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        text("The key for providers (llm.providers.gw) was removed").assertExists()
+    }
+
+    @Test
+    fun aBlockedDisconnectStillSaysWhichProvidersAlreadyLostTheirKey() {
+        connectedFake()
+        runBlocking { fake.syncUseRelay("home") }
+        fake.relayGatewayUsers = listOf("llm.providers.gw")
+        fake.relayReleaseFailure = SyncRelayBlock.SECRET
+        val env = env()
+        compose.setContent { SyncScreen(fake, env) {} }
+        click("sync_disconnect")
+        compose.waitForIdle()
+        click("sync_disconnect_yes")
+        compose.waitForIdle()
+        text("The key for providers (llm.providers.gw) was removed").assertExists()
+    }
+
+    @Test
+    fun theOfferSaysSyncedIntegratedProfilesUseTheRelayAtOnce() {
+        fake.sync.hasRelay = true
+        connectOnScreen()
+        text("Synced profiles set to integrated processing").assertExists()
+    }
+
+    @Test
     fun disconnectWaitsForTheSharedRelayList() {
         connectedFake()
         runBlocking { fake.syncUseRelay("home") }

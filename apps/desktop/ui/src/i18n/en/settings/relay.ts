@@ -43,7 +43,7 @@ export const relay = {
     using: "Connecting…",
     connected: "Connected this server's relay.",
     alreadyUsed: "This server's relay is already in use.",
-    none: "This server has no relay to use.",
+    none: "This server has no relay you can use. It may have no inference server, or the relay may be off for this account. Ask the server operator.",
     offerFailed: "Could not check this server's relay. You can try again on the “Relay” screen.",
     onlyRelayFailed: "Sync is connected; only the relay failed. You can try again on the “Relay” screen.",
   },
@@ -55,6 +55,7 @@ export const relay = {
     checking: "Checking…",
     ok: (version: string) => `Connected · relay ${version}`,
     oldRelay: "This relay can't read this app's settings bundle, so every integrated utterance falls back to step-by-step. Update the relay image to the app's version.",
+    syncedUnauthorized: "The relay rejected the token. Ask the server operator whether the relay is on for this account, or disconnect sync and connect again.",
     failures: {
       unknown_relay: "No relay is connected.",
       missing_token: "The relay token isn't in the keychain. Reconnect with the connection link.",

@@ -43,6 +43,7 @@ import dev.talkloft.ffi.FirstSyncMode
 import dev.talkloft.ffi.FirstSyncView
 import dev.talkloft.ffi.SyncDevicesView
 import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncRunView
 import dev.talkloft.ffi.SyncScope
 import dev.talkloft.ffi.SyncStatusView
@@ -114,6 +115,15 @@ class FakeTalkloft(
 
     /** 동기화 끊기에서 함께 끊는 릴레이를 끊지 못하는 까닭(대본). */
     var relayReleaseFailure: SyncRelayBlock? = null
+
+    /** 릴레이 토큰을 키로 쓰는 제공자(대본). 끊기 앞의 알림과 끊기 결과에 싣는다. */
+    var relayGatewayUsers: List<String> = emptyList()
+
+    /** 릴레이 토큰이나 기록을 읽지 못한다(대본). 그 릴레이를 다시 연결하면 풀린다. */
+    var relayTokenUnsendable = false
+
+    /** 다음 릴레이 연결 확인의 실패(대본). */
+    var relayCheckFailure: TalkloftException? = null
 
     /** 다음 제안 묻기의 실패(대본). */
     var relayOfferFailure: TalkloftException? = null
@@ -426,6 +436,7 @@ class FakeTalkloft(
         relay = id
         if (failure != null) throw failure
         keys["relay-$id"] = token
+        relayTokenUnsendable = false
     }
 
     // ffi sync.rs `sync_relay_offer`: 연결해야 묻고, 쓸 릴레이가 없으면 `null`.
@@ -440,8 +451,7 @@ class FakeTalkloft(
             upstreams = null,
             cloudVendors = emptyList(),
         )
-        val used = relay?.takeIf { relays[it] == server && keys["relay-$it"] == SYNC_TOKEN }
-        return SyncRelayOfferView(disclosure, preselected = relay == null, alreadyUsed = used != null)
+        return SyncRelayOfferView(disclosure, preselected = relay == null, alreadyUsed = inUse())
     }
 
     override suspend fun syncUseRelay(relayId: String): RelayUseView {
@@ -452,9 +462,18 @@ class FakeTalkloft(
         return RelayUseView(written, relayKeysRemoved, replaced)
     }
 
-    override suspend fun syncSharedRelays(): List<String> {
+    // host `sync_relay_in_use`: 쓰는 릴레이의 주소가 동기화 서버이고 그 토큰을 보낼 수 있다.
+    private fun inUse(): Boolean {
+        val id = relay ?: return false
+        return !relayTokenUnsendable && relays[id] == sync.serverUrl && keys["relay-$id"] == SYNC_TOKEN
+    }
+
+    override suspend fun syncRelayInUse(): Boolean = inUse()
+
+    override suspend fun syncSharedRelays(): SyncSharedRelays {
         sharedRelaysGate?.await()
-        return sharedNow()
+        val shared = sharedNow()
+        return SyncSharedRelays(shared, if (shared.isEmpty()) emptyList() else relayGatewayUsers)
     }
 
     private fun sharedNow(): List<String> =
@@ -465,7 +484,7 @@ class FakeTalkloft(
         val cause = relayReleaseFailure
         var released = emptyList<String>()
         if (cause != null) {
-            if (!force) return SyncDisconnectView.RelayBlocked(cause)
+            if (!force) return SyncDisconnectView.RelayBlocked(cause, relayGatewayUsers)
         } else {
             released = sharedNow()
             for (id in released) disconnectRelay(id)
@@ -473,9 +492,9 @@ class FakeTalkloft(
         syncDisconnectFailure?.let {
             if (syncDisconnectDropsFirst) sync.disconnect()
             if (released.isEmpty()) throw TalkloftException.Sync(it)
-            return SyncDisconnectView.SyncFailed(it, released, emptyList())
+            return SyncDisconnectView.SyncFailed(it, released, if (released.isEmpty()) emptyList() else relayGatewayUsers)
         }
-        return SyncDisconnectView.Disconnected(sync.disconnect(), emptyList())
+        return SyncDisconnectView.Disconnected(sync.disconnect(), if (released.isEmpty()) emptyList() else relayGatewayUsers)
     }
 
     // ffi relay.rs `disconnect`: 쓰이던 릴레이면 mode → steps, `pipeline.relay` 지움, 릴레이와 토큰을 지운다.
@@ -499,6 +518,7 @@ class FakeTalkloft(
         check(!closed) { "closed" }
         if (relayId !in relays) throw TalkloftException.Config("unknown_relay", "pipeline.relays")
         if ("relay-$relayId" !in keys) throw TalkloftException.Auth("keychain:relay-$relayId")
+        relayCheckFailure?.let { throw it }
         return relayCheck?.copy(relay = relayId) ?: throw TalkloftException.Network("connect")
     }
 

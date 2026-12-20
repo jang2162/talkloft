@@ -324,6 +324,24 @@ pub fn synced_relays(target: &impl RelaySettings) -> Result<Vec<String>, RelayLi
     Ok(ids)
 }
 
+/// 「동기화 서버의 릴레이를 쓰는 중」인가(D-93 결정 4): `pipeline.relay` 의 주소가 동기화 서버와 같은 origin 이고, 그 토큰
+/// 참조가 그 주소로 동기화 기기 토큰과 같은 값을 줄 때만 참이다. 읽지 못하면 거짓이다 — 화면이 다시 연결하는 길을 보인다.
+pub fn sync_relay_in_use(
+    secrets: &Secrets,
+    set: &talkloft_config::ConfigSet,
+    server_url: &str,
+    device_token: &SecretString,
+) -> bool {
+    let pipeline = &set.config.pipeline;
+    pipeline
+        .relay
+        .as_deref()
+        .and_then(|id| pipeline.relays.get(id))
+        .filter(|relay| same_origin(&relay.base_url, server_url))
+        .and_then(|relay| secrets.resolve(&relay.token, &relay.base_url).ok())
+        .is_some_and(|token| token.expose_secret() == device_token.expose_secret())
+}
+
 /// 있던 릴레이 `id` 가 지금 잇는 것과 다른가: 주소의 origin 이 다르거나(읽지 못하면 다르다), 이 기기 토큰이 아닌 토큰이
 /// 있다. 토큰이 없고 origin 이 같으면 앞 연결이 토큰을 두지 못한 것이라 같은 릴레이다. 토큰을 읽지 못하면 다르다고 본다 —
 /// 해제 부탁을 한 번 더 보이는 쪽이 빠뜨리는 쪽보다 낫다. 그런 릴레이가 설정에 없으면 거짓이다. 연결하기 **전에** 부른다.
@@ -355,6 +373,8 @@ pub struct ReleaseFailed {
     pub error: RelayLinkError,
     /// 실패하기 전에 끊은 릴레이.
     pub released: Vec<String>,
+    /// 그 릴레이의 토큰을 키로 쓰던 제공자.
+    pub keyless_providers: Vec<String>,
 }
 
 /// [`disconnect_synced`] 가 한 일.
@@ -364,7 +384,7 @@ pub struct SyncReleased {
     pub relays: Vec<String>,
     /// 설정에 없는 릴레이의 사본을 지웠다. 설정은 쓰지 않았으므로 부른 쪽이 키를 다시 읽는다.
     pub removed_copies: bool,
-    /// 그 사본을 키로 쓰던 제공자. 화면이 「키가 지워졌다」고 알린다.
+    /// 끊은 릴레이의 토큰이나 그 사본을 키로 쓰던 제공자. 화면이 「키가 지워졌다」고 알린다.
     pub keyless_providers: Vec<String>,
 }
 
@@ -374,12 +394,17 @@ pub fn release_synced(target: &impl RelaySettings) -> Result<SyncReleased, Box<R
         Box::new(ReleaseFailed {
             error,
             released: Vec::new(),
+            keyless_providers: Vec::new(),
         })
     };
     let before = synced_relays(target).map_err(nothing)?;
+    let set = target
+        .stored_settings()
+        .map_err(|error| nothing(RelayLinkError::Read(error)))?
+        .set;
     disconnect_synced(target).map_err(|error| {
         // host 의 끊기는 어디까지 갔는지 알려 주지 않으므로, 앞의 목록 가운데 설정에서 사라진 것을 센다.
-        let released = match target.stored_settings() {
+        let released: Vec<String> = match target.stored_settings() {
             Ok(loaded) => {
                 let left = &loaded.set.config.pipeline.relays;
                 before
@@ -389,7 +414,25 @@ pub fn release_synced(target: &impl RelaySettings) -> Result<SyncReleased, Box<R
             }
             Err(_) => Vec::new(),
         };
-        Box::new(ReleaseFailed { error, released })
+        let names: Vec<String> = released.iter().map(|id| token_name(id)).collect();
+        Box::new(ReleaseFailed {
+            error,
+            keyless_providers: providers_using(&set, &names),
+            released,
+        })
+    })
+}
+
+/// [`disconnect_synced`] 가 할 일을 바꾸지 않고 알려 준다. 끊기 확인 단계가 함께 끊길 릴레이와 키를 잃을 제공자를 보인다.
+pub fn release_preview(target: &impl RelaySettings) -> Result<SyncReleased, RelayLinkError> {
+    let relays = synced_relays(target)?;
+    let set = target.stored_settings().map_err(RelayLinkError::Read)?.set;
+    let mut names: Vec<String> = relays.iter().map(|id| token_name(id)).collect();
+    names.extend(matching_copies(target.secrets(), &leftover_ids(&set)));
+    Ok(SyncReleased {
+        keyless_providers: providers_using(&set, &names),
+        relays,
+        removed_copies: false,
     })
 }
 
@@ -404,10 +447,13 @@ pub fn disconnect_synced(target: &impl RelaySettings) -> Result<SyncReleased, Re
         disconnect(target, id)?;
     }
     let removed = remove_copies(target.secrets(), &leftovers);
+    let removed_copies = !removed.is_empty();
+    let mut lost: Vec<String> = ids.iter().map(|id| token_name(id)).collect();
+    lost.extend(removed);
     Ok(SyncReleased {
+        keyless_providers: providers_using(&set, &lost),
         relays: ids,
-        removed_copies: !removed.is_empty(),
-        keyless_providers: providers_using(&set, &removed),
+        removed_copies,
     })
 }
 
@@ -463,9 +509,8 @@ fn providers_using(set: &talkloft_config::ConfigSet, names: &[String]) -> Vec<St
     ids.into_iter().cloned().collect()
 }
 
-/// 동기화 토큰의 사본인 `relay-<id>` 를 지우고 지운 이름을 돌려준다. 설정은 쓰지 않는다. 읽거나 지우지 못해도 끊기를 막지 않는다 — 기록이
-/// 남아 있어 사본은 받은 서버로만 간다.
-fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) -> Vec<String> {
+/// `ids` 가운데 토큰 값이 동기화 토큰과 같은 `relay-<id>` 이름. 읽지 못하면 뺀다.
+fn matching_copies(secrets: &Secrets, ids: &BTreeSet<String>) -> Vec<String> {
     let read = |name: &str| {
         secrets
             .store()
@@ -474,23 +519,29 @@ fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) -> Vec<String> {
             .ok()
             .flatten()
     };
-    let mut removed = Vec::new();
     let Some(device) = read(SYNC_TOKEN_SECRET) else {
-        return removed;
+        return Vec::new();
     };
-    for id in ids {
-        let name = token_name(id);
-        if !read(&name)
-            .is_some_and(|copy| copy.expose_secret().trim() == device.expose_secret().trim())
-        {
-            continue;
-        }
+    ids.iter()
+        .map(|id| token_name(id))
+        .filter(|name| {
+            read(name)
+                .is_some_and(|copy| copy.expose_secret().trim() == device.expose_secret().trim())
+        })
+        .collect()
+}
+
+/// 동기화 토큰의 사본인 `relay-<id>` 를 지우고 지운 이름을 돌려준다. 설정은 쓰지 않는다. 읽거나 지우지 못해도 끊기를 막지 않는다 — 기록이
+/// 남아 있어 사본은 받은 서버로만 간다.
+fn remove_copies(secrets: &Secrets, ids: &BTreeSet<String>) -> Vec<String> {
+    let mut removed = Vec::new();
+    for name in matching_copies(secrets, ids) {
         match secrets.delete_api_key(&name) {
             Ok(_) => {
                 secrets.forget_binding(&name);
                 removed.push(name);
             }
-            Err(error) => tracing::warn!(relay = id, %error, "relay token copy not removed"),
+            Err(error) => tracing::warn!(name, %error, "relay token copy not removed"),
         }
     }
     removed

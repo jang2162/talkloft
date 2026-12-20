@@ -475,7 +475,9 @@
     <string name="sync_relay_using">연결하는 중…</string>
     <string name="sync_relay_connected">이 서버의 릴레이를 연결했어요.</string>
     <string name="sync_relay_already_used">이미 이 서버의 릴레이를 쓰고 있어요.</string>
-    <string name="sync_relay_none">이 서버에는 쓸 릴레이가 없어요.</string>
+    <string name="sync_relay_none">이 서버에 쓸 수 있는 릴레이가 없어요. 추론 서버가 없거나 이 계정에 릴레이가 꺼져 있을 수 있어요. 서버 운영자에게 물어보세요.</string>
+    <string name="relay_unauthorized_synced">릴레이가 토큰을 받지 않았어요. 서버 운영자에게 이 계정의 릴레이가 켜져 있는지 묻거나, 동기화를 끊고 다시 연결하세요.</string>
+    <string name="sync_disconnect_shared_keys">릴레이 주소를 쓰는 제공자(%1$s)는 끊으면 키가 없어져요.</string>
     <string name="sync_relay_only_failed">동기화는 연결됐고 릴레이만 연결하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.</string>
     <string name="sync_disconnect_shared">같은 기기 토큰을 쓰는 릴레이(%1$s)도 함께 끊겨요.</string>
     <string name="sync_disconnect_shared_unknown">함께 끊기는 릴레이를 확인하지 못했어요: %1$s</string>

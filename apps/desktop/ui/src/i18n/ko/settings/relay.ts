@@ -44,7 +44,7 @@ export const relay = {
     using: "연결하는 중…",
     connected: "이 서버의 릴레이를 연결했어요.",
     alreadyUsed: "이미 이 서버의 릴레이를 쓰고 있어요.",
-    none: "이 서버에는 쓸 릴레이가 없어요.",
+    none: "이 서버에 쓸 수 있는 릴레이가 없어요. 추론 서버가 없거나 이 계정에 릴레이가 꺼져 있을 수 있어요. 서버 운영자에게 물어보세요.",
     offerFailed: "이 서버의 릴레이를 확인하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.",
     onlyRelayFailed: "동기화는 연결됐고 릴레이만 연결하지 못했어요. 「릴레이」 화면에서 다시 할 수 있어요.",
   },
@@ -56,6 +56,7 @@ export const relay = {
     checking: "확인하는 중…",
     ok: (version: string) => `연결됨 · 릴레이 ${version}`,
     oldRelay: "이 릴레이는 이 앱의 설정 묶음을 읽지 못해요. 통합 처리 발화가 모두 단계별로 다시 처리돼요 — 릴레이 이미지를 앱과 같은 판으로 올리세요.",
+    syncedUnauthorized: "릴레이가 토큰을 받지 않았어요. 서버 운영자에게 이 계정의 릴레이가 켜져 있는지 묻거나, 동기화를 끊고 다시 연결하세요.",
     /** `RelayCheckFailure::code` → 문구. 모르는 코드는 `failed`. */
     failures: {
       unknown_relay: "연결한 릴레이가 없어요.",

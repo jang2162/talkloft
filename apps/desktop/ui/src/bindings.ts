@@ -351,7 +351,9 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	/**  「이 서버의 릴레이도 쓰기」: 기기 토큰을 릴레이 토큰으로 복사해 잇는다. `pipeline.mode` 는 바꾸지 않는다(규칙 6). */
 	syncUseRelay: () => typedError<RelayConnected, CommandError>(__TAURI_INVOKE("sync_use_relay")),
 	/**  동기화를 끊으면 함께 끊기는 릴레이 ID. 서버에 묻지 않는다. */
-	syncSharedRelays: () => typedError<string[], CommandError>(__TAURI_INVOKE("sync_shared_relays")),
+	syncSharedRelays: () => typedError<SharedRelaysView, CommandError>(__TAURI_INVOKE("sync_shared_relays")),
+	/**  이 서버의 릴레이를 지금 쓰는 중인가. 「릴레이」 화면이 「동기화 서버의 릴레이 쓰기」를 숨길지 정한다. 네트워크를 쓰지 않는다. */
+	syncRelayInUse: () => typedError<boolean, CommandError>(__TAURI_INVOKE("sync_relay_in_use")),
 	/**  지금 값. 설정 DB 만 읽고 릴레이에 묻지 않는다. */
 	relayScreen: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_screen")),
 	/**
@@ -2554,6 +2556,12 @@ export type SettingsUnreadable = {
 	messages: string[],
 };
 
+/**  동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자. */
+export type SharedRelaysView = {
+	relays: string[],
+	keyless_providers: string[],
+};
+
 /**  「음성 인식(STT) 방식」 칸 하나에서 바꾼 것. */
 export type SpeechEdit = 
 /**  기본 방식. 「이 기기만」은 `stt.mode` 를 지운다. 원격 서버가 없으면 원격 방식은 저장하지 않는다. */
@@ -2683,15 +2691,17 @@ export type SyncDevicesView = {
 export type SyncDisconnectView = { status: "disconnected"; 
 /**  서버에서 이 기기를 해제했다. */
 revoked: boolean; 
-/**  설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자. */
+/**  함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자. */
 keyless_providers: string[] } | 
 /**  함께 끊을 릴레이를 끊지 못해 동기화를 두었다. 「그래도 끊기」(`force`)로 끊을 수 있다. */
-{ status: "relay_blocked"; error: CommandError; errors: FieldError[] } | 
+{ status: "relay_blocked"; error: CommandError; errors: FieldError[]; 
+/**  막히기 전에 끊은 릴레이의 토큰을 키로 쓰던 제공자. */
+keyless_providers: string[] } | 
 /**  릴레이를 끊은 뒤 동기화를 끊지 못했다. */
 { status: "sync_failed"; error: CommandError; 
 /**  이미 끊은 릴레이. */
 relays: string[]; 
-/**  설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자. */
+/**  함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자. */
 keyless_providers: string[] };
 
 export type SyncErrorView = {

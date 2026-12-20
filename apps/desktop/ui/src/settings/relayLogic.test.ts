@@ -196,16 +196,31 @@ test("연결 결과: 지운 키가 있으면 그 제공자를 알린다", () => 
 });
 
 test("제안이 없는 까닭과 「동기화 서버의 릴레이 쓰기」 단추", () => {
-  assert.match(offerNoneText("no_relay"), /릴레이가 없어요/);
+  assert.match(offerNoneText("no_relay"), /쓸 수 있는 릴레이가 없어요/);
   assert.match(offerNoneText("connect"), /닿지 않아요/);
   assert.match(offerNoneText("unreachable"), /서버에 닿지 못했어요/);
   const synced = view({ sync_connected: true });
-  assert.equal(showSyncRelayButton(synced, []), true);
-  assert.equal(showSyncRelayButton(synced, ["home"]), false);
-  assert.equal(showSyncRelayButton({ ...synced, relay: { ...synced.relay!, in_use: false } }, ["home"]), true);
-  assert.equal(showSyncRelayButton({ ...synced, relay: null }, []), true);
+  assert.equal(showSyncRelayButton(synced, false), true);
+  assert.equal(showSyncRelayButton(synced, true), false);
   assert.equal(showSyncRelayButton(synced, null), false);
-  assert.equal(showSyncRelayButton(view(), []), false);
+  assert.equal(showSyncRelayButton(view(), false), false);
+});
+
+test("동기화와 같은 토큰을 릴레이가 거절하면 새 연결 링크가 아니라 운영자·다시 연결을 안내한다", () => {
+  const rejected = { status: "failed" as const, code: "unauthorized" };
+  assert.match(checkLine(rejected).text, /새 연결 링크/);
+  assert.match(checkLine(rejected, true).text, /서버 운영자.*동기화를 끊고/);
+  assert.doesNotMatch(checkLine(rejected, true).text, /연결 링크/);
+  assert.equal(checkLine({ status: "failed", code: "connect" }, true).text, checkLine({ status: "failed", code: "connect" }).text);
+});
+
+test("릴레이 없음 안내는 꺼져 있을 수 있음과 물어볼 곳을 말한다", () => {
+  assert.match(offerNoneText("no_relay"), /이 계정에 릴레이가 꺼져.*서버 운영자/);
+});
+
+test("끊기가 막혀도 먼저 끊은 릴레이로 키를 잃은 제공자를 알린다", () => {
+  const blocked = disconnectOutcome({ status: "relay_blocked", error: { kind: "keychain" }, errors: [], keyless_providers: ["gw"] }, false);
+  assert.match(blocked.keys!, /제공자\(gw\)/);
 });
 
 test("같은 기기 토큰의 릴레이: 해제하면 동기화와 릴레이가 함께 끊긴다고 적는다", () => {
@@ -213,8 +228,9 @@ test("같은 기기 토큰의 릴레이: 해제하면 동기화와 릴레이가 
   const shared = disconnectNotes(synced, ["home"]).join(" ");
   assert.match(shared, /동기화와 릴레이가 함께 끊/);
   assert.doesNotMatch(shared, /기기 목록이 둘/);
-  assert.equal(sharedRelayLine([]), null);
-  assert.match(sharedRelayLine(["home"])!, /home/);
+  assert.equal(sharedRelayLine({ relays: [], keyless_providers: [] }), null);
+  assert.match(sharedRelayLine({ relays: ["home"], keyless_providers: [] })!, /home/);
+  assert.match(sharedRelayLine({ relays: ["home"], keyless_providers: ["gw"] })!, /home[\s\S]*제공자\(gw\)/);
 });
 
 test("다른 릴레이를 바꾸다 실패해도 옛 기기 해제를 부탁하라고 알린다", () => {
@@ -234,12 +250,12 @@ test("연결 흐름의 제안 자리: 묻는 중과 no_relay 밖의 실패에만
 });
 
 test("함께 끊기는 릴레이를 읽지 못하면 모름이라 단추를 숨긴다", () => {
-  assert.deepEqual(sharedFromResult({ status: "ok", data: ["home"] }), ["home"]);
+  assert.deepEqual(sharedFromResult({ status: "ok", data: { relays: ["home"], keyless_providers: [] } }), ["home"]);
   assert.equal(sharedFromResult({ status: "error" }), null);
 });
 
 test("동기화 끊기의 결과: 막힌 까닭, 이미 끊은 릴레이, 「그래도 끊기」의 토큰 안내", () => {
-  const blocked = disconnectOutcome({ status: "relay_blocked", error: { kind: "keychain" }, errors: [] }, false);
+  const blocked = disconnectOutcome({ status: "relay_blocked", error: { kind: "keychain" }, errors: [], keyless_providers: [] }, false);
   assert.equal(blocked.kind, "blocked");
   assert.match(blocked.text, /키체인/);
   const failed = disconnectOutcome({ status: "sync_failed", error: { kind: "keychain" }, relays: ["home"], keyless_providers: [] }, false);
@@ -267,7 +283,7 @@ test("끊기는 어느 결과든 상태를 다시 읽는다. 막힘·못 끊음�
   };
   const results = [
     { status: "ok" as const, data: { status: "disconnected" as const, revoked: true, keyless_providers: [] } },
-    { status: "ok" as const, data: { status: "relay_blocked" as const, error: { kind: "keychain" as const }, errors: [] } },
+    { status: "ok" as const, data: { status: "relay_blocked" as const, error: { kind: "keychain" as const }, errors: [], keyless_providers: [] } },
     { status: "ok" as const, data: { status: "sync_failed" as const, error: { kind: "keychain" as const }, relays: ["home"], keyless_providers: [] } },
     { status: "error" as const, error: { kind: "keychain" as const } },
   ];

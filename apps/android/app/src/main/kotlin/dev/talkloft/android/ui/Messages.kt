@@ -83,7 +83,7 @@ fun relayUsedMessages(view: RelayUseView): List<Message> = buildList {
     if (view.replacedOther) add(Message(R.string.relay_replaced_other))
 }
 
-private fun keylessMessages(providers: List<String>): List<Message> =
+internal fun keylessMessages(providers: List<String>): List<Message> =
     if (providers.isEmpty()) emptyList() else listOf(Message(R.string.sync_disconnect_keys_removed, providers.joinToString(", ")))
 
 /** 동기화 끊기가 끝났거나 릴레이 뒤에 실패한 결과의 문구. `RelayBlocked` 는 알림이 아니라 빈 목록이다. */

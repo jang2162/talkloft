@@ -5,6 +5,7 @@ import {
   type FirstSyncView,
   type LinkCodeView,
   type SyncDevicesView,
+  type SharedRelaysView,
   type SyncRelayOfferView,
   type SyncScope,
   type SyncView,
@@ -450,6 +451,7 @@ export function RelayOfferChoice({
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         <span>{text.choose}</span>
       </label>
+      <p className="hint">{t().relay.integrated.profilesBeforeConnect}</p>
       <DisclosureBody disclosure={offer.disclosure} />
     </Group>
   );
@@ -965,9 +967,9 @@ function Disconnect({
   const text = t().sync.disconnect;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [shared, setShared] = useState<string[] | null>(null);
+  const [shared, setShared] = useState<SharedRelaysView | null>(null);
   const [sharedError, setSharedError] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<{ text: string; keys?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -989,7 +991,7 @@ function Disconnect({
       setConfirming(false);
       setBlocked(null);
       if (settled.kind === "blocked") {
-        setBlocked(settled.text);
+        setBlocked(settled);
         if (settled.view) onView(settled.view);
         return;
       }
@@ -1006,7 +1008,7 @@ function Disconnect({
   return (
     <Group title={text.title} hint={text.hint}>
       {blocked !== null ? (
-        <DisconnectBlocked reason={blocked} busy={busy} onForce={() => disconnect(true)} onCancel={() => setBlocked(null)} />
+        <DisconnectBlocked reason={blocked.text} keys={blocked.keys} busy={busy} onForce={() => disconnect(true)} onCancel={() => setBlocked(null)} />
       ) : confirming ? (
         <DisconnectConfirm
           shared={shared}
@@ -1042,7 +1044,7 @@ export function DisconnectConfirm({
   onConfirm,
   onCancel,
 }: {
-  shared: string[] | null;
+  shared: SharedRelaysView | null;
   error: string | null;
   busy: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
@@ -1068,7 +1070,7 @@ export function DisconnectConfirm({
 }
 
 /** 끊기 확인 앞의 「함께 끊기는 릴레이」. */
-export function SharedRelayNote({ shared, error }: { shared: string[] | null; error: string | null }) {
+export function SharedRelayNote({ shared, error }: { shared: SharedRelaysView | null; error: string | null }) {
   const line = error ? t().sync.disconnect.sharedUnknown(error) : shared && sharedRelayLine(shared);
   return line ? <p className="callout tone-warn">{line}</p> : null;
 }
@@ -1076,11 +1078,14 @@ export function SharedRelayNote({ shared, error }: { shared: string[] | null; er
 /** 릴레이를 끊지 못해 동기화를 두었다. */
 export function DisconnectBlocked({
   reason,
+  keys,
   busy,
   onForce,
   onCancel,
 }: {
   reason: string;
+  /** 막히기 전에 끊은 릴레이로 키를 잃은 제공자의 안내. */
+  keys?: string;
   busy: boolean;
   onForce: () => void;
   onCancel: () => void;
@@ -1091,6 +1096,7 @@ export function DisconnectBlocked({
       <p className="callout tone-error" role="alert">
         {text.blocked(reason)}
       </p>
+      {keys && <p className="callout tone-warn">{keys}</p>}
       <p className="hint">{text.blockedHint}</p>
       <div className="actions">
         <button type="button" className="danger" disabled={busy} onClick={onForce}>

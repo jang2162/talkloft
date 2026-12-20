@@ -482,7 +482,9 @@
     <string name="sync_relay_using">Connecting…</string>
     <string name="sync_relay_connected">Connected this server\'s relay.</string>
     <string name="sync_relay_already_used">This server\'s relay is already in use.</string>
-    <string name="sync_relay_none">This server has no relay to use.</string>
+    <string name="sync_relay_none">This server has no relay you can use. It may have no inference server, or the relay may be off for this account. Ask the server operator.</string>
+    <string name="relay_unauthorized_synced">The relay rejected the token. Ask the server operator whether the relay is on for this account, or disconnect sync and connect again.</string>
+    <string name="sync_disconnect_shared_keys">Providers using the relay address (%1$s) lose their key when you disconnect.</string>
     <string name="sync_relay_only_failed">Sync is connected; only the relay failed. You can try again on the “Relay” screen.</string>
     <string name="sync_disconnect_shared">Relays using the same device token (%1$s) are disconnected too.</string>
     <string name="sync_disconnect_shared_unknown">Could not check which relays are disconnected with it: %1$s</string>

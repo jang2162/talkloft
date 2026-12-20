@@ -793,6 +793,8 @@ pub struct RelayBlocked {
     pub errors: Vec<FieldError>,
     /// 실패하기 전에 끊은 릴레이.
     pub released: Vec<String>,
+    /// 그 릴레이의 토큰을 키로 쓰던 제공자.
+    pub keyless_providers: Vec<String>,
 }
 
 fn blocked(error: RelayLinkError) -> RelayBlocked {
@@ -805,12 +807,25 @@ fn blocked(error: RelayLinkError) -> RelayBlocked {
         error,
         errors,
         released: Vec::new(),
+        keyless_providers: Vec::new(),
     }
 }
 
-/// 이 기기의 동기화 토큰을 쓰는 릴레이 ID. 동기화를 끊으면 함께 끊긴다.
-pub fn shared_relays(target: &impl RelaySettings) -> Result<Vec<String>> {
-    host_relay::synced_relays(target).map_err(|error| blocked(error).error)
+/// 동기화를 끊으면 함께 끊기는 릴레이와 키를 잃는 제공자.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Type)]
+pub struct SharedRelaysView {
+    pub relays: Vec<String>,
+    pub keyless_providers: Vec<String>,
+}
+
+/// 이 기기의 동기화 토큰을 쓰는 릴레이와, 끊으면 키를 잃는 제공자.
+pub fn shared_relays(target: &impl RelaySettings) -> Result<SharedRelaysView> {
+    host_relay::release_preview(target)
+        .map(|preview| SharedRelaysView {
+            relays: preview.relays,
+            keyless_providers: preview.keyless_providers,
+        })
+        .map_err(|error| blocked(error).error)
 }
 
 /// 그 릴레이를 모두 끊는다. 동기화를 끊기 전에 부른다.
@@ -819,6 +834,7 @@ pub fn release_synced_relays(
 ) -> std::result::Result<SyncReleased, RelayBlocked> {
     host_relay::release_synced(target).map_err(|failed| RelayBlocked {
         released: failed.released,
+        keyless_providers: failed.keyless_providers,
         ..blocked(failed.error)
     })
 }
@@ -837,20 +853,22 @@ pub enum SyncDisconnectView {
     Disconnected {
         /// 서버에서 이 기기를 해제했다.
         revoked: bool,
-        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        /// 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
         keyless_providers: Vec<String>,
     },
     /// 함께 끊을 릴레이를 끊지 못해 동기화를 두었다. 「그래도 끊기」(`force`)로 끊을 수 있다.
     RelayBlocked {
         error: CommandError,
         errors: Vec<FieldError>,
+        /// 막히기 전에 끊은 릴레이의 토큰을 키로 쓰던 제공자.
+        keyless_providers: Vec<String>,
     },
     /// 릴레이를 끊은 뒤 동기화를 끊지 못했다.
     SyncFailed {
         error: CommandError,
         /// 이미 끊은 릴레이.
         relays: Vec<String>,
-        /// 설정에 없는 릴레이의 사본을 지워 키를 잃은 제공자.
+        /// 함께 끊은 릴레이의 토큰(이나 그 사본)을 키로 쓰던 제공자.
         keyless_providers: Vec<String>,
     },
 }
@@ -867,13 +885,19 @@ pub async fn disconnect_releasing_relays(
             error,
             errors,
             released,
+            keyless_providers,
         }) => {
             if !force {
-                return Ok(SyncDisconnectView::RelayBlocked { error, errors });
+                return Ok(SyncDisconnectView::RelayBlocked {
+                    error,
+                    errors,
+                    keyless_providers,
+                });
             }
             tracing::warn!(kind = ?error, "sync disconnect goes on with a relay token left");
             SyncReleased {
                 relays: released,
+                keyless_providers,
                 ..SyncReleased::default()
             }
         }

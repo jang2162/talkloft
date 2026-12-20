@@ -37,6 +37,7 @@ pub use link::{
     disconnect_synced, gateway_users, synced_relays, token_name, token_reference, uri_code,
 };
 pub use link::{DEFAULT_RELAY_ID, ReleaseFailed, SyncReleased, release_synced, replaces_other};
+pub use link::{release_preview, sync_relay_in_use};
 
 /// 프로필이 없는 발화의 프로필(`{"id": ""}`, 데스크톱 받아쓰기 흐름의 `profile_defaults` 와 같다).
 pub fn no_profile() -> Profile {

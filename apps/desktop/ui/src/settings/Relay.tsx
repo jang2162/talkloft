@@ -40,6 +40,8 @@ export function Relay() {
   const [notice, setNotice] = useState<Notice | null>(null);
   // 동기화와 같은 기기 토큰을 쓰는 릴레이. 읽기 전이나 읽지 못했으면 `null`.
   const [shared, setShared] = useState<string[] | null>(null);
+  // 동기화 서버의 릴레이를 쓰는 중인가. 묻기 전에는 `null`. 네트워크를 쓰지 않는다.
+  const [inUse, setInUse] = useState<boolean | null>(null);
   const read = useCallback(() => void commands.relayScreen().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
     read();
@@ -53,7 +55,9 @@ export function Relay() {
   }, [connected]);
   const data = load.state === "ready" ? load.data : null;
   useEffect(() => {
-    if (data) void commands.syncSharedRelays().then((r) => setShared(sharedFromResult(r)));
+    if (!data) return;
+    void commands.syncSharedRelays().then((r) => setShared(sharedFromResult(r)));
+    void commands.syncRelayInUse().then((r) => setInUse(r.status === "ok" ? r.data : false));
   }, [data]);
   if (load.state === "loading") return <Loading />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
@@ -63,6 +67,7 @@ export function Relay() {
       check={check}
       notice={notice}
       shared={shared}
+      inUse={inUse}
       onView={(data) => setLoad({ state: "ready", data })}
       onCheck={setCheck}
       onNotice={setNotice}
@@ -80,6 +85,7 @@ export function RelayScreen({
   check,
   notice,
   shared,
+  inUse,
   onView,
   onCheck,
   onNotice,
@@ -88,6 +94,7 @@ export function RelayScreen({
   check: RelayCheckView | null;
   notice: Notice | null;
   shared: string[] | null;
+  inUse: boolean | null;
   onView: (view: RelayScreenView) => void;
   onCheck: (check: RelayCheckView | null) => void;
   onNotice: (notice: Notice | null) => void;
@@ -103,7 +110,7 @@ export function RelayScreen({
     <section>
       <Header title={text.title}>{text.intro}</Header>
       <NoticeLine notice={notice} />
-      {showSyncRelayButton(view, shared) && (
+      {showSyncRelayButton(view, inUse) && (
         <SyncRelayCard
           onConnected={(data, done) => {
             onCheck(null);
@@ -127,7 +134,7 @@ export function RelayScreen({
         />
       ) : (
         <>
-          <Status view={view} check={check} onCheck={onCheck} />
+          <Status view={view} check={check} synced={!!view.relay && !!shared?.includes(view.relay.id)} onCheck={onCheck} />
           <Integrated view={view} onView={onView} />
           <Disclosure view={view} check={check} />
           <ConnectCard
@@ -243,10 +250,12 @@ function ConnectCard({
 function Status({
   view,
   check,
+  synced,
   onCheck,
 }: {
   view: RelayScreenView;
   check: RelayCheckView | null;
+  synced: boolean;
   onCheck: (check: RelayCheckView) => void;
 }) {
   const text = t().relay.status;
@@ -263,7 +272,7 @@ function Status({
       else setError(commandErrorText(r.error));
     });
   };
-  const line = check ? checkLine(check) : null;
+  const line = check ? checkLine(check, synced) : null;
   return (
     <Group title={text.title}>
       <Row label={text.address} hint={relay.base_url}>

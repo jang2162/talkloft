@@ -10,6 +10,7 @@ import type {
   SyncRelayOfferView,
   SyncView,
   NotAppliedReason,
+  SharedRelaysView,
 } from "../bindings.ts";
 import { commandErrorText } from "../format.ts";
 import { lookup, t } from "../i18n/index.ts";
@@ -45,10 +46,15 @@ export function disclosureLines(disclosure: PipelineDisclosureView): string[] {
 }
 
 /** 연결 확인 결과 한 줄과 그 색. 묶음을 읽지 못하는 릴레이면 경고를 더한다. */
-export function checkLine(check: RelayCheckView): { text: string; tone: "ok" | "warn" | "error"; warning: string | null } {
+export function checkLine(
+  check: RelayCheckView,
+  synced = false,
+): { text: string; tone: "ok" | "warn" | "error"; warning: string | null } {
   const text = t().relay.status;
   if (check.status === "failed") {
-    return { text: text.failures[check.code] ?? text.failed, tone: "error", warning: null };
+    // 동기화와 같은 토큰은 연결 링크가 없고, 새 링크로 풀리지도 않는다.
+    const line = synced && check.code === "unauthorized" ? text.syncedUnauthorized : (text.failures[check.code] ?? text.failed);
+    return { text: line, tone: "error", warning: null };
   }
   return {
     text: text.ok(check.relay_version),
@@ -168,33 +174,35 @@ export function offerNoneText(code: string): string {
   return lookup(t().relay.status.failures, code) ?? syncProblemText(code);
 }
 
-/** 「동기화 서버의 릴레이 쓰기」 단추: 동기화에 연결했고 그 릴레이를 쓰고 있지 않을 때. 아직 모르면(`null`) 숨긴다. */
-export function showSyncRelayButton(view: RelayScreenView, shared: string[] | null): boolean {
-  if (!view.sync_connected || shared === null) return false;
-  return !(view.relay?.in_use && shared.includes(view.relay.id));
+/** 「동기화 서버의 릴레이 쓰기」 단추: 동기화에 연결했고 그 릴레이를 쓰는 중(`syncRelayInUse`)이 아닐 때. 묻는 중(`null`)에는 숨긴다. */
+export function showSyncRelayButton(view: RelayScreenView, inUse: boolean | null): boolean {
+  return view.sync_connected && inUse === false;
 }
 
 /** 동기화를 끊으면 함께 끊기는 릴레이. 없으면 `null`. */
-export function sharedRelayLine(ids: string[]): string | null {
-  return ids.length > 0 ? t().sync.disconnect.shared(ids.join(", ")) : null;
+export function sharedRelayLine({ relays, keyless_providers }: SharedRelaysView): string | null {
+  const lines = relays.length > 0 ? [t().sync.disconnect.shared(relays.join(", "))] : [];
+  if (keyless_providers.length > 0) lines.push(t().relay.gateway.users(keyless_providers.join(", ")));
+  return lines.length > 0 ? lines.join(" ") : null;
 }
 
 /** `syncSharedRelays` 의 답. 읽지 못하면 `null`(모름) — 빈 목록으로 보면 「같은 릴레이 없음」이 된다. */
-export function sharedFromResult(result: { status: "ok"; data: string[] } | { status: "error" }): string[] | null {
-  return result.status === "ok" ? result.data : null;
+export function sharedFromResult(result: { status: "ok"; data: SharedRelaysView } | { status: "error" }): string[] | null {
+  return result.status === "ok" ? result.data.relays : null;
 }
 
 /** 동기화 끊기의 결과: 릴레이에 막힘(까닭), 동기화를 못 끊음, 끊음. `force` 는 「그래도 끊기」로 부른 것. */
 export function disconnectOutcome(
   result: SyncDisconnectView,
   force: boolean,
-): { kind: "blocked" | "failed" | "done"; text: string } {
+): { kind: "blocked" | "failed" | "done"; text: string; keys?: string } {
   const text = t().sync.disconnect;
+  const lost = result.keyless_providers.length > 0 ? text.keysRemoved(result.keyless_providers.join(", ")) : null;
   if (result.status === "relay_blocked") {
     const reason = result.errors.map((e) => fieldErrorText(e)).join(" ") || commandErrorText(result.error);
-    return { kind: "blocked", text: reason };
+    return { kind: "blocked", text: reason, ...(lost && { keys: lost }) };
   }
-  const keyless = result.keyless_providers.length > 0 ? [text.keysRemoved(result.keyless_providers.join(", "))] : [];
+  const keyless = lost ? [lost] : [];
   if (result.status === "sync_failed") {
     const reason = commandErrorText(result.error);
     const failed = result.relays.length > 0 ? text.syncFailed(reason, result.relays.join(", ")) : `${reason}.`;
@@ -213,7 +221,7 @@ export async function settleDisconnect(
   result: { status: "ok"; data: SyncDisconnectView } | { status: "error"; error: CommandError },
   force: boolean,
   readStatus: () => Promise<{ status: "ok"; data: SyncView } | { status: "error" }>,
-): Promise<{ view: SyncView | null; kind: "blocked" | "failed" | "done"; text: string }> {
+): Promise<{ view: SyncView | null; kind: "blocked" | "failed" | "done"; text: string; keys?: string }> {
   const outcome =
     result.status === "ok"
       ? disconnectOutcome(result.data, force)

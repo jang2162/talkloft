@@ -29,6 +29,7 @@ import dev.talkloft.ffi.SyncDisconnectView
 import dev.talkloft.ffi.SyncRelayBlock
 import dev.talkloft.ffi.SyncRelayOfferView
 import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.SyncSharedRelays
 import dev.talkloft.ffi.SyncStatusView
 import kotlinx.coroutines.launch
 
@@ -279,6 +280,7 @@ private fun RelayOfferStep(talkloft: Talkloft, tasks: SyncTasks, onNext: () -> U
     if (shown != null) {
         SectionTitle(stringResource(R.string.sync_relay_title))
         SwitchRow(stringResource(R.string.sync_relay_choose), wanted, tag = "sync_use_relay_choice") { choice = it }
+        Hint(stringResource(R.string.relay_side_effect_synced))
         PipelineDisclosureCard(shown.disclosure)
     }
     when {
@@ -647,7 +649,7 @@ private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
     val tasks = env.sync.tasks
     var confirming by remember { mutableStateOf(false) }
     // 함께 끊기는 릴레이. 읽기 전에는 `null` 이고, 목록이나 그 오류가 올 때까지 「끊기」를 잠근다.
-    var shared by remember { mutableStateOf<List<String>?>(null) }
+    var shared by remember { mutableStateOf<SyncSharedRelays?>(null) }
     var sharedError by remember { mutableStateOf<Message?>(null) }
     val blocked by tasks.blocked.collectAsState()
     val busy by tasks.busy.collectAsState()
@@ -667,7 +669,7 @@ private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
             runCatching { talkloft.syncDisconnect(force) }
                 .onSuccess { result ->
                     when (result) {
-                        is SyncDisconnectView.RelayBlocked -> tasks.blocked.value = result.cause
+                        is SyncDisconnectView.RelayBlocked -> tasks.blocked.value = result
                         is SyncDisconnectView.Disconnected, is SyncDisconnectView.SyncFailed -> tasks.notice.value = Notice(
                             syncDisconnectMessages(result, force),
                             error = result is SyncDisconnectView.SyncFailed,
@@ -681,8 +683,10 @@ private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
     }
     SectionTitle(stringResource(R.string.sync_disconnect_title))
     Hint(stringResource(R.string.sync_disconnect_hint))
-    val cause = blocked
-    if (cause != null) {
+    val stopped = blocked
+    if (stopped != null) {
+        val cause = stopped.cause
+        keylessMessages(stopped.keylessProviders).forEach { MessageLine(it) }
         MessageLine(
             Message(if (cause == SyncRelayBlock.SECRET) R.string.sync_disconnect_blocked_secret else R.string.sync_disconnect_blocked_settings),
             error = true,
@@ -699,7 +703,12 @@ private fun DisconnectCard(talkloft: Talkloft, env: AppEnv) {
             Text(stringResource(R.string.sync_disconnect_title))
         }
     } else {
-        shared?.takeIf { it.isNotEmpty() }?.let { Hint(stringResource(R.string.sync_disconnect_shared, it.joinToString(", "))) }
+        shared?.let { found ->
+            if (found.relays.isNotEmpty()) Hint(stringResource(R.string.sync_disconnect_shared, found.relays.joinToString(", ")))
+            if (found.keylessProviders.isNotEmpty()) {
+                Hint(stringResource(R.string.sync_disconnect_shared_keys, found.keylessProviders.joinToString(", ")))
+            }
+        }
         sharedError?.let {
             Hint(stringResource(R.string.sync_disconnect_shared_unknown, stringResource(it.resId, *it.args)))
         }

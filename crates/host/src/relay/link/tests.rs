@@ -917,11 +917,18 @@ fn a_half_done_release_reports_only_what_it_removed() {
         )
         .unwrap();
     }
+    for id in ["home", "office"] {
+        opened.write(
+            &format!("stt.providers.on_{id}"),
+            json!({ "type": "openai_compatible", "base_url": "https://b.ts.net", "model": "m", "api_key": format!("keychain:relay-{id}") }),
+        );
+    }
     let mut watching = Watching::new(&opened);
     watching.fail_from = Some(2);
     let failed = release_synced(&watching).unwrap_err();
     assert!(matches!(failed.error, RelayLinkError::Write(_)));
     assert_eq!(failed.released, ["home"]);
+    assert_eq!(failed.keyless_providers, ["on_home"]);
     assert_eq!(release_synced(&opened.host).unwrap().relays, ["office"]);
 }
 
@@ -1248,4 +1255,58 @@ fn the_binding_never_reaches_the_log_child() {
     ] {
         assert!(lines.iter().all(|l| !l.contains(secret)), "{secret}");
     }
+}
+
+// ---- 「쓰는 중」의 판정과 끊기 앞 알림 ----
+
+/// 토큰·기록·주소가 모두 맞을 때만 「동기화 서버의 릴레이를 쓰는 중」이다. 그 밖은 화면이 다시 연결하는 단추를 보인다.
+#[test]
+fn the_sync_relay_is_in_use_only_when_its_token_can_be_sent_there() {
+    let opened = open();
+    let device = SecretString::from(TOKEN);
+    let in_use = |server: &str| {
+        let set = opened.host.stored_settings().unwrap().set;
+        sync_relay_in_use(opened.host.secrets(), &set, server, &device)
+    };
+    assert!(!in_use(A));
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    assert!(in_use(A) && in_use("https://A.ts.net:443/"));
+    assert!(!in_use(B));
+
+    // 릴레이 주소만 옛 서버로 돌아갔다(가져오기 되돌리기).
+    opened.write("pipeline.relays.home.base_url", json!(B));
+    assert!(!in_use(A) && !in_use(B));
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    assert!(in_use(A));
+
+    // 읽지 못하는 기록, 읽지 못하는 토큰.
+    put_named(&opened, "relay_origin.home", "not json");
+    assert!(!in_use(A));
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    assert!(in_use(A));
+    opened.store.lock(Some("relay-home"));
+    assert!(!in_use(A));
+    opened.store.lock(None);
+
+    // 다른 토큰.
+    connect_to(&opened.host, A, "another").unwrap();
+    assert!(!in_use(A));
+}
+
+/// 끊으면 릴레이 토큰을 키로 쓰던 제공자가 키를 잃는다. 끊기 전에도, 끊은 뒤에도 이름을 알린다.
+#[test]
+fn disconnecting_sync_names_the_gateway_providers_before_and_after() {
+    let opened = open();
+    put_named(&opened, crate::sync::SYNC_TOKEN_SECRET, TOKEN);
+    connect_to(&opened.host, A, TOKEN).unwrap();
+    gateway(&opened, A);
+
+    let preview = release_preview(&opened.host).unwrap();
+    assert_eq!(preview.relays, ["home"]);
+    assert_eq!(preview.keyless_providers, ["gate", "remote"]);
+    assert!(opened.token("relay-home").is_some());
+
+    let done = disconnect_synced(&opened.host).unwrap();
+    assert_eq!(done.keyless_providers, ["gate", "remote"]);
+    assert!(!done.removed_copies);
 }

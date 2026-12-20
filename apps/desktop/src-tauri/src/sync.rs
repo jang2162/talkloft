@@ -19,7 +19,9 @@ use tauri::State;
 use tauri_specta::Event;
 
 use crate::commands::{CommandError, CommandResult as Result, blocking, services};
-use crate::relay::{self, AppSettings, RelayConnected, SyncDisconnectView, SyncRelayOfferView};
+use crate::relay::{
+    self, AppSettings, RelayConnected, SharedRelaysView, SyncDisconnectView, SyncRelayOfferView,
+};
 use crate::shell::{Services, Shell, lock};
 
 // ---- 화면 값 ----
@@ -678,6 +680,14 @@ pub async fn sync_revoke(shell: State<'_, Shell>, device_id: String) -> Result<(
     driver(&services)?.revoke(&device_id).await.map_err(problem)
 }
 
+/// 이 서버의 릴레이를 지금 쓰는 중인가. 「릴레이」 화면이 「동기화 서버의 릴레이 쓰기」를 숨길지 정한다. 네트워크를 쓰지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_relay_in_use(shell: State<'_, Shell>) -> Result<bool> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || Ok(driver(&services)?.relay_in_use())).await?
+}
+
 /// 동기화 서버에 릴레이가 있는지 한 번 묻는다. 화면은 연결 흐름과 사람이 누른 때에만 부른다(규칙 11).
 #[tauri::command]
 #[specta::specta]
@@ -710,7 +720,7 @@ pub async fn sync_use_relay(shell: State<'_, Shell>) -> Result<RelayConnected> {
 /// 동기화를 끊으면 함께 끊기는 릴레이 ID. 서버에 묻지 않는다.
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_shared_relays(shell: State<'_, Shell>) -> Result<Vec<String>> {
+pub async fn sync_shared_relays(shell: State<'_, Shell>) -> Result<SharedRelaysView> {
     let services = Arc::clone(services(&shell)?);
     blocking(move || relay::shared_relays(&AppSettings(&services))).await?
 }

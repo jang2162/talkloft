@@ -13,8 +13,7 @@
   - [Use selected text](en/how-to/use-selected-text.md)
   - [Tune cleanup in the playground](en/how-to/tune-cleanup-in-the-playground.md)
   - [Change the dictation language](en/how-to/change-the-dictation-language.md)
-  - [Sync settings with your own server](en/how-to/self-host-sync.md)
-  - [Run a model relay](en/how-to/self-host-relay.md)
+  - [Run your own Talkloft server](en/how-to/self-host-server.md)
 - [Troubleshooting](en/troubleshooting.md)
 
 ## 한국어
@@ -28,8 +27,7 @@
   - [선택 텍스트 쓰기](ko/how-to/use-selected-text.md)
   - [플레이그라운드에서 정리 다듬기](ko/how-to/tune-cleanup-in-the-playground.md)
   - [받아쓰기 언어 바꾸기](ko/how-to/change-the-dictation-language.md)
-  - [내 서버로 설정 동기화하기](ko/how-to/self-host-sync.md)
-  - [모델 릴레이 띄우기](ko/how-to/self-host-relay.md)
+  - [내 Talkloft 서버 띄우기](ko/how-to/self-host-server.md)
 - [문제 해결](ko/troubleshooting.md)
 
 Terms used in both languages: [glossary](glossary.md).

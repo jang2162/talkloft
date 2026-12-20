@@ -24,7 +24,7 @@ Developers who think in Korean often mix in English technical terms: "main ë¸Œëž
 - Review the text sentence by sentence in a preview panel, edit or re-speak a sentence, then insert it.
 - Use selected text as context for a reply, or rewrite the selection by saying what to change.
 - Tune cleanup in the playground, then save the result as a profile, and see usage, time saved, and cost on the stats screen.
-- Bring your own servers: remote or cloud speech recognition (Deepgram, ElevenLabs), a self-hosted sync server with end-to-end encryption, and a self-hosted model relay.
+- Bring your own servers: remote or cloud speech recognition (Deepgram, ElevenLabs), and one self-hosted server for end-to-end encrypted sync and a model relay, with a web admin console.
 
 The built-in language packs are Korean (stable, with English terms mixed in) and English (experimental). The app's interface is available in Korean and English.
 
@@ -75,8 +75,7 @@ For longer speech, tap the right <kbd>Option</kbd> key once to start and tap it 
 - [Use selected text](docs/manual/en/how-to/use-selected-text.md)
 - [Tune cleanup in the playground](docs/manual/en/how-to/tune-cleanup-in-the-playground.md)
 - [Change the dictation language](docs/manual/en/how-to/change-the-dictation-language.md)
-- [Sync settings with your own server](docs/manual/en/how-to/self-host-sync.md)
-- [Run a model relay](docs/manual/en/how-to/self-host-relay.md)
+- [Run your own Talkloft server](docs/manual/en/how-to/self-host-server.md)
 - [Troubleshooting](docs/manual/en/troubleshooting.md)
 
 ## Contributing

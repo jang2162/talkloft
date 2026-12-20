@@ -47,6 +47,24 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 
 **Fix:** Wait for it, or press <kbd>Esc</kbd> to cancel. To keep the model loaded, change the keep-alive setting of your local server.
 
+## "This address isn't the server that issued the token"
+
+**Cause:** The address of your Talkloft server changed, for example from an IP address to a name or from `http` to `https`. Talkloft sends a relay token only to the server that issued it.
+
+**Fix:** Connect to the relay again. See [When a server address changes](how-to/self-host-server.md#when-a-server-address-changes).
+
+## The relay refuses the token
+
+**Cause:** The device was revoked, or the relay is off for your account. Accounts moved from the old sync server start with the relay off.
+
+**Fix:** Ask your server operator to turn the relay on for your account, or connect with a new link. See [Run your own Talkloft server](how-to/self-host-server.md).
+
+## The server shows no invite link or QR code
+
+**Cause:** `TALKLOFT_PUBLIC_URL` is not set on the server.
+
+**Fix:** Set it in `apps/server/.env` to the address your devices use, run `docker compose up -d`, and create the link again.
+
 ## Report a problem
 
 1. Open **Troubleshooting** in the settings window.

@@ -3,7 +3,7 @@
 - 상태: 확정 (2026-12-20)
 - 관련 결정: [D-91](../../adr/d-91-unified-server-admin-console.md)(이 문서의 결정), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화), [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(모델 릴레이), [D-79](../../adr/d-79-sync-key-rotation-handover.md)(키 교체)
 
-`talkloft-server` 는 동기화 서버와 모델 릴레이를 한 프로세스, 한 주소로 연다. 이 문서는 실행·명령·계정 DB·역할·옮기기·배포의 원본이다. 동기화의 규칙과 와이어는 [동기화](sync.md), 통합 처리·게이트웨이·`relay.yaml` 은 [모델 릴레이와 통합 처리](relay.md)가 원본이다.
+`talkloft-server` 는 동기화 서버와 모델 릴레이를 한 프로세스, 한 주소로 연다. 이 문서는 실행·명령·계정 DB·역할·옮기기·배포의 원본이다. 동기화의 규칙과 와이어는 [동기화](sync.md), 통합 처리·게이트웨이·`relay.yaml` 은 [모델 릴레이와 통합 처리](relay.md)가 원본이다. 운영하는 사람이 따라 하는 순서는 [내 Talkloft 서버 띄우기](../../manual/ko/how-to/self-host-server.md)(영어 원본은 `docs/manual/en/`)다.
 
 브라우저 관리 콘솔(D-91 「관리자 콘솔」)은 서버 쪽 API(아래 「콘솔 접근」의 로그인·개요·계정·초대·기기, 「릴레이 API」)가 있고, 화면은 로그인·개요·계정·릴레이다(아래 「화면」). `relay.yaml` 을 직접 고쳐도 된다.
 

@@ -45,7 +45,7 @@ If every cleanup provider fails, Talkloft still types the uncleaned transcript. 
 
 ## Use a relay for both stages
 
-A model relay is a small server you run next to your speech recognition and LLM servers. With a relay, your Mac sends the audio once and gets the finished text back. See [Run a model relay](self-host-relay.md).
+A model relay is the part of your own Talkloft server that sits next to your speech recognition and LLM servers. With a relay, your Mac sends the audio once and gets the finished text back. See [Run your own Talkloft server](self-host-server.md).
 
 ## Next steps
 

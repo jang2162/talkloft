@@ -126,9 +126,41 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
 
 명령 방식([D-20](selection-context.md#명령-방식))은 같은 정리 단계 뒤에 2(빈 결과)와 설명문만 본다. 설명문은 첫 줄이 「다음은 수정된 텍스트입니다:」·「Here is the rewritten text:」 꼴인 것이다(`failure: explanation`, 다시 쓸 선택 텍스트의 첫 줄도 그 꼴이면 거르지 않는다). 3~5는 하지 않는다 — 지시에 따라 길이가 크게 바뀔 수 있고, 입력이 지시라 용어·베낀 구절을 볼 것이 없다. 그 응답의 `guard_json` 에는 `length_range` 가 없다(`input_chars` 는 선택 텍스트의 글자 수, `length_ratio` 는 참고 값).
 
+미리보기 패널의 지시 수정은 아래 「미리보기 패널의 지시 수정」에 있다.
+
 기준값(스타일별 길이 비율 범위, 30%)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 `--guard-*` 인자([평가](evaluation.md) 「채점 도구」)로 기준값을 바꿔 돌리고, 고른 값은 D-45로 내장값에 고정했다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
 
 검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss, copied_chars}`(`copied_chars` 는 베낀 가장 긴 구절의 글자 수, 없으면 싣지 않는다). 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
+
+## 미리보기 패널의 지시 수정
+
+전체 내용 수정과 선택영역 수정([D-92](../../adr/d-92-preview-editor-voice-edits.md), [플로팅 UI](floating-ui.md) 「음성 수정」)의 요청과 검사다. 코드는 `talkloft-core` 의 `Cleaner::edit` 이다.
+
+| 목적 | 프롬프트 판 | 답으로 받는 것 |
+| --- | --- | --- |
+| 전체 내용 수정 | `d92.all.1` | 고친 글 전체 |
+| 선택영역 수정 | `d92.selection.1` | 선택한 부분을 대신할 글만 |
+
+user 메시지는 둘이 같다. 선택이 없으면 `<SELECTED_TEXT>` 표시가 없다.
+
+```text
+<FULL_TEXT>
+{앞}<SELECTED_TEXT>{선택}</SELECTED_TEXT><CURSOR_HERE/>{뒤}
+</FULL_TEXT>
+<INSTRUCTION>{받아쓴 지시, 사전 치환 후}</INSTRUCTION>
+```
+
+- system 은 고정 문구다. 명령 방식처럼 정리 규칙·스타일·사용자 지침·용어 목록·예시를 싣지 않는다. 지시가 한 낱말이어도 LLM 을 부른다.
+- `max_output_tokens` 는 지시와 바꿀 글의 토큰 추정치를 더해 3배 + 256 이다. 「마크다운으로」처럼 글이 늘어나는 지시가 잘리지 않게 명령 방식보다 넉넉히 잡는다.
+- 글과 지시 안의 같은 이름의 태그는 여는 것과 닫는 것을 모두 바꾸어 싣는다(`</FULL_TEXT` → `<\/FULL_TEXT`). 모델이 바꾼 표기를 그대로 옮기면 원래 글로 되돌린다.
+
+검사는 명령 방식처럼 빈 결과와 설명문만 거른다. 정리 단계는 셋이 다르다.
+
+- 모델이 베낀 표시 태그를 벗긴다. 사용자의 글이나 지시에 같은 태그가 있으면 전체를 감싼 한 겹만 벗긴다. 다 벗기면 사용자의 글이 사라진다. `<INSTRUCTION>` 은 벗기지 않는다.
+- 따옴표·코드 펜스·라벨은 원래 글이 그랬거나 감싸는 것이 시킨 일이면 남긴다(「따옴표로 감싸 줘」).
+- 선택영역 수정에 글 전체를 답했으면 앞뒤를 잘라 선택에 해당하는 부분만 쓴다. 선택 앞뒤의 글이 합쳐 20자(공백 제외) 이상이고 답의 앞뒤와 모두 맞을 때만이다. 공백과 줄바꿈의 차이는 보지 않는다.
+    - 선택한 글 자체가 「앞 + 무엇 + 뒤」 꼴이면 자르지 않는다. 같은 줄이 되풀이되는 글에서는 어느 쪽인지 가를 수 없고, 자르면 진짜 답을 잃는다.
+    - 자르지 못하면 답 전체가 선택한 자리에 들어간다. 선택 밖의 글은 어느 때도 바뀌지 않는다.
 
 ## 짧은 발화 건너뛰기
 

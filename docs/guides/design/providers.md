@@ -287,6 +287,25 @@ sequenceDiagram
 - 전사 결과가 비면(무음) 입력하지 않고 기록의 `status`를 `empty`로 남긴다.
 - 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다. LLM은 `llm_attempts_json`·`llm_skipped_reason`, STT는 조각마다 처리한 제공자·모델(`chunks_json`)과 실패한 시도와 그 조각 번호(`stt_params_json.failed_attempts`의 `chunk`)다. `utterance.stt_provider`·`stt_model`과 모델 출처·실은 용어(`stt_params_json`)는 마지막으로 성공한 조각의 것이다.
 
+### 미리보기 패널의 지시 수정 (D-92)
+
+전체 내용 수정과 선택영역 수정([플로팅 UI](floating-ui.md) 「음성 수정」)은 명령 방식과 같은 제공자를 부른다(프로필 `command_chain` → `chain` → `llm.chain`). 시간 제한만 다르다.
+
+| 설정 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `llm.edit_timeout_ms` | 15000 | 칸 하나의 제한. 제공자의 `timeout_ms` 는 쓰지 않는다 |
+| `llm.edit_budget_ms` | 30000 | 수정 하나의 예산. `llm.budget_ms` 는 쓰지 않는다 |
+
+- 예산은 받아쓰기가 끝난 때부터 잰다. 말이 길어 받아쓰기가 늦어도 고칠 시간이 줄지 않는다.
+- 프로필은 지금 글을 만든 정리 결과의 것이다. 다시 정리로 바꿨으면 바꾼 프로필이다. 값은 지금 설정에서 읽고, 그 프로필이 지워졌으면 결과를 만든 때의 구성을 쓴다.
+- 체인이 모두 실패해도 `raw` 로 가지 않는다. 글을 그대로 두고 까닭을 보인다.
+- 다시 녹음과 커서에 추가는 받아쓰기라 위 「체인과 폴백」의 시간 제한을 쓴다.
+
+⚠ **릴레이를 거치면 릴레이가 먼저 끊을 수 있다.** 제공자가 릴레이의 게이트웨이(`openai_compatible`, `base_url` 이 릴레이의 `/v1`)면 릴레이가 LLM 업스트림마다 자기 `timeout_ms`(없으면 2초)로 요청을 끊는다(`apps/relay/src/gateway.rs` 의 `complete`). 앱의 제한은 릴레이에 전해지지 않아, 긴 글의 수정은 15초가 되기 전에 실패한다. 글은 바뀌지 않는다.
+
+- 피하는 법: 관리자 콘솔의 「시간 제한(ms)」이나 `relay.yaml` 의 그 LLM `timeout_ms` 를 늘린다(예: 15000). 게이트웨이와 통합 처리의 받아쓰기도 그 LLM 이 답하지 않을 때 그만큼 더 기다릴 수 있다.
+- 제공자를 앱에서 바로 부르면 이 제한이 없다.
+
 ### STT 방식과 체인 (D-55)
 
 발화의 STT 체인은 그 발화의 방식(프로필 `stt.mode`, 없으면 기기 설정 `stt.mode`), 그 발화의 원격(프로필 `stt.remote`, 없으면 기기 설정 `stt.remote`, D-73), 그 발화의 「이 기기 모델」(프로필 `stt.provider`, 없으면 `stt.default`)로 정한다.

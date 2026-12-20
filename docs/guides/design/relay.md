@@ -265,7 +265,7 @@ flowchart LR
 
 `apps/desktop/src-tauri/src/dictation/` 가 ffi 와 같은 host 함수로 통합 처리 길을 잇는다.
 
-- **고르기:** 받아쓰기 방식(명령 방식 아님)이고 `LlmSource::integrated`(기본은 `Assembly::integrated_pipeline`)가 값을 주면 `start_integrated` 로 연다. 만들지 못하면 `warn` 한 줄 뒤 단계별이다. `retry_last` 도 같은 고르기로 남은 녹음에 새 세션을 연다(맥락 없음). 미리보기 패널의 다시 말하기(D-61)는 패널 조각 하나를 바꾸는 작업이라 단계별이다.
+- **고르기:** 받아쓰기 방식(명령 방식 아님)이고 `LlmSource::integrated`(기본은 `Assembly::integrated_pipeline`)가 값을 주면 `start_integrated` 로 연다. 만들지 못하면 `warn` 한 줄 뒤 단계별이다. `retry_last` 도 같은 고르기로 남은 녹음에 새 세션을 연다(맥락 없음). 미리보기 패널의 음성 수정(D-92)은 패널의 글을 바꾸는 작업이라 단계별이다.
 - **기기 STT 가 없어도 녹음한다.** 통합 처리면 이 기기 STT 체인을 만들지 못해도(모델 없음) 빈 체인으로 녹음한다 — 폴백할 곳이 없어 그 발화는 실패한다(ffi 와 같다).
 - **준비 운전:** 통합 처리면 기기는 `warm` 을 부르지 않는다(릴레이가 세션을 열 때 한다).
 - **정리와 기록:** 릴레이가 처리한 발화는 기기에서 정리하지 않고 바로 입력한다. 기록 전에 `record_integrated_prompt` 를 부른다(묶음은 실제로 실은 것).

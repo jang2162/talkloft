@@ -10,10 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - One self-hosted server, `talkloft-server`, replaces the sync server and the model relay: one container, one address, one device list, and one device token for both. `TALKLOFT_ROLES` turns either side off.
 - A web admin console (off by default) manages accounts, devices, invites, inference servers, and API keys.
+- Edit the preview by voice. Say what to change, and Talkloft rewrites the whole text (**⌘K**) or only the part you selected (**⌘J**). You can also say the selected part again (**⌘R**), or press the record shortcut to add text at the cursor. If an edit fails, your text stays as it was, and you can run the same words again without speaking.
+- Undo and redo (**⌘Z**, **⌘⇧Z**) in the preview cover typing, voice edits, and cleaning up again with another profile.
+- Three shortcuts for the preview panel in **General > Input**: **Edit all**, **Edit selection**, and **Say again**. You can change or remove them. They work only inside the panel.
+- `llm.edit_timeout_ms` and `llm.edit_budget_ms` set how long a voice edit may take. The defaults are 15 and 30 seconds. If you use a relay, its own time limit can end a long edit sooner. See [If an edit takes too long](docs/manual/en/how-to/review-before-typing.md#if-an-edit-takes-too-long).
 - Connect the relay from the app in one step: **Also use this server's relay** while you connect sync, or **Use the sync server's relay** on the **Relay** screen.
 
 ### Changed
 
+- **The preview panel has new keys. ⌘Enter now inserts the text without sending it.** Before, it inserted the text and then pressed Enter. To insert and send, press **⌘⇧Enter**. Enter alone now starts a new line instead of inserting.
+- **The preview panel is now one text editor instead of a list of sentences.** Letters and Space type text, so the single-key shortcuts (**E**, **R**, **I**, **?**, and **1**–**9**), holding Space, **⌘E**, and moving between sentences are gone. Press **⌘1**–**⌘9** to clean up again with another profile. The marks on changed sentences and putting back one sentence are gone too.
+- The preview panel opens where the recording pill was, and the pill stays hidden while the panel is open.
+- If you start another dictation before the preview opens, the preview waits until that recording ends. Pressing Esc during that recording no longer discards the text that is waiting.
+- While the preview panel is open, the **Edit selected text** shortcut changes the part you selected in the panel.
 - The app sends a relay token only to the server that issued it. If the server address changes, even from an IP address to a name or from `http` to `https`, connect to the relay again.
 - Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app and can no longer be used for API keys.
 - Sync now reports an error if the server address you connected with redirects to another address. Make that address answer directly, or disconnect each Mac and connect it again with the final address. See [Move sync to a new address](docs/manual/en/how-to/self-host-server.md#move-sync-to-a-new-address).

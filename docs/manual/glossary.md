@@ -14,6 +14,7 @@ English source terms and the Korean terms used in the Korean manual. Names shown
 | recording pill | 녹음 알약 | The small window shown while recording |
 | preview panel | 미리보기 패널 | |
 | selected text | 선택 텍스트 | |
+| voice edit | 음성 수정 | Changing the text in the preview panel by speaking |
 | playground | 플레이그라운드 | |
 | language pack | 언어 팩 | |
 | dictation language | 받아쓰기 언어 | |

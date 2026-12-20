@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The app sends a relay token only to the server that issued it. If the server address changes, even from an IP address to a name or from `http` to `https`, connect to the relay again.
 - Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app and can no longer be used for API keys.
+- Sync now reports an error if the server address you connected with redirects to another address. Make that address answer directly, or disconnect each Mac and connect it again with the final address. See [Move sync to a new address](docs/manual/en/how-to/self-host-server.md#move-sync-to-a-new-address).
 
 ### Removed
 
@@ -25,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - If you imported a settings file that named the sync token or the encryption key as an API key, the app could send that value to the server written in the settings. This affects 0.2.0 and earlier releases with sync. Those names are now refused.
+- If the sync server, or a proxy in front of it, redirected a request, the app followed it to an address you did not set. With a 307 or 308 redirect, it sent the request body there, including any invite, link, or recovery code in it. A redirect within the same server address also received the device token. This affects 0.2.0 and earlier. The app no longer follows these redirects.
 
 ## [0.2.0] - 2026-12-20
 

@@ -1,6 +1,6 @@
 import { undo } from "@codemirror/commands";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type CommandError, commands, type EditPurpose, events, type PreviewTarget, type PreviewView } from "../bindings";
+import { type CommandError, commands, type EditPurpose, events, type HeldRecordKey, type PreviewTarget, type PreviewView } from "../bindings";
 import { commandErrorText } from "../format";
 import { useT } from "../i18n/react";
 import { Icon } from "../Icon";
@@ -32,6 +32,7 @@ import {
   keyTrace,
   type LocalNote,
   localNoteView,
+  locksText,
   modKey,
   type NoteView,
   noteView,
@@ -48,6 +49,9 @@ import { VoiceApplied, VoiceFailure } from "./VoiceResult";
 import { VoiceStatus } from "./VoiceStatus";
 
 const MAC = navigator.platform.toLowerCase().includes("mac");
+
+/** 조합의 답을 기다리는 상한. Rust 가 스스로 답하는 상한(3초, `CHORD_LIMIT`)보다 길다. */
+const CHORD_WAIT_MS = 4000;
 
 type Ask = { originalApp: string | null; currentApp: string | null; enter: boolean };
 
@@ -91,6 +95,12 @@ export function Preview() {
   const busyNow = useRef<PreviewView["busy"]>(null);
   /** 조합으로 온 키들은 온 차례대로 하나씩 한다. */
   const chords = useRef<Promise<void>>(Promise.resolve());
+  /** 끝나지 않은 조합의 수와, 그 가운데 글을 잠근 수. */
+  const pending = useRef({ chords: 0, locks: 0 });
+  /** 조합이 버린 녹음의 수. 누를 때 돌던 작업이 버려졌는지 본다. */
+  const discarded = useRef(0);
+  /** 조합의 답을 기다리느라 떠 있던 것을 지우기를 미뤘다. */
+  const clearLater = useRef(false);
 
   const close = useCallback(() => {
     session.current = null;
@@ -129,8 +139,11 @@ export function Preview() {
         setLocalNote(next.outcome?.raw ? "voice_raw" : null);
         setApplied(kind && kind !== "reclean" ? kind : null);
       }
-      // 녹음 단축키를 누르고 있는 동안에는 조합일 수 있어 아무것도 지우지 않는다.
-      if (next.busy && !keyHeld(next.busy)) {
+      // 녹음 단축키를 누르고 있는 동안과 조합의 답을 기다리는 동안에는 없던 일이 될 수 있어 아무것도 지우지 않는다. 뗀 것이 조합의
+      // 답보다 먼저 닿을 수 있다.
+      const starting = next.busy !== null && !keyHeld(next.busy);
+      clearLater.current = starting && pending.current.chords > 0;
+      if (starting && !clearLater.current) {
         // 작업이 글을 바꾼다. 어디에 넣을지 묻던 것은 낡는다. 녹음 단축키의 작업은 묻는 중에도 시작된다.
         session.current.hold("command", false);
         setAsk(null);
@@ -327,22 +340,49 @@ export function Preview() {
       keyTrace(e as Event & Partial<KeyboardEvent & InputEvent>, performance.now(), panelRef.current.mode, decision),
     );
 
-  // 수정 키만 쓴 녹음 단축키를 누른 채 온 키다. 그 누름이 시작한 녹음을 Rust 가 버린 뒤에 `wanted` 를 한다. 에디터의 키는
-  // 기다리지 않고 에디터가 바로 받는다(`wanted` 가 `null`).
-  const chord = (modified: boolean, wanted: PanelAction | null) => {
+  // 수정 키만 쓴 녹음 단축키를 누른 채 온 키다. 그 누름이 시작한 녹음을 Rust 가 버린 뒤에 `wanted` 를 한다. 글을 쓰는 명령이면
+  // 기다리는 동안 친 글이 섞이지 않게 바로 잠근다. 에디터의 키는 기다리지 않고 에디터가 바로 받는다(`wanted` 가 `null`).
+  const chord = (held: HeldRecordKey[], wanted: PanelAction | null) => {
     const current = session.current;
+    const locks = locksText(wanted);
+    const running = busyNow.current !== null && !keyHeld(busyNow.current);
+    const before = discarded.current;
+    pending.current.chords += 1;
+    if (locks) {
+      pending.current.locks += 1;
+      current?.hold("chord", true);
+    }
     const turn = async () => {
-      const r = await commands.previewChord(modified);
-      // 그 누름이 녹음을 끝냈으면 그것으로 할 일을 다 했다.
-      if (!wanted || (r.status === "ok" && r.data === "ended")) return;
-      if (r.status === "ok" && r.data === "discarded") await load();
+      const r = await Promise.race([
+        commands.previewChord(held),
+        new Promise<null>((done) => setTimeout(() => done(null), CHORD_WAIT_MS)),
+      ]);
+      if (r?.status === "ok" && r.data === "discarded") {
+        discarded.current += 1;
+        busyNow.current = null;
+      }
+      // 답이 없으면 녹음을 버렸는지 모른다. 그 누름이 녹음을 끝냈으면 그것으로 할 일을 다 했다.
+      if (!wanted || !r || (r.status === "ok" && r.data === "ended")) return;
+      // 도는 작업이 있는지는 지금 상태로 본다. 앞 조합이 버린 녹음을 화면이 아직 모를 수 있다.
+      await load();
       if (session.current !== current) return;
-      const action = afterChord(wanted, busyNow.current);
+      const wasBusy = (r.status === "ok" && r.data === "busy") || (running && discarded.current === before);
+      const action = afterChord(wanted, busyNow.current, wasBusy);
       if (!action) return;
       setHelp(false);
       actRef.current(action);
     };
-    chords.current = chords.current.then(turn).catch(() => {});
+    const done = () => {
+      pending.current.chords -= 1;
+      if (locks) pending.current.locks -= 1;
+      // 한 조작은 이미 제 잠금을 걸었다.
+      if (pending.current.locks === 0) current?.hold("chord", false);
+      if (pending.current.chords === 0 && clearLater.current) void load();
+    };
+    chords.current = chords.current
+      .then(turn)
+      .catch(() => {})
+      .then(done);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -361,16 +401,16 @@ export function Preview() {
     // `Esc` 는 조합이어도 도는 녹음을 멈추는 키다.
     const combined =
       e.repeat || input.key === "Escape"
-        ? null
+        ? []
         : chordOf({ code: e.code, cmd: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, sides: sides.current }, panel.keys.record);
-    if (combined) {
+    if (combined.length > 0) {
       const wanted = panelKey(input, { ...panelRef.current, busy: false, recording: null });
       trace(e, wanted ? `chord_${wanted.kind}` : "chord");
       if (wanted) {
         e.preventDefault();
         e.stopPropagation();
       }
-      chord(combined === "modified", wanted);
+      chord(combined, wanted);
       return;
     }
     const action = panelKey(input, panelRef.current);

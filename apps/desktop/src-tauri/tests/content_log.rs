@@ -241,7 +241,7 @@ struct Quiet;
 impl HotkeyControl for Quiet {
     fn set_busy(&self, _: talkloft_platform::HotkeyBusy) {}
     fn recording_ended(&self) {}
-    fn chord(&self, _: bool) -> Option<std::time::Instant> {
+    fn chord(&self, _: Vec<talkloft_platform::HeldHotkey>) -> Option<std::time::Instant> {
         None
     }
 }

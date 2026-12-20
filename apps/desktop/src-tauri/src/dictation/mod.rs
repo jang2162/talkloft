@@ -30,8 +30,8 @@ use talkloft_core::{
     TraceContext, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
-    ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyBusy, HotkeyCommand,
-    InsertOptions, KeepSelection, PasteOptions, ReceiptStatus, SelectionRead,
+    ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HeldHotkey, HotkeyBusy,
+    HotkeyCommand, InsertOptions, KeepSelection, PasteOptions, ReceiptStatus, SelectionRead,
 };
 use talkloft_runtime::dictation::{profile_defaults, prompt_source};
 use talkloft_runtime::logging::ContentLog;
@@ -55,10 +55,10 @@ use preview::{
     newlines,
 };
 pub use preview::{
-    EditKind, EditOpKind, EditPurpose, PreviewBusy, PreviewChord, PreviewCommand, PreviewError,
-    PreviewHeader, PreviewKeys, PreviewNote, PreviewOutcome, PreviewProfile, PreviewSubmit,
-    PreviewSync, PreviewTarget, PreviewView, ReplacementHit, TraceSummary, VoiceFailure,
-    VoiceStage,
+    EditKind, EditOpKind, EditPurpose, HeldRecordKey, PreviewBusy, PreviewChord, PreviewCommand,
+    PreviewError, PreviewHeader, PreviewKeys, PreviewNote, PreviewOutcome, PreviewProfile,
+    PreviewSubmit, PreviewSync, PreviewTarget, PreviewView, ReplacementHit, TraceSummary,
+    VoiceFailure, VoiceStage,
 };
 use selection::{ReadPolicy, SELECTION_WAIT, SelectionSlot};
 
@@ -286,8 +286,8 @@ pub trait HotkeyControl: Send + Sync {
     /// 녹음이 단축키 밖에서 끝났다(취소, 시작 실패). 녹음 단축키 상태를 처음으로 되돌린다.
     fn recording_ended(&self);
     /// 화면이 다른 키를 받았다. 수정 키만 쓴 녹음 단축키의 누름에 이어 왔고 그 누름이 명령을 냈으면, 앞선 명령 뒤에
-    /// [`CommandKind::Chord`] 가 오고 그 `at` 을 돌려준다. `modified` 는 platform `HotkeyRouter::chord` 를 본다.
-    fn chord(&self, modified: bool) -> Option<std::time::Instant>;
+    /// [`CommandKind::Chord`] 가 오고 그 `at` 을 돌려준다. `held` 는 platform `HotkeyRouter::chord` 를 본다.
+    fn chord(&self, held: Vec<HeldHotkey>) -> Option<std::time::Instant>;
 }
 
 /// 화면으로 보내는 것. 실제 구현은 Tauri 이벤트와 녹음 알약 창.
@@ -977,14 +977,16 @@ impl Dictation {
             (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id), command),
             (HotkeyAction::EditSelection, CommandKind::Start) => self.start(None, command),
             (_, CommandKind::Stop) => {
-                // 떼서 끝났으면(`held`) 녹음을 시작한 그 누름이다.
-                if !command.held {
-                    self.lock().press = Some((command.at, PressEffect::Ended));
-                }
-                self.stop(
+                let ended = self.stop(
                     Instant::from_std(command.at),
                     RecordStyle::of_stop(command.held),
-                )
+                );
+                // 떼서 끝났으면(`held`) 녹음을 시작한 그 누름이다. 끝낼 녹음이 없었으면 한 일이 없는 누름이다 — 앞 조합이 버린
+                // 녹음을 단축키 서비스가 아직 도는 것으로 알 때 그렇다.
+                if !command.held && ended.is_some() {
+                    self.lock().press = Some((command.at, PressEffect::Ended));
+                }
+                ended
             }
             (_, CommandKind::Settled) => {
                 self.settle_press(command.at);
@@ -1082,7 +1084,11 @@ impl Dictation {
                         open.forget_press();
                         open.id
                     });
-                    (PreviewChord::Discarded, panel, stopped)
+                    let chord = match stopped {
+                        Some(_) => PreviewChord::Discarded,
+                        None => PreviewChord::None,
+                    };
+                    (chord, panel, stopped)
                 }
             }
         };
@@ -1096,17 +1102,29 @@ impl Dictation {
         self.chorded.notify_waiters();
     }
 
-    /// 패널이 녹음 단축키의 수정 키를 실은 다른 키를 받았다(D-92). 그 누름이 한 일을 되돌린 뒤에 답한다. 화면은 답을 받고
-    /// 그 키의 조작을 한다. `modified` 는 [`HotkeyControl::chord`] 로 간다.
-    pub async fn preview_chord(self: &Arc<Self>, modified: bool) -> PreviewChord {
-        // 패널이 닫히는 중이면 그 뒤의 누름은 보통 받아쓰기다. 건드리지 않는다.
-        if self.lock().live_preview().is_none() {
-            return PreviewChord::None;
+    /// 패널이 녹음 단축키 `held` 를 누른 채 온 다른 키를 받았다(D-92). 그 누름이 한 일을 되돌린 뒤에 답한다. 화면은 답을 받고
+    /// 그 키의 조작을 한다.
+    pub async fn preview_chord(self: &Arc<Self>, held: Vec<HeldRecordKey>) -> PreviewChord {
+        let running = match self.lock().live_preview() {
+            Some(open) => open.task.is_some(),
+            // 패널이 닫히는 중이면 그 뒤의 누름은 보통 받아쓰기다. 건드리지 않는다.
+            None => return PreviewChord::None,
+        };
+        // 버리지 않았는데 돌고 있었으면 다른 작업이다. 그사이 끝났으면 화면은 작업이 없는 줄 알고, 고치기 전 글이나 아직 보지 못한
+        // 글을 넣는다.
+        match self.undo_chord(held).await {
+            PreviewChord::None if running => PreviewChord::Busy,
+            chord => chord,
         }
+    }
+
+    /// 단축키 서비스에 조합을 알리고 [`Self::undo_press`] 가 처리하기를 기다린다.
+    async fn undo_chord(self: &Arc<Self>, held: Vec<HeldRecordKey>) -> PreviewChord {
         let this = Arc::clone(self);
+        let held = held.into_iter().map(HeldHotkey::from).collect();
         let asked = self
             .runtime
-            .spawn_blocking(move || this.ports.hotkeys.chord(modified));
+            .spawn_blocking(move || this.ports.hotkeys.chord(held));
         let Ok(Some(at)) = asked.await else {
             return PreviewChord::None;
         };
@@ -1147,7 +1165,7 @@ impl Dictation {
             let panel = state.preview.is_some();
             state.press = panel.then_some((pressed.at, PressEffect::Started));
             if let Some(open) = state.preview.as_mut() {
-                open.remember_before_press();
+                open.remember_before_press(pressed.at);
             }
             // 패널이 없는 것을 본 잠금 안에서 자리를 잡는다. 마이크를 여는 동안 앞 발화의 패널이 열리지 않는다.
             state.starting = !panel;

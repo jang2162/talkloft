@@ -284,3 +284,26 @@ test("에디터가 붙기 전에 온 결과는 붙을 때 넣는다", async () =
   // 이것이 낡은 번호면 Rust 는 그 뒤에 친 글을 모두 버린다.
   assert.equal(sent.at(-1).seq, 1);
 });
+
+test("조합을 기다리며 잠근 글은 이어진 명령이 다시 보내고, 명령 없이 끝나면 풀린다", async () => {
+  const { session, editor, sent, text, releaseAll } = open();
+  session.hold("chord", true);
+  assert.equal(editor.state.readOnly, true);
+  editor.type("x");
+  assert.equal(text(), "처음 글");
+  await releaseAll();
+  const before = sent.length;
+  assert.deepEqual([before, sent[0].locked], [1, true]);
+  // 첫 사본은 버린 녹음이 가져갔다. 명령이 잠근 글을 한 번 더 보낸다.
+  session.hold("command", true);
+  await releaseAll();
+  assert.deepEqual([sent.length, sent.at(-1).locked], [before + 1, true]);
+  session.hold("chord", false);
+  assert.equal(editor.state.readOnly, true);
+  session.hold("command", false);
+  assert.equal(editor.state.readOnly, false);
+  session.hold("chord", true);
+  session.hold("chord", false);
+  editor.type("x");
+  assert.equal(text(), "처음 글x");
+});

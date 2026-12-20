@@ -15,7 +15,8 @@ use std::time::Instant;
 
 use talkloft_config::{HotkeyAction, Platform, RegisteredHotkey};
 use talkloft_platform::{
-    HotkeyBusy, HotkeyCommand, HotkeyService, KeyEdge, RegisterError, RegistrationReport,
+    HeldHotkey, HotkeyBusy, HotkeyCommand, HotkeyService, KeyEdge, RegisterError,
+    RegistrationReport,
 };
 
 use super::secure_input::SecureInput;
@@ -276,8 +277,8 @@ impl HotkeyControl for Hotkeys {
         }
     }
 
-    fn chord(&self, modified: bool) -> Option<std::time::Instant> {
-        self.lock().service.as_ref()?.chord(modified).ok()?
+    fn chord(&self, held: Vec<HeldHotkey>) -> Option<std::time::Instant> {
+        self.lock().service.as_ref()?.chord(held).ok()?
     }
 }
 

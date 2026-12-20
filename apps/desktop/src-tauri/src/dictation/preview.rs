@@ -17,7 +17,7 @@ use talkloft_core::{
     CancelToken, EditTarget, ErrorKind, FallbackReason, LlmOutput, LlmTrace, ProfileChoice,
     Sensitive, Trace, Utf16Range,
 };
-use talkloft_platform::FocusedApp;
+use talkloft_platform::{FocusedApp, HeldHotkey};
 use talkloft_runtime::Assembly;
 use talkloft_store::UtteranceId;
 use tokio::sync::oneshot;
@@ -135,6 +135,8 @@ pub(super) fn utf16_len(text: &str) -> u32 {
 
 /// 녹음 단축키를 누르기 전의 알림([`OpenPreview::note`]·[`OpenPreview::failed`]).
 pub(super) struct BeforePress {
+    /// 그 누름의 명령의 시각([`PanelTask::press`]).
+    press: std::time::Instant,
     note: Option<PreviewNote>,
     failed: Option<FailedVoice>,
     /// 그때까지 본 결과([`PreviewOutcome::seq`]). 그 뒤에 글이 바뀌었으면 되돌리지 않는다.
@@ -537,14 +539,34 @@ pub struct PreviewKeys {
     pub record: Vec<String>,
 }
 
+/// 다른 키가 눌릴 때 화면이 보기에 누르고 있던 녹음 단축키 하나(platform [`HeldHotkey`]).
+#[derive(Clone, Debug, Deserialize, Type)]
+pub struct HeldRecordKey {
+    /// [`PreviewKeys::record`] 의 표기.
+    pub keys: String,
+    /// 그 수정 키의 누름이 화면에 오지 않았다. 앱이 단축키로 가로챘다는 뜻이다. 알 수 없으면 `false`.
+    pub intercepted: bool,
+}
+
+impl From<HeldRecordKey> for HeldHotkey {
+    fn from(held: HeldRecordKey) -> Self {
+        Self {
+            keys: held.keys,
+            intercepted: held.intercepted,
+        }
+    }
+}
+
 /// 녹음 단축키의 누름이 조합이었다고 알린 답.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewChord {
-    /// 녹음 단축키가 한 일이 없다.
+    /// 되돌릴 것이 없다.
     None,
-    /// 그 누름이 시작한 녹음을 버렸다.
+    /// 그 누름이 시작한 녹음이나 그 처리를 버렸다.
     Discarded,
+    /// 그 누름의 것이 아닌 작업이 돌고 있었다. 그 작업은 그대로다. 그사이 끝났어도 이렇게 답한다.
+    Busy,
     /// 그 누름은 도는 녹음을 끝냈다. 끝난 것은 그대로다.
     Ended,
 }
@@ -949,19 +971,27 @@ impl OpenPreview {
     /// 작업을 끝낸다. 다음 작업은 에디터가 새로 보내는 잠긴 글을 기다린다.
     pub(super) fn end_task(&mut self) -> Option<PanelTask> {
         self.draft.locked = false;
-        self.task.take()
+        let task = self.task.take()?;
+        // 누름이 시작하지 않은 작업이 끝나며 남기는 알림은 그 누름을 되돌려도 남는다.
+        self.before_press
+            .take_if(|before| task.press != Some(before.press));
+        Some(task)
     }
 
-    pub(super) fn remember_before_press(&mut self) {
+    pub(super) fn remember_before_press(&mut self, press: std::time::Instant) {
         self.before_press = Some(BeforePress {
+            press,
             note: self.note.clone(),
             failed: self.failed.clone(),
             seq: self.outcome.as_ref().map_or(0, |o| o.seq),
         });
     }
 
-    /// 알림을 녹음 단축키를 누르기 전으로 되돌린다.
+    /// 알림을 녹음 단축키를 누르기 전으로 되돌린다. 다른 작업이 돌고 있으면 그 작업의 것을 둔다.
     pub(super) fn forget_press(&mut self) {
+        if self.task.is_some() {
+            return;
+        }
         let seq = self.outcome.as_ref().map_or(0, |o| o.seq);
         if let Some(before) = self.before_press.take_if(|before| before.seq == seq) {
             self.note = before.note;

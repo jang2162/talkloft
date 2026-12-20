@@ -6,8 +6,11 @@ import { applyResult, type Meta, metaOf, setLocked } from "./editor/state.ts";
 /** 세션이 쓰는 에디터의 겉면. CodeMirror 의 `EditorView` 가 그대로 맞는다. */
 export type Editor = { readonly state: EditorState; dispatch(spec: TransactionSpec): void };
 
-/** 에디터를 잠그는 까닭. 하나라도 있으면 잠긴다. `task` 는 Rust 의 작업, `command` 는 화면이 명령을 보내고 답을 받는 동안이다. */
-type Hold = "task" | "command";
+/**
+ * 에디터를 잠그는 까닭. 하나라도 있으면 잠긴다. `task` 는 Rust 의 작업, `command` 는 화면이 명령을 보내고 답을 받는 동안, `chord` 는
+ * 녹음 단축키와 함께 누른 명령이 녹음을 버리기를 기다리는 동안이다.
+ */
+type Hold = "task" | "command" | "chord";
 
 /**
  * 열린 패널 하나의 글을 Rust 와 맞춘다(D-92). 글의 주인은 에디터다. 바뀔 때마다 사본을 보내고, 작업이 도는 동안 잠그고,
@@ -76,6 +79,8 @@ export class EditorSession {
 
   hold(reason: Hold, on: boolean) {
     const was = this.holds.size > 0;
+    // 이미 잠겨 있으면 잠기는 순간이 다시 오지 않는다. 앞서 보낸 잠긴 글은 버린 녹음이 가져갔을 수 있다.
+    if (on && reason === "command" && !this.holds.has(reason) && this.editor?.state.readOnly) this.changed();
     if (on) this.holds.add(reason);
     else this.holds.delete(reason);
     const now = this.holds.size > 0;

@@ -46,25 +46,51 @@ test("좌우를 가른 단축키는 그쪽 키로만 듣는다", () => {
   assert.equal(press(), "edit_all");
 });
 
-test("수정 키만 쓴 녹음 단축키를 누른 채 온 다른 키만 조합이다", () => {
+test("수정 키만 쓴 녹음 단축키를 누른 채 온 다른 키에는 그 단축키들의 이름이 붙는다", () => {
   const record = ["right_alt", "right_cmd"];
   const sides = new ModifierSides();
+  const taken = (keys: string) => ({ keys, intercepted: true });
+  const seen = (keys: string) => ({ keys, intercepted: false });
   // 녹음 단축키의 누름은 앱이 가로채 오지 않는다. 좌우를 모르면 Rust 에 묻는다.
-  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), record), "modified");
-  assert.equal(chordOf(pressed("Enter", { cmd: true, shift: true, sides }), record), "modified");
-  assert.equal(chordOf(pressed("Backspace", { alt: true, sides }), record), "modified");
-  assert.equal(chordOf(pressed("KeyK", { sides }), record), null);
-  assert.equal(chordOf(pressed("ShiftLeft", { cmd: true, shift: true, sides }), record), null, "수정 키는 다른 키가 아니다");
-  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), []), null);
+  assert.deepEqual(chordOf(pressed("KeyK", { cmd: true, sides }), record), [taken("right_cmd")]);
+  assert.deepEqual(chordOf(pressed("Enter", { cmd: true, shift: true, sides }), record), [taken("right_cmd")]);
+  assert.deepEqual(chordOf(pressed("Backspace", { alt: true, sides }), record), [taken("right_alt")]);
+  assert.deepEqual(chordOf(pressed("KeyK", { sides }), record), []);
+  assert.deepEqual(chordOf(pressed("ShiftLeft", { cmd: true, shift: true, sides }), record), [], "수정 키는 다른 키가 아니다");
+  assert.deepEqual(chordOf(pressed("KeyK", { cmd: true, sides }), []), []);
   sides.note("keydown", "MetaLeft");
-  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), record), null, "왼쪽 ⌘");
-  assert.equal(chordOf(pressed("KeyK", { cmd: true, sides }), ["cmd"]), "modified");
+  assert.deepEqual(chordOf(pressed("KeyK", { cmd: true, sides }), record), [], "왼쪽 ⌘");
+  assert.deepEqual(chordOf(pressed("KeyK", { cmd: true, sides }), ["cmd"]), [seen("cmd")]);
   // 여럿을 함께 누르는 단축키는 모두 눌려야 한다.
-  assert.equal(chordOf(pressed("KeyK", { ctrl: true }), ["ctrl+alt"]), null);
-  assert.equal(chordOf(pressed("KeyK", { ctrl: true, alt: true }), ["ctrl+alt"]), "modified");
+  assert.deepEqual(chordOf(pressed("KeyK", { ctrl: true }), ["ctrl+alt"]), []);
+  assert.deepEqual(chordOf(pressed("KeyK", { ctrl: true, alt: true }), ["ctrl+alt"]), [taken("ctrl+alt")]);
   // `fn` 은 실려 오지 않는다.
-  assert.equal(chordOf(pressed("KeyK"), ["fn"]), "unknown");
-  assert.equal(chordOf(pressed("KeyK", { cmd: true }), ["cmd+fn"]), "unknown");
+  assert.deepEqual(chordOf(pressed("KeyK"), ["fn"]), [seen("fn")]);
+  assert.deepEqual(chordOf(pressed("KeyK", { cmd: true }), ["cmd+fn"]), [seen("cmd+fn")]);
+  assert.deepEqual(chordOf(pressed("KeyK"), ["cmd+fn"]), []);
+});
+
+test("웹뷰가 본 누름은 녹음 단축키의 누름이 아니다", () => {
+  const record = ["right_alt", "right_cmd"];
+  // Shift 를 먼저 누르면 등록기가 ⌘ 을 단축키로 듣지 않아 웹뷰로 온다.
+  const sides = new ModifierSides();
+  for (const code of ["ShiftLeft", "MetaRight"]) sides.note("keydown", code);
+  const shifted = chordOf(pressed("Enter", { cmd: true, shift: true, sides }), record);
+  assert.deepEqual(shifted, [{ keys: "right_cmd", intercepted: false }]);
+  // 둘을 함께 누르면 먼저 누른 것만 단축키로 듣는다.
+  const both = new ModifierSides();
+  both.note("keydown", "MetaRight");
+  assert.deepEqual(chordOf(pressed("Enter", { cmd: true, alt: true, sides: both }), record), [
+    { keys: "right_alt", intercepted: true },
+    { keys: "right_cmd", intercepted: false },
+  ]);
+  // 여럿을 함께 누르는 단축키는 마지막 키에서 듣는다. 앞의 키는 웹뷰로 온다.
+  const parts = new ModifierSides();
+  parts.note("keydown", "ControlLeft");
+  const chord = pressed("KeyK", { ctrl: true, alt: true, sides: parts });
+  assert.deepEqual(chordOf(chord, ["ctrl+alt"]), [{ keys: "ctrl+alt", intercepted: true }]);
+  parts.note("keydown", "AltLeft");
+  assert.deepEqual(chordOf(chord, ["ctrl+alt"]), [{ keys: "ctrl+alt", intercepted: false }]);
 });
 
 test("보이는 표기: macOS 는 기호, 그 밖은 이름", () => {

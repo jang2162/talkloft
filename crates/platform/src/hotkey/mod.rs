@@ -9,7 +9,7 @@ pub mod trigger;
 pub use keys::{parse_keys, to_handy_notation, KeysError};
 pub use record::{capture_keys, record_key_refusal, to_config_notation, Captured};
 pub use router::{
-    CommandKind, HotkeyBusy, HotkeyCommand, HotkeyRouter, KeyRegistrar, RegisterError,
+    CommandKind, HeldHotkey, HotkeyBusy, HotkeyCommand, HotkeyRouter, KeyRegistrar, RegisterError,
     RegistrationReport, CHORD_GRACE, HELD_KEY_LIMIT,
 };
 pub use service::{HotkeyError, HotkeyService};

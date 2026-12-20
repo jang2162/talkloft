@@ -75,6 +75,9 @@ console.log(`WebKit ${browser.version()}, ${origin}, pid ${process.pid}`);
 /** 브라우저 안에서 쓰는 도우미. 조합은 WebKit 이 하는 순서(이벤트, DOM 변경, `input`)로 흉내 낸다. */
 function helpers() {
   window.violations = [];
+  // 앱이 가로채는 누름([`swallow`]). 패널은 `window` 에서 듣는다. 패널보다 먼저 달아야 감출 수 있다.
+  window.swallowed = [];
+  addEventListener("keydown", (e) => window.swallowed.includes(e.code) && e.stopImmediatePropagation(), true);
   addEventListener("securitypolicyviolation", (e) => window.violations.push(`${e.violatedDirective} ${e.blockedURI}`));
   const view = () => window.check.editor().view();
   const settle = () => new Promise((done) => setTimeout(() => requestAnimationFrame(() => setTimeout(done, 20)), 0));
@@ -985,9 +988,7 @@ try {
   // --- 수정 키만 쓴 녹음 단축키와 함께 누른 키 ---
 
   /** 앱이 가로채는 녹음 단축키의 누름은 웹뷰에 오지 않는다. 뒤이은 키에 수정 키가 실려 올 뿐이다. */
-  const swallow = (page) =>
-    page.evaluate(() =>
-      document.addEventListener("keydown", (e) => ["MetaRight", "AltRight"].includes(e.code) && e.stopImmediatePropagation(), true));
+  const swallow = (page) => page.evaluate(() => (window.swallowed = ["MetaRight", "AltRight"]));
   const chorded = async (page, modifier, key, { after = 0, shift = false } = {}) => {
     await page.keyboard.down(modifier);
     await page.evaluate(async (ms) => {
@@ -1003,7 +1004,8 @@ try {
   const ACTIONS = ["preview_chord", "preview_submit", "preview_reclean", "preview_voice_start", "preview_voice_stop", "preview_stop", "preview_cancel"];
   const did = async (page) =>
     (await calls(page, ...ACTIONS)).map(({ cmd, args }) => [cmd, Object.fromEntries(Object.entries(args).filter(([name]) => name !== "sync"))]);
-  const CHORD = ["preview_chord", { modified: true }];
+  const chordOn = (keys, intercepted = true) => ["preview_chord", { held: [{ keys, intercepted }] }];
+  const CHORD = chordOn("right_cmd");
 
   for (const [name, key, shift, wanted] of [
     ["⌘Enter", "Enter", false, ["preview_submit", { enter: false, target: null }]],
@@ -1048,7 +1050,8 @@ try {
     assert.deepEqual(await edit("MetaRight", "a"), ["가나 다라", [0, 5]]);
     for (const key of ["c", "v", "x"]) await chorded(page, "MetaRight", key);
     const chords = await did(page);
-    assert.deepEqual(chords, Array(9).fill(CHORD));
+    const edits = ["right_alt", "right_cmd", "right_cmd", "right_cmd", "right_alt", "right_cmd", "right_cmd", "right_cmd", "right_cmd"];
+    assert.deepEqual(chords, edits.map((keys) => chordOn(keys)));
     await page.evaluate(() => window.h.settle());
     await page.evaluate(() => window.h.select(0, window.h.text().length));
     await page.keyboard.type("첫 글자부터");
@@ -1073,6 +1076,173 @@ try {
       assert.deepEqual([sync.text, sync.locked], ["가나하", true]);
     }, { panel: {} });
   }
+
+  const readOnly = (page) => page.evaluate(() => window.h.view().state.readOnly);
+  const unlocked = (page, timeout = 2000) => page.waitForFunction(() => !window.h.view().state.readOnly, null, { timeout });
+  const commanded = (page, cmd) => page.waitForFunction((c) => window.fake.calls.some((x) => x.cmd === c), cmd, { timeout: 2000 });
+
+  for (const [name, key, cmd] of [["⌘Enter", "Enter", "preview_submit"], ["⌘K", "k", "preview_voice_start"], ["⌘1", "1", "preview_reclean"]]) {
+    await check(`녹음 단축키와 함께: 오른쪽 ${name} 도 왼쪽처럼 누른 순간부터 글을 더 받지 않는다`, "가나", async (page) => {
+      await swallow(page);
+      await chorded(page, "MetaRight", key, { after: 400 });
+      assert.equal(await readOnly(page), true);
+      await page.keyboard.type("xyz");
+      assert.deepEqual(await did(page), [CHORD], "아직 답이 오지 않았다");
+      await commanded(page, cmd);
+      await page.evaluate(() => window.h.settle());
+      const sync = cmd === "preview_submit" ? (await calls(page, cmd))[0].args.sync : await lastSync(page);
+      assert.deepEqual([sync.text, sync.locked], ["가나", true]);
+      // 버린 녹음이 잠긴 글을 가져갔다. 명령보다 먼저 다시 보내야 Rust 가 글을 기다리지 않는다.
+      if (cmd !== "preview_submit") {
+        const order = (await calls(page, "preview_sync", cmd)).map((c) => (c.args.sync?.locked ? "locked" : c.cmd));
+        assert.ok(order.slice(0, order.indexOf(cmd)).filter((c) => c === "locked").length >= 2, String(order));
+      }
+    }, { panel: {} });
+  }
+
+  await check("녹음 단축키와 함께: 조작이 거절되면 잠금이 풀린다", "가나", async (page) => {
+    await swallow(page);
+    const type = async (letter) => {
+      const before = await page.evaluate(() => window.h.text());
+      await page.keyboard.type(letter);
+      assert.equal(await page.evaluate(() => window.h.text()), before + letter);
+    };
+    // 그 누름이 녹음을 끝냈다.
+    for (const [answer, patch] of [["ended", stage("append", "transcribing")], ["none", stage("append", "transcribing")], ["discarded", { busy: null }]]) {
+      await page.evaluate(([a, p]) => {
+        window.fake.chord = { answer: a, patch: p, after: 80 };
+        window.fake.submit = null;
+      }, [answer, patch]);
+      await page.keyboard.press("MetaRight+Enter");
+      assert.equal(await readOnly(page), true, answer);
+      await page.waitForTimeout(160);
+      if (patch.busy) {
+        assert.equal(await readOnly(page), true, "작업이 돈다");
+        await set(page, { busy: null });
+      } else {
+        // 입력 명령이 실패했다.
+        assert.equal((await calls(page, "preview_submit")).length, 1);
+      }
+      await unlocked(page);
+      await type("x");
+    }
+    assert.equal((await calls(page, "preview_submit")).length, 1);
+    assert.equal((await lastSync(page)).locked, false);
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 답이 오지 않으면 잠금이 풀리고, 늦은 답은 조작하지 않는다", "가나", async (page) => {
+    await swallow(page);
+    await page.evaluate(() => (window.fake.chord = { answer: "discarded", patch: {}, after: 4600 }));
+    await page.keyboard.press("MetaRight+Enter");
+    assert.equal(await readOnly(page), true);
+    await unlocked(page, 4500);
+    await page.keyboard.type("x");
+    await page.waitForTimeout(900);
+    assert.deepEqual(await did(page), [CHORD]);
+    assert.equal(await page.evaluate(() => window.h.text()), "가나x");
+    await page.keyboard.press("MetaRight+Enter");
+    await commanded(page, "preview_submit");
+    assert.equal((await calls(page, "preview_submit"))[0].args.sync.text, "가나x");
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 조합 중에 눌러 잠긴 글은 답이 늦거나 거절돼도 빠지거나 겹치지 않는다", "가나", async (page) => {
+    await swallow(page);
+    const compose = (syllable) => page.evaluate(async (s) => {
+      window.h.start();
+      await window.h.update(s);
+    }, syllable);
+    await compose("하");
+    await page.evaluate((patch) => (window.fake.chord = { answer: "none", patch, after: 60 }), stage("append", "transcribing"));
+    await page.keyboard.press("MetaRight+Enter");
+    await page.waitForFunction(() => window.h.view().state.readOnly, null, { timeout: 2000 });
+    await set(page, { busy: null });
+    await unlocked(page);
+    assert.equal(await page.evaluate(() => window.h.text()), "가나하");
+    assert.deepEqual(await calls(page, "preview_submit"), []);
+    // 잠기기 전에 거절되면 조합은 이어진다.
+    await compose("다");
+    await page.evaluate(() => (window.fake.chord = { answer: "ended", patch: {}, after: 60 }));
+    await page.keyboard.press("MetaRight+Enter");
+    await page.waitForTimeout(700);
+    await page.evaluate(async () => {
+      await window.h.update("단");
+      window.h.end("단");
+      await window.h.settle();
+    });
+    assert.equal(await page.evaluate(() => window.h.text()), "가나하단");
+    // 답이 잠긴 뒤에 온다.
+    await compose("라");
+    await chorded(page, "MetaRight", "Enter", { after: 800 });
+    await commanded(page, "preview_submit");
+    assert.equal((await calls(page, "preview_submit"))[0].args.sync.text, "가나하단라");
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 편집 키의 조합은 답을 기다리는 동안에도 잠그지 않는다", "가나 다라", async (page) => {
+    await swallow(page);
+    await chorded(page, "AltRight", "Backspace", { after: 400 });
+    assert.equal(await readOnly(page), false);
+    await page.keyboard.type("마");
+    assert.equal(await page.evaluate(() => window.h.text()), "가나 마");
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 말한 직후 Shift 를 먼저 누른 ⌘⇧Enter 는 작업을 기다린다", NOTE, async (page) => {
+    // 단축키로 듣지 않은 `⌘` 은 웹뷰에 온다. 누름을 감추지 않는다.
+    await set(page, recording("append"));
+    await page.keyboard.down("Shift");
+    await page.keyboard.down("MetaRight");
+    await page.evaluate((patch) => (window.fake.chord = { answer: "none", patch, after: 30 }), stage("append", "transcribing"));
+    await page.keyboard.press("Enter");
+    await page.keyboard.up("MetaRight");
+    await page.keyboard.up("Shift");
+    await page.waitForTimeout(160);
+    assert.deepEqual(await did(page), [chordOn("right_cmd", false)]);
+    assert.equal(await readOnly(page), true);
+    await finish(page, { from: 0, to: 0, insert: "" });
+    assert.equal(await readOnly(page), false);
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 누를 때 돌던 작업이 답보다 먼저 끝나도 고치기 전 글이나 보지 못한 글을 넣지 않는다", NOTE, async (page) => {
+    await swallow(page);
+    // 화면은 작업이 도는 것을 이미 안다. 그 작업이 실패하고, 또는 결과를 내놓고 끝난다.
+    const outcome = { seq: 1, revision: 1e6, kind: "append", from: 0, to: 0, insert: "그리고 ", result: 0, raw: false };
+    for (const [answer, shown, patch] of [
+      ["none", stage("append", "transcribing"), { busy: null }],
+      ["none", stage("append", "transcribing"), { busy: null, outcome }],
+      // 화면은 아직 모르고 앱만 안다.
+      ["busy", { busy: null }, { busy: null }],
+    ]) {
+      await set(page, shown);
+      await page.evaluate(([a, p]) => (window.fake.chord = { answer: a, patch: p, after: 60 }), [answer, patch]);
+      await page.keyboard.press("MetaRight+Shift+Enter");
+      await page.waitForTimeout(160);
+      await unlocked(page);
+    }
+    assert.deepEqual(await calls(page, "preview_submit"), []);
+    await page.keyboard.press("MetaRight+Enter");
+    await commanded(page, "preview_submit");
+    assert.equal((await calls(page, "preview_submit"))[0].args.sync.text, `그리고 ${NOTE}`);
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 앞 조합이 버릴 녹음이 화면에 남아 있어도 다음 조합의 조작을 한다", NOTE, async (page) => {
+    await swallow(page);
+    await page.evaluate(() => (window.fake.lag = 1000));
+    await chorded(page, "MetaRight", "c", { after: 120 });
+    // 뗌이 먼저 닿아 조합이 아닌 녹음으로 보인다.
+    await set(page, recording("append"));
+    await page.keyboard.press("MetaRight+Enter");
+    await commanded(page, "preview_submit");
+    assert.deepEqual(await did(page), [CHORD, CHORD, ["preview_submit", { enter: false, target: null }]]);
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 앞 조합의 녹음이 사라진 것을 화면이 아직 몰라도 다음 조합의 조작을 한다", NOTE, async (page) => {
+    await swallow(page);
+    await page.evaluate(() => (window.fake.lag = 1000));
+    await chorded(page, "MetaRight", "c");
+    // 둘째 누름이 끝낼 녹음은 이미 없었다.
+    await page.keyboard.press("MetaRight+Enter");
+    await commanded(page, "preview_submit");
+    assert.deepEqual(await did(page), [CHORD, CHORD, ["preview_submit", { enter: false, target: null }]]);
+  }, { panel: {} });
 
   await check("녹음 단축키와 함께: 그 누름이 녹음을 끝냈으면 이어 온 ⌘K·⌘Enter 는 아무것도 하지 않는다", NOTE, async (page) => {
     await swallow(page);
@@ -1130,12 +1300,41 @@ try {
     await page.evaluate(() => window.fake.press());
     await page.waitForSelector(".preview-voice");
     await fits(page);
+    await page.evaluate(() => (window.fake.chord.after = 120));
     await page.keyboard.press("ArrowRight");
     await page.keyboard.up("AltRight");
+    // 뗀 것이 조합이라는 답보다 먼저 닿아도 같다.
+    await set(page, recording("append"));
     await page.waitForSelector(".preview-ask");
     await page.keyboard.press("Enter");
     await page.evaluate(() => window.h.settle());
     assert.deepEqual((await calls(page, "preview_submit")).map((c) => c.args.target), [null, "current"]);
+  }, { panel: {} });
+
+  await check("녹음 단축키와 함께: 뗌이 답보다 먼저 닿아도 떠 있던 것이 남고, 조합이 아니었으면 지운다", NOTE, async (page) => {
+    await swallow(page);
+    const applied = () => page.locator(".preview-applied").count();
+    const shown = async () => {
+      await finish(page, { kind: "edit_all", from: 0, to: 2, insert: "모레" });
+      assert.equal(await applied(), 1);
+    };
+    await shown();
+    await chorded(page, "MetaRight", "c", { after: 120 });
+    await set(page, recording("append"));
+    await page.waitForSelector(".preview-applied", { timeout: 2000 });
+    await page.evaluate(() => window.h.settle());
+    assert.equal(await applied(), 1);
+
+    // 상태가 바뀌었다는 알림이 더 오지 않아도 지운다.
+    await page.evaluate(() => {
+      window.fake.lag = 60_000;
+      window.fake.chord = { answer: "none", patch: {}, after: 120 };
+    });
+    await page.keyboard.press("MetaRight+c");
+    await set(page, recording("append"));
+    await page.waitForTimeout(200);
+    await set(page, { busy: null });
+    assert.equal(await applied(), 0);
   }, { panel: {} });
 
   await check("말로 고치기: 성공하면 바뀐 부분 옆에 목적과 되돌리기가 있고, 한 번에 돌아간다", NOTE, async (page) => {

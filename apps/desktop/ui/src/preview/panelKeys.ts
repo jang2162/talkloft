@@ -1,4 +1,4 @@
-import type { EditPurpose, PreviewKeys } from "../bindings";
+import type { EditPurpose, HeldRecordKey, PreviewKeys } from "../bindings";
 import { keyLabel } from "../format.ts";
 
 // 패널 안에서만 듣는 단축키(`hotkeys.panel_*`, hotkeys-profiles.md)를 웹뷰의 키 이벤트와 맞춘다. 표기는 Rust 가 고른
@@ -90,10 +90,14 @@ export class ModifierSides {
     this.held.clear();
   }
 
+  /** 그쪽 키의 누름이 웹뷰에 왔고 아직 떼지 않았다. `side` 가 없으면 어느 쪽이든. */
+  saw(side: string | null, group: Modifier): boolean {
+    return (side ? [side] : ["left", "right"]).some((s) => this.held.has(`${s}_${group}`));
+  }
+
   /** 그쪽 키가 눌려 있다. 좌우를 모르면 맞는 것으로 본다. */
   allows(side: string, group: Modifier): boolean {
-    const known = this.held.has(`left_${group}`) || this.held.has(`right_${group}`);
-    return !known || this.held.has(`${side}_${group}`);
+    return !this.saw(null, group) || this.saw(side, group);
   }
 }
 
@@ -127,20 +131,24 @@ export function panelShortcut(pressed: Pressed, keys: PreviewKeys): EditPurpose 
 }
 
 /**
- * 수정 키만 쓴 녹음 단축키(`record`)를 누른 채 온 다른 키인지. 그 수정 키가 실려 있으면 `modified`, 이 이벤트로는 알 수 없으면
- * `unknown`(`fn` 은 웹뷰에 실려 오지 않는다), 아니면 `null`. 정말 누르고 있었는지는 Rust 가 안다(`preview_chord`).
+ * 수정 키만 쓴 녹음 단축키(`record`)를 누른 채 온 다른 키면 그 단축키들. 비었으면 조합이 아니다. 정말 그 누름에 이어 온 것인지는
+ * Rust 가 안다(`preview_chord`).
  *
- * 녹음 단축키의 누름 자체는 앱이 가로채 웹뷰에 오지 않으므로 그것을 따라 셀 수 없다.
+ * 녹음 단축키의 누름은 앱이 가로채 웹뷰에 오지 않는다. 그래서 웹뷰가 본 누름은 단축키로 듣지 않은 것이다. `fn` 은 실려 오지 않아
+ * 늘 물어야 하고, 가로챘는지도 알 수 없다.
  */
-export function chordOf(pressed: Pressed, record: readonly string[]): "modified" | "unknown" | null {
-  if (SIDED.test(pressed.code)) return null;
-  const held = (part: string) => {
-    const [side, group] = part.includes("_") ? part.split("_") : [null, part];
-    return pressed[group as Modifier] && (!side || pressed.sides.allows(side, group as Modifier));
-  };
-  const keys = record.map((shortcut) => shortcut.split("+"));
-  if (keys.some((parts) => !parts.includes("fn") && parts.every(held))) return "modified";
-  return keys.some((parts) => parts.includes("fn")) ? "unknown" : null;
+export function chordOf(pressed: Pressed, record: readonly string[]): HeldRecordKey[] {
+  if (SIDED.test(pressed.code)) return [];
+  return record.flatMap((keys) => {
+    const parts = keys.split("+").filter((part) => part !== "fn");
+    const modifiers = parts.map((part): [string | null, Modifier] => {
+      const [side, group] = part.includes("_") ? part.split("_") : [null, part];
+      return [side, group as Modifier];
+    });
+    if (!modifiers.every(([side, group]) => pressed[group] && (!side || pressed.sides.allows(side, group)))) return [];
+    const fn = keys.split("+").includes("fn");
+    return [{ keys, intercepted: !fn && !modifiers.every(([side, group]) => pressed.sides.saw(side, group)) }];
+  });
 }
 
 const MAC_SYMBOLS: Record<string, string> = { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };

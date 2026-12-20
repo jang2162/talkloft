@@ -78,12 +78,18 @@ export function keyHeld(busy: PreviewBusy | null): boolean {
 
 /**
  * 녹음 단축키를 누른 채 온 키의 조작 `wanted` 를, 그 누름을 되돌린 뒤의 작업 `busy` 에서 할 것으로. 같은 목적의 키는 도는 녹음을
- * 끝내고, 다른 작업이 돌면 하지 않는다.
+ * 끝내고, 다른 작업이 돌면 하지 않는다. `wasBusy` 는 누를 때 다른 작업이 돌고 있었다는 뜻이다. 그사이 끝났어도 하지 않는다 —
+ * 사용자는 그 결과를 아직 보지 못했다.
  */
-export function afterChord(wanted: PanelAction, busy: PreviewBusy | null): PanelAction | null {
-  if (!busy) return wanted;
+export function afterChord(wanted: PanelAction, busy: PreviewBusy | null, wasBusy = false): PanelAction | null {
+  if (!busy) return wasBusy ? null : wanted;
   const same = wanted.kind === "voice" && busy.kind === "voice" && busy.stage.kind === "recording" && busy.purpose === wanted.purpose;
   return same ? { kind: "voice_stop" } : null;
+}
+
+/** 글을 쓰는 명령이라 누르는 순간부터 글을 더 받지 않는다. */
+export function locksText(action: PanelAction | null): boolean {
+  return action?.kind === "insert" || action?.kind === "reclean" || action?.kind === "voice";
 }
 
 /** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */

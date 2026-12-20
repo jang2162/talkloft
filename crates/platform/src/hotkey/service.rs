@@ -16,7 +16,9 @@ use talkloft_config::{Platform, RegisteredHotkey};
 
 use talkloft_config::HotkeyAction;
 
-use super::router::{HotkeyBusy, HotkeyCommand, HotkeyRouter, KeyRegistrar, RegistrationReport};
+use super::router::{
+    HeldHotkey, HotkeyBusy, HotkeyCommand, HotkeyRouter, KeyRegistrar, RegistrationReport,
+};
 use super::trigger::KeyEdge;
 
 /// 이벤트·요청을 확인하는 간격. 단축키 반응 지연의 상한이다.
@@ -53,7 +55,7 @@ enum Request {
     SetBindings(Vec<RegisteredHotkey>, Sender<Vec<RegistrationReport>>),
     SetBusy(HotkeyBusy, Sender<Vec<RegistrationReport>>),
     RecordingEnded,
-    Chord(bool, Sender<Option<Instant>>),
+    Chord(Vec<HeldHotkey>, Sender<Option<Instant>>),
     Inject(HotkeyAction, KeyEdge, Instant),
     Shutdown,
 }
@@ -113,9 +115,9 @@ impl HotkeyService {
 
     /// 화면이 다른 키를 받았다([`HotkeyRouter::chord`]). 조합이면 [`CommandKind::Chord`](super::router::CommandKind::Chord) 를
     /// 명령 채널로 보내고 그 `at` 을 돌려준다. 앞서 보낸 명령과 차례가 지켜지도록 결과를 직접 돌려주지 않는다.
-    pub fn chord(&self, modified: bool) -> Result<Option<Instant>, HotkeyError> {
+    pub fn chord(&self, held: Vec<HeldHotkey>) -> Result<Option<Instant>, HotkeyError> {
         let (tx, rx) = mpsc::channel();
-        self.send(Request::Chord(modified, tx))?;
+        self.send(Request::Chord(held, tx))?;
         rx.recv().map_err(|_| HotkeyError::Stopped)
     }
 
@@ -215,8 +217,8 @@ fn serve<R: KeyRegistrar>(
                 let _ = reply.send(reports);
             }
             Ok(Request::RecordingEnded) => router.recording_ended(),
-            Ok(Request::Chord(modified, reply)) => {
-                let command = router.chord(modified, Instant::now());
+            Ok(Request::Chord(held, reply)) => {
+                let command = router.chord(&held, Instant::now());
                 let at = command.as_ref().map(|c| c.at);
                 emit(command);
                 let _ = reply.send(at);
@@ -358,15 +360,21 @@ mod tests {
                 },
             }])
             .unwrap();
-        assert_eq!(service.chord(true).unwrap(), None);
+        let chord = || {
+            service.chord(vec![HeldHotkey {
+                keys: "right_cmd".into(),
+                intercepted: true,
+            }])
+        };
+        assert_eq!(chord().unwrap(), None);
         registrar.edge(KeyEdge::Pressed);
-        let at = service.chord(true).unwrap().expect("a chord");
+        let at = chord().unwrap().expect("a chord");
         let next = || received.recv_timeout(Duration::from_secs(1)).unwrap();
         for kind in [CommandKind::Start, CommandKind::Chord] {
             let command = next();
             assert_eq!((command.kind, command.at), (kind, at));
         }
-        assert_eq!(service.chord(true).unwrap(), None);
+        assert_eq!(chord().unwrap(), None);
     }
 
     /// 실제 전역 단축키를 등록한다. 사람의 키보드 입력을 가로채므로 손으로만 돌린다.

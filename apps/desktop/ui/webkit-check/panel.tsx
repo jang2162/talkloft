@@ -50,11 +50,13 @@ const fake = {
   view,
   calls: [] as { cmd: string; args: unknown }[],
   syncs: [] as PreviewSync[],
-  /** `preview_submit` 의 답. */
+  /** `preview_submit` 의 답. `null` 이면 실패한다. */
   submit: { kind: "inserting" } as unknown,
   refuse: null as PreviewNote | null,
   /** 다음 `preview_chord` 의 답과, 답하기 전에 바꿀 상태. 한 번 쓰면 `none` 으로 돌아간다. */
   chord: { answer: "none" as PreviewChord, patch: {} as Partial<PreviewView>, after: 0 },
+  /** 조합의 답 뒤에 상태가 바뀌었다는 알림이 닿기까지(ms). */
+  lag: 30,
   /** 수정 키만 쓴 녹음 단축키를 눌러 Rust 가 녹음을 시작했다. 조합이면 누르기 전으로 되돌린다. */
   async press(after = 0) {
     fake.chord = { answer: "discarded", patch: { busy: null, note: view.note }, after };
@@ -91,6 +93,7 @@ mockIPC(
         fake.syncs.push((args as { sync: PreviewSync }).sync);
         return null;
       case "preview_submit":
+        if (!fake.submit) throw { kind: "dictation_busy" };
         return fake.submit;
       case "preview_reclean":
         view.busy = { kind: "recleaning", profile_id: "p1", profile: "AI 코딩 도구", name_is_default: false, loading_model: false };
@@ -101,7 +104,7 @@ mockIPC(
         return new Promise((done) => setTimeout(done, after)).then(() => {
           Object.assign(view, patch);
           // 상태가 바뀌었다는 알림은 답보다 늦게 닿을 수 있다.
-          setTimeout(() => void fake.set({}), 30);
+          setTimeout(() => void fake.set({}), fake.lag);
           return answer;
         });
       }

@@ -32,6 +32,7 @@ import {
   summaryLines,
   voiceText,
   waitingText,
+  locksText,
 } from "./view.ts";
 
 const key = (over = {}) => ({
@@ -329,6 +330,18 @@ test("녹음 단축키를 누른 채 온 조작: 도는 작업이 없으면 하�
   assert.equal(afterChord(insert, recording), null);
   assert.equal(afterChord(voice, { ...recording, stage: { kind: "transcribing" } }), null);
   assert.equal(afterChord(insert, reclean), null);
+  // 누를 때 돌던 다른 작업이 그사이 끝났다. 도는 중에 누른 것처럼 하지 않는다.
+  assert.equal(afterChord(insert, null, true), null);
+  assert.equal(afterChord(voice, null, true), null);
+  assert.deepEqual(afterChord(voice, recording, true), { kind: "voice_stop" });
+});
+
+test("글을 쓰는 명령만 녹음을 버리기를 기다리는 동안 글을 잠근다", () => {
+  assert.ok(locksText({ kind: "insert", enter: true }));
+  assert.ok(locksText({ kind: "reclean", number: 1 }));
+  assert.ok(locksText({ kind: "voice", purpose: "respeak" }));
+  for (const kind of ["voice_stop", "ask_confirm", "ignore"] as const) assert.ok(!locksText({ kind }), kind);
+  assert.ok(!locksText(null));
 });
 
 test("작업 표시: 다시 정리는 프로필, 음성 수정은 목적과 단계", () => {

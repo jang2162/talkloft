@@ -56,8 +56,8 @@ export const commands = {
 	previewVoiceStart: (purpose: EditPurpose) => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_start", { purpose })),
 	/**  그 녹음을 끝낸다. */
 	previewVoiceStop: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_stop")),
-	/**  패널이 녹음 단축키의 수정 키를 누른 채 온 다른 키를 받았다. 그 누름이 방금 시작한 녹음이 있으면 버린 뒤에 답한다. */
-	previewChord: (modified: boolean) => typedError<PreviewChord, CommandError>(__TAURI_INVOKE("preview_chord", { modified })),
+	/**  패널이 녹음 단축키 `held` 를 누른 채 온 다른 키를 받았다. 그 단축키의 누름이 방금 시작한 녹음이 있으면 버린 뒤에 답한다. */
+	previewChord: (held: HeldRecordKey[]) => typedError<PreviewChord, CommandError>(__TAURI_INVOKE("preview_chord", { held })),
 	/**  실패한 음성 수정이 알아들은 말로 다시 한다. 다시 녹음하지 않는다. */
 	previewVoiceRetry: (purpose: EditPurpose) => typedError<null, CommandError>(__TAURI_INVOKE("preview_voice_retry", { purpose })),
 	/**
@@ -878,6 +878,14 @@ export type GatewayUserView = {
 export type GatewayView = {
 	relay: string,
 	base_url: string,
+};
+
+/**  다른 키가 눌릴 때 화면이 보기에 누르고 있던 녹음 단축키 하나(platform [`HeldHotkey`]). */
+export type HeldRecordKey = {
+	/**  [`PreviewKeys::record`] 의 표기. */
+	keys: string,
+	/**  그 수정 키의 누름이 화면에 오지 않았다. 앱이 단축키로 가로챘다는 뜻이다. 알 수 없으면 `false`. */
+	intercepted: boolean,
 };
 
 /**
@@ -1975,10 +1983,12 @@ export type PreviewBusy =
 
 /**  녹음 단축키의 누름이 조합이었다고 알린 답. */
 export type PreviewChord = 
-/**  녹음 단축키가 한 일이 없다. */
+/**  되돌릴 것이 없다. */
 "none" | 
-/**  그 누름이 시작한 녹음을 버렸다. */
+/**  그 누름이 시작한 녹음이나 그 처리를 버렸다. */
 "discarded" | 
+/**  그 누름의 것이 아닌 작업이 돌고 있었다. 그 작업은 그대로다. 그사이 끝났어도 이렇게 답한다. */
+"busy" | 
 /**  그 누름은 도는 녹음을 끝냈다. 끝난 것은 그대로다. */
 "ended";
 

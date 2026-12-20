@@ -57,7 +57,7 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 
 **Cause:** The device was revoked, or the relay is off for your account. Accounts moved from the old sync server start with the relay off.
 
-**Fix:** Ask your server operator to turn the relay on for your account, or connect with a new link. See [Run your own Talkloft server](how-to/self-host-server.md).
+**Fix:** Ask your server operator to turn the relay on for your account. A new link does not help while it is off. If the device was revoked, connect with a new link. See [Run your own Talkloft server](how-to/self-host-server.md).
 
 ## The server shows no invite link or QR code
 

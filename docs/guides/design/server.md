@@ -227,7 +227,7 @@
 
 이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). Node 단계가 콘솔 화면을 빌드해 실행 파일에 넣는다. `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
 
-`apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 공개 주소 `TALKLOFT_PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
+`apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 콘솔의 `TALKLOFT_ADMIN_LISTEN`·`TALKLOFT_ADMIN_PUBLIC_URL` 도 `.env` 에서 받는다(빈 값이면 꺼짐). `TALKLOFT_ADMIN_BIND` 는 서버가 읽지 않는 compose 전용 값으로, 호스트에서 8788 을 여는 주소다(기본 `127.0.0.1`). 공개 주소 `TALKLOFT_PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
 
 **TLS:** 서버는 HTTP 로만 듣는다. compose 예시는 포트를 `127.0.0.1` 에만 연다. 다른 기기에 직접 열 때는 `TALKLOFT_BIND` 에 이 기계의 사설망(Tailscale) 주소를 넣거나, 앞에 리버스 프록시 + HTTPS 를 둔다.
 

@@ -60,13 +60,10 @@
 
 콘솔은 **기본이 꺼짐** 입니다. 기기가 쓰는 포트와 다른 `8788` 포트로 듣습니다. 데이터를 옮기는 일을 뺀 나머지는 [명령](#명령)으로도 할 수 있습니다.
 
-1. `compose.yaml` 옆에 `compose.override.yaml` 을 만듭니다. Docker Compose 가 자동으로 읽습니다.
+1. `.env` 에서 콘솔을 켭니다.
 
-   ```yaml
-   services:
-     server:
-       environment:
-         TALKLOFT_ADMIN_LISTEN: 0.0.0.0:8788
+   ```text
+   TALKLOFT_ADMIN_LISTEN=0.0.0.0:8788
    ```
 
 2. 적용하고 관리자 키를 만듭니다.
@@ -78,26 +75,23 @@
 
    키는 한 번만 보입니다. 명령을 다시 실행하면 키가 바뀌고 열려 있는 로그인이 모두 끝납니다.
 
-3. 아래 방법 가운데 하나로 콘솔을 엽니다. `192.168.x.x` 같은 사설망 주소의 `http` 는 거절됩니다.
+3. 아래 방법 가운데 하나로 콘솔을 엽니다. `192.168.x.x` 같은 사설망 주소의 `http` 는 거절됩니다. Tailscale 주소(`100.64.0.0/10`)는 됩니다.
 
    | 어디서 | 할 일 |
    | --- | --- |
    | 서버 기계 | `http://127.0.0.1:8788` 을 엽니다. |
    | 다른 컴퓨터, SSH 로 | 그 컴퓨터에서 `ssh -L 8788:127.0.0.1:8788 <user>@<server>` 를 실행하고 `http://127.0.0.1:8788` 을 엽니다. |
-   | Tailscale | 아래 override 에 서버의 Tailscale IP 를 넣고 `http://<TAILSCALE_IP>:8788` 을 엽니다. |
-   | HTTPS 리버스 프록시 | 프록시가 `127.0.0.1:8788` 을 가리키게 하고 `TALKLOFT_ADMIN_PUBLIC_URL` 에 그 `https` 주소를 넣습니다. |
+   | Tailscale | 아래 두 변수를 넣고 `http://<TAILSCALE_IP>:8788` 을 엽니다. |
+   | 서버 기계의 HTTPS 리버스 프록시 | 프록시가 `127.0.0.1:8788` 을 가리키게 하고, `TALKLOFT_ADMIN_PUBLIC_URL` 에 그 `https` 주소를 넣은 뒤 `docker compose up -d` 를 실행합니다. |
 
-   Tailscale 이면 `compose.override.yaml` 은 이렇게 됩니다(`*.ts.net` 같은 이름은 `https` 로만 됩니다).
+   Tailscale 이면 `.env` 에 서버의 Tailscale IP 로 아래를 더하고 `docker compose up -d` 를 실행합니다. `*.ts.net` 같은 이름은 `https` 로만 됩니다.
 
-   ```yaml
-   services:
-     server:
-       environment:
-         TALKLOFT_ADMIN_LISTEN: 0.0.0.0:8788
-         TALKLOFT_ADMIN_PUBLIC_URL: http://<TAILSCALE_IP>:8788
-       ports:
-         - "<TAILSCALE_IP>:8788:8788"
+   ```text
+   TALKLOFT_ADMIN_BIND=<TAILSCALE_IP>
+   TALKLOFT_ADMIN_PUBLIC_URL=http://<TAILSCALE_IP>:8788
    ```
+
+   `TALKLOFT_ADMIN_BIND` 를 Tailscale IP 로 바꾸면 `127.0.0.1:8788` 은 열리지 않으므로, 위의 두 방법은 쓸 수 없습니다.
 
 4. **관리자 키** 에 키를 붙여 넣고 **로그인** 을 누릅니다.
 
@@ -107,38 +101,6 @@
 >
 > - 관리자 키와 API 키를 브라우저에 비밀번호로 저장하지 마세요. 관리자 키는 믿을 수 있는 비밀번호 관리자에 두세요.
 > - 로그인 쿠키는 **같은 호스트 이름의 다른 포트에도** 갑니다. 그 호스트에 믿지 못하는 서비스가 있으면 콘솔에 따로 호스트 이름을 주세요.
-
-## 초대를 만들고 Mac 연결하기
-
-1. 초대 링크를 만듭니다. 콘솔의 **계정** 화면에서 **초대 만들기** 를 누르거나, 아래를 실행합니다.
-
-   ```bash
-   docker compose exec server talkloft-server invite create --name "me"
-   ```
-
-   링크는 한 번만 보이고, 한 번만 쓰이며, 7일 뒤 만료됩니다. **릴레이 허용** 을 끄거나 `--no-relay` 를 붙이지 않으면 그 계정은 릴레이를 쓸 수 있습니다.
-
-2. Talkloft 에서 **동기화** 를 엽니다. **서버에 연결** 에 초대 링크를 붙여 넣고 **연결** 을 누릅니다.
-3. **무엇을 동기화할지** 를 고릅니다. 프로필, 사전, 프롬프트 지침은 기본으로 켜져 있고, 받아쓰기 기록은 기본으로 꺼져 있습니다. 릴레이도 쓰려면 **이 서버의 릴레이도 쓰기** 를 켜고 무엇을 보내는지 읽으세요. **다음** 을 누릅니다.
-4. **복구 암호문구** 를 정합니다. 건너뛰고 모든 기기를 잃으면, 서버의 데이터는 누구도 열 수 없습니다.
-5. **첫 동기화 시작** 을 누릅니다.
-
-### 다른 Mac 연결
-
-1. 이미 연결된 Mac 에서 **동기화** 를 열고 **새 기기 연결** 의 **연결 코드 만들기** 를 누릅니다.
-2. 새 Mac 에서 **동기화** 를 열고, **서버에 연결** 에 연결 코드를 붙여 넣은 뒤 **연결** 을 누릅니다. 연결 코드는 한 번만 쓰이고 10분 뒤 만료됩니다.
-3. 새 Mac 에 이미 프로필이나 사전이 있으면, 서버 값과 합칠지 서버 값으로 바꿀지 고릅니다.
-
-> [!WARNING]
-> 연결 코드에는 동기화 키가 들어 있습니다. 남에게 보이지 마세요.
-
-### 나중에 릴레이 쓰기
-
-기기 토큰 하나로 동기화와 릴레이를 모두 씁니다. 연결한 Mac 에서 **릴레이** 를 열고 **동기화 서버의 릴레이 쓰기** 를 누른 뒤 **쓰기** 를 누릅니다.
-
-그다음 **연결 확인** 을 누르고 **통합 처리로 받아쓰기** 를 켭니다. 일부 앱에만 릴레이를 쓰려면 스위치를 끈 채, 그 프로필들의 **받아쓰기** 탭에서 **처리 방식** 을 **통합 처리** 로 정합니다. 릴레이가 일하는 동안 녹음 알약에 **릴레이에서 처리 중** 이 보입니다. 릴레이에 닿지 못하면 Mac 이 그 받아쓰기를 단계별로 처리합니다.
-
-Talkloft 0.2.0 이하에는 이 단추가 없습니다. 그 앱은 [링크로](#기기에-릴레이만-주기) 릴레이에 연결합니다.
 
 ## 추론 서버와 키 넣기
 
@@ -163,13 +125,25 @@ chmod 644 relay.yaml
 
 `relay.yaml` 을 고친 뒤 서버에 넣고, 검사하고, 다시 읽게 합니다.
 
+> [!WARNING]
+> 복사하면 콘솔에서 저장한 설정을 덮어쓰며, 그 설정의 직전 판은 남지 않습니다.
+
 ```bash
 docker compose cp relay.yaml server:/data/relay/relay.yaml
 docker compose exec server talkloft-server check-config
 docker compose kill -s HUP server
 ```
 
-복사본은 파일의 권한을 그대로 가지므로 누구나 읽을 수 있어야 합니다(`0644`). API 키는 참조로만 적습니다: `env:<VARIABLE>` 또는 `file:/run/secrets/<name>`. 변수는 `compose.override.yaml` 의 `environment:` 로 컨테이너에 넘깁니다.
+복사본은 파일의 권한을 그대로 가지므로 누구나 읽을 수 있어야 합니다(`0644`). API 키는 참조로만 적습니다: `env:<VARIABLE>` 또는 `file:/run/secrets/<name>`. `env:` 키는 값을 `.env` 에 두고, `compose.override.yaml` 에서는 이름만 컨테이너에 넘깁니다.
+
+```yaml
+services:
+  server:
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+```
+
+그 파일에 키를 직접 적지 마세요. `file:` 시크릿의 호스트 파일은 저장소 밖에 두세요.
 
 콘솔에서 넣은 키는 데이터 볼륨의 파일입니다. `relay.yaml` 은 그 파일을 전체 경로로 가리키므로, **데이터 폴더의 경로가 바뀌면 그 `file:` 참조를 고치세요**.
 
@@ -178,6 +152,38 @@ docker compose kill -s HUP server
 - 내 서버는 `http://192.168.0.10:8080/v1` 처럼 **사설망 IP 주소** 로 적으세요.
 - `http://ollama:11434` 나 `*.ts.net` 같은 이름 주소는 **클라우드** 주소로 봅니다. 확인(파일에서는 `allow_cloud: true`)이 필요하고, **상태 확인을 받지 못합니다**. 서버가 꺼져 있어도 받아쓰기가 그 서버를 시도하며 기다립니다.
 - Anthropic, Deepgram, ElevenLabs 같은 클라우드 서비스도 확인이 필요합니다.
+
+## 초대를 만들고 Mac 연결하기
+
+1. 초대 링크를 만듭니다. 콘솔의 **계정** 화면에서 **초대 만들기** 를 누르거나, 아래를 실행합니다.
+
+   ```bash
+   docker compose exec server talkloft-server invite create --name "me"
+   ```
+
+   링크는 한 번만 보이고, 한 번만 쓰이며, 7일 뒤 만료됩니다. **릴레이 허용** 을 끄거나 `--no-relay` 를 붙이지 않으면 그 계정은 릴레이를 쓸 수 있습니다.
+
+2. Talkloft 에서 **동기화** 를 엽니다. **서버에 연결** 에 초대 링크를 붙여 넣고 **연결** 을 누릅니다.
+3. **무엇을 동기화할지** 를 고릅니다. 프로필, 사전, 프롬프트 지침은 기본으로 켜져 있고, 받아쓰기 기록은 기본으로 꺼져 있습니다. 릴레이도 쓰려면 **이 서버의 릴레이도 쓰기** 를 켜고 무엇을 보내는지 읽으세요. 이 칸은 서버에 추론 서버가 하나 이상 있고 그 계정의 릴레이가 켜져 있을 때 보입니다. 없으면 [나중에 릴레이 쓰기](#나중에-릴레이-쓰기)를 보세요. **다음** 을 누릅니다.
+4. **복구 암호문구** 를 정합니다. 건너뛰고 모든 기기를 잃으면, 서버의 데이터는 누구도 열 수 없습니다.
+5. **첫 동기화 시작** 을 누릅니다.
+
+### 다른 Mac 연결
+
+1. 이미 연결된 Mac 에서 **동기화** 를 열고 **새 기기 연결** 의 **연결 코드 만들기** 를 누릅니다.
+2. 새 Mac 에서 **동기화** 를 열고, **서버에 연결** 에 연결 코드를 붙여 넣은 뒤 **연결** 을 누릅니다. 연결 코드는 한 번만 쓰이고 10분 뒤 만료됩니다.
+3. 새 Mac 에 이미 프로필이나 사전이 있으면, 서버 값과 합칠지 서버 값으로 바꿀지 고릅니다.
+
+> [!WARNING]
+> 연결 코드에는 동기화 키가 들어 있습니다. 남에게 보이지 마세요.
+
+### 나중에 릴레이 쓰기
+
+기기 토큰 하나로 동기화와 릴레이를 모두 씁니다. 연결한 Mac 에서 **릴레이** 를 열고 **동기화 서버의 릴레이 쓰기** 를 누른 뒤 **쓰기** 를 누릅니다.
+
+그다음 **연결 확인** 을 누르고 **통합 처리로 받아쓰기** 를 켭니다. 일부 앱에만 릴레이를 쓰려면 스위치를 끈 채, 그 프로필들의 **받아쓰기** 탭에서 **처리 방식** 을 **통합 처리** 로 정합니다. 릴레이가 일하는 동안 녹음 알약에 **릴레이에서 처리 중** 이 보입니다. 릴레이에 닿지 못하면 Mac 이 그 받아쓰기를 단계별로 처리합니다.
+
+Talkloft 0.2.0 이하에는 이 단추가 없습니다. 그 앱은 [링크로](#기기에-릴레이만-주기) 릴레이에 연결합니다.
 
 ## 기기에 릴레이만 주기
 
@@ -201,15 +207,26 @@ docker compose kill -s HUP server
 Talkloft 가 **이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요.** 라고 알리면:
 
 - 링크로 연결했으면: 새 링크를 만들어 **릴레이** 화면의 **다른 링크로 다시 연결** 에 붙여 넣습니다.
-- 동기화 서버의 릴레이면: **동기화 서버의 릴레이 쓰기** 를 다시 누릅니다.
+- 동기화 서버의 릴레이면: **릴레이** 화면에서 **동기화 서버의 릴레이 쓰기** 를 누릅니다. 이 단추는 릴레이를 **동기화가 연결한 주소** 로 잇고, 쓰는 릴레이의 주소가 그와 다를 때 보입니다. 동기화 서버의 주소 자체가 바뀌었으면 먼저 [동기화를 다시 연결](#동기화를-새-주소로-옮기기)하세요.
 
 알아 둘 것:
 
-- 릴레이 토큰을 키로 쓰던 제공자를 일부러 다른 서버로 옮겼다면, 다시 연결할 때 **그 제공자의 키 연결이 지워집니다**. 키를 다시 정하세요.
+- 다시 연결하면 **릴레이 토큰을 키로 쓰면서 새 서버를 가리키지 않는 제공자는 모두 키 연결이 지워집니다**. 일부러 옮겼든, 게이트웨이 제공자의 주소를 고치지 않았든 같습니다. 키를 다시 정하세요.
 - `relay-home` 처럼 **릴레이 토큰이 든 줄에 새 API 키를 넣지 마세요.** 토큰이 덮여 릴레이를 못 쓰게 됩니다.
 - `talkloft-sync-` 나 `relay_origin.` 으로 시작하는 이름은 앱이 씁니다. API 키 이름으로 쓸 수 없습니다.
 
-동기화는 연결할 때의 주소를 계속 쓰므로, 그 주소가 계속 통하게 두세요.
+### 동기화를 새 주소로 옮기기
+
+동기화는 연결할 때의 주소를 계속 쓰며, 앱에서 그 주소를 고칠 수 없습니다. 되도록 그 주소가 계속 통하게 두세요. 바꾸려면 Mac 마다 다시 연결합니다.
+
+1. `TALKLOFT_PUBLIC_URL` 에 새 주소를 넣고 `docker compose up -d` 를 실행합니다.
+2. Mac 하나에서 복구 암호문구를 확실히 알고 있는지 확인합니다. 확실하지 않으면 **동기화** 화면의 **복구 암호문구 바꾸기** 에서 새로 정합니다.
+3. 그 Mac 의 **동기화** 화면에서 **연결 끊기** 를 누릅니다. 같은 기기 토큰을 쓰는 릴레이도 함께 끊깁니다.
+4. 같은 계정의 [복구 초대](#모든-기기를-잃었을-때)를 만들어 그 Mac 에서 씁니다. 값을 어떻게 합칠지 물으면 **합치기** 를 고릅니다.
+5. 다른 Mac 은 저마다 **연결 끊기** 를 누른 뒤, 첫 Mac 의 [연결 코드로 연결](#다른-mac-연결)합니다.
+6. [릴레이를 다시 씁니다](#나중에-릴레이-쓰기).
+
+**새** 초대를 쓰면 빈 새 계정이 생기므로 복구 초대를 쓰세요.
 
 ## 기기를 잃었을 때
 
@@ -251,11 +268,11 @@ Talkloft 가 **이 주소는 토큰을 받은 서버가 아니에요. 릴레이�
 
    | 0.2.0 의 `.env` | 지금 |
    | --- | --- |
-   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `TALKLOFT_PUBLIC_URL`(주소 하나. 동기화 주소를 씁니다) |
+   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `TALKLOFT_PUBLIC_URL`(주소 하나. 동기화 주소를 쓰고, 릴레이만 돌렸으면 릴레이 주소를 씁니다) |
    | `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND` | `TALKLOFT_BIND` |
-   | `TALKLOFT_RELAY_CONFIG_FILE` | 없음. `relay.yaml` 은 데이터 볼륨에 있습니다. 옛 경로는 `--relay-config` 에 줍니다. |
+   | `TALKLOFT_RELAY_CONFIG_FILE` | 없음. `relay.yaml` 은 데이터 볼륨에 있습니다. 옛 파일을 옮기기 명령(3단계)에 붙이고, `--relay-config` 에는 컨테이너 안의 경로를 줍니다. |
 
-   `relay.yaml` 이 `env:` 나 `file:` 키를 쓰면, 같은 변수와 파일을 `compose.override.yaml` 로 새 컨테이너에도 주세요.
+   `relay.yaml` 이 `env:` 나 `file:` 키를 쓰면, 같은 변수와 파일을 `compose.override.yaml` 로 새 컨테이너에도 주세요. 값은 `.env` 에 둡니다.
 
 2. 옛 컨테이너를 멈추고 지웁니다. `sync-server` 는 옛 Compose 프로젝트 이름입니다. 내 이름은 `docker compose ls -a` 로 봅니다.
 
@@ -312,6 +329,8 @@ Talkloft 가 **이 주소는 토큰을 받은 서버가 아니에요. 릴레이�
            - "<PRIVATE_IP>:8790:8787"
      ```
 
+     그 파일이 이미 있으면 덮어쓰지 말고 이 줄들을 합치세요.
+
 Talkloft 0.2.0 이하도 새 서버와 계속 동작합니다. 앱과 서버 사이의 프로토콜은 바뀌지 않았습니다.
 
 옛 릴레이 명령은 이렇게 바뀌었습니다: `token create` 는 `device create`, `token list` 는 `device list`, `token revoke` 는 `device revoke`.
@@ -319,11 +338,19 @@ Talkloft 0.2.0 이하도 새 서버와 계속 동작합니다. 앱과 서버 사
 ### 옮기기가 실패하면
 
 - **`the old server is still running`**: 옛 컨테이너를 멈추고 다시 실행합니다.
-- **새 데이터 폴더가 이미 쓰이고 있다며 거절**: 옮기기 전에 새 서버를 띄운 경우입니다. 새 서버에 연결한 기기가 없으면 `docker compose down` 뒤 `docker volume rm server_data` 를 실행하고 다시 옮깁니다. 이름은 `docker volume ls` 로 확인하고, `sync-server_` 볼륨은 지우지 마세요.
-- **서버가 `.migrate-` 를 말하며 뜨지 않음**: 앞선 옮기기가 중간에 멈췄습니다. 다른 옮기기가 돌고 있지 않은지 확인하고, 남은 폴더를 지운 뒤 다시 옮깁니다.
+- **새 데이터 폴더가 이미 쓰이고 있다며 거절**: 앞선 `migrate` 가 성공했거나 어떤 기기든 이 서버를 쓴 적이 있으면 **아무것도 하지 마세요**. 데이터는 이미 옮겨져 있습니다. 옛 볼륨에서 다시 옮기면 서버가 되돌아가, 기기는 변경을 놓치고 해제한 기기가 되살아납니다.
+
+  옮기기를 한 번도 마친 적이 없고 어떤 기기도 이 서버를 쓰지 않았을 때만(옮기기 전에 새 서버를 띄운 경우) `docker compose down` 뒤 `docker volume rm server_data` 를 실행하고 다시 옮깁니다. 콘솔에서 넣은 API 키, `relay.yaml`, 관리자 키, 초대도 함께 지워집니다. 이름은 `docker volume ls` 로 확인하고, `sync-server_` 볼륨은 지우지 마세요.
+- **서버가 뜨지 않고 `docker compose logs server` 에 `did not finish or is still running` 이 보임**: 앞선 옮기기가 중간에 멈췄습니다. 볼륨을 비우지 마세요. 다른 옮기기가 돌고 있지 않은지 확인하고, 남은 폴더를 지운 뒤 다시 옮깁니다.
 
   ```bash
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /data/.migrate-*'
+  ```
+
+  그 뒤 옮기기가 ``already has `relay/relay.yaml` `` 라고 하면, 멈춘 옮기기가 그 파일까지 놓은 것입니다. 그 파일만 지우고 다시 옮깁니다.
+
+  ```bash
+  docker compose run --rm --no-deps --entrypoint sh server -c 'rm /data/relay/relay.yaml'
   ```
 
 ## 서버 백업하기
@@ -338,16 +365,37 @@ docker compose start
 
 그 폴더는 아직 없어야 합니다. 복사본에는 계정 DB 와 API 키가 들어 있으니 서버만큼 안전하게 두세요. **저장소 밖에 두세요.** 안에 두면 다음 이미지 빌드가 그것까지 읽습니다.
 
+백업은 `relay.yaml` 과 API 키(`relay` 폴더)를 되찾을 때 쓰며, 동기화를 되돌리는 데 쓰지 않습니다. `.env` 와 `compose.override.yaml` 은 **들어 있지 않으니** 따로 보관하세요.
+
 > [!WARNING]
 > **`server.db` 를 백업이나 스냅숏에서 되돌리지 마세요.** 볼륨, VM, NAS 스냅숏도 같습니다. 기기는 서버의 순번이 늘기만 한다고 믿으므로, 되돌린 서버에서는 변경을 놓칩니다. 해제한 기기도 되살아납니다. 서버 데이터를 잃었거나 되돌렸으면 `docker compose exec server talkloft-server account delete <ACCOUNT_ID> --yes` 로 계정을 지우고 새 초대로 다시 연결하세요. 각 기기에는 자기 값이 그대로 있습니다.
 
-서버를 다른 기계로 옮길 때는 옛 서버를 완전히 멈추고 데이터 폴더를 통째로 복사한 뒤, 새 기계에서 처음 띄우기 전에 넣습니다.
+### 다른 기계로 옮기기
 
-```bash
-docker compose run --rm --build --no-deps --user root --entrypoint sh \
-  -v "$HOME/talkloft-backup:/backup:ro" server -c 'cp -a /backup/. /data/ && chown -R talkloft /data'
-docker compose up -d
-```
+1. 옛 기계에서 서버를 멈추고, 데이터를 **새** 폴더로 복사한 뒤, 다시 뜨지 않게 컨테이너를 지웁니다.
+
+   ```bash
+   docker compose stop
+   docker compose cp server:/data "$HOME/talkloft-move"
+   docker compose down
+   ```
+
+2. 폴더를 새 기계로 복사합니다. 새 기계에는 `talkloft-move` 가 아직 없어야 합니다.
+
+   ```bash
+   scp -rp "$HOME/talkloft-move" <user>@<new-server>:
+   ```
+
+3. 새 기계에서 저장소를 클론하고 `.env`, `compose.override.yaml`, 그 둘이 가리키는 시크릿 파일을 옮깁니다. `.env` 의 IP 주소는 새 기계의 것으로 바꿉니다.
+4. 거기서 서버를 한 번도 띄우기 전에 데이터를 넣고 띄웁니다.
+
+   ```bash
+   docker compose run --rm --build --no-deps --user root --entrypoint sh \
+     -v "$HOME/talkloft-move:/backup:ro" server -c 'cp -a /backup/. /data/ && chown -R talkloft /data'
+   docker compose up -d
+   ```
+
+**예전 백업이 아니라** 이 복사본을 넣고, 옛 서버를 다시 띄우지 마세요. 둘 다 동기화를 되돌립니다. 두 기계의 `talkloft-move` 폴더에는 API 키가 있으니 옮긴 뒤 지우세요. 기기가 새 기계에 다른 주소로 닿게 되면 [서버 주소가 바뀔 때](#서버-주소가-바뀔-때)를 보세요.
 
 ## 명령
 

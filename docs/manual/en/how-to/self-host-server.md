@@ -59,13 +59,10 @@ Run every command in this guide in `apps/server`.
 
 The console is **off by default**. It listens on port `8788`, apart from the port your devices use. You can do everything except move data with [commands](#commands) instead.
 
-1. Create `compose.override.yaml` next to `compose.yaml`. Docker Compose reads it automatically.
+1. In `.env`, turn the console on:
 
-   ```yaml
-   services:
-     server:
-       environment:
-         TALKLOFT_ADMIN_LISTEN: 0.0.0.0:8788
+   ```text
+   TALKLOFT_ADMIN_LISTEN=0.0.0.0:8788
    ```
 
 2. Apply it and create the admin key:
@@ -77,26 +74,23 @@ The console is **off by default**. It listens on port `8788`, apart from the por
 
    The key is shown once. Running the command again replaces the key and ends every open login.
 
-3. Open the console in one of these ways. Plain `http` on a private network address such as `192.168.x.x` is refused.
+3. Open the console in one of these ways. Plain `http` on a private network address such as `192.168.x.x` is refused. A Tailscale address (`100.64.0.0/10`) is accepted.
 
    | From | What to do |
    | --- | --- |
    | The server machine | Open `http://127.0.0.1:8788`. |
    | Another computer, over SSH | Run `ssh -L 8788:127.0.0.1:8788 <user>@<server>` there, then open `http://127.0.0.1:8788`. |
-   | Tailscale | Add the override below with the server's Tailscale IP, then open `http://<TAILSCALE_IP>:8788`. |
-   | An HTTPS reverse proxy | Point the proxy at `127.0.0.1:8788` and set `TALKLOFT_ADMIN_PUBLIC_URL` to the `https` address. |
+   | Tailscale | Set the two variables below, then open `http://<TAILSCALE_IP>:8788`. |
+   | An HTTPS reverse proxy on the server machine | Point the proxy at `127.0.0.1:8788`, set `TALKLOFT_ADMIN_PUBLIC_URL` to the `https` address, and run `docker compose up -d`. |
 
-   For Tailscale, `compose.override.yaml` looks like this (names such as `*.ts.net` work only with `https`):
+   For Tailscale, add these to `.env` with the server's Tailscale IP, then run `docker compose up -d`. Names such as `*.ts.net` work only with `https`.
 
-   ```yaml
-   services:
-     server:
-       environment:
-         TALKLOFT_ADMIN_LISTEN: 0.0.0.0:8788
-         TALKLOFT_ADMIN_PUBLIC_URL: http://<TAILSCALE_IP>:8788
-       ports:
-         - "<TAILSCALE_IP>:8788:8788"
+   ```text
+   TALKLOFT_ADMIN_BIND=<TAILSCALE_IP>
+   TALKLOFT_ADMIN_PUBLIC_URL=http://<TAILSCALE_IP>:8788
    ```
+
+   With `TALKLOFT_ADMIN_BIND` set to the Tailscale IP, `127.0.0.1:8788` no longer opens, so the first two ways stop working.
 
 4. Paste the admin key under **Admin key** and press **Log in**.
 
@@ -106,38 +100,6 @@ A login ends after 30 minutes without use, after 12 hours, or when the server re
 >
 > - Do not save the admin key or API keys as passwords in your browser. Keep the admin key in a password manager you trust.
 > - The login cookie is also sent to **other ports of the same host name**. If that host runs a service you do not trust, give the console its own host name.
-
-## Invite yourself and connect your Mac
-
-1. Create an invite link. In the console, open **Accounts** and press **Create invite**. Or run:
-
-   ```bash
-   docker compose exec server talkloft-server invite create --name "me"
-   ```
-
-   The link is shown once, works once, and expires after 7 days. The account may use the relay unless you turn off **Allow relay** or add `--no-relay`.
-
-2. In Talkloft, open **Sync**. Under **Connect to a server**, paste the invite link and press **Connect**.
-3. Choose **What to sync**. Profiles, dictionary, and prompt rules are on by default. Dictation history is off by default. To use the relay too, check **Also use this server's relay** and read what will be sent. Press **Next**.
-4. Set a **Recovery passphrase**. If you skip it and lose every device, nobody can open the data on the server.
-5. Press **Start first sync**.
-
-### Connect another Mac
-
-1. On the connected Mac, open **Sync** and press **Create link code** under **Link a new device**.
-2. On the new Mac, open **Sync**, paste the code under **Connect to a server**, and press **Connect**. A link code works once and expires after 10 minutes.
-3. If the new Mac already has its own profiles or dictionary, choose whether to merge them with the server's values or replace them.
-
-> [!WARNING]
-> The link code contains the sync key. Do not share it.
-
-### Use the relay later
-
-One device token opens both sync and relay. On a connected Mac, open **Relay**, press **Use the sync server's relay**, then **Use it**.
-
-Then press **Check connection** and turn on **Dictate with integrated processing**. To use the relay only for some apps, leave the switch off and set **Processing** to **Integrated** on those profiles' **Dictation** tab. The recording pill shows **Processing on the relay** while the relay works. If the relay cannot be reached, your Mac processes that dictation step by step.
-
-Talkloft 0.2.0 and earlier do not have the button. Connect them to the relay [with a link](#give-a-device-only-the-relay).
 
 ## Add inference servers and keys
 
@@ -162,13 +124,25 @@ chmod 644 relay.yaml
 
 Edit `relay.yaml`, then copy it into the server, check it, and reload:
 
+> [!WARNING]
+> The copy replaces the settings you saved in the console and keeps no earlier version of them.
+
 ```bash
 docker compose cp relay.yaml server:/data/relay/relay.yaml
 docker compose exec server talkloft-server check-config
 docker compose kill -s HUP server
 ```
 
-The copy keeps the file's permissions, so the file must be readable by everyone (`0644`). API keys can only be references: `env:<VARIABLE>` or `file:/run/secrets/<name>`. Pass a variable to the container under `environment:` in `compose.override.yaml`.
+The copy keeps the file's permissions, so the file must be readable by everyone (`0644`). API keys can only be references: `env:<VARIABLE>` or `file:/run/secrets/<name>`. For an `env:` key, put the value in `.env` and pass only its name to the container in `compose.override.yaml`:
+
+```yaml
+services:
+  server:
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+```
+
+Never write a key itself in that file. Keep the host file of a `file:` secret outside the repository.
 
 Keys that you enter in the console are files in the data volume. `relay.yaml` refers to them by full path, so **if the data folder path changes, edit those `file:` references**.
 
@@ -177,6 +151,38 @@ Keys that you enter in the console are files in the data volume. `relay.yaml` re
 - Write your own servers as **private network IP addresses**, such as `http://192.168.0.10:8080/v1`.
 - A name such as `http://ollama:11434` or `*.ts.net` counts as a **cloud** address. It needs a confirmation (`allow_cloud: true` in the file), and **it gets no health check**: when it is down, dictations still try it and wait.
 - A cloud service such as Anthropic, Deepgram, or ElevenLabs also needs the confirmation.
+
+## Invite yourself and connect your Mac
+
+1. Create an invite link. In the console, open **Accounts** and press **Create invite**. Or run:
+
+   ```bash
+   docker compose exec server talkloft-server invite create --name "me"
+   ```
+
+   The link is shown once, works once, and expires after 7 days. The account may use the relay unless you turn off **Allow relay** or add `--no-relay`.
+
+2. In Talkloft, open **Sync**. Under **Connect to a server**, paste the invite link and press **Connect**.
+3. Choose **What to sync**. Profiles, dictionary, and prompt rules are on by default. Dictation history is off by default. To use the relay too, check **Also use this server's relay** and read what will be sent. The box appears when the server has at least one inference server and the account's relay is on. If it is missing, [use the relay later](#use-the-relay-later). Press **Next**.
+4. Set a **Recovery passphrase**. If you skip it and lose every device, nobody can open the data on the server.
+5. Press **Start first sync**.
+
+### Connect another Mac
+
+1. On the connected Mac, open **Sync** and press **Create link code** under **Link a new device**.
+2. On the new Mac, open **Sync**, paste the code under **Connect to a server**, and press **Connect**. A link code works once and expires after 10 minutes.
+3. If the new Mac already has its own profiles or dictionary, choose whether to merge them with the server's values or replace them.
+
+> [!WARNING]
+> The link code contains the sync key. Do not share it.
+
+### Use the relay later
+
+One device token opens both sync and relay. On a connected Mac, open **Relay**, press **Use the sync server's relay**, then **Use it**.
+
+Then press **Check connection** and turn on **Dictate with integrated processing**. To use the relay only for some apps, leave the switch off and set **Processing** to **Integrated** on those profiles' **Dictation** tab. The recording pill shows **Processing on the relay** while the relay works. If the relay cannot be reached, your Mac processes that dictation step by step.
+
+Talkloft 0.2.0 and earlier do not have the button. Connect them to the relay [with a link](#give-a-device-only-the-relay).
 
 ## Give a device only the relay
 
@@ -200,15 +206,26 @@ The app sends a relay token only to the server that issued it. **If the server a
 If Talkloft says **This address isn't the server that issued the token. Reconnect to the relay.**:
 
 - With a link: create a new link and paste it under **Reconnect with another link** on the **Relay** screen.
-- With the sync server's relay: press **Use the sync server's relay** again.
+- With the sync server's relay: press **Use the sync server's relay** on the **Relay** screen. It connects the relay to **the address that sync connected with**. The button shows when the relay in use has a different address. If the sync server's address itself changed, [connect sync again](#move-sync-to-a-new-address) first.
 
 Keep in mind:
 
-- If you moved a provider to a different server on purpose while it used the relay token as its key, reconnecting **removes the key from that provider**. Set its key again.
+- Reconnecting **removes the key from every provider that used the relay token as its key and does not point to the new server**, whether you moved it on purpose or never updated a gateway provider's address. Set its key again.
 - **Do not enter a new API key in the entry that holds the relay token** (such as `relay-home`). It replaces the token, and the relay stops working.
 - Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app. You cannot use them for API keys.
 
-Sync keeps using the address you connected with, so keep that address working.
+### Move sync to a new address
+
+Sync keeps using the address you connected with, and the app cannot edit it. Keep that address working if you can. To change it, connect each Mac again:
+
+1. Set `TALKLOFT_PUBLIC_URL` to the new address and run `docker compose up -d`.
+2. On one Mac, make sure you know the recovery passphrase. If you are not sure, set a new one under **Change recovery passphrase** on the **Sync** screen.
+3. On that Mac, press **Disconnect** on the **Sync** screen. A relay that uses the same device token is disconnected too.
+4. Create a [recovery invite](#if-you-lose-every-device) for the same account and use it on that Mac. If Talkloft asks how to combine the values, choose **Merge**.
+5. On each other Mac, press **Disconnect**, then [connect it with a link code](#connect-another-mac) from the first Mac.
+6. [Use the relay](#use-the-relay-later) again.
+
+A **new** invite would create a new, empty account, so use the recovery invite.
 
 ## If you lose a device
 
@@ -250,11 +267,11 @@ The sync server (`sync-server`, port `8787`) and the model relay (`relay`, port 
 
    | 0.2.0 `.env` | Now |
    | --- | --- |
-   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `TALKLOFT_PUBLIC_URL` (one address; use the sync address) |
+   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `TALKLOFT_PUBLIC_URL` (one address; use the sync address, or the relay address if you ran only the relay) |
    | `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND` | `TALKLOFT_BIND` |
-   | `TALKLOFT_RELAY_CONFIG_FILE` | None. `relay.yaml` lives in the data volume. Pass your old path to `--relay-config`. |
+   | `TALKLOFT_RELAY_CONFIG_FILE` | None. `relay.yaml` lives in the data volume. Mount your old file into the move command (step 3) and pass its path inside the container to `--relay-config`. |
 
-   If `relay.yaml` uses `env:` or `file:` keys, give the new container the same variables and files in `compose.override.yaml`.
+   If `relay.yaml` uses `env:` or `file:` keys, give the new container the same variables and files in `compose.override.yaml`. Keep the values in `.env`.
 
 2. Stop and remove the old containers. `sync-server` is the old Compose project name; `docker compose ls -a` shows yours.
 
@@ -311,6 +328,8 @@ The sync server (`sync-server`, port `8787`) and the model relay (`relay`, port 
            - "<PRIVATE_IP>:8790:8787"
      ```
 
+     If you already have that file, add these lines to it. Do not overwrite it.
+
 Talkloft 0.2.0 and earlier keep working with the new server: the protocol between the app and the server is unchanged.
 
 The old relay commands are replaced: `token create` by `device create`, `token list` by `device list`, and `token revoke` by `device revoke`.
@@ -318,11 +337,19 @@ The old relay commands are replaced: `token create` by `device create`, `token l
 ### If the move fails
 
 - **`the old server is still running`**: stop the old containers and run the command again.
-- **The command refuses because the new data folder is already in use**: you started the new server before you moved. If no device has connected to it, run `docker compose down`, then `docker volume rm server_data`, and move again. Check the name with `docker volume ls`; do not remove the `sync-server_` volumes.
-- **The server does not start and mentions `.migrate-`**: an earlier move was interrupted. Make sure no other move is running, delete the leftover folder, and move again:
+- **The command refuses because the new data folder is already in use**: if an earlier `migrate` succeeded, or any device has used this server, **do nothing**. The data is already there. Moving again from the old volumes would roll the server back: devices miss changes, and revoked devices return.
+
+  Only if you have never completed a move and no device has used this server (you started it before you moved), run `docker compose down`, then `docker volume rm server_data`, and move again. This also deletes API keys entered in the console, `relay.yaml`, the admin key, and invites. Check the name with `docker volume ls`; do not remove the `sync-server_` volumes.
+- **The server does not start, and `docker compose logs server` says `did not finish or is still running`**: an earlier move was interrupted. Do not empty the volume. Make sure no other move is running, delete the leftover folder, and move again:
 
   ```bash
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /data/.migrate-*'
+  ```
+
+  If the move then says ``already has `relay/relay.yaml` ``, the interrupted move had already placed that file. Delete only that file and move again:
+
+  ```bash
+  docker compose run --rm --no-deps --entrypoint sh server -c 'rm /data/relay/relay.yaml'
   ```
 
 ## Back up the server
@@ -337,20 +364,41 @@ docker compose start
 
 The folder must not exist yet. The copy holds the account database and the API keys, so keep it as safe as the server. **Keep it outside the repository**, or the next image build reads it too.
 
+Use it to get back `relay.yaml` and the API keys (the `relay` folder), not to roll sync back. It does **not** include `.env` or `compose.override.yaml`; keep copies of those separately.
+
 > [!WARNING]
 > **Do not restore `server.db` from a backup or snapshot**, including volume, VM, and NAS snapshots. Devices expect the server's sequence numbers to only go up, so a rolled-back server makes them miss changes. It also brings back devices you revoked. If you lost or rolled back the server data, delete the account with `docker compose exec server talkloft-server account delete <ACCOUNT_ID> --yes` and connect again with a new invite. Each device still has its own values.
 
-To move the server to another machine, stop it for good, copy the whole data folder, and load it before the first start there:
+### Move to another machine
 
-```bash
-docker compose run --rm --build --no-deps --user root --entrypoint sh \
-  -v "$HOME/talkloft-backup:/backup:ro" server -c 'cp -a /backup/. /data/ && chown -R talkloft /data'
-docker compose up -d
-```
+1. On the old machine, stop the server, copy the data to a **new** folder, and remove the container so that it does not start again:
+
+   ```bash
+   docker compose stop
+   docker compose cp server:/data "$HOME/talkloft-move"
+   docker compose down
+   ```
+
+2. Copy the folder to the new machine. `talkloft-move` must not exist there yet:
+
+   ```bash
+   scp -rp "$HOME/talkloft-move" <user>@<new-server>:
+   ```
+
+3. On the new machine, clone the repository and copy your `.env`, your `compose.override.yaml`, and any secret files they point to. Change IP addresses in `.env` to those of the new machine.
+4. Before the server has ever started there, load the data and start it:
+
+   ```bash
+   docker compose run --rm --build --no-deps --user root --entrypoint sh \
+     -v "$HOME/talkloft-move:/backup:ro" server -c 'cp -a /backup/. /data/ && chown -R talkloft /data'
+   docker compose up -d
+   ```
+
+Load this copy, **not an earlier backup**, and do not start the old server again. Either one rolls sync back. Delete both `talkloft-move` folders afterwards, because they hold your API keys. If devices reach the new machine at another address, see [When a server address changes](#when-a-server-address-changes).
 
 ## Commands
 
-Run them with `docker compose exec server talkloft-server <command>`. `--help` lists the options.
+Run them with `docker compose exec server talkloft-server <command>`. `--help` lists the options (the help text is in Korean).
 
 | Command | What it does |
 | --- | --- |

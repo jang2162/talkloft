@@ -10,6 +10,7 @@ apps/desktop/ui/dist
 apps/server/ui/dist
 apps/server/.env
 apps/server/relay.yaml
+apps/server/compose.override.yaml
 # 옛 서버 둘의 자리. 손으로 만든 파일이 남아 있을 수 있어 계속 뺀다.
 apps/sync-server/.env
 apps/sync-server/relay.yaml

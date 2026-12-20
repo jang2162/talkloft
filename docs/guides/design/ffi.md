@@ -49,7 +49,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `TalkloftCore.startup()` | 동기 | 열 때의 알림: 처음 만들었는가, 경고 키 경로, 키를 얻지 못한 제공자 |
 | `TalkloftCore.device_id()` | 동기 | 이 기기 ID(ULID) |
 | `profiles()`·`dictionary()`·`device_settings()` | 동기 | 설정 DB 에 저장된 값으로 만든 화면용 레코드(아래 「읽기」). 설정 DB 읽기 하나라 짧다 |
-| `api_keys()` | `suspend` | LLM 제공자와 `stt.remote` 가 참조하는 키의 상태(있음·없음·읽지 못함·다른 서버). 「다른 서버」는 릴레이 토큰을 받은 서버가 아닌 주소를 쓰는 것이고 `otherServerProviders` 가 그 제공자다([D-93](../../adr/d-93-bind-relay-token-to-server.md)). `SecretStore` 를 읽으므로(Keystore 복호화) 비동기다 |
+| `api_keys()` | `suspend` | LLM 제공자와 `stt.remote` 가 참조하는 키의 상태(있음·없음·읽지 못함·다른 서버·앱이 쓰는 이름·릴레이 토큰 읽지 못함). 「다른 서버」는 릴레이 토큰을 받은 서버가 아닌 주소를 쓰는 것이고 `otherServerProviders` 가 그 제공자다([D-93](../../adr/d-93-bind-relay-token-to-server.md)). `SecretStore` 를 읽으므로(Keystore 복호화) 비동기다 |
 | `set_setting(key_path, value)`·`remove_setting(key_path)` | `suspend` | 기기 설정 칸 하나 |
 | `add_term`·`remove_term`·`put_replacement`·`remove_replacement` | `suspend` | 사전 |
 | `add_profile(id, name?)`·`remove_profile`·`set_profile_key`·`remove_profile_key`·`set_default_profile` | `suspend` | 프로필 |
@@ -210,7 +210,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 
 ### 설정 화면 (D-75 작업 D)
 
-- **`check_stt(remote?)`:** `remote`(없으면 기기 `stt.remote`)의 제공자 키만 읽어 host `SttCheckRequest::resolving(..).send()` — 데스크톱 설정 화면과 같은 1초 무음 요청이다. `SttCheckView.code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·`server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)이거나 토큰을 받은 서버가 아니라 보내지 않은 `token_other_server`(D-93)이고, 확인할 원격 제공자가 없으면 `not_configured` 다. `status` 는 HTTP 상태(있을 때). 로그에는 분류와 상태만 남는다.
+- **`check_stt(remote?)`:** `remote`(없으면 기기 `stt.remote`)의 제공자 키만 읽어 host `SttCheckRequest::resolving(..).send()` — 데스크톱 설정 화면과 같은 1초 무음 요청이다. `SttCheckView.code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·`server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)이거나 토큰을 받은 서버가 아니라 보내지 않은 `token_other_server`(D-93)·`token_unreadable`·`secret_name_reserved`([D-94](../../adr/d-94-reserved-secret-names.md))이고, 확인할 원격 제공자가 없으면 `not_configured` 다. `status` 는 HTTP 상태(있을 때). 로그에는 분류와 상태만 남는다.
 - **받아쓰기 언어:** `language_settings()` 는 `LanguageSettingsView { primary, mixed, packs: [LanguagePackView { id, nameKo, nameEn, native, imported, experimental, mixedOptions }] }`(사전 몫, 프로필의 덮어쓰기는 보지 않는다). 팩은 데스크톱 「받아쓰기 언어」와 같이 안정 팩 먼저, 그 안에서 `id` 순이다. `set_dictation_language(primary, mixed)` 는 쓰기 하나(`Change::Batch[주 언어, 혼용]`)라 중간 상태가 검증에 걸리지 않는다. 내장 기본값과 같은 값(주 언어 `ko`, 혼용 `[en]`)은 값 대신 키를 지운다(language-packs.md 「설정 화면」, 데스크톱 `set_primary`·`mixed_change` 와 같은 규칙). 이 기기에 없는 팩은 아무것도 쓰지 않고 `Config { invalid, "language.primary" }`.
 - **기록:** `history(limit)`(새것부터, 500줄까지)·`history_detail(id)` 의 글(`text`·`rawText`·`replacedText`·`finalText`·`correctedText`)은 `SensitiveText` 다. 보일 결과는 데스크톱 기록 화면과 같은 순서(가장 최근 수정 → `final_text` → `replaced_text`). `delete_history` 는 톰스톤, `save_correction(id, text)` 은 수정 로그(`history_edit`)에 더한다 — 보이는 결과와 같으면 쓰지 않고 `false`, 빈 글 `Config { empty_text }`, 없는 발화 `Config { no_utterance }`, ULID 가 아니면 `Internal { utterance_id }`, 기록 DB 실패는 `Storage { history_db }`. 데스크톱 `history.rs` 의 같은 규칙을 ffi 에 옮겨 적었다(그 모듈은 앱 크레이트라 ffi 가 쓰지 못한다) — 규칙을 바꾸면 두 곳을 함께 고친다.
 - **진단 정보의 설정 사본:** `diagnostics_settings()` 는 설정 DB 의 모든 몫을 데스크톱 진단과 같은 두 단계로 가린 파일들이다: `export(redact: true)`(키 자리의 평문, URL userinfo·쿼리, 파일 경로) 뒤 `talkloft_config::sanitize::sanitize_config`(키 이름 규칙으로 다시 가리고, 평문 비밀이 남거나 YAML 로 읽히지 않으면 그 파일을 `# withheld: …` 한 줄로 바꿈). 이 함수는 리뷰 반영에서 runtime 에서 config 로 옮겨 데스크톱과 같이 쓴다. 프롬프트 사용자 층이 들 수 있어 글은 `SensitiveText` 다. 판·로그 줄은 Kotlin 이 붙인다.
@@ -221,7 +221,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 
 | 갈래 | `code` (작업 B 가 내는 것) |
 | --- | --- |
-| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, 릴레이 `relay_uri_*`·`relay_id`·`unknown_relay`·`token_other_server`(「릴레이」) |
+| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, 릴레이 `relay_uri_*`·`relay_id`·`unknown_relay`·`token_other_server`(「릴레이」), 키 이름·토큰 `secret_name_reserved`·`token_unreadable` |
 | `RelayKeyRequired { providers }` | 릴레이 토큰을 필수 키로 쓰는 다른 주소의 제공자 ID. 아무것도 바꾸지 않았다 |
 | `RelayUnfinished { code, reason?, provider?, keysRemoved, replacedOther }` | `relay_not_applied`(설정은 저장했지만 앱이 적용하지 못함, `reason` 은 구성 오류 코드 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, `provider` 는 그 제공자 ID — 문장은 Rust 로그에만 남긴다)·`relay_token_not_stored`(설정은 적용했지만 토큰을 저장하지 못함). 둘 다 설정이 이미 바뀐 뒤다 |
 | `Storage { code }` | `history_db`(`report_insert` 가 기록 DB 에 쓰지 못함), `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
@@ -253,7 +253,7 @@ D-74 「기기 쪽 설정과 화면」의 Android 몫이다(`crates/ffi/src/rela
 | 다른 주소의 필수 키 | `RelayKeyRequired { providers }` — 아무것도 바꾸지 않았다. 그 제공자의 키를 바꾼다 |
 | 저장 뒤 적용 실패 | `RelayUnfinished { relay_not_applied }` — 설정 오류를 고치고 다시 연결한다 |
 | 토큰 저장 실패 | `RelayUnfinished { relay_token_not_stored }` — 다시 연결한다 |
-| 연결 확인 | 모르는 릴레이 `Config { unknown_relay, "pipeline.relays" }`, 토큰을 받은 서버가 아님 `Config { token_other_server, "pipeline.relays.<id>.base_url" }`, 토큰을 읽지 못함 `Auth { keychain:relay-<id> }`, 그 밖 `Network { kind }`(`RelayCheckError::code`: `invalid_address`·`unauthorized`·`connect`·`timeout`·`status`·`protocol`·`malformed`) |
+| 연결 확인 | 모르는 릴레이 `Config { unknown_relay, "pipeline.relays" }`, 토큰을 받은 서버가 아님 `Config { token_other_server, "pipeline.relays.<id>.base_url" }`, 토큰이나 기록을 읽지 못함 `Config { token_unreadable, … }`, 예약 이름 `Config { secret_name_reserved, … }`, 토큰이 없음 `Auth { keychain:relay-<id> }`, 그 밖 `Network { kind }`(`RelayCheckError::code`: `invalid_address`·`unauthorized`·`connect`·`timeout`·`status`·`protocol`·`malformed`) |
 
 ### 동기화 (D-72 작업 D, D-75 작업 E)
 
@@ -287,7 +287,7 @@ sequenceDiagram
   - `sync_relay_offer()` 는 기기 토큰으로 `/v1/info` 를 한 번 묻는다. 쓸 릴레이가 없으면 `null`, 있으면 `SyncRelayOfferView { disclosure, preselected, alreadyUsed }` 다. 설정을 쓰지 않는다. Kotlin 은 연결 흐름과 사람이 누른 때에만 부른다(규칙 11).
   - `sync_use_relay(relay_id)` 는 동기화 서버 주소와 기기 토큰으로 `connect_relay` 와 같은 일을 한다. `relay_id` 는 쓰는 릴레이, 없으면 `home` 이다. 있던 릴레이의 주소 origin 이 다르거나 이 기기 토큰이 아닌 토큰이 있었으면 `replacedOther` 가 참이다. 실패해도 동기화 연결은 남는다.
   - `sync_shared_relays()` 는 이 기기의 동기화 토큰을 쓰는 릴레이 ID 다.
-  - `sync_disconnect(force)` 는 그 릴레이를 먼저 끊는다(동기화를 끊고 나면 견줄 토큰이 없다). 결과 `SyncDisconnectView` 는 `Disconnected { revoked }`, `RelayBlocked { cause: secret | settings }`(릴레이를 못 끊어 동기화를 둠. `force` 면 이어 가고 릴레이 토큰이 남을 수 있다), `SyncFailed { code, relays }`(릴레이는 끊었는데 동기화를 못 끊음)다. 두 단계는 코어 런타임의 한 작업이라 부른 코루틴이 취소돼도 끝까지 돈다.
+  - `sync_disconnect(force)` 는 그 릴레이를 먼저 끊는다(동기화를 끊고 나면 견줄 토큰이 없다). 결과 `SyncDisconnectView` 는 `Disconnected { revoked, keyless_providers }`, `RelayBlocked { cause: secret | settings }`(릴레이를 못 끊어 동기화를 둠. `force` 면 이어 가고 릴레이 토큰이 남을 수 있다), `SyncFailed { code, relays, keyless_providers }`(릴레이는 끊었는데 동기화를 못 끊음)다. `keyless_providers` 는 설정에 없는 릴레이의 토큰 사본을 지워 키를 잃은 제공자다(사본을 지우면 구성을 다시 만든다, [D-93](../../adr/d-93-bind-relay-token-to-server.md)). 두 단계는 코어 런타임의 한 작업이라 부른 코루틴이 취소돼도 끝까지 돈다.
 
 | 거절 | 갈래 |
 | --- | --- |

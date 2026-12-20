@@ -390,6 +390,7 @@ pub fn new_relay_id_problems(before: &Settings, after: &Settings) -> Vec<Diagnos
         .into_iter()
         .map(|id| Diagnostic {
             severity: talkloft_config::Severity::Error,
+            kind: talkloft_config::DiagnosticKind::General,
             file: PathBuf::from(Part::Config.file_name()),
             location: None,
             path: talkloft_config::KeyPath::root()
@@ -814,6 +815,7 @@ impl Unreadable {
         }
         Diagnostics(vec![Diagnostic {
             severity: talkloft_config::Severity::Error,
+            kind: talkloft_config::DiagnosticKind::General,
             file: PathBuf::from(talkloft_store::SETTINGS_DB_FILE),
             location: None,
             path: talkloft_config::KeyPath::root(),

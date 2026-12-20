@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::diagnostic::{Diagnostic, KeyPath, Location, Segment, Severity};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, KeyPath, Location, Segment, Severity};
 use crate::secret::SecretRef;
 use crate::version::{self, CURRENT_VERSION, FileKind};
 use crate::yaml::{self, SpanIndex};
@@ -45,6 +45,7 @@ impl FileContext {
     ) -> Diagnostic {
         Diagnostic {
             severity,
+            kind: DiagnosticKind::General,
             file: self.path.clone(),
             location,
             path: mask_secret_like_keys(path),
@@ -74,6 +75,7 @@ pub(crate) fn read_typed<T: DeserializeOwned>(
     let document = yaml::parse(text).map_err(|error| {
         vec![Diagnostic {
             severity: Severity::Error,
+            kind: DiagnosticKind::General,
             file: path.to_path_buf(),
             location: error.location,
             path: mask_secret_like_keys(&error.path),
@@ -166,6 +168,7 @@ pub fn read_yaml_typed<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T
     let document = yaml::parse(text).map_err(|error| {
         vec![Diagnostic {
             severity: Severity::Error,
+            kind: DiagnosticKind::General,
             file: path.to_path_buf(),
             location: error.location,
             path: mask_secret_like_keys(&error.path),

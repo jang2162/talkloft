@@ -46,7 +46,8 @@ mod probe {
         NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSPanel, NSWindow,
         NSWindowStyleMask,
     };
-    use talkloft_app::shell::preview_panel::{convert_to_key_panel, prevents_activation};
+    use talkloft_app::shell::nonactivating::prevents_activation;
+    use talkloft_app::shell::preview_panel::convert_to_key_panel;
 
     pub fn main() {
         let mode = std::env::args().nth(1).unwrap_or_else(|| "flags".into());

@@ -85,7 +85,7 @@ function ImportPanel({ onWritten }: { onWritten: () => void }) {
         setState((s) => importPrepared(s, data, merge, folder));
       }
       // 코드가 있는 거절(새 꼴 밖 릴레이 ID 등)은 지금 화면 언어로, 나머지는 진단 줄 그대로.
-      else if (r.data?.status === "rejected") setProblem([...r.data.errors.map(fieldErrorMessage), ...r.data.messages]);
+      else if (r.data?.status === "rejected") setProblem([...r.data.errors.map((e) => fieldErrorMessage(e)), ...r.data.messages]);
     });
   };
   const confirm = (token: number) => {

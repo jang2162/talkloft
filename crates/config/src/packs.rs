@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::de::{FileContext, decode};
-use crate::diagnostic::{Diagnostic, KeyPath, Severity};
+use crate::diagnostic::{Diagnostic, DiagnosticKind, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::yaml;
 
@@ -570,6 +570,7 @@ pub fn parse_pack(path: &Path, text: &str) -> Result<LanguagePack, Vec<Diagnosti
     let document = yaml::parse(text).map_err(|error| {
         vec![Diagnostic {
             severity: Severity::Error,
+            kind: DiagnosticKind::General,
             file: path.to_path_buf(),
             location: error.location,
             path: error.path,

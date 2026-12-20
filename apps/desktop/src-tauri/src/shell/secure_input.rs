@@ -13,6 +13,8 @@
 //! Windows 에는 Secure Input 이 없다. 플러그인도 감시도 macOS 에서만 켜고, 다른 OS 에서는 아무것도 하지 않는다.
 
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 
 use talkloft_config::{HotkeyAction, RegisteredHotkey};
 use talkloft_platform::secure_input::{FallbackReport, SecureInputChange, SecureInputEvent};
@@ -105,16 +107,16 @@ impl SecureInput {
     pub fn set_bindings(&self, bindings: Vec<RegisteredHotkey>) {
         #[cfg(target_os = "macos")]
         self.driver
-            .update(move |fallback, _| fallback.set_bindings(bindings));
+            .update(move |fallback, _| fallback.set_bindings(bindings, Instant::now()));
         #[cfg(not(target_os = "macos"))]
         let _ = bindings;
     }
 
-    /// 녹음·처리 중에만 `cancel`(과 미리보기 `Tab`)을 대체 등록한다(handy-keys 쪽과 같은 때, 같은 단계 — D-59).
+    /// 바쁠 때만 쓰는 키를 대체 등록한다(handy-keys 쪽과 같은 때, 같은 단계 — D-59).
     pub fn set_busy(&self, busy: talkloft_platform::HotkeyBusy) {
         #[cfg(target_os = "macos")]
         self.driver
-            .update(move |fallback, _| fallback.set_busy(busy));
+            .update(move |fallback, _| fallback.set_busy(busy, Instant::now()));
         #[cfg(not(target_os = "macos"))]
         let _ = busy;
     }
@@ -188,8 +190,12 @@ mod mac {
                 update(&app, &fallback, &status, move |fallback, status| {
                     status.on_event(&event);
                     match event.change {
-                        SecureInputChange::BecameSustained => fallback.set_sustained(true),
-                        SecureInputChange::SustainEnded => fallback.set_sustained(false),
+                        SecureInputChange::BecameSustained => {
+                            fallback.set_sustained(true, Instant::now());
+                        }
+                        SecureInputChange::SustainEnded => {
+                            fallback.set_sustained(false, Instant::now());
+                        }
                         SecureInputChange::Enabled
                         | SecureInputChange::Disabled
                         | SecureInputChange::HolderChanged => {}
@@ -217,20 +223,55 @@ mod mac {
         status: &Arc<Mutex<SecureInputStatus>>,
         change: impl FnOnce(&mut Fallback, &mut SecureInputStatus) + Send + 'static,
     ) {
-        let (task_app, fallback, status) = (app.clone(), Arc::clone(fallback), Arc::clone(status));
-        let task = move || {
-            {
+        let app = app.clone();
+        let on_main: OnMain = Arc::new(move |change| {
+            let task_app = app.clone();
+            let task = move || {
+                change();
+                // 준비 상태 계산은 메인 스레드 밖에서 한다.
+                tauri::async_runtime::spawn_blocking(move || crate::shell::refresh(&task_app));
+            };
+            if let Err(error) = app.run_on_main_thread(task) {
+                tracing::warn!(%error, "secure input fallback not updated");
+            }
+        });
+        change_fallback(&on_main, fallback, status, Box::new(change));
+    }
+
+    /// 일 하나를 메인 스레드에 맡긴다.
+    type OnMain = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+
+    type Change<R> = Box<dyn FnOnce(&mut SecureInputFallback<R>, &mut SecureInputStatus) + Send>;
+
+    /// 대체 등록을 고치고, 뗌을 기다리며 남긴 등록이 있으면 그 한도에 내리도록 시계를 건다. 감시 스레드의 주기에 기대지
+    /// 않는다 — 그쪽은 상태가 바뀔 때만 알리므로 Secure Input 이 풀린 뒤에는 더 부르지 않는다.
+    fn change_fallback<R: FallbackRegistrar + Send + 'static>(
+        on_main: &OnMain,
+        fallback: &Arc<Mutex<SecureInputFallback<R>>>,
+        status: &Arc<Mutex<SecureInputStatus>>,
+        change: Change<R>,
+    ) {
+        let (again, fallback, status) = (
+            Arc::clone(on_main),
+            Arc::clone(fallback),
+            Arc::clone(status),
+        );
+        on_main(Box::new(move || {
+            let due = {
                 let mut fallback = lock(&fallback);
                 let mut status = lock(&status);
                 change(&mut fallback, &mut status);
                 status.set_report(fallback.report().clone());
+                fallback.sweep_due()
+            };
+            if let Some(due) = due {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep_until(due.into()).await;
+                    let sweep: Change<R> = Box::new(|fallback, _| fallback.sweep(Instant::now()));
+                    change_fallback(&again, &fallback, &status, sweep);
+                });
             }
-            // 준비 상태 계산은 메인 스레드 밖에서 한다.
-            tauri::async_runtime::spawn_blocking(move || crate::shell::refresh(&task_app));
-        };
-        if let Err(error) = app.run_on_main_thread(task) {
-            tracing::warn!(%error, "secure input fallback not updated");
-        }
+        }));
     }
 
     /// 지금 도는 메인 스레드 콜백이 끝난 뒤에 돈다. 메인 스레드에서 `run_on_main_thread` 는 그 자리에서 돌기 때문이다.
@@ -297,14 +338,14 @@ mod mac {
         if edge == KeyEdge::Pressed
             && let Ok(mut fallback) = fallback.try_lock()
         {
-            fallback.note_edge(shadow, edge);
+            fallback.note_edge(shadow, edge, at);
             return;
         }
         // 뗌은 등록을 내릴 수 있어 이 콜백이 끝난 뒤에 적는다 — 알리는 중인 단축키를 그 안에서 내리지 않는다.
         let (task_app, status, shadow) = (app.clone(), Arc::clone(status), shadow.clone());
         after_callback(app, move || {
             update(&task_app, &fallback, &status, move |fallback, _| {
-                fallback.note_edge(&shadow, edge);
+                fallback.note_edge(&shadow, edge, at);
             });
         });
     }
@@ -446,10 +487,89 @@ mod mac {
 
     #[cfg(test)]
     mod tests {
+        use std::time::Duration;
+
+        use talkloft_config::{
+            FileKind, HotkeyAction, HotkeyMode, HotkeyOrigin, KeyPath, RegisteredHotkey,
+        };
+        use talkloft_platform::HotkeyBusy;
+        use talkloft_platform::hotkey::HELD_KEY_LIMIT;
+
         use super::*;
 
         fn hotkey(modifiers: HandyModifiers, key: Key) -> Hotkey {
             Hotkey::new(modifiers, key).unwrap()
+        }
+
+        #[derive(Default)]
+        struct FakeCarbon {
+            live: Vec<ShadowBinding>,
+        }
+
+        impl FallbackRegistrar for FakeCarbon {
+            fn register(&mut self, shadow: &ShadowBinding) -> Result<(), String> {
+                self.live.push(shadow.clone());
+                Ok(())
+            }
+
+            fn unregister(&mut self, shadow: &ShadowBinding) -> Result<(), String> {
+                self.live.retain(|s| s != shadow);
+                Ok(())
+            }
+        }
+
+        /// 누른 `Enter` 의 뗌을 잃고 Secure Input 도 이미 풀려 더 올 이벤트가 없어도, 앱이 건 시계가 2초 뒤에 내린다.
+        #[tokio::test]
+        async fn a_held_key_is_dropped_without_any_further_event() {
+            let on_main: OnMain = Arc::new(|task| task());
+            let fallback = Arc::new(Mutex::new(SecureInputFallback::new(
+                FakeCarbon::default(),
+                Platform::MacOs,
+            )));
+            let status = Arc::new(Mutex::new(SecureInputStatus::default()));
+            let live = || lock(&fallback).registrar().live.clone();
+            change_fallback(
+                &on_main,
+                &fallback,
+                &status,
+                Box::new(|fallback, _| {
+                    let now = Instant::now();
+                    let enter = RegisteredHotkey {
+                        action: HotkeyAction::Finish,
+                        keys: "enter".into(),
+                        mode: HotkeyMode::Hybrid,
+                        origin: HotkeyOrigin {
+                            file: FileKind::Config,
+                            path: KeyPath::root().key("hotkeys").key("finish_recording"),
+                        },
+                    };
+                    fallback.set_bindings(vec![enter], now);
+                    fallback.set_sustained(true, now);
+                    fallback.set_busy(HotkeyBusy::Recording, now);
+                }),
+            );
+            let shadow = live()[0].clone();
+            lock(&fallback).note_edge(&shadow, KeyEdge::Pressed, Instant::now());
+
+            let ended = Instant::now();
+            change_fallback(
+                &on_main,
+                &fallback,
+                &status,
+                Box::new(|fallback, _| {
+                    fallback.set_busy(HotkeyBusy::CancelOnly, Instant::now());
+                    fallback.set_sustained(false, Instant::now());
+                }),
+            );
+            assert_eq!(live(), [shadow], "눌린 동안은 남긴다");
+            while !live().is_empty() {
+                assert!(
+                    ended.elapsed() < HELD_KEY_LIMIT + Duration::from_secs(3),
+                    "Enter 가 막힌 채 남았다"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(ended.elapsed() >= HELD_KEY_LIMIT);
         }
 
         #[test]

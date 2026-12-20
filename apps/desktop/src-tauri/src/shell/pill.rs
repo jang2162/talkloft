@@ -1,20 +1,24 @@
-//! 녹음 알약 창(floating-ui.md 「상태와 화면」·「포커스 처리」·「위치」의 1단계 범위).
+//! 녹음 알약 창(floating-ui.md 「상태와 화면」·「포커스 처리」·「위치」).
 //!
-//! 포커스를 빼앗지 않는다: 창을 `focusable(false)` 로 만들고(macOS 는 키·메인 창이 될 수 없고, Windows 는
-//! `WS_EX_NOACTIVATE` 스타일), 띄울 때는 Tauri `show()` 를 쓰지 않고 OS 호출로 활성화 없이 띄운다 — macOS 는
-//! `orderFrontRegardless`, Windows 는 `ShowWindow(SW_SHOWNOACTIVATE)`.
+//! 클릭: 녹음 중에만 받는다([`PillState::accepts_clicks`], 「미리보기」·「완료」 단추). 나머지 상태에서는 아래 앱으로
+//! 통과시킨다([`Pill::apply_clicks`]).
+//!
+//! 포커스를 빼앗지 않는다: 띄워도 눌러도 쓰던 앱이 활성 앱이고 그 커서가 그대로여야 한다(규칙 7).
+//! - macOS 는 tao 가 만든 창을 키·메인 윈도가 될 수 없고 눌러도 앱을 활성화하지 않는 패널로 바꾼다
+//!   ([`super::nonactivating`], `TalkloftPillPanel`). 일반 창은 키 윈도가 될 수 없어도 누르면 앱이 활성화된다.
+//!   비활성 창의 첫 클릭은 원래 창을 앞으로 부르는 데 쓰이므로 `accept_first_mouse` 로 바로 단추에 가게 한다.
+//! - Windows 는 창을 `focusable(false)`(`WS_EX_NOACTIVATE`)로 만든다.
+//! - 띄울 때는 Tauri `show()` 를 쓰지 않고 OS 호출로 활성화 없이 띄운다 — macOS 는 `orderFrontRegardless`, Windows 는
+//!   `ShowWindow(SW_SHOWNOACTIVATE)`.
 //!
 //! ⚠ Windows 에서 `window.show()` 를 쓰면 안 된다: tao 0.37 은 창을 만든 직후에만 `SW_SHOWNOACTIVATE` 를 쓰고 그 뒤로는
 //! `SW_SHOW`(활성화하고 보인다)다(`window_state.rs` `apply_diff`). 알약이 활성화되면 붙여넣기 직전 다시 읽은 포커스가
 //! 알약이 되어 모든 받아쓰기가 클립보드에만 남는다(규칙 7). 그리고 OS 호출로 띄운 창은 tao 가 숨긴 줄로 알고 있어
 //! `window.hide()` 가 아무것도 하지 않으므로(바뀐 플래그가 없으면 건너뛴다) 숨김도 같은 OS 호출로 한다.
-//! 1단계 알약은 키 입력을 받지 않아 nonactivating `NSPanel` 로 바꾸지 않았다 — 키 입력이 필요한 미리보기 패널(5단계)
-//! 때 바꾼다(보고서 「설계와 달라진 점」).
 //!
-//! 다른 앱의 전체 화면 Space: macOS 는 창을 만든 직후 `collectionBehavior` 에 `FullScreenAuxiliary` 를 더한다(보고서
-//! 결정 18 (c)). Tauri `visible_on_all_workspaces` 는 `CanJoinAllSpaces` 만 켠다(tao 0.37 `set_visible_on_all_workspaces`).
-//! 창 레벨도 [`pill_window_level`] 로 올린다. 둘 다 앱이 Accessory 정책일 때만 효과가 있다(`windows::ACTIVATION_POLICY`).
-//! 적용된 값은 info 로그 「pill collection behavior」로 남긴다.
+//! 다른 앱의 전체 화면 Space: macOS 는 패널로 바꿀 때 `collectionBehavior` 에 `FullScreenAuxiliary` 를 더하고 창 레벨을
+//! 올린다([`super::nonactivating::convert`]). Tauri `visible_on_all_workspaces` 는 `CanJoinAllSpaces` 만 켠다(tao 0.37
+//! `set_visible_on_all_workspaces`). 적용된 값은 info 로그 「pill collection behavior」로 남긴다.
 //!
 //! 위치: 숨김에서 보이게 될 때 한 번 캐럿(텍스트 커서)을 읽어 그 아래(넘치면 위)에 놓고, 숨길 때까지 그 자리에 둔다.
 //! 캐럿을 못 읽거나 [`CARET_BUDGET`] 안에 못 읽으면 대체 위치인 「활성 화면(마우스 커서가 있는 화면) 아래쪽 가운데」.
@@ -33,12 +37,14 @@ use tauri::{
 };
 use tauri_specta::Event;
 
+#[cfg(target_os = "macos")]
+use super::nonactivating;
 use crate::events::{Notice, PillState};
 
 pub const LABEL: &str = "pill";
 /// 논리 픽셀. 알약 화면(`ui/src/styles.css` 「녹음 알약」)이 창을 가득 채우므로 둘을 함께 고친다. 높이는 두 줄(프로필·음량·
 /// 시간, 그리고 조각 텍스트)이 들어가는 만큼이다.
-const WIDTH: f64 = 320.0;
+const WIDTH: f64 = 440.0;
 const HEIGHT: f64 = 60.0;
 /// 화면 아래 끝에서 띄울 거리(논리 픽셀).
 const BOTTOM_MARGIN: f64 = 72.0;
@@ -146,10 +152,11 @@ impl Pill {
             .skip_taskbar(true)
             .focusable(false)
             .focused(false)
+            .accept_first_mouse(true)
             .visible(false)
             .build()?;
         window.set_ignore_cursor_events(true)?;
-        join_full_screen_spaces(&window);
+        make_pill_panel(&window);
         Ok(Arc::new(Self {
             app: app.clone(),
             generation: AtomicU64::new(0),
@@ -188,6 +195,7 @@ impl Pill {
         let Some(window) = self.app.get_webview_window(LABEL) else {
             return;
         };
+        self.apply_clicks(&window);
         let visible = !matches!(state, PillState::Hidden);
         // 잠금 안에서는 상태만 바꾸고 창은 잠금 밖에서 다룬다(`place_and_show` 의 ⚠).
         let step = {
@@ -232,6 +240,22 @@ impl Pill {
                     this.show(next);
                 }
             });
+        }
+    }
+
+    /// 지금 상태대로 클릭을 받거나 아래 앱으로 통과시킨다.
+    ///
+    /// ⚠ 상태는 메인 스레드에서 다시 읽는다. 메인 스레드에서 부른 것은 바로 돌고 다른 스레드에서 부른 것은 줄을 서므로,
+    /// 부를 때의 상태를 넘기면 앞서 부른 것이 나중에 돌아 처리 중인 알약이 클릭을 계속 가로챌 수 있다.
+    fn apply_clicks(self: &Arc<Self>, window: &WebviewWindow) {
+        let this = Arc::clone(self);
+        let target = window.clone();
+        let result = window.run_on_main_thread(move || {
+            let accepts = this.current().accepts_clicks();
+            set_click_through(&target, !accepts);
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, "pill clicks not changed");
         }
     }
 
@@ -422,36 +446,82 @@ fn show_without_focus(window: &WebviewWindow) {
     }
 }
 
-/// 알약 창에 줄 `collectionBehavior`. 지금 값에 모든 Space(`CanJoinAllSpaces`)와 다른 앱의 전체 화면 Space
-/// (`FullScreenAuxiliary`)를 더한다.
-///
-/// ⚠ `FullScreenPrimary`·`FullScreenAuxiliary`·`FullScreenNone` 은 하나만 줄 수 있어(AppKit 문서) 나머지 둘은 뺀다.
+/// 클릭을 아래 창으로 통과시키거나(`through`) 받는다. 메인 스레드에서 부른다.
 #[cfg(target_os = "macos")]
-pub(super) fn pill_collection_behavior(
-    current: objc2_app_kit::NSWindowCollectionBehavior,
-) -> objc2_app_kit::NSWindowCollectionBehavior {
-    use objc2_app_kit::NSWindowCollectionBehavior as B;
-    current.difference(B::FullScreenPrimary | B::FullScreenNone)
-        | B::CanJoinAllSpaces
-        | B::FullScreenAuxiliary
+fn set_click_through(window: &WebviewWindow, through: bool) {
+    use objc2_app_kit::NSWindow;
+    let Ok(ptr) = window.ns_window() else {
+        tracing::warn!("pill clicks not changed");
+        return;
+    };
+    // SAFETY: tao 가 만든 창이다. 메인 스레드에서 부른다(`apply_clicks`).
+    let ns_window = unsafe { &*(ptr as *const NSWindow) };
+    ns_window.setIgnoresMouseEvents(through);
 }
 
-/// 알약 창 레벨: `NSScreenSaverWindowLevel`(1000). tao `always_on_top` 은 `NSFloatingWindowLevel`(3)이다.
-///
-/// 근거가 갈려 높은 쪽을 골랐다(사람의 확인을 한 번에 끝내려고). 애플 DTS(developer.apple.com/forums/thread/826308)는
-/// `.floating`(3)·`.statusBar`(25)가 다른 앱의 전체 화면 콘텐츠 아래라 `.screenSaver` 가 필요하다고 하고, Electron
-/// `SetVisibleOnAllWorkspaces` 는 레벨을 바꾸지 않고 Dock 숨김과 `collectionBehavior` 만으로 띄운다.
-///
-/// ⚠ 대가: 메뉴 막대·Dock·시스템 대화 상자·알림 배너보다 위에 그려져 그 위를 가린다. 알약은 커서 이벤트를 무시해 아래
-/// 창의 클릭을 막지는 않고, 녹음·알림 동안만 보인다.
-#[cfg(target_os = "macos")]
-pub(super) fn pill_window_level() -> objc2_app_kit::NSWindowLevel {
-    objc2_app_kit::NSScreenSaverWindowLevel
+/// ⚠ Tauri `set_ignore_cursor_events` 를 쓰면 안 된다: tao 0.37 은 이 창을 숨긴 줄로 알고 있어(이 모듈 머리말) 플래그가
+/// 바뀔 때마다 `ShowWindow(SW_HIDE)` 로 알약을 내린다(`window_state.rs` `apply_diff`). `WS_EX_LAYERED` 는 창을 만들 때
+/// tao 가 켠 그대로 둔다.
+#[cfg(windows)]
+fn set_click_through(window: &WebviewWindow, through: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowLongW, SetWindowPos, WS_EX_TRANSPARENT,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        tracing::warn!("pill clicks not changed");
+        return;
+    };
+    // tauri 의 `HWND` 는 다른 판의 windows 크레이트 타입이라 값만 옮긴다.
+    let hwnd = HWND(hwnd.0);
+    let transparent = WS_EX_TRANSPARENT.0 as i32;
+    // SAFETY: tao 가 만든 창 핸들이고 창을 만든 스레드(메인)다.
+    let now = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
+    let next = if through {
+        now | transparent
+    } else {
+        now & !transparent
+    };
+    if next == now {
+        return;
+    }
+    // SAFETY: 위와 같다. 스타일만 바꾸고 자리·크기·순서·활성 상태는 건드리지 않는다.
+    let applied = unsafe {
+        SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+    };
+    if let Err(error) = applied {
+        tracing::warn!(%error, "pill clicks not changed");
+    }
 }
 
-/// 창을 만든 직후 한 번 부른다. AppKit 호출은 메인 스레드에서 한다.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn set_click_through(window: &WebviewWindow, through: bool) {
+    if let Err(error) = window.set_ignore_cursor_events(through) {
+        tracing::warn!(%error, "pill clicks not changed");
+    }
+}
+
+/// 키·메인 윈도가 될 수 없는 `NSPanel` 하위 클래스. 키 입력과 입력기는 다루지 않는다.
 #[cfg(target_os = "macos")]
-fn join_full_screen_spaces(window: &WebviewWindow) {
+fn panel_class() -> &'static objc2::runtime::AnyClass {
+    use std::sync::OnceLock;
+    static CLASS: OnceLock<&'static objc2::runtime::AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| nonactivating::panel_class(c"TalkloftPillPanel", false, |_| {}))
+}
+
+/// 창을 활성화되지 않는 패널로 바꾼다. 창을 만든 직후 한 번 부른다.
+#[cfg(target_os = "macos")]
+fn make_pill_panel(window: &WebviewWindow) {
     use objc2_app_kit::NSWindow;
     let Ok(ptr) = window.ns_window() else {
         tracing::warn!("pill collection behavior not set");
@@ -460,14 +530,19 @@ fn join_full_screen_spaces(window: &WebviewWindow) {
     // 포인터는 Send 가 아니라 주소로 넘긴다. 창은 앱이 끝날 때까지 살아 있다.
     let address = ptr as usize;
     let result = window.run_on_main_thread(move || {
-        // SAFETY: tao 가 만든 NSWindow 다. AppKit 호출은 메인 스레드에서 한다.
+        // SAFETY: tao 가 만든 `TaoWindow`(ivar `focusable` 을 가진 `NSWindow` 하위 클래스)다. 메인 스레드다.
         let ns_window = unsafe { &*(address as *const NSWindow) };
-        ns_window.setCollectionBehavior(pill_collection_behavior(ns_window.collectionBehavior()));
-        ns_window.setLevel(pill_window_level());
-        // 수동 확인용: 다시 읽은 값. 0x1(CanJoinAllSpaces)과 0x100(FullScreenAuxiliary)이 켜져 있고 레벨이 1000 이어야 한다.
+        // SAFETY: 위와 같고, 클래스는 `nonactivating::panel_class` 로 만들었다.
+        let converted = unsafe { nonactivating::convert(ns_window, panel_class()) };
+        // 수동 확인용: 다시 읽은 값. `collection_behavior` 에 0x1(CanJoinAllSpaces)과 0x100(FullScreenAuxiliary)이 켜져
+        // 있고 레벨이 1000 이어야 한다. `prevents_activation` 이 `Some(true)` 가 아니면 알약을 누를 때 앱이 활성화된다.
         tracing::info!(
+            style_mask = %format_args!("{:#x}", ns_window.styleMask().0),
             collection_behavior = %format_args!("{:#x}", ns_window.collectionBehavior().0),
             window_level = ns_window.level(),
+            animation_behavior = ns_window.animationBehavior().0,
+            prevents_activation_set = converted.prevents_activation_set,
+            prevents_activation = ?converted.prevents_activation,
             "pill collection behavior"
         );
     });
@@ -477,7 +552,7 @@ fn join_full_screen_spaces(window: &WebviewWindow) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn join_full_screen_spaces(_window: &WebviewWindow) {}
+fn make_pill_panel(_window: &WebviewWindow) {}
 
 #[cfg(target_os = "macos")]
 fn hide(window: &WebviewWindow) {
@@ -725,37 +800,25 @@ mod tests {
         assert!(caret.is_some());
     }
 
+    /// 알약은 키 윈도도 메인 윈도도 될 수 없고, 미리보기 패널의 키·입력기 훅을 갖지 않는다.
     #[cfg(target_os = "macos")]
     #[test]
-    fn pill_joins_all_spaces_and_other_apps_full_screen_spaces() {
-        use objc2_app_kit::NSWindowCollectionBehavior as B;
-        // tao 가 `visible_on_all_workspaces(true)` 로 만든 값.
-        let behavior = pill_collection_behavior(B::CanJoinAllSpaces);
-        assert!(behavior.contains(B::CanJoinAllSpaces | B::FullScreenAuxiliary));
-        assert!(
-            pill_collection_behavior(B::Default)
-                .contains(B::CanJoinAllSpaces | B::FullScreenAuxiliary)
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn pill_keeps_other_behavior_and_drops_conflicting_full_screen_flags() {
-        use objc2_app_kit::NSWindowCollectionBehavior as B;
-        let behavior =
-            pill_collection_behavior(B::IgnoresCycle | B::FullScreenPrimary | B::FullScreenNone);
-        assert!(behavior.contains(B::IgnoresCycle));
-        assert!(!behavior.intersects(B::FullScreenPrimary | B::FullScreenNone));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn pill_floats_above_other_apps_full_screen_content() {
-        // DTS: `.statusBar`(25) 까지는 다른 앱의 전체 화면 콘텐츠 아래다.
-        let status = objc2_app_kit::NSStatusWindowLevel;
-        let screen_saver = objc2_app_kit::NSScreenSaverWindowLevel;
-        assert!(pill_window_level() > status);
-        assert_eq!(pill_window_level(), screen_saver);
+    fn pill_panel_never_becomes_key_or_main() {
+        use objc2::runtime::AnyClass;
+        use objc2::sel;
+        let class = panel_class();
+        assert_eq!(class.superclass().map(AnyClass::name), Some(c"NSPanel"));
+        assert!(class.instance_variable(c"focusable").is_some());
+        assert!(!nonactivating::answers(class, sel!(canBecomeKeyWindow)));
+        assert!(!nonactivating::answers(class, sel!(canBecomeMainWindow)));
+        let methods = class.instance_methods();
+        for hook in [
+            sel!(sendEvent:),
+            sel!(becomeKeyWindow),
+            sel!(resignKeyWindow),
+        ] {
+            assert!(methods.iter().all(|method| method.name() != hook));
+        }
     }
 
     #[test]

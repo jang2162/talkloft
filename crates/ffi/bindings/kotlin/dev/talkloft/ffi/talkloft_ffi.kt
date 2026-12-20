@@ -5356,9 +5356,8 @@ data class DictationOutcome (
     var `recorded`: kotlin.Boolean
     , 
     /**
-     * 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). `insert_mode` 가 `Preview` 면 늘,
-     * `PreviewOnChange` 면 말투가 바뀌었거나 정리가 폴백했을 때만 있다(데스크톱과 같은 판정). 띠를 닫으면
-     * `report_insert` 대신 `report_preview` 로 알린다.
+     * 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). `insert_mode` 가 `Preview` 일 때 있다
+     * (데스크톱과 같은 판정). 띠를 닫으면 `report_insert` 대신 `report_preview` 로 알린다.
      */
     var `preview`: PreviewDraft?
     , 
@@ -7868,8 +7867,7 @@ public object FfiConverterTypeFirstSyncMode: FfiConverterRustBuffer<FirstSyncMod
 enum class InsertMode {
     
     AUTO,
-    PREVIEW,
-    PREVIEW_ON_CHANGE;
+    PREVIEW;
 
     
 

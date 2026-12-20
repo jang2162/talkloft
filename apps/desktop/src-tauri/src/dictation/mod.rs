@@ -47,8 +47,8 @@ use tokio::time::Instant;
 
 use crate::events::{
     ClipboardReason, CommandReason, DictationFinished, EditSource, NotReadyReason, Notice,
-    PROCESSING_STAGES, PillLlm, PillProfile, PillSelection, PillStage, PillState,
-    PillTranscriptChanged, ProfilePick, RecordStyle, RelayFallbackReason,
+    PROCESSING_STAGES, PillKeys, PillLlm, PillOutput, PillProfile, PillSelection, PillStage,
+    PillState, PillTranscriptChanged, ProfilePick, RecordStyle, RelayFallbackReason,
 };
 use crate::history;
 use preview::{Decision, OpenPreview, Origin, PanelTask, PanelTaskKind, Target};
@@ -359,20 +359,20 @@ struct State {
     retry_in_flight: Option<UtteranceId>,
     /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
     carried: Vec<Notice>,
-    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel`·`Tab` 등록)에 넣지 않는다 — 패널만 열려
+    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel` 등록)에 넣지 않는다 — 패널만 열려
     /// 있고 패널이 키를 잃었으면 `cancel` 만 등록하고(D-59) 전역 `cancel` 은 패널을 `Esc` 와 같게 닫는다.
     preview: Option<OpenPreview>,
 }
 
 impl State {
-    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel`·`Tab` 등록).
+    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel` 등록).
     fn processing_besides_panel(&self) -> bool {
         self.processing_count_besides_panel() > 0
     }
 
-    /// 단축키를 어디까지 등록할지(D-59): 녹음이나 패널 말고 처리 중인 발화가 있으면 `cancel`·`Tab` 둘 다, 패널만 열려
-    /// 있고 키를 잃었으면 `cancel` 만, 아니면 내린다. 패널이 키를 가진 동안은 등록하지 않는다 — 막기 모드라 등록하면
-    /// 패널의 `Esc`(고치기 취소·전체 편집 취소·돌아가기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
+    /// 단축키를 어디까지 등록할지(D-59): 녹음 중이면 녹음 중에만 쓰는 키까지, 패널 말고 처리 중인 발화가 있거나 패널만
+    /// 열려 있고 키를 잃었으면 `cancel` 만, 아니면 내린다. 패널만 열려 있고 키를 가진 동안은 등록하지 않는다 — 막기
+    /// 모드라 등록하면 패널의 `Esc`(고치기 취소·전체 편집 취소·돌아가기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
     fn busy_level(&self) -> HotkeyBusy {
         if self
             .recording
@@ -382,9 +382,11 @@ impl State {
             // 선택 텍스트를 맥락으로 넣은 녹음 중에만 `Backspace`(빼기)를 등록한다(D-20). 명령 방식은 선택 텍스트가 고칠
             // 대상이라 뺄 뜻이 없어 등록하지 않는다 — 대상 앱의 `Backspace` 를 가로채지 않는다.
             HotkeyBusy::Selection
-        } else if self.recording.is_some() || self.processing_besides_panel() {
-            HotkeyBusy::All
-        } else if self.preview.as_ref().is_some_and(|open| !open.has_key) {
+        } else if self.recording.is_some() {
+            HotkeyBusy::Recording
+        } else if self.processing_besides_panel()
+            || self.preview.as_ref().is_some_and(|open| !open.has_key)
+        {
             HotkeyBusy::CancelOnly
         } else {
             HotkeyBusy::Idle
@@ -470,6 +472,32 @@ struct Active {
     started_at_ms: f64,
     /// 통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(알약의 `warming`).
     warming: bool,
+    /// 알약의 단추 옆에 보일 단축키.
+    keys: PillKeys,
+}
+
+impl Active {
+    /// 지금의 녹음 알약.
+    fn pill(&self) -> PillState {
+        PillState::Recording {
+            utterance_id: self.job.id.to_string(),
+            profile: self.job.pill.clone(),
+            started_at_ms: self.started_at_ms,
+            selection: pill_selection(
+                &self.job.selection,
+                self.job.command,
+                self.job.integrated.is_some(),
+            ),
+            warming: self.warming,
+            output: self.job.output(),
+            keys: self.keys.clone(),
+        }
+    }
+
+    /// `only` 가 있으면 그 발화의 녹음인가. 알약의 단추는 자기가 보던 발화를 싣고, 단축키는 싣지 않는다.
+    fn is(&self, only: Option<&str>) -> bool {
+        only.is_none_or(|id| self.job.id.to_string() == id)
+    }
 }
 
 /// 녹음 중인 발화의 조각 텍스트(floating-ui.md 「상태와 화면」의 녹음 줄). 받아쓴 내용이라 로그에 남기지 않고(규칙 3),
@@ -719,7 +747,7 @@ struct Job {
     record_style: Option<RecordStyle>,
     /// `retry_last` 의 다시 처리다. LLM 발화 예산을 누른 때가 아니라 다시 전사가 끝난 때부터 잰다([`Dictation::process`]).
     retry: bool,
-    /// 녹음 중에 `Tab` 을 눌렀다(이번 발화만 미리보기, floating-ui.md 「입력 방식」).
+    /// 이번 발화만 미리보기로 바꿨다([`Dictation::toggle_preview_this_time`], floating-ui.md 「입력 방식」).
     this_time: Arc<AtomicBool>,
     /// 열린 패널의 조각 `index` 를 다시 말하는 녹음이다(D-61). 발화가 아니라 패널의 작업이라 따로 처리한다.
     respeak: Option<usize>,
@@ -739,6 +767,37 @@ impl Job {
         self.choice
             .as_ref()
             .map(|c| &self.assembly.config().profiles.profiles[c.index])
+    }
+
+    /// 선택 텍스트가 `context` 이고 「이번만 미리보기」가 `this_time` 일 때의 입력 방식. 처리([`Dictation::process`])와 알약
+    /// ([`Self::output`])이 같이 써서, 알약이 보인 것과 실제 동작이 어긋나지 않게 한다.
+    ///
+    /// 맥락으로 쓴 선택이 편집할 수 없는 곳에 있거나 판단할 수 없으면 프로필과 상관없이 미리보기다(selection-context.md
+    /// 「맥락 방식의 입력 위치」).
+    fn output_mode(&self, context: Option<&SelectionContext>, this_time: bool) -> OutputMode {
+        if self.command || context.is_some_and(|c| c.editable != Some(true)) {
+            return OutputMode::Preview;
+        }
+        talkloft_core::preview::output_mode(
+            self.profile().map(|p| p.output.mode).unwrap_or_default(),
+            this_time,
+        )
+    }
+
+    /// 지금 이 녹음을 끝내면 될 입력 방식(알약의 「미리보기」). 패널의 다시 말하기는 입력할 글이 아니라 `None`.
+    fn output(&self) -> Option<PillOutput> {
+        if self.respeak.is_some() {
+            return None;
+        }
+        let context = self.selection.context();
+        let always = self.output_mode(context.as_ref(), false) == OutputMode::Preview;
+        Some(if always {
+            PillOutput::Always
+        } else if self.this_time.load(Ordering::SeqCst) {
+            PillOutput::ThisTime
+        } else {
+            PillOutput::Auto
+        })
     }
 }
 
@@ -782,9 +841,10 @@ impl Dictation {
             }
             (HotkeyAction::RetryLast, _) => self.retry_last(Instant::from_std(command.at)),
             (HotkeyAction::Preview, _) => {
-                self.preview_this_time();
+                self.toggle_preview_this_time(None);
                 None
             }
+            (HotkeyAction::Finish, _) => self.finish_recording(Instant::from_std(command.at), None),
             (HotkeyAction::DropSelection, _) => {
                 self.drop_selection();
                 None
@@ -986,7 +1046,7 @@ impl Dictation {
             focus,
             choice,
             assembly,
-            pill: pill.clone(),
+            pill,
             record_style: None,
             retry: false,
             audio: None,
@@ -996,29 +1056,26 @@ impl Dictation {
             command,
             integrated: sent,
         };
-        let relay = job.integrated.is_some();
         let id = job.id;
-        let started_at_ms = UnixMillis::now().0 as f64;
+        let keys = pill_keys(&job.assembly);
+        let active = Active {
+            session,
+            source,
+            job,
+            partial,
+            started_at_ms: UnixMillis::now().0 as f64,
+            warming: false,
+            keys,
+        };
+        let pill = active.pill();
         {
             let mut state = self.lock();
-            state.recording = Some(Active {
-                session,
-                source,
-                job,
-                partial,
-                started_at_ms,
-                warming: false,
-            });
+            state.recording = Some(active);
             // 다음 녹음이 시작되면 앞 발화의 오디오는 버린다.
             state.last_audio = None;
         }
         self.sync_busy();
-        self.ports.ui.pill(PillState::Recording {
-            profile: pill,
-            started_at_ms,
-            selection: pill_selection(&slot, command, relay),
-            warming: false,
-        });
+        self.ports.ui.pill(pill);
         if let Some(warming) = warming {
             self.spawn_relay_warming(id, warming);
         }
@@ -1075,17 +1132,7 @@ impl Dictation {
                 return;
             }
             active.warming = warming;
-            let pill = PillState::Recording {
-                profile: active.job.pill.clone(),
-                started_at_ms: active.started_at_ms,
-                selection: pill_selection(
-                    &active.job.selection,
-                    active.job.command,
-                    active.job.integrated.is_some(),
-                ),
-                warming,
-            };
-            self.ports.ui.pill(pill);
+            self.ports.ui.pill(active.pill());
             return;
         }
         // 키를 뗀 뒤: 릴레이 단계일 때만 바꾼다(폴백해 기기 정리로 넘어갔으면 그 표시를 덮지 않는다).
@@ -1351,16 +1398,7 @@ impl Dictation {
         let Some(active) = state.recording.as_ref().filter(|a| a.job.id == id) else {
             return;
         };
-        self.ports.ui.pill(PillState::Recording {
-            profile: active.job.pill.clone(),
-            started_at_ms: active.started_at_ms,
-            selection: pill_selection(
-                &active.job.selection,
-                active.job.command,
-                active.job.integrated.is_some(),
-            ),
-            warming: active.warming,
-        });
+        self.ports.ui.pill(active.pill());
         drop(state);
     }
 
@@ -1374,6 +1412,28 @@ impl Dictation {
         let mut active = self.lock().recording.take()?;
         active.job.record_style = Some(style);
         Some(self.finish(active, released_at))
+    }
+
+    /// 녹음 중이면 `at` 에 끝내고 제출한다(단축키 `finish_recording`, 알약의 「완료」). 이번 발화의 입력 방식대로 입력하거나
+    /// 미리보기를 연다. 패널의 다시 말하기도 끝낸다. 녹음 중이 아니면 아무것도 하지 않는다.
+    ///
+    /// `only` 가 있으면 그 발화의 녹음일 때만 끝낸다. 늦게 온 알약의 클릭이 다음 녹음을 끝내지 않게 한다.
+    pub fn finish_recording(
+        self: &Arc<Self>,
+        at: Instant,
+        only: Option<&str>,
+    ) -> Option<JoinHandle<Processed>> {
+        let _entered = self.entered();
+        let active = self.lock().recording.take_if(|active| active.is(only));
+        let Some(mut active) = active else {
+            tracing::info!("finish ignored: that recording is not running");
+            return None;
+        };
+        active.job.record_style = Some(RecordStyle::Tapped);
+        // 녹음 단축키가 시작한 녹음을 다른 길로 끝냈다. 되돌리지 않으면 녹음 키의 다음 누름이 새 녹음 대신 종료가 된다.
+        // 마이크를 멈추기 전에 알린다. 뒤로 미루면 그 사이 누른 녹음 키가 시작한 다음 녹음의 상태를 되돌린다.
+        self.ports.hotkeys.recording_ended();
+        Some(self.finish(active, at))
     }
 
     fn finish(self: &Arc<Self>, active: Active, released_at: Instant) -> JoinHandle<Processed> {
@@ -1404,8 +1464,8 @@ impl Dictation {
             job.audio = Some(pcm);
         }
         self.lock().processing.insert(job.id, job.cancel.clone());
-        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Backspace`(선택 텍스트 빼기, D-20)를 처리 내내 쥐고
-        // 있지 않게(키를 뗀 뒤·취소 뒤 모두). 처리가 남아 있으므로 `All` 이다.
+        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Tab`·`Enter`·`Backspace` 를 처리 내내 쥐고 있지 않게(키를 뗀
+        // 뒤·취소 뒤 모두). 처리가 남아 있으므로 `cancel` 만 둔다.
         self.sync_busy();
         self.spawn_processing(session, job, released_at)
     }
@@ -1431,8 +1491,13 @@ impl Dictation {
                 stage,
                 stages: PROCESSING_STAGES,
             };
-            self.lock().processing_pills.insert(job.id, pill.clone());
-            self.ports.ui.pill(pill);
+            // 알약의 「완료」는 단축키와 다른 스레드에서 온다. 그 사이 시작한 다음 녹음의 알약을 덮지 않게 잠근 채
+            // 보낸다(`show_stage` 와 같다).
+            let mut state = self.lock();
+            state.processing_pills.insert(job.id, pill.clone());
+            if state.recording.is_none() {
+                self.ports.ui.pill(pill);
+            }
         }
         let this = Arc::clone(self);
         let unsettled = SettleIfUnfinished {
@@ -1808,20 +1873,15 @@ impl Dictation {
                 let text = text.expose().clone();
                 let output = profile.map(|p| &p.output);
                 let mut options = insert_options(output, self.ctx.platform);
-                let mut mode = talkloft_core::preview::output_mode(
-                    output.map(|o| o.mode).unwrap_or_default(),
-                    job.this_time.load(Ordering::SeqCst),
-                    &trace,
-                );
+                let this_time = job.this_time.load(Ordering::SeqCst);
+                let mode = job.output_mode(context.as_ref(), this_time);
+                if mode != job.output_mode(None, this_time) {
+                    tracing::info!(utterance = %job.id, "preview forced: the selection is not in an editable field");
+                }
                 // 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다(규칙 8, 「맥락 방식의 입력 위치」): 편집 가능한 칸이면 붙여넣기
-                // 직전에 선택을 끝으로 접고, 편집할 수 없거나 판단할 수 없으면 `output.mode` 와 상관없이 미리보기.
-                if let Some(context) = &context {
-                    if context.editable == Some(true) {
-                        options.paste.keep_selection = KeepSelection::Collapse;
-                    } else if mode != OutputMode::Preview {
-                        tracing::info!(utterance = %job.id, "preview forced: the selection is not in an editable field");
-                        mode = OutputMode::Preview;
-                    }
+                // 직전에 선택을 끝으로 접는다. 아니면 미리보기다([`Job::output_mode`]).
+                if context.as_ref().is_some_and(|c| c.editable == Some(true)) {
+                    options.paste.keep_selection = KeepSelection::Collapse;
                 }
                 trace.output_mode = Some(mode);
                 let target = if mode == OutputMode::Preview {
@@ -1934,9 +1994,8 @@ impl Dictation {
     /// 패널이 뜰 때까지(앞 패널이 닫히기를 기다린 시간은 뺀다), 편집 시간은 `preview_ms` 로 따로 남긴다(「지연 기준」).
     /// 패널이 떴으면 취소·입력 실패여도 `latency_ms` 를 남긴다(storage.md).
     ///
-    /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `Tab` 단축키를 내린다. `cancel` 은 패널이 키를 잃은 동안에만 둔다
-    /// (D-59, 다른 처리가 남았으면 둘 다 그대로 둔다) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역 `cancel` 로
-    /// 닫을 수 있게, 패널이 키를 가진 동안은 패널의 `Esc` 가 모드대로 동작하게. 띄운 직후는 키를 얻었다는 알림
+    /// `cancel` 은 패널이 키를 잃은 동안에만 둔다(D-59, 다른 처리가 남았으면 그대로 둔다) — 패널이 키를 잃어도 전역
+    /// `cancel` 로 닫을 수 있게, 패널이 키를 가진 동안은 패널의 `Esc` 가 모드대로 동작하게. 띄운 직후는 키를 얻었다는 알림
     /// ([`Dictation::preview_key_changed`])이 오기 전이라 키가 없는 것으로 보고 `cancel` 을 둔다.
     ///
     /// 입력으로 끝나면 패널의 차례(`turn`)를 쥔 채 돌려준다 — 그 입력을 마칠 때까지 다른 패널·입력이 끼어들지 않게.
@@ -2003,7 +2062,7 @@ impl Dictation {
             });
             state.recording.is_some()
         };
-        // 패널만 남으면 `Tab` 을 내리고, 키를 얻기 전까지 `cancel` 만 둔다(D-59).
+        // 패널만 남아도 키를 얻기 전까지 `cancel` 은 둔다(D-59).
         self.sync_busy();
         if !recording {
             self.ports.ui.pill(PillState::Hidden);
@@ -2277,16 +2336,27 @@ impl Dictation {
         }
     }
 
-    /// 녹음 중 `Tab`: 녹음 중인 발화를 이번만 미리보기로 바꾼다(floating-ui.md 「입력 방식」). 녹음 중이 아니면(처리
-    /// 중에만 등록돼 있을 때) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
-    fn preview_this_time(&self) {
-        match &self.lock().recording {
-            Some(active) => {
-                active.job.this_time.store(true, Ordering::SeqCst);
-                tracing::info!(utterance = %active.job.id, "preview requested for this utterance");
-            }
-            None => tracing::info!("preview key ignored while not recording"),
+    /// 녹음 중인 발화의 「이번만 미리보기」를 켜고 끄고 알약에 보인다(단축키 `preview_once`, 알약의 「미리보기」). 이미 입력
+    /// 방식이 정해진 녹음(프로필이 `preview`, 명령 방식, 고칠 수 없거나 모르는 선택, 패널의 다시 말하기)은 바꾸지 않는다.
+    /// 녹음 중이 아니면(녹음이 끝나는 순간에 누름) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
+    ///
+    /// `only` 가 있으면 그 발화의 녹음일 때만 바꾼다. 늦게 온 알약의 클릭이 다음 녹음을 바꾸지 않게 한다.
+    pub fn toggle_preview_this_time(&self, only: Option<&str>) {
+        let state = self.lock();
+        let Some(active) = state.recording.as_ref().filter(|active| active.is(only)) else {
+            tracing::info!("preview toggle ignored: that recording is not running");
+            return;
+        };
+        let job = &active.job;
+        if !matches!(job.output(), Some(PillOutput::Auto | PillOutput::ThisTime)) {
+            tracing::info!(utterance = %job.id, "preview toggle ignored: the output mode is already decided");
+            return;
         }
+        let on = !job.this_time.fetch_xor(true, Ordering::SeqCst);
+        tracing::info!(utterance = %job.id, on, "preview toggled for this utterance");
+        // 잠근 채 보내 녹음이 끝난 뒤의 처리 알약을 덮지 않는다.
+        self.ports.ui.pill(active.pill());
+        drop(state);
     }
 
     /// 앱이 끝난다. 열린 미리보기 패널이 있으면 `Esc` 와 같이 취소하고(D-52: `cancelled` + 패널에 띄운 결과, 고쳤으면
@@ -2674,7 +2744,17 @@ impl Dictation {
             // 다시 말하기는 패널의 조각 하나를 바꾸는 작업이라 단계별이다(통합 처리는 발화 하나를 처리한다).
             integrated: None,
         };
-        let started_at_ms = UnixMillis::now().0 as f64;
+        let active = Active {
+            session,
+            source,
+            job,
+            partial,
+            started_at_ms: UnixMillis::now().0 as f64,
+            warming: false,
+            // 받아쓰는 구성은 원래 발화의 것이지만 등록된 키는 지금 구성의 것이다.
+            keys: pill_keys(&(self.ctx.assembly)()),
+        };
+        let pill = active.pill();
         {
             let mut state = self.lock();
             let Some(open) = state
@@ -2683,7 +2763,7 @@ impl Dictation {
                 .filter(|o| o.id == id && o.task.is_none())
             else {
                 drop(state);
-                session.cancel();
+                active.session.cancel();
                 self.ports.hotkeys.recording_ended();
                 return;
             };
@@ -2694,27 +2774,15 @@ impl Dictation {
                     index,
                     recording: true,
                 },
-                cancel: job.cancel.clone(),
+                cancel: active.job.cancel.clone(),
                 generation: open.generation,
             });
             // `retry_last` 의 녹음은 원래 발화의 것으로 둔다 — 보통 녹음과 달리 지우지 않는다.
-            state.recording = Some(Active {
-                session,
-                source,
-                job,
-                partial,
-                started_at_ms,
-                warming: false,
-            });
+            state.recording = Some(active);
         }
         tracing::info!(utterance = %id, segment = index, provider, "respeak started");
         self.sync_busy();
-        self.ports.ui.pill(PillState::Recording {
-            profile: origin.pill,
-            started_at_ms,
-            selection: None,
-            warming: false,
-        });
+        self.ports.ui.pill(pill);
         self.ports.ui.preview_changed(id);
     }
 
@@ -3456,6 +3524,21 @@ fn pill_selection(slot: &SelectionSlot, command: bool, relay: bool) -> Option<Pi
         command,
         relay,
     })
+}
+
+/// `assembly` 로 등록하는 녹음 중 단축키.
+fn pill_keys(assembly: &Assembly) -> PillKeys {
+    let hotkeys = assembly.config().hotkeys();
+    let keys = |action: HotkeyAction| {
+        hotkeys
+            .iter()
+            .find(|hotkey| hotkey.action == action)
+            .map(|hotkey| hotkey.keys.clone())
+    };
+    PillKeys {
+        preview: keys(HotkeyAction::Preview),
+        finish: keys(HotkeyAction::Finish),
+    }
 }
 
 fn pill_profile(profile: &Profile, source: ProfileSource) -> PillProfile {

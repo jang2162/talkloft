@@ -73,7 +73,7 @@ pub struct PlaygroundFields {
     pub llm_chain: Option<Vec<String>>,
     pub style: Option<String>,
     pub instructions: String,
-    /// ⑤ 입력 방식(`auto`·`preview`·`preview_on_change`).
+    /// ⑤ 입력 방식(`auto`·`preview`).
     pub output_mode: String,
 }
 

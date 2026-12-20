@@ -279,6 +279,56 @@ fn exported_files_start_with_the_header_and_follow_schema_order() {
     assert_eq!(back.dictionary, settings.dictionary);
 }
 
+/// 녹음 중에 쓰는 두 단축키의 바꾼 값과 「없음」이 내보내고 다시 읽어도 같다. 저장되지 않았으면 기본값 주석 줄이다.
+#[test]
+fn recording_keys_survive_export_and_import() {
+    let mut settings = initial_settings(Platform::MacOs);
+    let files = export(&settings, &[Part::Config], &plain());
+    let text = text_of(&files, Part::Config);
+    assert!(
+        text.contains("\n#   preview_once:\n#     keys: tab\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n#   finish_recording:\n#     keys: enter\n"),
+        "{text}"
+    );
+
+    settings.config.insert(
+        "hotkeys".into(),
+        json!({ "preview_once": "f6", "finish_recording": null }),
+    );
+    let files = export(&settings, &Part::ALL, &plain());
+    let back = reimport(&files, &Settings::default());
+    assert_eq!(back, settings);
+    let hotkeys = back
+        .to_config_set(Platform::MacOs)
+        .unwrap()
+        .value
+        .config
+        .hotkeys;
+    assert_eq!(hotkeys.preview_once.unwrap().keys.as_deref(), Some("f6"));
+    assert_eq!(hotkeys.finish_recording, None);
+}
+
+/// 옛 입력 방식 `preview_on_change` 는 내보낼 때 새 값으로 쓴다. 저장된 값은 그대로다.
+#[test]
+fn export_writes_the_new_mode() {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.profiles.items[1]
+        .body
+        .insert("output".into(), json!({ "mode": "preview_on_change" }));
+    let files = export(&settings, &[Part::Profiles], &plain());
+    let text = text_of(&files, Part::Profiles);
+    let messenger = &text[text.find("id: messenger").unwrap()..];
+    assert!(messenger.contains("mode: preview\n"), "{text}");
+    assert!(!text.contains("preview_on_change"), "{text}");
+    assert_eq!(
+        settings.profiles.items[1].body["output"]["mode"],
+        json!("preview_on_change")
+    );
+}
+
 #[test]
 fn rules_are_written_only_when_stored() {
     let files = export(&initial_settings(Platform::MacOs), &Part::ALL, &plain());

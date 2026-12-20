@@ -139,7 +139,7 @@ pub struct ProfileView {
     pub instructions: Option<String>,
     pub skip_llm_max_words: u32,
     pub skip_llm_max_words_stored: bool,
-    /// 입력 방식 `output.mode`: `auto`·`preview`·`preview_on_change`(floating-ui.md 「입력 방식」, D-51).
+    /// 입력 방식 `output.mode`: `auto`·`preview`(floating-ui.md 「입력 방식」, D-51).
     pub output_mode: String,
     pub press_enter: bool,
     /// `clipboard`·`paste`.
@@ -616,7 +616,7 @@ pub enum ProfileEdit {
         id: String,
         words: Option<u32>,
     },
-    /// `auto`·`preview`·`preview_on_change`.
+    /// `auto`·`preview`.
     SetOutputMode {
         id: String,
         value: String,
@@ -827,6 +827,16 @@ pub fn profile_change(
             // 프로필 단축키는 꺼진 프로필의 것도 늘 등록되는 단축키로 본다(D-36). 쓰기 경로도 같은 판정으로 거부한다.
             if let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey) {
                 return Err(vec![super::hotkey_refusal(PART, "hotkey.keys", reason)]);
+            }
+            let action = talkloft_config::HotkeyAction::Profile(id.clone());
+            let taken = super::hotkey_taken(&loaded.set, &action, |set| {
+                if let Some(profile) = set.profiles.profiles.iter_mut().find(|p| p.id == *id) {
+                    let mode = Default::default();
+                    profile.hotkey = Some(talkloft_config::HotkeyBinding::new(keys, mode));
+                }
+            });
+            if let Some(taken) = taken {
+                return refuse("hotkey.keys", taken);
             }
             Change::SetProfileHotkey {
                 id: id.clone(),

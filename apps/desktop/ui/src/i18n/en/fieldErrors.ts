@@ -9,6 +9,7 @@ export const fieldErrors = {
   keys_unknown: (notation: string) => `This shortcut isn't recognized: ${notation}`,
   typing_key: `Without ${MODIFIERS}, only F keys can be always-on shortcuts, because the key could no longer be typed in any app. Use it with a modifier key`,
   mouse_button: `The left and right mouse buttons can't be always-on shortcuts without ${MODIFIERS}`,
+  hotkey_taken: (name: string) => `Already used by ${name}`,
   unknown_hotkey_mode: (value: string) => `Unknown mode \`${value}\``,
   unknown_value: (value: string) => `Unknown value \`${value}\``,
   input_device_empty: "The device name is empty",

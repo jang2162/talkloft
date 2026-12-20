@@ -61,7 +61,7 @@ function profile(over: Partial<ProfileView> = {}): ProfileView {
     instructions: null,
     skip_llm_max_words: 4,
     skip_llm_max_words_stored: false,
-    output_mode: "preview_on_change",
+    output_mode: "preview",
     press_enter: false,
     on_focus_change: "clipboard",
     paste_keys: null,

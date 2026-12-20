@@ -105,7 +105,6 @@ pub enum DictationStatus {
 pub enum InsertMode {
     Auto,
     Preview,
-    PreviewOnChange,
 }
 
 impl From<talkloft_config::profiles::OutputMode> for InsertMode {
@@ -114,7 +113,6 @@ impl From<talkloft_config::profiles::OutputMode> for InsertMode {
         match mode {
             Mode::Auto => Self::Auto,
             Mode::Preview => Self::Preview,
-            Mode::PreviewOnChange => Self::PreviewOnChange,
         }
     }
 }
@@ -152,9 +150,8 @@ pub struct DictationOutcome {
     pub stt_failure: Option<String>,
     /// 기록 DB 에 남겼다(`record_history` 가 거짓이거나 쓰지 못했으면 거짓).
     pub recorded: bool,
-    /// 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). `insert_mode` 가 `Preview` 면 늘,
-    /// `PreviewOnChange` 면 말투가 바뀌었거나 정리가 폴백했을 때만 있다(데스크톱과 같은 판정). 띠를 닫으면
-    /// `report_insert` 대신 `report_preview` 로 알린다.
+    /// 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). `insert_mode` 가 `Preview` 일 때 있다
+    /// (데스크톱과 같은 판정). 띠를 닫으면 `report_insert` 대신 `report_preview` 로 알린다.
     pub preview: Option<Arc<PreviewDraft>>,
     /// 통합 처리(D-74)로 시작한 발화면 그 결과(`stt_params_json.pipeline.outcome` 과 같은 값): `ok`(릴레이가 처리함),
     /// `fallback_<분류>`(릴레이에 닿지 않거나 실패해 기기 단계별로 다시 함), `cancelled`. 단계별 발화는 없다. `FAILED` 이고
@@ -663,7 +660,6 @@ async fn process(
         let mode = talkloft_core::preview::output_mode(
             profile.map(|p| p.output.mode).unwrap_or_default(),
             false,
-            &trace,
         );
         trace.output_mode = Some(mode);
         trace.latency_ms = Some(millis(released_at.elapsed()));

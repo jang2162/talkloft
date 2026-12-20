@@ -45,7 +45,7 @@ sequenceDiagram
 - 창 제목은 프로필 매칭(`window_title`)에만 쓰고 기록이나 LLM에 보내지 않는다. 기록에는 앱 ID만 남긴다(D-10).
 - macOS 창 제목 읽기는 접근성 요청 시간 제한을 0.25초로 둔다. 응답 없는 앱 때문에 녹음 시작 경로에서 기본 6초를 기다리지 않게 하기 위해서다.
 - 같은 앱 판정: macOS는 같은 프로세스면 다른 창이어도 같은 대상이다. Windows는 창 핸들과 프로세스가 모두 같아야 한다. 앱을 알아내지 못했으면 같은 대상으로 보지 않는다.
-- 녹음 표시 창은 포커스를 빼앗지 않아야 한다. macOS는 키·메인 창이 될 수 없는 일반 창을 활성화 없이(`orderFrontRegardless`) 띄우고 앱은 Accessory 정책으로 돈다([D-38](../../adr/d-38-macos-accessory-pill-full-screen.md), [플로팅 UI](floating-ui.md) 「포커스 처리」). 키 입력을 받는 미리보기 패널(5단계)은 활성화되지 않는 패널(`NSPanel`, Handy의 `tauri-nspanel` 방식)이다. Windows는 `WS_EX_NOACTIVATE` 창을 쓴다.
+- 녹음 표시 창은 포커스를 빼앗지 않아야 한다. macOS는 키·메인 창이 될 수 없고 눌러도 앱을 활성화하지 않는 패널(`NSPanel`)을 활성화 없이(`orderFrontRegardless`) 띄우고 앱은 Accessory 정책으로 돈다([D-38](../../adr/d-38-macos-accessory-pill-full-screen.md), [플로팅 UI](floating-ui.md) 「포커스 처리」). 키 입력을 받는 미리보기 패널(5단계)도 활성화되지 않는 패널이고(Handy의 `tauri-nspanel` 방식), 알약과 달리 키 윈도가 될 수 있다. Windows는 `WS_EX_NOACTIVATE` 창을 쓴다.
     - Windows는 창을 띄우고 숨기는 것도 OS 호출(`ShowWindow`의 `SW_SHOWNOACTIVATE`·`SW_HIDE`)로 한다. 창 라이브러리(tao)의 일반 표시는 `SW_SHOW`(활성화)라, 알약이 포커스를 가져가면 붙여넣기 직전의 같은 앱 판정이 늘 「바뀜」이 되어 모든 받아쓰기가 클립보드에만 남는다. OS 호출로 띄운 창은 창 라이브러리가 숨긴 줄로 알고 있으므로 숨길 때도 같은 OS 호출을 쓴다.
 
 붙여넣기 키 직전 재확인은 같은 대상인지만 본다. macOS 는 프로세스 ID, Windows 는 창 핸들·프로세스 ID·입력 차단만 읽고 앱 ID·창 제목은 읽지 않는다(메인 스레드에서 돌기 때문이다).
@@ -120,7 +120,7 @@ output:
 
 - macOS 첫 실행 때 마이크와 접근성 권한을 확인하고, 없으면 설정 화면을 연다(handy-keys의 `check_accessibility`, `open_accessibility_settings`).
 - macOS에서 비밀번호 칸 등이 Secure Event Input을 켜면 일반 키 조합 단축키가 동작하지 않는다. 수정 키 단독 단축키(기본값 `right_option`)는 영향이 없다. 일반 조합을 쓰는 경우를 위해 Handy `secure_input`의 대체 등록 방식을 가져온다.
-- Secure Input 이 3초 넘게 이어지면 일반 조합 단축키를 Tauri global-shortcut(Carbon)으로 한 번 더 등록하고, 그 경로로 들어온 눌림·뗌을 단축키 상태 기계에 넣는다. 수정 키 단독·마우스 단축키는 등록하지 않는다. 좌우를 가른 수정 키는 양쪽으로 넓어지고, `fn` 조합과 미디어 키는 대체 등록하지 못한다. `cancel`은 녹음·처리 중에만 대체 등록한다.
+- Secure Input 이 3초 넘게 이어지면 일반 조합 단축키를 Tauri global-shortcut(Carbon)으로 한 번 더 등록하고, 그 경로로 들어온 눌림·뗌을 단축키 상태 기계에 넣는다. 수정 키 단독·마우스 단축키는 등록하지 않는다. 좌우를 가른 수정 키는 양쪽으로 넓어지고, `fn` 조합과 미디어 키는 대체 등록하지 못한다. `cancel`은 녹음·처리 중에만, `preview_once`·`finish_recording`은 녹음 중에만 대체 등록한다.
 - 대체 등록하지 못했거나 좌우 구분이 사라진 단축키가 있으면 Secure Input 이 이어지는 동안 트레이 준비 상태 바로 아래에 경고 한 줄(쥔 앱 이름 포함)을 보인다. 준비 상태의 할 일로는 세지 않는다. 쥔 앱 이름은 로그에 남기지 않는다. 켜져 있는 동안 1초마다 쥔 앱을 다시 찾아, 다른 앱이 쥐면 이름을 바꾸고 못 찾으면 이름을 뺀다. 쥔 프로세스가 이미 끝났으면 이름 자리에 「이미 끝난 프로세스」를 보인다.
 - 대체 경로로 눌린 단축키는 Secure Input 이 꺼져도 뗌이 올 때까지 등록을 내리지 않는다. handy-keys 는 자기가 본 누름에만 뗌을 내기 때문이다. 누름은 횟수로 센다 — 앱은 뗌을 콜백이 끝난 뒤에 적으므로 그 사이 같은 키를 다시 누르면 마지막 뗌까지 기다린다.
 - Windows는 별도 권한이 없다.

@@ -1,5 +1,7 @@
 // 설정 창 여러 화면이 같이 쓰는 부품의 문구(`shared.tsx`·`ui.tsx`·`useScreen.tsx`, `screen.ts` 의 칸 저장 결과).
 
+import { withParticle } from "./particle.ts";
+
 export const common = {
   loading: "불러오는 중이에요",
   retry: "다시 시도",
@@ -32,7 +34,11 @@ export const common = {
     changeLabel: (label: string, spoken: string) => `${label} 단축키 ${spoken}, 눌러서 바꾸기`,
     pressKeys: "키를 누르세요…",
     recording: "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.",
-    recordingWithNone: "Delete 를 누르면 「없음」이에요.",
+    remove: (label: string) => `${label} 단축키 제거`,
+    /** 다른 단축키와 같은 키라 쓰지 않는 줄의 까닭(`yieldsToText`). 상대 이름은 단축키 줄의 이름이거나 아래 둘이다. */
+    yieldsTo: (name: string) => `${name}${withParticle(name)} 같은 키라서 지금은 쓰지 않아요`,
+    ownerProfile: (name: string) => `${name} 프로필`,
+    ownerDropSelection: "선택 텍스트 빼기",
     cancelled: "바꾸지 않았어요",
     timedOut: "10초 동안 누른 키가 없어 그만뒀어요",
   },

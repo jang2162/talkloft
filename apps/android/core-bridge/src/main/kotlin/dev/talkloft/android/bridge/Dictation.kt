@@ -70,8 +70,8 @@ class DictationResult(
     val sttFailure: String?,
     val recorded: Boolean,
     /**
-     * 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). 열지는 Rust 가 정했다(`output.mode`, `preview_on_change`
-     * 판정). 띠를 닫으면 [Talkloft.reportInsert] 대신 [Talkloft.reportPreview] 로 알리고 [PreviewDraft.close] 한다.
+     * 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). 열지는 Rust 가 정했다(`output.mode`). 띠를
+     * 닫으면 [Talkloft.reportInsert] 대신 [Talkloft.reportPreview] 로 알리고 [PreviewDraft.close] 한다.
      */
     val preview: PreviewDraft? = null,
     /**

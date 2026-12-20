@@ -20,7 +20,7 @@ export const playground = {
   },
   stages: { 1: "Input", 2: "Speech Recognition", 3: "Dictionary", 4: "LLM Cleanup", 5: "Checks & Result" },
   scope: { common: "Shared", device: "Device" },
-  outputModes: { auto: "Type right away", preview: "Preview", preview_on_change: "Preview when changed" },
+  outputModes: { auto: "Type right away", preview: "Preview" },
   startProfile: "Starting profile",
   noProfile: "No profile (defaults)",
   saveAs: "Save as Profile…",

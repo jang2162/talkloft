@@ -324,6 +324,23 @@ pub enum EditError {
     NoLanguagePack(String),
 }
 
+impl Change {
+    /// 이 바꿀 것이 본문을 저장하는 프로필. 가져오기·되돌리기(`ReplaceParts`·`MergeItems`)는 받은 값을 그대로 두고,
+    /// `Batch` 는 안의 하나하나가 따로 답한다.
+    fn saved_profile(&self) -> Option<&str> {
+        match self {
+            Self::SetProfileKey { id, .. }
+            | Self::RemoveProfileKey { id, .. }
+            | Self::SetProfileHotkey { id, .. }
+            | Self::SetProfileSttModel { id, .. }
+            | Self::AddProfileListItem { id, .. }
+            | Self::RemoveProfileListItem { id, .. } => Some(id),
+            Self::AddProfile(entry) => Some(&entry.key),
+            _ => None,
+        }
+    }
+}
+
 impl Settings {
     /// 바꿀 것을 얹는다. 실패하면 값은 그대로다. 검증은 하지 않는다 — 얹은 뒤 [`Settings::to_config_set`]으로 한다.
     pub fn apply(&mut self, change: &Change) -> Result<(), EditError> {
@@ -545,6 +562,9 @@ impl Settings {
                 *self = next;
             }
         }
+        if let Some(id) = change.saved_profile() {
+            normalize_profile(self.profile_body(id)?);
+        }
         Ok(())
     }
 
@@ -687,6 +707,16 @@ impl Settings {
         remove_key(&mut next, &provider.key(clear))?;
         self.config = next;
         Ok(())
+    }
+}
+
+/// 프로필 본문의 옛 값을 새 값으로 바꾼다: `output.mode` 의 `preview_on_change` → `preview`. 읽을 때는 별칭으로
+/// 해석하므로 사용자가 그 프로필을 저장하거나 내보낼 때만 부른다(D-27).
+pub(super) fn normalize_profile(body: &mut Document) {
+    if let Some(mode) = body.get_mut("output").and_then(|o| o.get_mut("mode"))
+        && mode == "preview_on_change"
+    {
+        *mode = Value::String("preview".into());
     }
 }
 

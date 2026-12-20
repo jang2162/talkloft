@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use talkloft_config::settings::{Document, Entry, Part, Settings};
-use talkloft_config::{Diagnostic, KeyPath, Severity};
+use talkloft_config::{Diagnostic, DiagnosticKind, KeyPath, Severity};
 use talkloft_store::{SettingsSnapshot, SettingsWrite, positions_between};
 
 /// 몫의 문서 행 이름(`settings_document.name`). 사전 몫의 문서 행은 받아쓰기 언어 고르기 `language` 다(D-76).
@@ -115,6 +115,7 @@ fn not_a_map(file: &str, path: KeyPath) -> Diagnostic {
 fn problem(file: &str, path: KeyPath, message: &str) -> Diagnostic {
     Diagnostic {
         severity: Severity::Error,
+        kind: DiagnosticKind::General,
         file: PathBuf::from(file),
         location: None,
         path,

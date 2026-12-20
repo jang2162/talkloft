@@ -9,6 +9,11 @@ export const pill = {
   elapsed: "녹음한 시간",
   partial: "지금까지 받아쓴 것",
   listening: "듣고 있어요",
+  /** 녹음 중 단추. `preview` 는 이번 글만 미리보기로 켜고 끄고, `done` 은 녹음을 끝내고 제출한다. */
+  preview: "미리보기",
+  done: "완료",
+  /** 늘 미리보기로 열리는 녹음(프로필, 명령 방식, 고칠 수 없는 선택)에서 「미리보기」 단추 자리에 두는 글. */
+  opensInPreview: "미리보기로 열려요",
   /** 처리 단계 이름. */
   stage: {
     transcribing: "받아쓰는 중",
@@ -22,7 +27,7 @@ export const pill = {
     hotkey: { mark: "단축키", label: "전용 단축키로 고른 프로필" },
     app_match: { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" },
   },
-  /** 녹음 줄의 선택 텍스트 칩(D-20). `…Mark` 는 알약 줄의 짧은 글자라 영어는 숫자만이다(이름 자리를 지킨다). */
+  /** 녹음 줄의 선택 텍스트 칩(D-20). `…Mark` 는 알약 줄의 짧은 글자라 영어는 숫자만이다(조각 텍스트 자리를 지킨다). */
   selection: {
     commandMark: (n: number) => `고칠 ${chars(n)}`,
     commandLabel: (n: number) => `선택 텍스트 ${chars(n)}를 말한 대로 고쳐요`,

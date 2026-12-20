@@ -39,6 +39,8 @@ export const prefs = {
   hotkeyTitles: {
     record: "녹음",
     cancel: "녹음·처리 취소",
+    preview_once: "이번만 미리보기",
+    finish_recording: "녹음 끝내고 제출",
     paste_last: "마지막 결과 다시 붙여넣기",
     retry_last: "마지막 발화 다시 처리",
     fix_last: "마지막 결과 고치기",

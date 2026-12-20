@@ -1617,22 +1617,9 @@ async fn a_strip_that_could_not_insert_is_insert_failed_until_inserted_later() {
     );
 }
 
-/// `preview_on_change`: 말투가 그대로고 정리가 폴백하지 않았으면 띠 없이 바로 넣고, 폴백하면 띠를 연다(데스크톱 판정).
+/// 정리가 폴백해도 띠를 열지는 프로필의 `output.mode` 가 정한다(데스크톱 판정): `auto` 는 바로 넣고 `preview` 는 띠를 연다.
 #[tokio::test(flavor = "multi_thread")]
-async fn preview_on_change_opens_the_strip_only_when_cleaning_falls_back() {
-    let server = MockServer::start().await;
-    mount_stt(&server, SPOKEN).await;
-    mount_llm(&server, CLEANED, Duration::ZERO).await;
-    let opened = ready(&server).await;
-    set_output_mode(&opened, "messenger", "preview_on_change");
-    let calm = preview_outcome(&opened, request(None)).await;
-    assert_eq!(calm.insert_mode, InsertMode::PreviewOnChange);
-    assert!(calm.preview.is_none());
-    assert_eq!(
-        row(&opened, &calm.utterance_id).unwrap().fields.output_mode,
-        Some(talkloft_store::OutputMode::Auto)
-    );
-
+async fn a_fallback_does_not_change_the_insert_mode() {
     let failing = MockServer::start().await;
     mount_stt(&failing, SPOKEN).await;
     Mock::given(method("POST"))
@@ -1641,11 +1628,26 @@ async fn preview_on_change_opens_the_strip_only_when_cleaning_falls_back() {
         .mount(&failing)
         .await;
     let opened = ready(&failing).await;
-    set_output_mode(&opened, "messenger", "preview_on_change");
+    set_output_mode(&opened, "messenger", "auto");
+    let direct = preview_outcome(&opened, request(None)).await;
+    assert_eq!(direct.status, DictationStatus::Insert);
+    assert!(direct.llm_skipped_reason.is_some());
+    assert_eq!(direct.insert_mode, InsertMode::Auto);
+    assert!(direct.preview.is_none());
+    assert_eq!(
+        row(&opened, &direct.utterance_id)
+            .unwrap()
+            .fields
+            .output_mode,
+        Some(talkloft_store::OutputMode::Auto)
+    );
+
+    set_output_mode(&opened, "messenger", "preview");
     let fell_back = preview_outcome(&opened, request(None)).await;
     assert_eq!(fell_back.status, DictationStatus::Insert);
     assert!(fell_back.llm_skipped_reason.is_some());
-    let draft = fell_back.preview.expect("strip after a fallback");
+    assert_eq!(fell_back.insert_mode, InsertMode::Preview);
+    let draft = fell_back.preview.expect("strip");
     // 폴백한 결과는 원문 그대로라 오갈 것이 없다.
     assert!(draft.segments().iter().all(|s| !s.revertible));
     assert!(!draft.toggle(0));

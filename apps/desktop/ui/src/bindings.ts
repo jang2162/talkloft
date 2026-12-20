@@ -20,6 +20,18 @@ export const commands = {
 	 *  `None`. 받아쓴 내용이라 로그에 남기지 않는다.
 	 */
 	pillTranscript: () => typedError<string | null, CommandError>(__TAURI_INVOKE("pill_transcript")),
+	/**
+	 *  알약의 「미리보기」: 이번 발화의 미리보기를 켜고 끈다. 단축키 `preview_once` 와 같은 일이다. `utterance_id` 는 알약이
+	 *  보던 녹음이고, 그 녹음이 이미 끝났으면 아무것도 하지 않는다.
+	 * 
+	 *  메인 스레드에서 돌면 다른 스레드가 먼저 보낸 알약 상태를 앞질러, 화면에 옛 상태가 나중에 닿는다. 그래서 `async` 다.
+	 */
+	pillTogglePreview: (utteranceId: string) => typedError<null, CommandError>(__TAURI_INVOKE("pill_toggle_preview", { utteranceId })),
+	/**
+	 *  알약의 「완료」: 녹음을 끝내고 제출한다. 단축키 `finish_recording` 과 같은 일이다. `utterance_id` 는
+	 *  [`pill_toggle_preview`] 와 같다. 마이크를 멈추므로 블로킹 스레드에서 돈다.
+	 */
+	pillFinish: (utteranceId: string) => typedError<null, CommandError>(__TAURI_INVOKE("pill_finish", { utteranceId })),
 	/**  패널 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우). */
 	previewPanelState: () => typedError<PreviewPanelState, CommandError>(__TAURI_INVOKE("preview_panel_state")),
 	/**  열린 미리보기의 조각·위쪽 줄·트레이스 요약. 받아쓴 내용이라 로그에 남기지 않는다. */
@@ -122,10 +134,9 @@ export const commands = {
 	practiceInfo: () => typedError<PracticeInfo, CommandError>(__TAURI_INVOKE("practice_info")),
 	/**
 	 *  누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
-	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다. `none` 은 그 칸에 「없음」이 있는가다
-	 *  (있으면 수정 키 없는 Delete 가 `none`, 없으면 Delete 는 아무것도 하지 않는다, D-68).
+	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
 	 */
-	recordHotkey: (none: boolean) => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey", { none })),
+	recordHotkey: () => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey")),
 	/**  기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`). */
 	cancelHotkeyRecording: () => typedError<null, CommandError>(__TAURI_INVOKE("cancel_hotkey_recording")),
 	/**  시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`. */
@@ -742,6 +753,8 @@ export type FieldErrorCode =
 { kind: "typing_key" } | 
 /**  늘 등록되는 단축키에 수정 키 없는 마우스 왼쪽·오른쪽 단추(D-36). */
 { kind: "mouse_button" } | 
+/**  녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다. */
+{ kind: "hotkey_taken"; by: YieldView } | 
 /**  녹음·프로필 단축키 방식이 `HotkeyMode` 의 값이 아니다. */
 { kind: "unknown_hotkey_mode"; value: string } | 
 /**  프로필 출력 칸(`output.mode`·`on_focus_change`·`restore`)의 값이 그 열거형의 값이 아니다. */
@@ -901,10 +914,16 @@ export type HotkeyField = {
 	/**  지금 쓰는 키(설정 표기, `right_option` 등). `None` 이면 단축키 없음. */
 	keys: string | null,
 	origin: Origin,
+	/**  다른 단축키와 같은 키라 지금 쓰지 않으면 그 상대. `preview_once`·`finish_recording` 에만 있다. */
+	yields_to: YieldView | null,
 };
 
-/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여섯, D-68). */
-export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last" | 
+/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여덟, D-68). */
+export type HotkeyName = "record" | "cancel" | 
+/**  「이번만 미리보기」. 녹음 중에만 등록한다. */
+"preview_once" | 
+/**  「녹음 끝내고 제출」. 녹음 중에만 등록한다. */
+"finish_recording" | "paste_last" | "retry_last" | "fix_last" | 
 /**  「선택 텍스트 고치기」(D-20). 기본값은 없다. */
 "edit_selection";
 
@@ -1420,6 +1439,17 @@ export type PickOutcome =
 /**  검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 설정 화면과 같은 칸 옆 오류다. */
 { kind: "rejected"; errors: FieldError[] };
 
+/**
+ *  녹음을 시작할 때의 설정에서 실제로 등록하는 키(`right_option` 같은 설정 표기). 없앴거나 다른 단축키와 겹쳐서 진 키는
+ *  `None` 이다.
+ */
+export type PillKeys = {
+	/**  `hotkeys.preview_once` */
+	preview: string | null,
+	/**  `hotkeys.finish_recording` */
+	finish: string | null,
+};
+
 /**  정리를 맡은 LLM 체인 칸. 표시 이름은 화면이 `model` 로 만든다(pill/view.ts `modelLabel`). */
 export type PillLlm = {
 	/**  설정의 제공자 이름(`llm.providers` 의 키). */
@@ -1427,6 +1457,15 @@ export type PillLlm = {
 	/**  그 제공자 설정의 `model`. 설정에서 제공자를 찾지 못하면 `None`(화면은 제공자 이름을 보인다). */
 	model: string | null,
 };
+
+/**  녹음 중인 발화가 미리보기로 열리는가. */
+export type PillOutput = 
+/**  바로 입력한다. 이번만 미리보기로 바꿀 수 있다. */
+"auto" | 
+/**  이번 발화만 미리보기로 바꿨다. 되돌릴 수 있다. */
+"this_time" | 
+/**  프로필이나 명령 방식, 고칠 수 없는(또는 모르는) 선택 텍스트가 정해 늘 미리보기다. 바꿀 수 없다. */
+"always";
 
 /**  알약에 보일 프로필(이름은 프로필 `name`, 없으면 `id`). */
 export type PillProfile = {
@@ -1487,7 +1526,9 @@ loading_model: boolean };
  * 
  *  녹음 중 조각 텍스트는 여기 싣지 않는다. [`PillTranscriptChanged`] 를 받은 알약이 명령으로 읽어 간다.
  */
-export type PillState = { state: "hidden" } | { state: "recording"; profile: PillProfile | null; 
+export type PillState = { state: "hidden" } | { state: "recording"; 
+/**  이 녹음의 발화. 알약의 단추가 명령에 실어, 늦게 온 클릭이 다음 녹음에 닿지 않게 한다. */
+utterance_id: string; profile: PillProfile | null; 
 /**  녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다. */
 started_at_ms: number | null; 
 /**
@@ -1499,7 +1540,11 @@ selection: PillSelection | null;
  *  통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(D-74 `warming`, D-60 과 같은 표시). 알약은 녹음 표시 곁에
  *  「모델을 올리는 중」을 보인다. 단계별 녹음은 늘 `false`.
  */
-warming: boolean } | { state: "processing"; profile: PillProfile | null; 
+warming: boolean; 
+/**  이번 발화의 입력 방식. 알약의 「미리보기」 단추가 이것을 보인다. 패널의 다시 말하기는 입력할 글이 아니라 `None`. */
+output: PillOutput | null; 
+/**  단추 옆에 보일 단축키. */
+keys: PillKeys } | { state: "processing"; profile: PillProfile | null; 
 /**  지금 처리 단계. 단계가 바뀔 때마다(받아쓰기 꼬리 → 정리, 정리 중 체인이 다음 칸으로 넘어감) 다시 온다. */
 stage: PillStage; 
 /**
@@ -1580,7 +1625,7 @@ export type PlaygroundFields = {
 	llm_chain: string[] | null,
 	style: string | null,
 	instructions: string,
-	/**  ⑤ 입력 방식(`auto`·`preview`·`preview_on_change`). */
+	/**  ⑤ 입력 방식(`auto`·`preview`). */
 	output_mode: string,
 };
 
@@ -2051,7 +2096,7 @@ export type ProfileEdit =
 { kind: "set_instructions"; id: string; text: string } | 
 /**  `None` 이면 지운다(앱 기본값 4). */
 { kind: "set_skip_llm_max_words"; id: string; words: number | null } | 
-/**  `auto`·`preview`·`preview_on_change`. */
+/**  `auto`·`preview`. */
 { kind: "set_output_mode"; id: string; value: string } | { kind: "set_press_enter"; id: string; on: boolean } | 
 /**  `clipboard`·`paste`. */
 { kind: "set_on_focus_change"; id: string; value: string } | 
@@ -2164,7 +2209,7 @@ export type ProfileView = {
 	instructions: string | null,
 	skip_llm_max_words: number,
 	skip_llm_max_words_stored: boolean,
-	/**  입력 방식 `output.mode`: `auto`·`preview`·`preview_on_change`(floating-ui.md 「입력 방식」, D-51). */
+	/**  입력 방식 `output.mode`: `auto`·`preview`(floating-ui.md 「입력 방식」, D-51). */
 	output_mode: string,
 	press_enter: boolean,
 	/**  `clipboard`·`paste`. */
@@ -2206,8 +2251,6 @@ export type RecordStyle =
 export type RecordedHotkey = 
 /**  설정 표기(`right_option`, `ctrl+alt+space`). */
 { kind: "keys"; keys: string } | 
-/**  「없음」: 기록 중에 수정 키 없이 Delete 를 눌렀다(D-68). 「없음」을 받는 칸에서만 온다. */
-{ kind: "none" } | 
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
 
@@ -2828,6 +2871,13 @@ export type UpdateView = {
 	/**  받아 둔 새 판이 있지만 녹음·처리·미리보기 중이라 재시작을 묻지 않는다. */
 	restart_waiting: boolean,
 };
+
+/**  단축키가 겹친 상대. 화면이 이름으로 바꿔 보인다. */
+export type YieldView = { kind: "hotkey"; name: HotkeyName } | 
+/**  그 프로필의 전용 단축키. */
+{ kind: "profile"; id: string } | 
+/**  선택 텍스트 빼기의 고정 키(`backspace`). */
+{ kind: "drop_selection" };
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

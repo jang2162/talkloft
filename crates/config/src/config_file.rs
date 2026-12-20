@@ -86,6 +86,10 @@ pub struct HotkeysConfig {
     pub record: Option<HotkeyBinding>,
     /// 녹음 중이거나 처리 중일 때만 가로챈다.
     pub cancel: Option<HotkeyBinding>,
+    /// 이번 발화만 미리보기로 바꾼다. 녹음 중에만 가로챈다.
+    pub preview_once: Option<HotkeyBinding>,
+    /// 녹음을 끝내고 제출한다. 녹음 중에만 가로챈다.
+    pub finish_recording: Option<HotkeyBinding>,
     pub paste_last: Option<HotkeyBinding>,
     pub retry_last: Option<HotkeyBinding>,
     pub fix_last: Option<HotkeyBinding>,
@@ -102,12 +106,18 @@ impl Default for HotkeysConfig {
 }
 
 impl HotkeysConfig {
-    /// 등록할 전역 단축키(키가 있는 것만). 프로필 전용 단축키까지는 `ConfigSet::hotkeys`.
+    /// 키가 있는 전역 단축키. 프로필 전용 단축키를 더하고 겹쳐서 진 것을 뺀, 실제로 등록할 목록은 `ConfigSet::hotkeys`.
     pub fn registered(&self) -> Vec<RegisteredHotkey> {
         let base = KeyPath::root().key("hotkeys");
         [
             (HotkeyAction::Record, "record", &self.record),
             (HotkeyAction::Cancel, "cancel", &self.cancel),
+            (HotkeyAction::Preview, "preview_once", &self.preview_once),
+            (
+                HotkeyAction::Finish,
+                "finish_recording",
+                &self.finish_recording,
+            ),
             (HotkeyAction::PasteLast, "paste_last", &self.paste_last),
             (HotkeyAction::RetryLast, "retry_last", &self.retry_last),
             (HotkeyAction::FixLast, "fix_last", &self.fix_last),
@@ -134,6 +144,8 @@ impl HotkeysConfig {
             return Self {
                 record: None,
                 cancel: None,
+                preview_once: None,
+                finish_recording: None,
                 paste_last: None,
                 retry_last: None,
                 fix_last: None,
@@ -147,6 +159,8 @@ impl HotkeysConfig {
                 HotkeyMode::Hybrid,
             )),
             cancel: Some(HotkeyBinding::new("escape", HotkeyMode::Hybrid)),
+            preview_once: Some(HotkeyBinding::new("tab", HotkeyMode::Hybrid)),
+            finish_recording: Some(HotkeyBinding::new("enter", HotkeyMode::Hybrid)),
             paste_last: None,
             retry_last: None,
             fix_last: None,

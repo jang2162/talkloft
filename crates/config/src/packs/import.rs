@@ -111,6 +111,7 @@ pub fn preview(imported: &[LanguagePack], pack: LanguagePack) -> PackPreview {
 pub fn too_large(path: &Path, bytes: u64) -> Option<Diagnostic> {
     (bytes > limits::FILE_BYTES).then(|| Diagnostic {
         severity: crate::diagnostic::Severity::Error,
+        kind: crate::diagnostic::DiagnosticKind::General,
         file: path.to_path_buf(),
         location: None,
         path: crate::diagnostic::KeyPath::root(),
@@ -212,6 +213,7 @@ pub fn parse_stored(id: &str, body: &str) -> Result<LanguagePack, Vec<Diagnostic
     if pack.id != id {
         return Err(vec![Diagnostic {
             severity: crate::diagnostic::Severity::Error,
+            kind: crate::diagnostic::DiagnosticKind::General,
             file: path.into(),
             location: None,
             path: crate::diagnostic::KeyPath::root().key("id"),

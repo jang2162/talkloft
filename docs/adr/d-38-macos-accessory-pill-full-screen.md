@@ -1,6 +1,6 @@
 # D-38 macOS 녹음 알약과 다른 앱의 전체 화면
 
-- 상태: 확정 (2026-10-25), [D-88](d-88-reopen-opens-settings.md)에서 보완 (2026-12-18). [D-19](d-19-floating-ui.md)(녹음 알약 창의 종류)·[D-11](d-11-text-insertion.md)(녹음 표시 창이 포커스를 빼앗지 않는 방식)을 보완한다.
+- 상태: 확정 (2026-10-25), [D-88](d-88-reopen-opens-settings.md)에서 보완 (2026-12-18). [D-19](d-19-floating-ui.md)(녹음 알약 창의 종류)·[D-11](d-11-text-insertion.md)(녹음 표시 창이 포커스를 빼앗지 않는 방식)을 보완한다. [D-92](d-92-preview-editor-voice-edits.md)로 일부 대체(녹음 알약은 활성화하지 않는 `NSPanel` 이고 녹음 중 클릭을 받음).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「포커스 처리」·「위치」, [docs/guides/design/text-insertion.md](../guides/design/text-insertion.md) 「포커스 앱 감지」
 
 ## 결정

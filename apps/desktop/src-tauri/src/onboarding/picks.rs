@@ -17,7 +17,7 @@ use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 use crate::commands::CommandError;
 use crate::model_setup;
 use crate::settings_screen::llm::{self, LlmMethod};
-use crate::settings_screen::{self, FieldError, FieldErrorCode};
+use crate::settings_screen::{self, FieldError, FieldErrorCode, HotkeyName};
 
 /// 안내에서 고른 값.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
@@ -130,6 +130,10 @@ pub fn decide(
                 .and_then(|now| canonical_keys(now).ok());
             if now.is_some() && now == canonical_keys(keys).ok() {
                 Decision::Unchanged
+            } else if let Some(taken) =
+                settings_screen::screen_hotkey_taken(current, HotkeyName::Record, keys)
+            {
+                return refuse(FieldError::config(&path, taken));
             } else {
                 // 저장된 `hotkeys.record` 가 줄임 꼴(`record: f13`)·`null`·없음이어도 쓰고, 방식은 그대로 둔다.
                 Decision::Write(Change::SetHotkeyBinding {
@@ -233,7 +237,7 @@ mod tests {
 
     use serde_json::{Value, json};
     use talkloft_config::Platform;
-    use talkloft_config::settings::Settings;
+    use talkloft_config::settings::{PartValue, Settings};
     use talkloft_engine::supervisor::SupervisorOptions;
     use talkloft_runtime::secrets::MemorySecretStore;
     use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
@@ -485,6 +489,29 @@ mod tests {
             .clone()
             .unwrap();
         assert_eq!(record.keys.as_deref(), Some("right_option"));
+    }
+
+    /// 녹음 단축키를 녹음 중 두 키와 같은 키로 고르면 설정 화면과 같은 까닭으로 거부한다.
+    #[test]
+    fn a_record_key_that_takes_a_recording_key_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        screen(&runtime, "hotkeys.finish_recording", json!("f5"));
+        let before = stored(&runtime);
+        assert_eq!(
+            pick(&runtime, record_keys("f5")),
+            PickOutcome::Rejected {
+                errors: vec![FieldError::config(
+                    "hotkeys.record.keys",
+                    FieldErrorCode::HotkeyTaken {
+                        by: settings_screen::YieldView::Hotkey {
+                            name: HotkeyName::FinishRecording
+                        }
+                    }
+                )]
+            }
+        );
+        assert!(stored(&runtime) == before);
     }
 
     fn screen(runtime: &Runtime, path: &str, value: Value) {
@@ -901,6 +928,34 @@ mod tests {
         assert!(
             warnings.iter().any(|w| w.contains("replacements")),
             "{warnings:?}"
+        );
+    }
+
+    /// 이미 있던 단축키 겹침은 무관한 단계에서 고른 자리 옆에 나오지 않는다. 까닭은 설정의 그 단축키 줄이 보인다.
+    #[test]
+    fn a_pick_does_not_repeat_a_stored_hotkey_overlap() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let mut config = runtime.stored_settings().unwrap().settings.config;
+        config.insert("hotkeys".into(), json!({ "cancel": "tab" }));
+        runtime
+            .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+                config,
+            )])))
+            .unwrap();
+        assert_eq!(
+            runtime.stored_settings().unwrap().warnings.len(),
+            1,
+            "저장된 설정에는 겹침 경고가 있다"
+        );
+        assert_eq!(
+            pick(
+                &runtime,
+                OnboardingPick::InputDevice {
+                    name: "USB Mic".into(),
+                },
+            ),
+            SAVED
         );
     }
 }

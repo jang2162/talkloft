@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use talkloft_config::defaults::default_text;
+use talkloft_config::profiles::OutputMode;
 use talkloft_config::settings::{
     Change, DictionaryValue, EditError, Entry, Part, PartValue, Settings, SttModel,
     initial_settings,
@@ -728,6 +729,107 @@ fn profile_keys_are_set_and_removed_inside_one_profile() {
     assert_eq!(error, EditError::NoProfile);
     assert!(!error.to_string().contains("nope"), "{error}");
     assert!(copy == settings);
+}
+
+/// 메신저·문서 프로필에 옛 입력 방식 `preview_on_change` 가 저장된 설정.
+fn with_the_old_output_mode() -> Settings {
+    let mut settings = initial_settings(Platform::MacOs);
+    for entry in &mut settings.profiles.items {
+        if entry.key != "ai_coding" {
+            entry
+                .body
+                .insert("output".into(), json!({ "mode": "preview_on_change" }));
+        }
+    }
+    settings
+}
+
+/// 옛 값은 읽을 때만 새 값으로 본다. 저장된 값은 앱이 먼저 고쳐 쓰지 않는다(D-27).
+#[test]
+fn reading_the_old_mode_does_not_rewrite_the_row() {
+    let settings = with_the_old_output_mode();
+    let read = read(&settings);
+    for id in ["messenger", "document"] {
+        assert_eq!(
+            read.profiles.get(id).unwrap().output.mode,
+            OutputMode::Preview
+        );
+        assert_eq!(
+            profile(&settings, id)["output"]["mode"],
+            json!("preview_on_change")
+        );
+    }
+}
+
+/// 사용자가 프로필 본문을 고치는 쓰기는 어느 칸이든 그 프로필의 옛 입력 방식을 새 값으로 쓴다. 다른 프로필은 그대로다.
+#[test]
+fn saving_a_profile_key_rewrites_the_old_mode() {
+    let settings = with_the_old_output_mode();
+    let id = || "messenger".to_owned();
+    let changes = [
+        Change::SetProfileKey {
+            id: id(),
+            path: KeyPath::parse("name"),
+            value: json!("채팅"),
+        },
+        Change::RemoveProfileKey {
+            id: id(),
+            path: KeyPath::parse("llm.style"),
+        },
+        Change::SetProfileHotkey {
+            id: id(),
+            keys: Some(json!("f13")),
+            mode: None,
+        },
+        Change::SetProfileSttModel {
+            id: id(),
+            model: "whisper-large-v3-turbo".into(),
+            quant: None,
+        },
+        Change::AddProfileListItem {
+            id: id(),
+            path: KeyPath::parse("match.macos_bundle"),
+            value: "com.example.chat".into(),
+        },
+        Change::RemoveProfileListItem {
+            id: id(),
+            path: KeyPath::parse("match.macos_bundle"),
+            value: "com.hnc.Discord".into(),
+        },
+    ];
+    for change in changes {
+        let next = apply(&settings, change.clone());
+        assert_eq!(
+            profile(&next, "messenger")["output"],
+            json!({ "mode": "preview" }),
+            "{change:?}"
+        );
+        assert!(
+            profile(&next, "document") == profile(&settings, "document"),
+            "{change:?}"
+        );
+    }
+
+    // 복제한 새 프로필도 사용자가 저장하는 것이다. 원본은 그대로다.
+    let next = apply(
+        &settings,
+        Change::AddProfile(Entry {
+            key: "copy".into(),
+            body: profile(&settings, "messenger").clone(),
+        }),
+    );
+    assert_eq!(profile(&next, "copy")["output"]["mode"], json!("preview"));
+    assert!(profile(&next, "messenger") == profile(&settings, "messenger"));
+
+    // 본문을 건드리지 않는 순서 바꾸기는 옛 값을 그대로 둔다.
+    let moved = apply(
+        &settings,
+        Change::MoveProfile {
+            id: "messenger".into(),
+            up: true,
+        },
+    );
+    assert!(profile(&moved, "messenger") == profile(&settings, "messenger"));
 }
 
 /// 프로필 전용 단축키도 녹음 단축키와 같은 규칙: 저장된 꼴이 맵이면 그 안의 것만, 아니면 맵으로 바꿔 쓴다.

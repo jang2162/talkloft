@@ -76,8 +76,6 @@ export const errors = {
       "음성 구간 모델(Silero VAD)이 없어 녹음할 수 없어요. 설정에서 vad.backend 를 earshot 으로 바꾸거나 TALKLOFT_SILERO_MODEL 로 모델 파일을 알려 주세요",
     sync_trouble: (problem: string) => `동기화가 이어서 실패해요: ${problem}`,
     hotkey_failed: (keys: string, action: string, reason: string) => `단축키 ${keys} (${action})를 등록하지 못했어요. ${reason}`,
-    /** 미리보기 `Tab` 은 설정 칸이 없는 고정 키라 동작 이름 대신 이것으로 보인다. */
-    previewTab: "미리보기 Tab",
     hotkeyStart: {
       not_yet: "단축키를 아직 등록하지 않았어요",
       accessibility: "접근성 권한이 없어 단축키를 등록하지 못했어요",

@@ -513,6 +513,26 @@ fn import_refuses_typing_keys_for_always_registered_hotkeys() {
     assert_eq!(body["hotkeys"]["paste_last"], "ctrl+alt+space");
 }
 
+/// 다른 단축키에 져서 쓰지 않는 `preview_once` 는 설정 화면의 그 줄에 보이지만, CLI 에는 줄이 없으므로 경고로 알린다.
+#[test]
+fn import_warns_about_a_recording_key_that_is_not_used() {
+    let home = Home::new().with_db();
+    let file = config_with_hotkeys(&home.path().join("in"), "right_option", "null", "    {}");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("  cancel: escape", "  cancel: tab")).unwrap();
+    let file = file.to_str().unwrap();
+    for args in [
+        vec!["import", file, "--json"],
+        vec!["import", file, "--yes", "--json"],
+    ] {
+        let value = json_of(&home.talkloft(&args));
+        assert_eq!(
+            value["warnings"][0]["path"], "hotkeys.preview_once",
+            "{value}"
+        );
+    }
+}
+
 #[test]
 fn merge_keeps_items_missing_from_the_file() {
     let home = Home::new().with_db();

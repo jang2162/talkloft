@@ -1,7 +1,8 @@
 import type { FieldErrorCode } from "../../bindings.ts";
 
 // 칸 거절의 문장(`FieldError.code`, D-70 「백엔드는 문장 대신 구조를 넘긴다」). 셸의 `FieldErrorCode::message` 와 글자
-// 그대로 같다 — 코드를 달기 전에 한국어 화면이 보던 문장이다. 키는 `kind` 이고, 빠진 `kind` 는 아래 `satisfies` 가 잡는다.
+// 그대로 같다 — 코드를 달기 전에 한국어 화면이 보던 문장이다. `hotkey_taken` 만 다르다: 셸은 키 경로를, 화면은 줄 이름을
+// 말한다. 키는 `kind` 이고, 빠진 `kind` 는 아래 `satisfies` 가 잡는다.
 
 type Kinds = { [K in FieldErrorCode["kind"]]: unknown };
 
@@ -14,6 +15,7 @@ export const fieldErrors = {
   keys_unknown: (notation: string) => `handy-keys가 읽지 못하는 단축키 표기다: ${notation}`,
   typing_key: `${MODIFIERS} 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다`,
   mouse_button: `마우스 왼쪽·오른쪽 단추는 ${MODIFIERS} 없이 늘 등록되는 단축키로 쓸 수 없다`,
+  hotkey_taken: (name: string) => `${name}에서 이미 쓰는 키예요`,
   unknown_hotkey_mode: (value: string) => `모르는 방식 \`${value}\``,
   unknown_value: (value: string) => `모르는 값 \`${value}\``,
   input_device_empty: "장치 이름이 비었다",

@@ -115,7 +115,7 @@ function reasonLines(reason: NotAppliedReason | null): string[] {
 /** 연결하지 못한 까닭과 할 일. */
 export function linkFailureLines(result: Exclude<RelayConnected, { status: "connected" }>): string[] {
   const text = t().relay.connect;
-  if (result.status === "rejected") return result.errors.map(fieldErrorText);
+  if (result.status === "rejected") return result.errors.map((e) => fieldErrorText(e));
   if (result.status === "key_required") return [text.keyRequired(result.providers.join(", "))];
   const lines =
     result.status === "not_applied"
@@ -191,7 +191,7 @@ export function disconnectOutcome(
 ): { kind: "blocked" | "failed" | "done"; text: string } {
   const text = t().sync.disconnect;
   if (result.status === "relay_blocked") {
-    const reason = result.errors.map(fieldErrorText).join(" ") || commandErrorText(result.error);
+    const reason = result.errors.map((e) => fieldErrorText(e)).join(" ") || commandErrorText(result.error);
     return { kind: "blocked", text: reason };
   }
   if (result.status === "sync_failed") {

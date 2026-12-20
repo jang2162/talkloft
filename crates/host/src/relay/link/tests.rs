@@ -922,7 +922,7 @@ fn a_half_done_release_reports_only_what_it_removed() {
     let failed = release_synced(&watching).unwrap_err();
     assert!(matches!(failed.error, RelayLinkError::Write(_)));
     assert_eq!(failed.released, ["home"]);
-    assert_eq!(release_synced(&opened.host).unwrap(), ["office"]);
+    assert_eq!(release_synced(&opened.host).unwrap().relays, ["office"]);
 }
 
 // ---- 토큰을 받은 서버에 묶기(D-93) ----

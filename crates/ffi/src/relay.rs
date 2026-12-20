@@ -10,7 +10,6 @@ use secrecy::SecretString;
 use talkloft_config::pipeline::{RELAY_SECRET_PREFIX, RelayConfig};
 use talkloft_config::{ConfigSet, SecretRef};
 use talkloft_host::Host;
-use talkloft_host::SecretError;
 use talkloft_host::relay::relay_proto::{
     Destination, RelayInfo, Retention, UpstreamInfo, UpstreamRole, UpstreamStatus,
 };

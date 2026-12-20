@@ -464,6 +464,7 @@ fn set_click_through(window: &WebviewWindow, through: bool) {
 /// tao 가 켠 그대로 둔다.
 #[cfg(windows)]
 fn set_click_through(window: &WebviewWindow, through: bool) {
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetWindowLongW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WS_EX_TRANSPARENT,
@@ -472,6 +473,8 @@ fn set_click_through(window: &WebviewWindow, through: bool) {
         tracing::warn!("pill clicks not changed");
         return;
     };
+    // tauri 의 `HWND` 는 다른 판의 windows 크레이트 타입이라 값만 옮긴다.
+    let hwnd = HWND(hwnd.0);
     let transparent = WS_EX_TRANSPARENT.0 as i32;
     // SAFETY: tao 가 만든 창 핸들이고 창을 만든 스레드(메인)다.
     let now = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };

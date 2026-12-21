@@ -228,7 +228,7 @@ pub struct LlmCapabilities {
 
 - 응답은 스트리밍하지 않는다. 붙여넣기는 완성된 텍스트 하나만 쓰고, 출력 검사도 전체 텍스트가 있어야 한다.
 - `text_leaves_device`: `AnthropicLlm`은 늘 `true`, `OpenAiCompatibleLlm`은 `base_url`의 호스트가 `localhost`나 루프백 IP일 때만 `false`다(같은 망의 다른 기기는 `true`).
-- 리다이렉트를 따라가지 않는다(키·내용이 설정하지 않은 주소로 가지 않게, 규칙 11). 루프백 주소로 보내는 요청은 환경 변수 프록시(`HTTP_PROXY` 등)를 거치지 않는다. 원격 주소는 환경 변수 프록시를 따른다.
+- 리다이렉트를 따라가지 않는다(키·내용이 설정하지 않은 주소로 가지 않게, 규칙 11). 루프백 주소로 보내는 요청은 환경 변수 프록시(`HTTP_PROXY` 등)를 거치지 않는다. 원격 주소는 환경 변수 프록시를 따른다. 이 규칙은 LLM·STT 제공자의 것이고, 통합 처리의 `RelayPipeline`·릴레이 연결 확인은 사설망 `http` 주소도 프록시를 거치지 않는다(아래 「2단계에서 바뀌는 것」, [D-96](../../adr/d-96-relay-proxy-bypass.md)).
 - 오류 응답 본문은 읽지 않는다. `detail`에는 고정 문자열과 HTTP 상태 코드만 넣는다.
 - 성공 응답 본문은 1 MiB까지만 읽는다. 넘으면 그 자리에서 읽기를 멈추고 `InvalidOutput`(`response too large`)이다. 고장 난 서버가 체인 타임아웃까지 메모리를 채우지 못하게 한다.
 - 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
@@ -345,5 +345,5 @@ sequenceDiagram
 ## 2단계에서 바뀌는 것
 
 - 클라우드 STT 는 `deepgram`·`elevenlabs` 를 더했고 프로필마다 원격 서버(`stt.remote`)를 고를 수 있다([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)). trait은 그대로다.
-- 모델 릴레이, 원격 둘 이상을 잇는 라우팅·상태 확인(릴레이 업스트림), Opus 업로드(릴레이만)는 [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md) 다. 통합 처리는 core `PipelineProvider` 로 STT·LLM 체인 대신 쓰고(구현 `RelayPipeline` 은 `talkloft-llm`), 실패하면(`Timeout`·`Unavailable`·`Auth`·`InvalidOutput`) 그 발화의 메모리 조각을 기기 단계별 체인으로 처음부터 한다. 릴레이 안에서 LLM 만 실패해 `raw` 로 끝난 것은 정상 결과다. 선택 텍스트 명령 방식은 늘 단계별이다. 릴레이 게이트웨이를 `openai_compatible` 로 쓰면 키가 있는 제공자라 준비 운전(D-54)이 기기에서 나가지 않는다. 설계는 [모델 릴레이와 통합 처리](relay.md).
+- 모델 릴레이, 원격 둘 이상을 잇는 라우팅·상태 확인(릴레이 업스트림), Opus 업로드(릴레이만)는 [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md) 다. 통합 처리는 core `PipelineProvider` 로 STT·LLM 체인 대신 쓰고(구현 `RelayPipeline` 은 `talkloft-llm`), 실패하면(`Timeout`·`Unavailable`·`Auth`·`InvalidOutput`) 그 발화의 메모리 조각을 기기 단계별 체인으로 처음부터 한다. 릴레이 안에서 LLM 만 실패해 `raw` 로 끝난 것은 정상 결과다. 선택 텍스트 명령 방식은 늘 단계별이다. 릴레이 게이트웨이를 `openai_compatible` 로 쓰면 키가 있는 제공자라 준비 운전(D-54)이 기기에서 나가지 않는다. 프록시 규칙은 릴레이만 다르다: `RelayPipeline` 과 릴레이 연결 확인은 주소의 스킴이 `http` 이거나 호스트가 루프백이면 프록시를 쓰지 않는다([D-96](../../adr/d-96-relay-proxy-bypass.md), 동기화와 같은 규칙). 게이트웨이를 `openai_compatible` 로 쓰는 요청은 위 LLM·STT 의 규칙(루프백만)을 따른다. 설계는 [모델 릴레이와 통합 처리](relay.md).
 - UniFFI로는 trait이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과 이벤트)만 노출한다. 겉면은 `talkloft-ffi` 의 `DictationSession` 이다: 호스트가 PCM 을 밀어 넣고(`feed`), 조각 나누기·STT 체인·정리·출력 검사·기록은 데스크톱과 같은 core 경로를 지나 결과 하나를 낸다. Android 첫 판의 STT 는 원격뿐이고(이 기기 칸 없음), 통합 처리(`PipelineProvider`)도 같은 겉면 뒤에서 조립만 바꾼다([D-72](../../adr/d-72-android-ffi-boundary.md)).

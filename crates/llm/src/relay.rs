@@ -1,9 +1,12 @@
 //! 통합 처리의 HTTP 구현(D-74 「core 의 trait」, relay.md 「와이어 프로토콜」): core 의 [`PipelineProvider`] 를 모델 릴레이에
 //! 대고 구현한다. 운반만 한다 — 시간 제한과 폴백(실패하면 그 발화를 단계별로 처음부터)은 core 의 녹음 세션이 한다.
 //!
-//! 다른 제공자와 같은 HTTP 규칙이다(`http.rs`): 리다이렉트를 따라가지 않고, 루프백이면 프록시를 쓰지 않고, 연결 3초, 성공
+//! 다른 제공자와 같은 HTTP 규칙이다(`http.rs`): 리다이렉트를 따라가지 않고, 연결 3초, 성공
 //! 본문 1 MiB, 토큰 헤더는 민감 표시. 오류 응답은 릴레이의 `ErrorResponse` 를 16 KiB 까지만 읽어 `error` 분류만 쓴다(설명
 //! 문구는 쓰지 않는다). 받아쓴 글·설정 묶음·토큰은 로그·오류 어디에도 내지 않는다.
+//!
+//! 프록시만 다르다: 다른 제공자는 루프백일 때만 프록시를 빼지만, 릴레이는 `http` 주소이거나 루프백이면 뺀다(D-96,
+//! `http::relay_skips_proxy`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,7 +74,10 @@ impl RelayPipeline {
             Some(kbps) => Kbps::new(kbps).map_err(|_| BuildError::OpusBitrate)?,
             None => Kbps::DEFAULT,
         };
-        let client = http::client_with_connect_timeout(http::is_loopback(&base), CONNECT_TIMEOUT)?;
+        let client = http::client_with_connect_timeout(
+            http::relay_skips_proxy(base.as_str()),
+            CONNECT_TIMEOUT,
+        )?;
         Ok(Self {
             id: id.to_owned(),
             base,
@@ -429,8 +435,9 @@ pub async fn relay_info(
 ) -> Result<RelayInfo, RelayCheckError> {
     let base = http::base_url(base_url).map_err(|_| RelayCheckError::InvalidAddress)?;
     let token = token.ok_or(RelayCheckError::MissingToken)?;
-    let client = http::client_with_connect_timeout(http::is_loopback(&base), CONNECT_TIMEOUT)
-        .map_err(|_| RelayCheckError::Connect)?;
+    let client =
+        http::client_with_connect_timeout(http::relay_skips_proxy(base.as_str()), CONNECT_TIMEOUT)
+            .map_err(|_| RelayCheckError::Connect)?;
     let url = relay_url(&base, proto::path::INFO).map_err(|_| RelayCheckError::InvalidAddress)?;
     let request = http::with_key(client.get(url), KeyHeader::Bearer, token)
         .map_err(|_| RelayCheckError::Unauthorized)?;

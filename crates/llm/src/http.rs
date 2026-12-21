@@ -32,36 +32,33 @@ const REQUEST_FAILED: &str = "request failed";
 /// 리다이렉트는 따라가지 않는다. 따라가면 키와 받아쓴 내용이 사용자가 설정하지 않은 주소로 간다
 /// (규칙 11). 3xx 는 [`classify_status`] 에서 `Unavailable` 이 된다.
 ///
-/// `loopback` 이면 프록시를 쓰지 않는다. reqwest 는 기능 플래그와 상관없이 `HTTP_PROXY`·`ALL_PROXY`
+/// `direct` 이면 프록시를 쓰지 않는다. LLM·STT 제공자는 루프백일 때([`is_loopback`]), 릴레이는
+/// [`relay_skips_proxy`] 일 때다. reqwest 는 기능 플래그와 상관없이 `HTTP_PROXY`·`ALL_PROXY`
 /// 를 따르고 기본 `NO_PROXY` 에 localhost 예외가 없어, 로컬 서버로 가는 요청 본문(받아쓴 내용)이
 /// 프록시로 나간다 — `text_leaves_device = false` 표시가 거짓이 된다. 원격 주소는 사용자가 둔 프록시를
 /// 따른다(회사망에서는 프록시 없이 밖으로 못 나간다).
 ///
 /// 클라이언트 타임아웃은 두지 않는다. 제공자별 타임아웃과 발화 예산은 `LlmChain` 이 이 future 를
 /// 버리는 것으로 지킨다(providers.md 「체인과 폴백」). 여기서 따로 두면 두 값이 갈린다.
-pub(crate) fn client(loopback: bool) -> Result<Client, BuildError> {
-    builder(loopback).build().map_err(|_| BuildError::Client)
+pub(crate) fn client(direct: bool) -> Result<Client, BuildError> {
+    builder(direct).build().map_err(|_| BuildError::Client)
 }
 
 /// 원격 STT 의 클라이언트. [`client`] 와 같고 연결 시간 제한만 더한다(D-55). 꺼진 사설망 상대(Tailscale)에게 연결이
 /// 응답 없이 걸려도 칸의 시간 제한 전체를 기다리지 않고 `Unavailable`(`connect failed`)로 다음 칸에 넘긴다.
 pub(crate) fn client_with_connect_timeout(
-    loopback: bool,
+    direct: bool,
     connect_timeout: std::time::Duration,
 ) -> Result<Client, BuildError> {
-    builder(loopback)
+    builder(direct)
         .connect_timeout(connect_timeout)
         .build()
         .map_err(|_| BuildError::Client)
 }
 
-fn builder(loopback: bool) -> reqwest::ClientBuilder {
+fn builder(direct: bool) -> reqwest::ClientBuilder {
     let builder = Client::builder().redirect(reqwest::redirect::Policy::none());
-    if loopback {
-        builder.no_proxy()
-    } else {
-        builder
-    }
+    if direct { builder.no_proxy() } else { builder }
 }
 
 /// `http(s)` 주소만 받고, 뒤에 붙일 경로가 마지막 조각을 갈아 끼우지 않도록 `/` 로 끝나게 한다.
@@ -91,6 +88,16 @@ pub(crate) fn is_loopback(url: &Url) -> bool {
         || host
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// 릴레이 요청이 프록시를 쓰지 않는가(D-96): 스킴이 `http` 이거나 호스트가 루프백이면 쓰지 않는다. 릴레이 주소의 `http`
+/// 는 루프백·사설망 주소만 받으므로(config `relay_url_problem`), 평문 요청은 모두 같은 망 안으로 간다. 평문을
+/// 프록시에 넘기면 토큰과 오디오·받아쓴 내용을 프록시가 읽는다. 읽을 수 없는 주소는 `false` 다(요청도 만들지 못한다).
+pub(crate) fn relay_skips_proxy(base_url: &str) -> bool {
+    let Ok(url) = Url::parse(base_url.trim()) else {
+        return false;
+    };
+    url.scheme() == "http" || is_loopback(&url)
 }
 
 /// 키를 헤더 값으로. 로그용 출력에서 가려지도록 민감 표시를 붙인다.
@@ -275,6 +282,27 @@ pub(crate) fn classify_transport(error: reqwest::Error) -> CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 릴레이는 평문(`http`)이면 호스트와 상관없이, `https` 면 루프백일 때만 프록시를 쓰지 않는다(D-96).
+    #[test]
+    fn relay_requests_skip_proxies_for_plain_http_and_loopback() {
+        for (url, skips) in [
+            ("http://100.64.0.1:8787", true),
+            ("http://10.0.0.2", true),
+            ("http://192.168.1.5", true),
+            ("http://[fd00::1]", true),
+            ("http://localhost:1", true),
+            ("https://127.0.0.1", true),
+            ("https://LOCALHOST:8443/relay", true),
+            ("https://[::1]:8443", true),
+            ("https://relay.example.ts.net", false),
+            ("https://100.64.0.1", false),
+            ("not a url", false),
+            ("", false),
+        ] {
+            assert_eq!(relay_skips_proxy(url), skips, "{url}");
+        }
+    }
 
     #[test]
     fn key_header_is_marked_sensitive() {

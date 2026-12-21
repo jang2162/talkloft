@@ -16,8 +16,8 @@ use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType, SttProvid
 use talkloft_config::{ConfigSet, SecretRef};
 
 mod binding;
-pub(crate) use binding::origin;
 pub use binding::same_origin;
+pub(crate) use binding::{is_token_name, origin};
 
 /// `llm.providers.<id>` 가 실제로 요청을 보내는 주소. 알 수 없으면 빈 글이다.
 pub(crate) fn llm_destination(provider: &LlmProviderConfig) -> &str {

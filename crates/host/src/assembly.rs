@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 use talkloft_config::config_file::{
     LlmProviderType, STT_ROUTE_SEPARATOR, SttMode, SttProviderType,
 };
-use talkloft_config::{ConfigSet, Profile, ResolvedLanguage};
+use talkloft_config::{ConfigSet, Profile, ResolvedLanguage, SecretRef};
 use talkloft_core::{
     CancelToken, ChainEntry, Cleaner, LanguagePackRef, LlmChain, LlmProvider, PromptVersionSource,
     Replacer, Sensitive, SttChain, SttProvider, SttSettings,
 };
 use talkloft_llm::BuildError;
 
-use crate::secrets::{SecretError, Secrets, llm_destination, stt_destination};
+use crate::secrets::{SecretError, Secrets, is_token_name, llm_destination, stt_destination};
 
 /// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-28 에서 Qwen3-ASR-1.7B(D-44 기본) 지연 측정으로 다시 정한다.
 ///
@@ -646,12 +646,13 @@ fn build_remote_stt(
             (None, Some(problem))
         }
     };
-    let stt = talkloft_llm::remote_stt_from_config(name, provider, key).map_err(|source| {
-        AssemblyError::RemoteStt {
-            provider: name.to_owned(),
-            source,
-        }
-    })?;
+    let relay_token = is_relay_token(provider.api_key.as_ref());
+    let stt =
+        talkloft_llm::remote_stt_from_config_with_relay_token(name, provider, key, relay_token)
+            .map_err(|source| AssemblyError::RemoteStt {
+                provider: name.to_owned(),
+                source,
+            })?;
     Ok((stt, problem))
 }
 
@@ -697,11 +698,60 @@ fn build_llm_provider(
             (None, Some(problem))
         }
     };
-    let provider = talkloft_llm::provider_from_config(name, provider, key).map_err(|source| {
-        AssemblyError::LlmProvider {
-            provider: name.to_owned(),
-            source,
-        }
-    })?;
+    let relay_token = is_relay_token(provider.api_key.as_ref());
+    let provider =
+        talkloft_llm::provider_from_config_with_relay_token(name, provider, key, relay_token)
+            .map_err(|source| AssemblyError::LlmProvider {
+                provider: name.to_owned(),
+                source,
+            })?;
     Ok((provider, problem))
+}
+
+/// 제공자의 키가 릴레이 토큰인가: 키 참조가 `keychain:` 이고 이름이 릴레이 토큰 이름(`relay-<id>`, 대소문자를 가리지 않음)이다.
+/// 「릴레이 주소 쓰기」로 만든 게이트웨이 제공자가 이 꼴이고, 참이면 사설망 `http` 게이트웨이에 프록시를 쓰지 않는다(D-97).
+/// 연결 기록(D-93)으로 가리지 않는다 — 0.2.0 이하에서 연결한 토큰은 기록이 없다.
+fn is_relay_token(key: Option<&SecretRef>) -> bool {
+    matches!(key, Some(SecretRef::Keychain(name)) if is_token_name(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 키 이름과 게이트웨이 주소의 조합마다 프록시를 쓰지 않는가(D-97). 루프백은 키와 상관없이 빼고, 사설망 `http` 는
+    /// 키가 릴레이 토큰일 때만 뺀다. `https` 원격(사설망 IP 포함)과 공개망 `http` 는 프록시를 따른다.
+    #[test]
+    fn relay_token_gateways_skip_proxies_only_on_loopback_or_private_http() {
+        let urls = [
+            "http://100.64.0.1:8787/v1",
+            "http://192.168.1.5/v1",
+            "http://localhost:1/v1",
+            "https://127.0.0.1/v1",
+            "http://relay.example.com/v1",
+            "https://100.64.0.1/v1",
+            "https://relay.example.ts.net/v1",
+        ];
+        let relay_token = [true, true, true, true, false, false, false];
+        let other = [false, false, true, true, false, false, false];
+        for (key, expected) in [
+            (Some(SecretRef::Keychain("relay-home".into())), relay_token),
+            // 이름이 접두어뿐이어도 릴레이 토큰 이름이다(`binding::is_token_name`).
+            (Some(SecretRef::Keychain("relay-".into())), relay_token),
+            // 저장소가 이름의 대소문자를 가리지 않을 수 있어 견줄 때도 가리지 않는다(D-94 결정 5).
+            (Some(SecretRef::Keychain("RELAY-x".into())), relay_token),
+            (Some(SecretRef::Keychain("openai".into())), other),
+            (Some(SecretRef::Env("relay-home".into())), other),
+            (None, other),
+        ] {
+            for (url, skips) in urls.iter().zip(expected) {
+                let relay = is_relay_token(key.as_ref());
+                assert_eq!(
+                    talkloft_llm::provider_skips_proxy(url, relay),
+                    skips,
+                    "{key:?} {url}"
+                );
+            }
+        }
+    }
 }

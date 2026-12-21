@@ -52,6 +52,12 @@ pub fn is_loopback_url(text: &str) -> bool {
     http::base_url(text).is_ok_and(|url| http::is_loopback(&url))
 }
 
+/// `openai_compatible` 제공자가 `base_url` 로 보내는 요청이 프록시를 쓰지 않는가. 루프백이면 쓰지 않고, `relay_token`(키가
+/// 릴레이 토큰)이면 스킴이 `http` 이고 호스트가 루프백·사설망 IP 일 때도 쓰지 않는다(D-97). 읽을 수 없는 주소는 `false` 다.
+pub fn provider_skips_proxy(base_url: &str, relay_token: bool) -> bool {
+    http::base_url(base_url).is_ok_and(|url| http::provider_skips_proxy(&url, relay_token))
+}
+
 /// 주소의 호스트 부분(설정 화면의 「<호스트>로 전송된다」). 읽을 수 없는 주소는 `None` 이다.
 pub fn url_host(text: &str) -> Option<String> {
     http::base_url(text)
@@ -81,10 +87,21 @@ pub fn provider_from_config(
     config: &LlmProviderConfig,
     api_key: Option<SecretString>,
 ) -> Result<Arc<dyn LlmProvider>, BuildError> {
+    provider_from_config_with_relay_token(id, config, api_key, false)
+}
+
+/// [`provider_from_config`] 과 같고, `relay_token` 이면 키가 릴레이 토큰(키 참조 `keychain:relay-<id>`, 판정은 host)이라
+/// `openai_compatible` 제공자가 사설망 `http` 주소에서도 프록시를 쓰지 않는다([`provider_skips_proxy`], D-97).
+pub fn provider_from_config_with_relay_token(
+    id: &str,
+    config: &LlmProviderConfig,
+    api_key: Option<SecretString>,
+    relay_token: bool,
+) -> Result<Arc<dyn LlmProvider>, BuildError> {
     Ok(match config.kind {
-        LlmProviderType::OpenaiCompatible => {
-            Arc::new(OpenAiCompatibleLlm::from_config(id, config, api_key)?)
-        }
+        LlmProviderType::OpenaiCompatible => Arc::new(
+            OpenAiCompatibleLlm::from_config_with_relay_token(id, config, api_key, relay_token)?,
+        ),
         LlmProviderType::Anthropic => Arc::new(AnthropicLlm::from_config(id, config, api_key)?),
     })
 }
@@ -97,10 +114,20 @@ pub fn remote_stt_from_config(
     config: &SttProviderConfig,
     api_key: Option<SecretString>,
 ) -> Result<Arc<dyn SttProvider>, BuildError> {
+    remote_stt_from_config_with_relay_token(id, config, api_key, false)
+}
+
+/// [`remote_stt_from_config`] 과 같고 `relay_token` 은 [`provider_from_config_with_relay_token`] 의 것이다(D-97).
+pub fn remote_stt_from_config_with_relay_token(
+    id: &str,
+    config: &SttProviderConfig,
+    api_key: Option<SecretString>,
+    relay_token: bool,
+) -> Result<Arc<dyn SttProvider>, BuildError> {
     Ok(match config.kind {
-        SttProviderType::OpenaiCompatible => {
-            Arc::new(OpenAiCompatibleStt::from_config(id, config, api_key)?)
-        }
+        SttProviderType::OpenaiCompatible => Arc::new(
+            OpenAiCompatibleStt::from_config_with_relay_token(id, config, api_key, relay_token)?,
+        ),
         SttProviderType::Deepgram => Arc::new(DeepgramStt::from_config(id, config, api_key)?),
         SttProviderType::Elevenlabs => Arc::new(ElevenLabsStt::from_config(id, config, api_key)?),
         SttProviderType::TranscribeCpp => return Err(BuildError::WrongType),

@@ -46,7 +46,20 @@ impl OpenAiCompatibleLlm {
         model: impl Into<String>,
         api_key: Option<SecretString>,
     ) -> Result<Self, BuildError> {
+        Self::build(id, base_url, model, api_key, false)
+    }
+
+    /// [`OpenAiCompatibleLlm::new`] 과 같고, `relay_token` 이면 키가 릴레이 토큰이라 사설망 `http` 에서도 프록시를 쓰지
+    /// 않는다([`http::provider_skips_proxy`], D-97).
+    fn build(
+        id: impl Into<String>,
+        base_url: &str,
+        model: impl Into<String>,
+        api_key: Option<SecretString>,
+        relay_token: bool,
+    ) -> Result<Self, BuildError> {
         let base = http::base_url(base_url)?;
+        let direct = http::provider_skips_proxy(&base, relay_token);
         let model = model.into();
         Ok(Self {
             id: id.into(),
@@ -56,11 +69,8 @@ impl OpenAiCompatibleLlm {
             api_key,
             reasoning_effort: None,
             text_leaves_device: !http::is_loopback(&base),
-            client: http::client(http::is_loopback(&base))?,
-            warm_up_client: http::client_with_connect_timeout(
-                http::is_loopback(&base),
-                crate::stt::CONNECT_TIMEOUT,
-            )?,
+            client: http::client(direct)?,
+            warm_up_client: http::client_with_connect_timeout(direct, crate::stt::CONNECT_TIMEOUT)?,
         })
     }
 
@@ -70,6 +80,16 @@ impl OpenAiCompatibleLlm {
         config: &LlmProviderConfig,
         api_key: Option<SecretString>,
     ) -> Result<Self, BuildError> {
+        Self::from_config_with_relay_token(id, config, api_key, false)
+    }
+
+    /// [`OpenAiCompatibleLlm::from_config`] 과 같고 `relay_token` 은 [`OpenAiCompatibleLlm::build`] 의 것이다.
+    pub(crate) fn from_config_with_relay_token(
+        id: &str,
+        config: &LlmProviderConfig,
+        api_key: Option<SecretString>,
+        relay_token: bool,
+    ) -> Result<Self, BuildError> {
         if config.kind != LlmProviderType::OpenaiCompatible {
             return Err(BuildError::WrongType);
         }
@@ -77,7 +97,7 @@ impl OpenAiCompatibleLlm {
             .base_url
             .as_deref()
             .ok_or(BuildError::MissingBaseUrl)?;
-        let llm = Self::new(id, base_url, config.model.as_str(), api_key)?;
+        let llm = Self::build(id, base_url, config.model.as_str(), api_key, relay_token)?;
         Ok(match config.reasoning_effort {
             Some(effort) => llm.with_reasoning_effort(effort.as_str()),
             None => llm,

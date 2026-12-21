@@ -60,8 +60,31 @@ impl OpenAiCompatibleStt {
         api_key: Option<SecretString>,
         sends_vocabulary: bool,
     ) -> Result<Self, BuildError> {
+        Self::build(
+            id,
+            base_url,
+            model,
+            key_required,
+            api_key,
+            sends_vocabulary,
+            false,
+        )
+    }
+
+    /// [`OpenAiCompatibleStt::new`] 과 같고, `relay_token` 이면 키가 릴레이 토큰이라 사설망 `http` 에서도 프록시를 쓰지
+    /// 않는다([`http::provider_skips_proxy`], D-97).
+    fn build(
+        id: impl Into<String>,
+        base_url: &str,
+        model: impl Into<String>,
+        key_required: bool,
+        api_key: Option<SecretString>,
+        sends_vocabulary: bool,
+        relay_token: bool,
+    ) -> Result<Self, BuildError> {
         let base = http::base_url(base_url)?;
         let loopback = http::is_loopback(&base);
+        let direct = http::provider_skips_proxy(&base, relay_token);
         Ok(Self {
             id: id.into(),
             model: model.into(),
@@ -70,7 +93,7 @@ impl OpenAiCompatibleStt {
             api_key,
             sends_vocabulary,
             audio_leaves_device: !loopback,
-            client: http::client_with_connect_timeout(loopback, CONNECT_TIMEOUT)?,
+            client: http::client_with_connect_timeout(direct, CONNECT_TIMEOUT)?,
         })
     }
 
@@ -80,6 +103,16 @@ impl OpenAiCompatibleStt {
         config: &SttProviderConfig,
         api_key: Option<SecretString>,
     ) -> Result<Self, BuildError> {
+        Self::from_config_with_relay_token(id, config, api_key, false)
+    }
+
+    /// [`OpenAiCompatibleStt::from_config`] 과 같고 `relay_token` 은 [`OpenAiCompatibleStt::build`] 의 것이다.
+    pub(crate) fn from_config_with_relay_token(
+        id: &str,
+        config: &SttProviderConfig,
+        api_key: Option<SecretString>,
+        relay_token: bool,
+    ) -> Result<Self, BuildError> {
         if config.kind != SttProviderType::OpenaiCompatible {
             return Err(BuildError::WrongType);
         }
@@ -87,13 +120,14 @@ impl OpenAiCompatibleStt {
             .base_url
             .as_deref()
             .ok_or(BuildError::MissingBaseUrl)?;
-        Self::new(
+        Self::build(
             id,
             base_url,
             config.model.clone().unwrap_or_default(),
             config.api_key.is_some(),
             api_key,
             config.sends_vocabulary(),
+            relay_token,
         )
     }
 

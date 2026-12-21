@@ -32,10 +32,10 @@ const REQUEST_FAILED: &str = "request failed";
 /// 리다이렉트는 따라가지 않는다. 따라가면 키와 받아쓴 내용이 사용자가 설정하지 않은 주소로 간다
 /// (규칙 11). 3xx 는 [`classify_status`] 에서 `Unavailable` 이 된다.
 ///
-/// `direct` 이면 프록시를 쓰지 않는다. LLM·STT 제공자는 루프백일 때([`is_loopback`]), 릴레이는
-/// [`relay_skips_proxy`] 일 때다. reqwest 는 기능 플래그와 상관없이 `HTTP_PROXY`·`ALL_PROXY`
+/// `direct` 이면 프록시를 쓰지 않는다. LLM·STT 제공자는 [`provider_skips_proxy`] 일 때(루프백, 키가 릴레이 토큰이면 사설망
+/// `http` 도), 릴레이는 [`relay_skips_proxy`] 일 때다. reqwest 는 기능 플래그와 상관없이 `HTTP_PROXY`·`ALL_PROXY`
 /// 를 따르고 기본 `NO_PROXY` 에 localhost 예외가 없어, 로컬 서버로 가는 요청 본문(받아쓴 내용)이
-/// 프록시로 나간다 — `text_leaves_device = false` 표시가 거짓이 된다. LLM·STT 제공자의 원격 주소는 사용자가 둔
+/// 프록시로 나간다 — `text_leaves_device = false` 표시가 거짓이 된다. 그 밖의 LLM·STT 제공자 주소는 사용자가 둔
 /// 프록시를 따른다(회사망에서는 프록시 없이 밖으로 못 나간다).
 ///
 /// 클라이언트 타임아웃은 두지 않는다. 제공자별 타임아웃과 발화 예산은 `LlmChain` 이 이 future 를
@@ -88,6 +88,17 @@ pub(crate) fn is_loopback(url: &Url) -> bool {
         || host
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// LLM·STT 제공자의 요청이 프록시를 쓰지 않는가. 루프백이면 쓰지 않는다. 키가 릴레이 토큰(`relay_token`, host 가 키 참조의
+/// 이름으로 판정한다)이면 스킴이 `http` 이고 호스트가 루프백·사설망 IP 일 때도 쓰지 않는다(D-97) — 평문 요청의 토큰과
+/// 오디오·받아쓴 내용을 프록시가 읽지 않게 한다. 제공자 주소는 릴레이 주소와 달리 `http` 를 사설망으로 막지 않으므로
+/// (D-96 처럼 `http` 전부가 아니라) 호스트를 릴레이 주소 검사(config `relay_url_problem`)로 다시 본다.
+pub(crate) fn provider_skips_proxy(base: &Url, relay_token: bool) -> bool {
+    is_loopback(base)
+        || (relay_token
+            && base.scheme() == "http"
+            && talkloft_config::pipeline::relay_url_problem(base.as_str()).is_none())
 }
 
 /// 릴레이 요청이 프록시를 쓰지 않는가(D-96): 스킴이 `http` 이거나 호스트가 루프백이면 쓰지 않는다. 릴레이 주소의 `http`

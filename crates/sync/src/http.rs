@@ -246,9 +246,9 @@ fn check_protocol(found: u32) -> Result<(), TransportError> {
 }
 
 /// 프록시를 거치지 않을 서버 주소인가: 스킴이 `http` 이거나 호스트가 루프백(`localhost`, 루프백 IP)이다.
-/// reqwest 는 `HTTP_PROXY`·`HTTPS_PROXY`·`ALL_PROXY`(`talkloft-engine` 이 `system-proxy` 를 켜는 데스크톱 앱·CLI
-/// 빌드에서는 macOS 시스템 프록시도)를 따르고 기본 예외에 루프백이 없어, 그대로 두면 평문 요청의 연결 코드·기기
-/// 토큰을 프록시가 읽는다. `http` 는 연결 화면이 루프백·사설망에만 받으므로(D-71 「서버」) 늘 이 기기나 사설망으로
+/// reqwest 는 평문(`http`) 요청에 `HTTP_PROXY`·`ALL_PROXY` 를, `https` 에 `HTTPS_PROXY`·`ALL_PROXY` 를 따르고
+/// (`talkloft-engine` 이 `system-proxy` 를 켜는 데스크톱 앱·CLI 빌드에서는 macOS 웹 프록시도, 우회 목록 없이) 기본
+/// 예외에 루프백이 없어, 그대로 두면 평문 요청의 연결 코드·기기 토큰을 프록시가 읽는다. `http` 는 연결 화면이 루프백·사설망에만 받으므로(D-71 「서버」) 늘 이 기기나 사설망으로
 /// 가고, 사설망에는 프록시가 대개 닿지도 못한다. 원격 `https` 는 회사망처럼 프록시 없이 못 나가는 곳이 있어 따른다.
 /// 읽을 수 없는 주소는 요청이 어차피 실패하므로 따르는 쪽에 둔다.
 fn skips_proxy(server_url: &str) -> bool {

@@ -44,7 +44,7 @@ fn plain_http_sync_skips_env_proxies_and_remote_https_still_uses_them() {
             std::env::set_var(name, &proxy);
         }
         // 소문자는 대문자에 가려 읽히지 않지만 돌리는 셸의 값이 섞이지 않게 함께 지운다. `NO_PROXY` 가
-        // 루프백을 빼 주면 고치기 전에도 통과하고, `REQUEST_METHOD` 가 있으면 reqwest 가 `HTTP_PROXY` 를 무시한다.
+        // 루프백을 빼 주면 고치기 전에도 통과하고, `REQUEST_METHOD` 가 있으면 reqwest 가 환경 변수 프록시를 모두 무시한다.
         for name in [
             "http_proxy",
             "https_proxy",

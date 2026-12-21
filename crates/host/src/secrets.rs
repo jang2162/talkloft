@@ -16,8 +16,15 @@ use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType, SttProvid
 use talkloft_config::{ConfigSet, SecretRef};
 
 mod binding;
+pub(crate) use binding::origin;
 pub use binding::same_origin;
-pub(crate) use binding::{is_token_name, origin};
+
+/// 제공자의 키가 릴레이 토큰인가: 키 참조가 `keychain:` 이고 이름이 릴레이 토큰 이름(`relay-<id>`, 대소문자를 가리지 않음)이다.
+/// 「릴레이 주소 쓰기」로 만든 게이트웨이 제공자가 이 꼴이고, 참이면 사설망 `http` 게이트웨이에 프록시를 쓰지 않는다(D-97).
+/// 연결 기록(D-93)으로 가리지 않는다 — 0.2.0 이하에서 연결한 토큰은 기록이 없다.
+pub(crate) fn is_relay_token(key: Option<&SecretRef>) -> bool {
+    matches!(key, Some(SecretRef::Keychain(name)) if binding::is_token_name(name))
+}
 
 /// `llm.providers.<id>` 가 실제로 요청을 보내는 주소. 알 수 없으면 빈 글이다.
 pub(crate) fn llm_destination(provider: &LlmProviderConfig) -> &str {

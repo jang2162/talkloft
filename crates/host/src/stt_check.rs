@@ -7,13 +7,12 @@
 
 use std::fmt;
 
-use crate::secrets::stt_destination;
+use crate::secrets::{is_relay_token, stt_destination};
 use talkloft_config::ConfigSet;
 use talkloft_config::config_file::SttProviderConfig;
 use talkloft_llm::{SecretString, SttCheck};
 
 use crate::Secrets;
-use crate::assembly::is_relay_token;
 
 /// 확인할 원격 제공자: `remote`(프로필 `stt.remote` 가 가리키는 것 등), 없으면 기기 `stt.remote`. 원격 종류
 /// (`openai_compatible`·`deepgram`·`elevenlabs`)가 아니거나 없으면 `None` 이다.

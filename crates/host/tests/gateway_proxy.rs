@@ -193,6 +193,11 @@ async fn relay_token_gateways_on_private_http_skip_env_proxies() {
             let (port, direct) = recorder(ip, "418 I'm a teapot");
             (format!("http://{ip}:{port}"), Some(direct))
         }
+        // CI 에서는 건너뛰지 않는다. 시험 도구는 통과한 시험의 출력을 가리므로, 건너뛰어도 CI 로그에 흔적이 남지 않는다.
+        // GitHub 러너는 `CI=true` 를 둔다.
+        None if std::env::var_os("CI").is_some() => panic!(
+            "gateway_proxy: no private IPv4 on this CI machine, so the direct-connection check cannot run"
+        ),
         None => {
             eprintln!(
                 "gateway_proxy: no private IPv4 on this machine, skipped the direct-connection check"

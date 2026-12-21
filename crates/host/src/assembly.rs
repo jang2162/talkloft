@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 use talkloft_config::config_file::{
     LlmProviderType, STT_ROUTE_SEPARATOR, SttMode, SttProviderType,
 };
-use talkloft_config::{ConfigSet, Profile, ResolvedLanguage, SecretRef};
+use talkloft_config::{ConfigSet, Profile, ResolvedLanguage};
 use talkloft_core::{
     CancelToken, ChainEntry, Cleaner, LanguagePackRef, LlmChain, LlmProvider, PromptVersionSource,
     Replacer, Sensitive, SttChain, SttProvider, SttSettings,
 };
 use talkloft_llm::BuildError;
 
-use crate::secrets::{SecretError, Secrets, is_token_name, llm_destination, stt_destination};
+use crate::secrets::{SecretError, Secrets, is_relay_token, llm_destination, stt_destination};
 
 /// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-28 에서 Qwen3-ASR-1.7B(D-44 기본) 지연 측정으로 다시 정한다.
 ///
@@ -708,15 +708,10 @@ fn build_llm_provider(
     Ok((provider, problem))
 }
 
-/// 제공자의 키가 릴레이 토큰인가: 키 참조가 `keychain:` 이고 이름이 릴레이 토큰 이름(`relay-<id>`, 대소문자를 가리지 않음)이다.
-/// 「릴레이 주소 쓰기」로 만든 게이트웨이 제공자가 이 꼴이고, 참이면 사설망 `http` 게이트웨이에 프록시를 쓰지 않는다(D-97).
-/// 연결 기록(D-93)으로 가리지 않는다 — 0.2.0 이하에서 연결한 토큰은 기록이 없다.
-pub(crate) fn is_relay_token(key: Option<&SecretRef>) -> bool {
-    matches!(key, Some(SecretRef::Keychain(name)) if is_token_name(name))
-}
-
 #[cfg(test)]
 mod tests {
+    use talkloft_config::SecretRef;
+
     use super::*;
 
     /// 키 이름과 게이트웨이 주소의 조합마다 프록시를 쓰지 않는가(D-97). 루프백은 키와 상관없이 빼고, 사설망 `http` 는

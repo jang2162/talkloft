@@ -28,7 +28,7 @@ pub(super) fn is_reserved(name: &str) -> bool {
 }
 
 /// 릴레이 토큰의 이름(`relay-<id>`)인가.
-pub(crate) fn is_token_name(name: &str) -> bool {
+pub(super) fn is_token_name(name: &str) -> bool {
     strip_prefix(name, RELAY_SECRET_PREFIX).is_some()
 }
 

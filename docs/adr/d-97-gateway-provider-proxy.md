@@ -37,4 +37,4 @@
 ## 완료 조건
 
 - 키 이름(`relay-home`, `relay-`, `RELAY-x`, `openai`, `env:relay-home`, 키 없음)과 주소(사설망·루프백 `http`, 루프백 `https`, 이름의 `http`, 사설망 IP·이름의 `https`)의 조합마다 판정이 맞다(`crates/host/src/assembly.rs` 의 단위 시험).
-- 프록시 환경 변수를 가짜 프록시로 둔 프로세스에서, 조립(`Assembly`)으로 만든 릴레이 토큰 게이트웨이 STT(전사 요청과 연결 확인)·LLM(정리 요청과 준비 운전)은 이 기계의 사설망 IPv4 에서 듣는 가짜 게이트웨이에 직접 닿고 가짜 프록시는 아무것도 받지 않는다. 같은 주소라도 직접 넣은 키를 쓰는 제공자는 가짜 프록시로 가고, 원격 `https` 게이트웨이는 가짜 프록시에 `CONNECT` 로 닿는다(`crates/host/tests/gateway_proxy.rs`). 이 기계에 사설망 IPv4 가 없으면 직접 연결 부분만 건너뛰고 표준 오류에 한 줄을 남긴다.
+- 프록시 환경 변수를 가짜 프록시로 둔 프로세스에서, 조립(`Assembly`)으로 만든 릴레이 토큰 게이트웨이 STT(전사 요청과 연결 확인)·LLM(정리 요청과 준비 운전)은 이 기계의 사설망 IPv4 에서 듣는 가짜 게이트웨이에 직접 닿고 가짜 프록시는 아무것도 받지 않는다. 같은 주소라도 직접 넣은 키를 쓰는 제공자는 가짜 프록시로 가고, 원격 `https` 게이트웨이는 가짜 프록시에 `CONNECT` 로 닿는다(`crates/host/tests/gateway_proxy.rs`). 이 기계에 사설망 IPv4 가 없으면, 환경 변수 `CI` 가 있을 때(GitHub 러너는 `CI=true`)는 그 까닭으로 실패한다. `CI` 가 없으면 직접 연결 부분만 건너뛰고 표준 오류에 한 줄을 남긴다. 시험 도구가 통과한 시험의 출력을 가리므로 그 줄은 `cargo test -p talkloft-host --test gateway_proxy -- --nocapture` 로 돌릴 때만 보인다.

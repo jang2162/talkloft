@@ -9,10 +9,10 @@
 
 ## 결정
 
-1. **키가 릴레이 토큰인 `openai_compatible` STT·LLM 제공자는, 주소가 루프백이거나 스킴이 `http` 이고 호스트가 루프백·사설망 IP 면 프록시를 쓰지 않는다.** 환경 변수 프록시와 macOS 시스템 프록시를 함께 끈다(`ClientBuilder::no_proxy`). LLM 은 정리 요청의 클라이언트와 준비 운전(D-54)의 클라이언트가 같은 규칙을 따른다. 그 밖(`https` 원격, 공개망 `http`, 이름 호스트의 `http`)은 지금처럼 프록시를 따른다.
+1. **키가 릴레이 토큰인 `openai_compatible` STT·LLM 제공자는, 주소가 루프백이거나 스킴이 `http` 이고 호스트가 루프백·사설망 IP 면 프록시를 쓰지 않는다.** 환경 변수 프록시와 macOS 시스템 프록시를 함께 끈다(`ClientBuilder::no_proxy`). LLM 은 정리 요청의 클라이언트와 준비 운전(D-54)의 클라이언트가, STT 는 발화의 전사 요청과 설정 화면의 원격 STT 연결 확인(**Test connection**, host `SttCheckRequest`)이 같은 규칙을 따른다. 그 밖(`https` 원격, 공개망 `http`, 이름 호스트의 `http`)은 지금처럼 프록시를 따른다.
 2. **릴레이 토큰은 키 참조의 이름으로 판정한다.** 참조가 `keychain:<이름>` 이고 이름이 릴레이 토큰 이름의 접두어(config `RELAY_SECRET_PREFIX`, `relay-`)로 시작하면 릴레이 토큰이다. 견줄 때 대소문자를 가리지 않는다. 보안 저장소가 이름의 대소문자를 가리지 않을 수 있어서다([D-94](d-94-reserved-secret-names.md) 결정 5). 판정은 host 의 `binding::is_token_name` 이고, D-93 이 `relay-<id>` 로 연결 기록을 찾는 규칙과 같다. `env:` 참조는 이름과 상관없이 릴레이 토큰으로 보지 않는다. 화면은 릴레이 토큰을 `keychain:` 으로만 만들고, 설정 검증도 릴레이 토큰을 `keychain:` 으로만 받는다.
 3. **주소의 사설망 판정은 릴레이 주소 검사와 같은 정의를 쓴다.** `talkloft-llm` 의 `http::provider_skips_proxy` 가 스킴 `http` 인 주소를 config `relay_url_problem` 에 넘겨 문제가 없을 때만 뺀다. 받는 범위는 `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, Tailscale `100.64.0.0/10`, `::1`, `fc00::/7` 이다. D-96 처럼 「`http` 전부」로 하지 않는다. 제공자 `base_url` 은 `relay_url_problem` 으로 검증하지 않아(설정 검증은 `openai_compatible` 에 `base_url` 이 있는지만 본다), 사람이 게이트웨이 주소를 고치거나 YAML 로 넣으면 키는 릴레이 토큰인 채 주소만 공개망 `http` 가 될 수 있다.
-4. **배선:** host 의 `build_llm_provider`·`build_remote_stt` 가 키 참조로 판정한 값을 `talkloft-llm` 의 `provider_from_config_with_relay_token`·`remote_stt_from_config_with_relay_token` 에 넘긴다. `provider_from_config`·`remote_stt_from_config` 와 제공자 생성자(`OpenAiCompatibleLlm::new`, `OpenAiCompatibleStt::new`)는 그대로이고 릴레이 토큰이 아닌 것으로 만든다. 크레이트 의존 방향은 바뀌지 않는다(`talkloft-llm` 은 이미 `talkloft-config` 에 기댄다).
+4. **배선:** host 의 `build_llm_provider`·`build_remote_stt` 와 원격 STT 연결 확인(`SttCheckRequest`)이 같은 판정(`assembly::is_relay_token`)으로 정한 값을 `talkloft-llm` 의 `provider_from_config_with_relay_token`·`remote_stt_from_config_with_relay_token`·`check_connection_with_relay_token` 에 넘긴다. 연결 확인도 발화 때와 같은 생성 경로(`OpenAiCompatibleStt::from_config_with_relay_token`)로 제공자를 만들어 규칙이 두 군데서 따로 계산되지 않는다. 사람이 누르는 LLM 쪽 확인은 게이트웨이 키를 싣지 않는다: 정리 서버의 모델 목록(`list_models`)은 키 없이 보내고, 데스크톱의 키 확인(`check_llm`)은 `anthropic` 제공자에만 쓴다. `provider_from_config`·`remote_stt_from_config` 와 제공자 생성자(`OpenAiCompatibleLlm::new`, `OpenAiCompatibleStt::new`)는 그대로이고 릴레이 토큰이 아닌 것으로 만든다. 크레이트 의존 방향은 바뀌지 않는다(`talkloft-llm` 은 이미 `talkloft-config` 에 기댄다).
 5. **다른 키를 쓰는 제공자는 바꾸지 않는다.** 직접 넣은 API 키(`keychain:openai` 등)나 `env:` 참조를 쓰는 제공자는 D-96 결정 4 그대로 루프백만 프록시를 뺀다. `anthropic`·`deepgram`·`elevenlabs` 제공자도 키 이름과 상관없이 그대로다. 릴레이 게이트웨이는 OpenAI 형식만 받으므로 그런 제공자는 게이트웨이가 아니다.
 6. **「이 기기 밖으로 나가는가」 표시는 바꾸지 않는다.** `text_leaves_device`·`audio_leaves_device` 는 지금처럼 루프백일 때만 거짓이다. 사설망 릴레이로 가는 요청은 프록시를 거치지 않아도 이 기기 밖으로 나간다.
 
@@ -32,10 +32,9 @@
 
 - **사람이 다른 키를 `relay-…` 로 이름 지었으면 그 제공자도 이 규칙을 따른다.** 이 이름은 예약어가 아니다(D-94 는 `relay_origin.` 만 막는다). 그런 제공자가 사설망 `http` 서버를 가리키면 프록시를 거치지 않는다. 그 서버에 프록시를 거쳐야만 닿는 망이면 끊긴다. 키 이름을 바꾸면 지금처럼 프록시를 따른다.
 - **사설망 `http` 게이트웨이에 프록시를 거쳐야만 닿는 망에서는 게이트웨이가 끊긴다.** D-96 의 릴레이와 같다. 그런 망이면 릴레이를 `https` 주소로 연다.
-- **원격 STT 연결 확인은 이 규칙을 따르지 않는다.** 설정 화면의 연결 확인(host `SttCheckRequest`, `talkloft_llm::check_connection`)은 제공자를 `OpenAiCompatibleStt::from_config` 로 따로 만들어 루프백만 프록시를 뺀다. 게이트웨이 STT 를 확인하면 릴레이 토큰과 짧은 무음 오디오가 프록시를 거친다. 누를 때만 나가는 요청이다.
 - 프록시 판정이 세 곳에 있다: 동기화(`talkloft-sync`), 릴레이(`http::relay_skips_proxy`), 제공자(`http::provider_skips_proxy`). 셋의 주소 조건이 조금씩 다르다. 제공자만 사설망을 다시 본다.
 
 ## 완료 조건
 
 - 키 이름(`relay-home`, `relay-`, `RELAY-x`, `openai`, `env:relay-home`, 키 없음)과 주소(사설망·루프백 `http`, 루프백 `https`, 이름의 `http`, 사설망 IP·이름의 `https`)의 조합마다 판정이 맞다(`crates/host/src/assembly.rs` 의 단위 시험).
-- 프록시 환경 변수를 가짜 프록시로 둔 프로세스에서, 조립(`Assembly`)으로 만든 릴레이 토큰 게이트웨이 STT·LLM(정리 요청과 준비 운전)은 이 기계의 사설망 IPv4 에서 듣는 가짜 게이트웨이에 직접 닿고 가짜 프록시는 아무것도 받지 않는다. 같은 주소라도 직접 넣은 키를 쓰는 제공자는 가짜 프록시로 가고, 원격 `https` 게이트웨이는 가짜 프록시에 `CONNECT` 로 닿는다(`crates/host/tests/gateway_proxy.rs`). 이 기계에 사설망 IPv4 가 없으면 직접 연결 부분만 건너뛰고 표준 오류에 한 줄을 남긴다.
+- 프록시 환경 변수를 가짜 프록시로 둔 프로세스에서, 조립(`Assembly`)으로 만든 릴레이 토큰 게이트웨이 STT(전사 요청과 연결 확인)·LLM(정리 요청과 준비 운전)은 이 기계의 사설망 IPv4 에서 듣는 가짜 게이트웨이에 직접 닿고 가짜 프록시는 아무것도 받지 않는다. 같은 주소라도 직접 넣은 키를 쓰는 제공자는 가짜 프록시로 가고, 원격 `https` 게이트웨이는 가짜 프록시에 `CONNECT` 로 닿는다(`crates/host/tests/gateway_proxy.rs`). 이 기계에 사설망 IPv4 가 없으면 직접 연결 부분만 건너뛰고 표준 오류에 한 줄을 남긴다.

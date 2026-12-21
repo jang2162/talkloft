@@ -16,7 +16,7 @@ use talkloft_config::Platform;
 use talkloft_config::pipeline::relay_url_problem;
 use talkloft_core::{CancelToken, ChatMessage, ChatRole, LlmRequest, Sensitive, SttRequest};
 use talkloft_host::secrets::{MemorySecretStore, SecretStore};
-use talkloft_host::{Assembly, Secrets};
+use talkloft_host::{Assembly, Secrets, SttCheckRequest};
 
 /// `ip` 에서 듣는 가짜 서버. 접속마다 요청 첫 줄을 적고 `status` 로 답한 뒤 끊는다. 첫 줄에는 목적지만 있다:
 /// 프록시가 받으면 `CONNECT host:443 …`·`POST http://host/path …`, 서버가 직접 받으면 `POST /path …` 다.
@@ -100,7 +100,7 @@ fn llm_request() -> LlmRequest {
 
 /// `gateway` 를 주소로 하는 STT·LLM 제공자를 둘씩 둔다: `relay-*` 는 키가 릴레이 토큰(`keychain:relay-home`), `other-*` 는
 /// 직접 넣은 키(`keychain:openai`)다. `remote-llm` 은 릴레이 토큰을 원격 `https` 게이트웨이에 쓴다.
-fn assembly(gateway: &str) -> Assembly {
+fn assembly(gateway: &str) -> (Assembly, Secrets) {
     let mut set = talkloft_config::settings::initial_settings(Platform::MacOs)
         .to_config_set(Platform::MacOs)
         .unwrap()
@@ -142,15 +142,17 @@ fn assembly(gateway: &str) -> Assembly {
         .set("openai", &SecretString::from("sk-made-up"))
         .unwrap();
     let secrets = Secrets::new(store, |_| None::<OsString>);
-    Assembly::build(Arc::new(set), &secrets).unwrap()
+    (Assembly::build(Arc::new(set), &secrets).unwrap(), secrets)
 }
 
-/// LLM 은 정리 요청(`client`)과 준비 운전(`warm_up_client`)을, STT 는 전사 요청을 한 번씩 보낸다. 결과는 보지 않는다
-/// (가짜 서버라 모두 실패한다).
-async fn send(assembly: &Assembly, stt: Option<&str>, llm: &str) {
-    if let Some(stt) = stt {
-        let stt = assembly.remote_stt(stt).unwrap();
+/// STT 는 전사 요청과 설정 화면의 연결 확인(`SttCheckRequest`, 같은 주소로 가는 전사 요청)을, LLM 은 정리 요청(`client`)과
+/// 준비 운전(`warm_up_client`)을 한 번씩 보낸다. 결과는 보지 않는다(가짜 서버라 모두 실패한다).
+async fn send(assembly: &Assembly, secrets: &Secrets, stt: Option<&str>, llm: &str) {
+    if let Some(id) = stt {
+        let stt = assembly.remote_stt(id).unwrap();
         let _ = stt.transcribe(stt_request(), CancelToken::new()).await;
+        let check = SttCheckRequest::resolving(assembly.config(), secrets, Some(id)).unwrap();
+        let _ = check.send().await;
     }
     let llm = assembly.llm_provider(llm).unwrap();
     let _ = llm.complete(llm_request(), CancelToken::new()).await;
@@ -199,14 +201,15 @@ async fn relay_token_gateways_on_private_http_skip_env_proxies() {
             ("http://100.64.0.1:8787".to_owned(), None)
         }
     };
-    let assembly = assembly(&format!("{gateway}/v1"));
+    let (assembly, secrets) = assembly(&format!("{gateway}/v1"));
 
     if let Some(direct) = &direct {
         // 릴레이 토큰을 쓰는 게이트웨이: 사설망 `http` 라 가짜 게이트웨이에 직접 닿는다.
-        send(&assembly, Some("relay-stt"), "relay-llm").await;
+        send(&assembly, &secrets, Some("relay-stt"), "relay-llm").await;
         assert_eq!(
             *direct.lock().unwrap(),
             vec![
+                "POST /v1/audio/transcriptions HTTP/1.1".to_owned(),
                 "POST /v1/audio/transcriptions HTTP/1.1".to_owned(),
                 "POST /v1/chat/completions HTTP/1.1".to_owned(),
                 "POST /v1/chat/completions HTTP/1.1".to_owned(),
@@ -217,10 +220,11 @@ async fn relay_token_gateways_on_private_http_skip_env_proxies() {
     }
 
     // 같은 주소라도 직접 넣은 키를 쓰는 제공자는 지금처럼 프록시로 간다.
-    send(&assembly, Some("other-stt"), "other-llm").await;
+    send(&assembly, &secrets, Some("other-stt"), "other-llm").await;
     assert_eq!(
         *via_proxy.lock().unwrap(),
         vec![
+            format!("POST {gateway}/v1/audio/transcriptions HTTP/1.1"),
             format!("POST {gateway}/v1/audio/transcriptions HTTP/1.1"),
             format!("POST {gateway}/v1/chat/completions HTTP/1.1"),
             format!("POST {gateway}/v1/chat/completions HTTP/1.1"),
@@ -232,7 +236,7 @@ async fn relay_token_gateways_on_private_http_skip_env_proxies() {
     via_proxy.lock().unwrap().clear();
 
     // 원격 `https` 게이트웨이: 릴레이 토큰이어도 지금처럼 프록시로 간다(회사망에서는 프록시 없이 밖으로 못 나간다).
-    send(&assembly, None, "remote-llm").await;
+    send(&assembly, &secrets, None, "remote-llm").await;
     assert_eq!(
         *via_proxy.lock().unwrap(),
         vec!["CONNECT relay.example.invalid:443 HTTP/1.1".to_owned(); 2]

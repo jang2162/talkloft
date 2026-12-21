@@ -42,7 +42,9 @@ pub use stt::openai::{
 };
 pub use stt::terms::{DEEPGRAM_TERMS, ELEVENLABS_TERMS, Keyterms, TermLimits, take_keyterms};
 pub use stt::wav::{encode_pcm16, encode_wav};
-pub use stt::{CHECK_TIMEOUT, CONNECT_TIMEOUT, SttCheck, check_connection};
+pub use stt::{
+    CHECK_TIMEOUT, CONNECT_TIMEOUT, SttCheck, check_connection, check_connection_with_relay_token,
+};
 pub use talkloft_relay_proto as relay_proto;
 // 키를 넘기는 쪽(runtime)이 같은 판의 비밀 값 타입을 쓰도록 다시 내보낸다.
 pub use secrecy::SecretString;

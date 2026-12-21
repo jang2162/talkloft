@@ -13,6 +13,7 @@ use talkloft_config::config_file::SttProviderConfig;
 use talkloft_llm::{SecretString, SttCheck};
 
 use crate::Secrets;
+use crate::assembly::is_relay_token;
 
 /// 확인할 원격 제공자: `remote`(프로필 `stt.remote` 가 가리키는 것 등), 없으면 기기 `stt.remote`. 원격 종류
 /// (`openai_compatible`·`deepgram`·`elevenlabs`)가 아니거나 없으면 `None` 이다.
@@ -31,6 +32,8 @@ pub struct SttCheckRequest {
     provider: SttProviderConfig,
     language: Option<String>,
     key: Option<SecretString>,
+    /// 키 참조가 릴레이 토큰이다(게이트웨이). 발화 때의 제공자처럼 사설망 `http` 에서 프록시를 쓰지 않는다(D-97).
+    relay_token: bool,
     /// 키를 주지 않은 까닭이 「키 없음」이 아니다(D-93·D-94). 보내지 않는다.
     refused: Option<SttKeyRefused>,
 }
@@ -48,6 +51,7 @@ impl fmt::Debug for SttCheckRequest {
         f.debug_struct("SttCheckRequest")
             .field("kind", &self.provider.kind)
             .field("language", &self.language)
+            .field("relay_token", &self.relay_token)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
             .finish()
     }
@@ -60,6 +64,7 @@ impl SttCheckRequest {
         let (_, provider) = stt_check_target(set, remote)?;
         let language = set.stt_language(None, &set.resolve_language(None).layer);
         Some(Self {
+            relay_token: is_relay_token(provider.api_key.as_ref()),
             provider: provider.clone(),
             language,
             key,
@@ -89,9 +94,13 @@ impl SttCheckRequest {
         if let Some(refused) = self.refused {
             return Err(refused);
         }
-        let check =
-            talkloft_llm::check_connection(&self.provider, self.language.as_deref(), self.key)
-                .await;
+        let check = talkloft_llm::check_connection_with_relay_token(
+            &self.provider,
+            self.language.as_deref(),
+            self.key,
+            self.relay_token,
+        )
+        .await;
         tracing::info!(
             outcome = stt_check_code(&check),
             status = stt_check_status(&check),

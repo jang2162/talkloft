@@ -84,12 +84,29 @@ pub async fn check_connection(
     language: Option<&str>,
     api_key: Option<SecretString>,
 ) -> SttCheck {
+    check_connection_with_relay_token(config, language, api_key, false).await
+}
+
+/// [`check_connection`] 과 같고, `relay_token` 은 [`crate::remote_stt_from_config_with_relay_token`] 의 것이다 — 키가 릴레이
+/// 토큰이면 `openai_compatible` 확인 요청도 사설망 `http` 주소에서 프록시를 쓰지 않는다(D-97). 발화 때의 제공자와 같은
+/// 생성 경로라 둘의 프록시 규칙이 갈리지 않는다.
+pub async fn check_connection_with_relay_token(
+    config: &SttProviderConfig,
+    language: Option<&str>,
+    api_key: Option<SecretString>,
+    relay_token: bool,
+) -> SttCheck {
     let silence = vec![0.0f32; SAMPLE_RATE as usize];
     let cancel = CancelToken::new();
     let started = Instant::now();
     let result = match config.kind {
         SttProviderType::OpenaiCompatible => {
-            let Ok(stt) = OpenAiCompatibleStt::from_config("check", config, api_key) else {
+            let Ok(stt) = OpenAiCompatibleStt::from_config_with_relay_token(
+                "check",
+                config,
+                api_key,
+                relay_token,
+            ) else {
                 return SttCheck::InvalidAddress;
             };
             tokio::time::timeout(CHECK_TIMEOUT, stt.send(&silence, language, None, &cancel)).await

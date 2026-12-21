@@ -45,9 +45,15 @@ impl HttpTransport {
     pub fn new(server_url: &str) -> Result<Self, TransportError> {
         // 리다이렉트는 따라가지 않는다. 따라가면 연결 코드·봉투·기기 토큰이 사용자가 설정하지 않은 주소로 간다
         // (규칙 11). 3xx 는 `post` 에서 `Server` 가 된다.
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(REQUEST_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT);
+        let builder = if skips_proxy(server_url) {
+            builder.no_proxy()
+        } else {
+            builder
+        };
+        let client = builder
             .build()
             .map_err(|e| TransportError::Unreachable(e.to_string()))?;
         Ok(Self {
@@ -239,6 +245,29 @@ fn check_protocol(found: u32) -> Result<(), TransportError> {
     }
 }
 
+/// 프록시를 거치지 않을 서버 주소인가: 스킴이 `http` 이거나 호스트가 루프백(`localhost`, 루프백 IP)이다.
+/// reqwest 는 `HTTP_PROXY`·`HTTPS_PROXY`·`ALL_PROXY`(`talkloft-engine` 이 `system-proxy` 를 켜는 데스크톱 앱·CLI
+/// 빌드에서는 macOS 시스템 프록시도)를 따르고 기본 예외에 루프백이 없어, 그대로 두면 평문 요청의 연결 코드·기기
+/// 토큰을 프록시가 읽는다. `http` 는 연결 화면이 루프백·사설망에만 받으므로(D-71 「서버」) 늘 이 기기나 사설망으로
+/// 가고, 사설망에는 프록시가 대개 닿지도 못한다. 원격 `https` 는 회사망처럼 프록시 없이 못 나가는 곳이 있어 따른다.
+/// 읽을 수 없는 주소는 요청이 어차피 실패하므로 따르는 쪽에 둔다.
+fn skips_proxy(server_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(server_url.trim()) else {
+        return false;
+    };
+    if url.scheme() == "http" {
+        return true;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// reqwest 오류 문구에는 요청 주소가 들어간다. 주소 자체는 비밀이 아니지만 상태 줄·로그에 같은 주소가 되풀이되지
 /// 않게 뗀다.
 fn without_url(e: reqwest::Error) -> String {
@@ -298,6 +327,24 @@ mod tests {
         );
         assert_eq!(parse_invite_link("https://example.com/recover/xyz"), None);
         assert_eq!(parse_recovery_link("https://example.com/invite/xyz"), None);
+    }
+
+    #[test]
+    fn plain_http_and_loopback_skip_the_proxy() {
+        let cases = [
+            ("http://100.64.0.1:8787", true),
+            ("http://10.0.0.2", true),
+            ("http://localhost:1", true),
+            ("https://127.0.0.1", true),
+            ("https://[::1]:8443", true),
+            ("https://LOCALHOST", true),
+            ("https://sync.example.ts.net", false),
+            ("https://100.64.0.1:8787", false),
+            ("not a url", false),
+        ];
+        for (url, skips) in cases {
+            assert_eq!(skips_proxy(url), skips, "{url}");
+        }
     }
 
     #[test]

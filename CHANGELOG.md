@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - If you imported a settings file that named the sync token or the encryption key as an API key, the app could send that value to the server written in the settings. This affects 0.2.0 and earlier releases with sync. Those names are now refused.
 - If the sync server, or a proxy in front of it, redirected a request, the app followed it to an address you did not set. With a 307 or 308 redirect, it sent the request body there, including any invite, link, or recovery code in it. A redirect within the same server address also received the device token. This affects 0.2.0 and earlier. The app no longer follows these redirects.
+- If `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` was set, sync requests to an `http` server address went through that proxy. The proxy could read the invite, link, or recovery code and the device token. This affects 0.2.0 and earlier. Sync now connects directly to `http` and loopback server addresses, and still uses the proxy for other `https` addresses.
 
 ## [0.2.0] - 2026-12-20
 

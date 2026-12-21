@@ -35,8 +35,8 @@ const REQUEST_FAILED: &str = "request failed";
 /// `direct` 이면 프록시를 쓰지 않는다. LLM·STT 제공자는 루프백일 때([`is_loopback`]), 릴레이는
 /// [`relay_skips_proxy`] 일 때다. reqwest 는 기능 플래그와 상관없이 `HTTP_PROXY`·`ALL_PROXY`
 /// 를 따르고 기본 `NO_PROXY` 에 localhost 예외가 없어, 로컬 서버로 가는 요청 본문(받아쓴 내용)이
-/// 프록시로 나간다 — `text_leaves_device = false` 표시가 거짓이 된다. 원격 주소는 사용자가 둔 프록시를
-/// 따른다(회사망에서는 프록시 없이 밖으로 못 나간다).
+/// 프록시로 나간다 — `text_leaves_device = false` 표시가 거짓이 된다. LLM·STT 제공자의 원격 주소는 사용자가 둔
+/// 프록시를 따른다(회사망에서는 프록시 없이 밖으로 못 나간다).
 ///
 /// 클라이언트 타임아웃은 두지 않는다. 제공자별 타임아웃과 발화 예산은 `LlmChain` 이 이 future 를
 /// 버리는 것으로 지킨다(providers.md 「체인과 폴백」). 여기서 따로 두면 두 값이 갈린다.

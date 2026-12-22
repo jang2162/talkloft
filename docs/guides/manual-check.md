@@ -80,10 +80,10 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 
 ### 5. STT 모델
 
-첫 실행 안내 4단계의 「받기」로 받는다(기본 설정은 whisper-large-v3-turbo `Q8_0`, 약 886 MB). CLI로 받아도 같은 자리에 들어간다.
+첫 실행 안내 4단계의 「받기」로 받는다(기본 설정은 Qwen3-ASR-1.7B `Q8_0`, 약 2.19 GB). CLI로 받아도 같은 자리에 들어간다.
 
 ```bash
-target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft models download whisper-large-v3-turbo
+target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft models download Qwen3-ASR-1.7B
 ```
 
 ### 6. 설정 바꾸기

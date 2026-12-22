@@ -9,7 +9,7 @@
 
 ## 시작 전에
 
-1. [docs/guides/implementation-guide.md](docs/guides/implementation-guide.md)를 읽는다. 읽을 순서, 어기면 안 되는 규칙 16가지, 1단계 작업과 완료 조건이 있다.
+1. [docs/guides/implementation-guide.md](docs/guides/implementation-guide.md)의 「먼저 읽을 문서」·「어기면 안 되는 규칙」·「구현 중 확인할 것」을 읽는다. 1단계 작업·결정 표는 끝난 작업의 기록이라 그 이력이 필요할 때만 읽는다.
 2. 작업하는 영역의 설계 문서(`docs/guides/design/`)와 결정 문서(`docs/adr/`)를 읽는다. 설계 문서가 원본이다.
 
 ## 핵심 규칙 (자세한 것은 구현 안내의 규칙 표)

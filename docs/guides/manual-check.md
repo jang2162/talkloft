@@ -63,7 +63,7 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 - TextEdit 새 문서는 닫기 전에 iCloud `~/Library/Mobile Documents/com~apple~TextEdit/Documents/` 에 자동 저장될 수 있다. 끝나면 그 폴더를 보고 시험 문서는 휴지통으로 옮긴다. Finder 를 앞에 두고 받아쓰면 붙여넣기가 `.textClipping` 파일을 만든다.
 - 합성한 수정 키 누름(CGEvent `flagsChanged`)은 녹음 키로 인식되지 않는다. 수정 키 섞임 확인은 사람이 한다.
 - 클립보드에 표시값을 넣기 전에 원래 클립보드를 형식 목록까지 저장해 두고, 끝나면 되돌린다. 원래 비어 있었으면 `pbcopy` 로 빈 글자를 넣지 말고 `NSPasteboard.clearContents()` 로 비운다.
-- `open -g` 로 띄워도 설정 창이 함께 뜬다. 맨 앞 앱이 Talkloft 인지 확인하고 `Cmd+W` 로 닫는다. 설정 창이 다시 필요하면 위처럼 앱을 다시 연다.
+- 첫 실행 안내를 마치지 않았으면 `open -g` 로 띄워도 설정 창이 함께 뜬다. 맨 앞 앱이 Talkloft 인지 확인하고 `Cmd+W` 로 닫는다. 설정 창이 다시 필요하면 위처럼 앱을 다시 연다.
 - 다른 에이전트의 브라우저 등 다른 앱이 확인 중에 앞으로 올 수 있다. 키마다 맨 앞 앱을 확인하고, 다르면 그 회차를 멈춘다.
 - TextEdit 시험은 새 문서 대신 디스크의 `.txt` 를 열어 쓰면 iCloud 자동 저장이 생기지 않는다.
 - 합성 키로 누른 토글 단축키는 앞 받아쓰기가 끝난 지 몇 초 안이면 첫 누름이 무시될 수 있다. 누를 때마다 앱 로그의 `recording started` 를 확인하고, 없으면 한 번 더 누른다. 무시된 채 진행하면 「멈춤」 키가 녹음을 시작해 말소리 없는 녹음이 된다.

@@ -56,14 +56,14 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 
 - 말소리는 `say -v Yuna "<문장>"` 을 스피커로 틀어 내장 마이크로 받는다. 틀기 전에 출력 음소거를 풀고, 끝나면 음량·음소거를 되돌린다.
 - 키를 보내기 직전마다 맨 앞 앱을 `lsappinfo front` 로 확인한다. 설정 창이 키 창을 가져가도 System Events 는 맨 앞 앱을 이전 앱으로 답할 수 있다.
-- 트레이 아이콘이 메뉴 막대에서 가려져 누를 수 없으면 `hotkeys.fix_last` 를 가져오기로 잠시 넣고 그 키로 설정 창을 연다. 끝나면 되돌린다.
+- 트레이 아이콘이 메뉴 막대에서 가려져 누를 수 없으면 도는 앱을 `open <앱 경로>` 로 다시 열어 설정 창을 띄운다([D-88](../adr/d-88-reopen-opens-settings.md)). 설정을 바꾸지 않아도 된다.
 - 셸에 화면 기록 권한이 없으면 `screencapture` 가 검게 나오고 알약 창은 접근성 트리에 없다. 알약 문구는 사람이 보거나 앱 로그(`recording not started` 등)로만 판정한다.
 - 시작 전에 `settings export` 로 설정을 내보내 두고, 끝나면 가져와 다시 내보낸 것과 `diff -r` 가 비는지 본다.
 - VS Code 같은 Electron 앱의 복사 키 대체·빈 선택 확인은 그 앱을 새로 띄운 뒤 접근성 도구로 조회하지 않고 키만 보낸다. 한 번 조회하면 Chromium 접근성이 켜져 `read` 가 `Unsupported` 대신 `Nothing` 이 된다. VS Code 를 따로 띄울 때 `--user-data-dir` 경로는 103자보다 짧아야 한다(IPC 소켓 경로 제한).
 - TextEdit 새 문서는 닫기 전에 iCloud `~/Library/Mobile Documents/com~apple~TextEdit/Documents/` 에 자동 저장될 수 있다. 끝나면 그 폴더를 보고 시험 문서는 휴지통으로 옮긴다. Finder 를 앞에 두고 받아쓰면 붙여넣기가 `.textClipping` 파일을 만든다.
 - 합성한 수정 키 누름(CGEvent `flagsChanged`)은 녹음 키로 인식되지 않는다. 수정 키 섞임 확인은 사람이 한다.
 - 클립보드에 표시값을 넣기 전에 원래 클립보드를 형식 목록까지 저장해 두고, 끝나면 되돌린다. 원래 비어 있었으면 `pbcopy` 로 빈 글자를 넣지 말고 `NSPasteboard.clearContents()` 로 비운다.
-- `open -g` 로 띄워도 설정 창이 함께 뜬다. 맨 앞 앱이 Talkloft 인지 확인하고 `Cmd+W` 로 닫는다. 설정 창이 다시 필요하면 `hotkeys.fix_last` 키를 쓴다.
+- `open -g` 로 띄워도 설정 창이 함께 뜬다. 맨 앞 앱이 Talkloft 인지 확인하고 `Cmd+W` 로 닫는다. 설정 창이 다시 필요하면 위처럼 앱을 다시 연다.
 - 다른 에이전트의 브라우저 등 다른 앱이 확인 중에 앞으로 올 수 있다. 키마다 맨 앞 앱을 확인하고, 다르면 그 회차를 멈춘다.
 - TextEdit 시험은 새 문서 대신 디스크의 `.txt` 를 열어 쓰면 iCloud 자동 저장이 생기지 않는다.
 - 합성 키로 누른 토글 단축키는 앞 받아쓰기가 끝난 지 몇 초 안이면 첫 누름이 무시될 수 있다. 누를 때마다 앱 로그의 `recording started` 를 확인하고, 없으면 한 번 더 누른다. 무시된 채 진행하면 「멈춤」 키가 녹음을 시작해 말소리 없는 녹음이 된다.

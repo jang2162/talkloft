@@ -67,7 +67,7 @@ MVP 구성(로컬 STT + LLM 후처리 + BYO API + 자동 입력)은 이미 오�
 flowchart TB
     subgraph steps[처리 단계]
         rec["녹음<br/>전역 단축키 · VAD로 쉼마다 조각 분리"]
-        stt["음성 인식 (STT)<br/>말하는 동안 조각별 전사 · whisper-large-v3-turbo"]
+        stt["음성 인식 (STT)<br/>말하는 동안 조각별 전사 · Qwen3-ASR-1.7B"]
         rep["사전 치환<br/>정규식으로 음차를 영어 철자로 (리액트 → React)"]
         llm["LLM 정리<br/>로컬 또는 프론티어 API · 필러·자기 수정 정리"]
         ins["앱에 입력<br/>클립보드 붙여넣기 후 원래 내용 복원"]

@@ -224,7 +224,7 @@ CLI를 앱과 같은 실행 파일에 넣지 않는 이유:
 - Windows 릴리스 빌드의 Tauri 앱은 GUI 서브시스템이라 콘솔 출력이 없다. 에이전트가 CLI의 JSON 출력을 읽어야 하므로 콘솔 실행 파일이 따로 필요하다.
 - CLI가 Tauri와 웹뷰를 끌고 오지 않아 빠르게 뜨고, 빌드도 가볍다.
 
-CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `talkloft`를 `/usr/local/bin`(또는 `~/.local/bin`)에 심볼릭 링크로 걸고, Windows에서는 설치 폴더를 사용자 PATH에 더한다.
+CLI 설치(아직 구현하지 않음): 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `talkloft`를 `/usr/local/bin`(또는 `~/.local/bin`)에 심볼릭 링크로 걸고, Windows에서는 설치 폴더를 사용자 PATH에 더한다.
 
 ## 데스크톱 UI
 
@@ -304,7 +304,7 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 | FFI 바인딩 (2단계, D-72) | macOS | `ffi-bindings` 잡: `scripts/gen-ffi-bindings.sh` 뒤 생성 Kotlin(`crates/ffi/bindings/kotlin/`)이 커밋본과 같은지(`git diff --exit-code`, 새 파일도), `scripts/check-ffi-sensitive.sh`(레코드·오류 갈래의 `String` 필드 이름이 내용을 뜻하는 목록에 걸리는지, `SensitiveText` 의 `toString` 덮어쓰기. 이름으로 고른 목록이라 리뷰를 대신하지 않는다, [FFI](ffi.md) 「검사」). 이어서 그 호스트 라이브러리(`target/debug/libtalkloft_ffi.dylib`)를 생성 바인딩·JNA 로 부르는 JVM 시험(`apps/android` `:core-bridge` 의 `RealFfiTest`, `-Ptalkloft.hostFfiDir=target/debug`). JDK 는 `mise.toml`, Kotlin 은 Gradle 판 목록(`libs.versions.toml`)이 고정한다([D-77](../../adr/d-77-kotlin-version-in-gradle-catalog.md)) |
 | Android 앱 (2단계, D-75) | Linux | `apps/android` 의 `-Ptalkloft.rust=true assembleDebug`(cargo ndk 로 빌드한 `.so` 를 APK 에), JVM 단위 시험·Robolectric(입력·화면 시험, 에뮬레이터 없음), Android lint(`MissingTranslation`·사용자 규칙 `TalkloftSensitiveLog` 등 오류로, 그 규칙의 시험 `:lint-rules:test`), Silero 모델 자산(`scripts/fetch-silero-vad.sh`), 디버그 APK·릴리스 `.so` 산출물(CI `android` 잡). 실제 기기 확인은 사람([D-75](../../adr/d-75-android-ime-app.md) 작업 F, [Android 앱](android.md) 「릴리스 확인」) |
 | UI | macOS | 데스크톱 UI 의 `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」). 콘솔 화면(`talkloft-server-ui`)의 typecheck·lint·test·build([통합 서버](server.md) 「화면」) |
-| 엔진 연기 시험 | macOS (Windows는 Windows 지원 단계, D-40) | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
+| 엔진 실모델 시험 | 로컬 (macOS) | CI에서는 돌리지 않는다(ignored). 모델과 WAV를 환경 변수로 주고 돌린다([구현 안내](../implementation-guide.md) 「구현 중 확인할 것」) |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |
 
 - core 단위 시험은 가짜 제공자(정해진 응답·지연·오류를 내는 `SttProvider`, `LlmProvider`)로 체인, 폴백, 출력 검사, 프롬프트 조립을 확인한다. 모델과 네트워크 없이 돈다.

@@ -4,20 +4,22 @@
 - 지금 상태: 1단계와 기능 작업([D-47](../adr/d-47-feature-first-roadmap.md) 순서 1~6)을 마쳤고 macOS 판을 공개했다([배포](design/distribution.md)). 순서 7(정확도 작업)은 보류이고, 다시 여는 때는 사용자가 정한다.
 - 설계는 [결정 로그](../adr/readme.md)가 정한다. 실제 앱 확인에 스피커·마이크가 필요한 작업과 그렇지 않은 작업을 함께 돌릴 때는 [D-53](../adr/d-53-two-track-roadmap.md) 「두 트랙이 부딪히지 않게」를 지킨다. 전체 시험은 `paste::macos` 를 빼지 않고 돈다([D-58](../adr/d-58-paste-macos-tests-run-with-the-rest.md)).
 
-이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
+이 문서는 구현을 시작하기 전에 읽을 문서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
 
 ## 먼저 읽을 문서
 
-| 순서 | 문서 | 왜 |
-| --- | --- | --- |
-| 1 | [MVP 설계](plan/mvp.md) | 무엇을 왜 만드는지, 성공 기준 세 가지, 로드맵 1~9단계 |
-| 2 | [결정 로그](../adr/readme.md) | 확정·미결 결정 한눈에 보기 |
-| 3 | [저장소와 크레이트 구조](design/workspace.md) | 크레이트 경계, 의존 방향, 1단계 구현 순서 |
-| 4 | [제공자 인터페이스](design/providers.md) | core의 trait, 체인, 폴백, 시간 예산 |
-| 5 | [설정 스키마와 저장](design/config.md), [로컬 저장소 스키마](design/storage.md) | 1단계 첫 작업 대상 |
-| 6 | [로그와 진단 정보](design/logging.md) | 첫 줄부터 지켜야 할 내용 보호 규칙 |
-| 7 | [평가 세트와 채점 도구](design/evaluation.md) | `talkloft eval`과 남은 결정을 정하는 방법 |
-| 8 | 작업하는 영역의 설계 문서. 동기화·릴레이 서버면 [통합 서버](design/server.md) 부터 | 아래 "문서 지도" |
+모든 작업에서 아래 「어기면 안 되는 규칙」과 [저장소와 크레이트 구조](design/workspace.md) 「디렉터리」·「크레이트 의존 관계」를 읽는다. 나머지는 작업이 걸칠 때 읽는다.
+
+| 언제 | 문서 |
+| --- | --- |
+| 범위·성공 기준·로드맵을 판단할 때 | [MVP 설계](plan/mvp.md) |
+| 결정을 찾거나 새로 제안할 때 | [결정 로그](../adr/readme.md) |
+| STT·LLM 제공자, 체인, 폴백, 시간 예산을 고칠 때 | [제공자 인터페이스](design/providers.md) |
+| 설정이나 DB 스키마를 고칠 때 | [설정 스키마와 저장](design/config.md), [로컬 저장소 스키마](design/storage.md) |
+| 로그를 남기거나 받아쓴 내용·키를 다루는 코드를 고칠 때 | [로그와 진단 정보](design/logging.md) |
+| 평가를 돌리거나 채점을 고칠 때 | [평가 세트와 채점 도구](design/evaluation.md) |
+| 동기화·릴레이 서버를 고칠 때 | [통합 서버](design/server.md) 부터 |
+| 그 밖의 영역 | 아래 "문서 지도" |
 
 ## 어기면 안 되는 규칙
 
@@ -96,7 +98,7 @@
 | 로컬 소형 LLM에서 템플릿 길이 영향 | 평가 세트로 축약 템플릿과 비교 | [cleanup-prompt](design/cleanup-prompt.md#평가로-조정할-것) |
 | (Windows 지원 단계) Windows 한국어 키보드에서 `right_alt`가 눌리는지(Windows 기본 녹음 키를 수정 키 단독으로 되돌릴 수 있는지) | 한국어 배열에서 오른쪽 Alt는 한/영(VK_HANGUL), 오른쪽 Ctrl은 한자(VK_HANJA)를 보낼 수 있고 handy-keys의 Windows 키 표에는 둘 다 없다. 그래서 Windows 임시 기본은 `ctrl+alt+space`다. 맞으면 handy-keys 상류에 두 키 지원을 제안한다(D-31). `cargo test -p talkloft-platform -- --ignored --nocapture registers_real_hotkeys`로 두 키를 모두 본다 | [hotkeys-profiles](design/hotkeys-profiles.md) |
 | 모델이 있어야 도는 엔진 시험(체인 타임아웃·취소 때 워커 정지, 모델 출처, 덤프 금지) | CI에서는 ignored로 빠진다. `TALKLOFT_TEST_MODEL=<whisper-small-Q8_0.gguf> TALKLOFT_TEST_WAV=<16 kHz WAV> cargo test -p talkloft-engine --test supervisor -- --nocapture`. lib 안의 ignored 엔진 시험(재로드 뒤 준비 운전 등)은 워커 실행 파일도 요구한다: `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=$PWD/target/debug/talkloft TALKLOFT_TEST_MODEL=<gguf> TALKLOFT_TEST_WAV=<16 kHz WAV> cargo test -p talkloft-engine --lib -- --ignored --nocapture --test-threads=1`(디버그 CLI가 워커다). 이 값이 없으면 `set TALKLOFT_TRANSCRIBE_WORKER_EXE` 패닉이 난다. `TALKLOFT_TRANSCRIBE_WORKER_EXE` 는 절대 경로로 준다(시험은 크레이트 폴더에서 돈다). 핸들이 제 모델로 전사하는지 보는 시험(`own_model`)은 다른 모델 하나를 `TALKLOFT_TEST_MODEL_OTHER`로 더 준다. lib 의 스트림 시험 넷(`*stream*`·`*finalize*`·`*feed*`)은 스트리밍 모델이 있어야 하고 Whisper로는 `not implemented` 로 실패한다. `TALKLOFT_TEST_WAV`는 말소리가 있어야 한다(무음·톤이면 빈 전사로 실패한다. 사람 목소리가 없으면 `say -o <파일>.wav --data-format=LEI16@16000 "<문장>"`) | [models](design/models.md) |
-| 로그 줄을 보는 시험이 병렬 실행에서 줄을 놓치지 않는지 | 로그 줄이 남는지(또는 수준이 무엇인지) 보는 시험은 `set_default`·`with_default` 범위 구독자로 다른 시험과 같은 프로세스에서 병렬로 돌리지 않는다. tracing 이 구독자 없이 먼저 지난 호출 지점을 꺼 두어 줄이 가끔 빠진다. 자식 프로세스로 다시 띄우거나(`crates/host/src/settings/tests.rs` 의 `a_db_that_stays_broken_warns_once_per_commit`) 따로 된 시험 바이너리로 둔다. 「로그에 없어야 한다」만 보는 시험(카나리아)도 같다 — 줄이 빠지면 실패하지 않고 약해진다 | [logging](design/logging.md) |
+| 로그 줄을 보는 시험이 병렬 실행에서 줄을 놓치지 않는지 | 로그 줄이 남는지(또는 수준이 무엇인지) 보는 시험은 `set_default`·`with_default` 범위 구독자를 쓰지 않고 전역 구독자로 본다. 범위 구독자는 다른 스레드의 줄과 구독자 없이 먼저 지난 호출 지점의 줄을 놓치고, 시험이 하나뿐인 별도 바이너리에서도 그렇다. 공용 도우미 `talkloft_core::test_support`(`run_log_child`·`capture_logs`)로 자식 프로세스에서 돌린다(예: `crates/host/src/settings/tests.rs` 의 `a_db_that_stays_broken_warns_once_per_commit`). 「로그에 없어야 한다」를 보는 시험(카나리아)은 줄이 실제로 잡혔다는 「있다」 단언을 함께 둔다 — 줄이 빠지면 실패하지 않고 약해진다 | [logging](design/logging.md) |
 | OS 가드 블록 안에서만 쓰이는 변수·가져오기가 다른 OS에서 경고가 되지 않는지 | `#[cfg(unix)]`·`#[cfg(target_os = "macos")]` 블록 안에서만 바뀌는 변수(`let mut`)나 쓰이는 가져오기는 다른 OS에서 `unused` 경고가 되고, Windows CI(`rust (windows-latest, check only)`)는 `-D warnings`라 실패한다. 맥에서는 이 경로가 컴파일되지 않아 로컬 clippy·리뷰가 잡지 못한다. 그 자리에 `#[cfg_attr(not(unix), allow(unused_mut))]`처럼 다른 OS에서만 허용을 단다(`apps/desktop/src-tauri/src/lib.rs` `run`, `apps/cli/src/eval/pipeline.rs` `file_fingerprint`). 맥에서 `--target x86_64-pc-windows-msvc`·`x86_64-unknown-linux-gnu`로 clippy를 돌리면 C 의존(`aws-lc-sys`·`libsqlite3-sys`·`transcribe-cpp-sys`)의 빌드 스크립트가 교차 C 툴체인을 찾지 못해 멈춘다. 로컬에서는 diff에 새 `#[cfg(...)]` 블록이 있는지 보고, 있으면 그 블록 밖에서 쓰이지 않게 된 변수·가져오기를 손으로 확인한 뒤 Windows·Linux 판정은 CI(`rust (windows-latest, check only)`·Linux 잡)에 맡긴다 | [D-40](../adr/d-40-defer-windows-support.md) |
 | 실모델로 runtime 조립 끝까지 | `TALKLOFT_E2E_DATA_DIR=<데이터 폴더> cargo test -p talkloft-runtime --test real_model -- --nocapture`(데이터 폴더는 읽기만 한다) | [workspace](design/workspace.md) |
 | 실모델로 `talkloft eval` fast·realtime | `TALKLOFT_REAL_MODEL_DIR=<whisper-small 을 받은 데이터 폴더의 models> TALKLOFT_REAL_AUDIO=<16 kHz 모노 WAV> cargo test -p talkloft --test eval_pipeline -- --ignored --nocapture`(임시 데이터 폴더에 모델을 링크해 돈다). 평가 세트로 돌리는 방법은 [eval/README.md](../../eval/README.md) 「실행」 | [evaluation](design/evaluation.md) |

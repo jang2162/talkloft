@@ -200,7 +200,7 @@ flowchart LR
 - **전송 표시:** 음성 인식 화면은 `sttDisclosure(null)`, 릴레이 화면은 `pipelineDisclosure(null, 연결 확인 결과)`. 키보드 위 줄(`KeyboardUi.sendTo`)은 그 입력 칸의 프로필로 `pipelineDisclosure` 가 있으면 릴레이 호스트, 없으면 `sttDisclosure` 의 호스트(클라우드면 「☁︎ 회사」). 릴레이에는 구름을 붙이지 않는다 — 업스트림 회사는 연결 확인 없이 모른다(자세한 것은 릴레이 화면). 판정을 Kotlin 이 다시 하지 않는다.
 - **키보드의 실패 문구:** 결과가 `FAILED` 이고 `relayOutcome` 이 `fallback_*` 면 「릴레이에 닿지 않았고 단계별로 다시 했지만 실패했어요」(D-74 작업 F 「남은 것」). 「입력하지 못한 받아쓰기 · 기록에서 보기」는 앱의 기록 화면을 연다(`MainActivity.EXTRA_DEST`).
 - **진단 정보 내보내기(`ui/Diagnostics.kt`):** 판·빌드·SDK·기기 모델·core 상태, 데이터 폴더의 파일 이름과 크기, 설정 사본(ffi `diagnostics_settings`, 가림), `LogRing` 의 최근 줄을 글 한 덩이로 만들어 시스템 공유 창(`ACTION_SEND`, `text/plain`)으로 보낸다. 앱이 파일로 남기지 않는다. 받아쓴 내용은 없다.
-- **판 정보·라이선스(`AboutScreen`):** 저장소 `THIRD_PARTY_NOTICES.md` 를 빌드가 자산으로 복사해(`noticesAsset<Variant>`, 원본 하나) 그대로 보이고, ONNX Runtime 1.24.2 의 `LICENSE`·`ThirdPartyNotices.txt` 원문(`app/src/main/assets/notices/`, 커밋함 — AAR 에 없어 같은 판 PyPI 배포본에서 꺼냄, sha256 은 `THIRD_PARTY_NOTICES.md` 와 `CodecTest` 가 맞춘다)과 Android 의존(Compose·AndroidX·CameraX·ZXing·JNA·kotlinx.coroutines, Apache-2.0)을 보인다. Cargo 의존의 라이선스 목록은 아직 없다(`THIRD_PARTY_NOTICES.md` 머리: 출시 빌드 때 도구로) — 그 도구가 생기면 같은 자산으로 싣는다.
+- **판 정보·라이선스(`AboutScreen`):** 저장소 `THIRD_PARTY_NOTICES.md` 를 빌드가 자산으로 복사해(`noticesAsset<Variant>`, 원본 하나) 그대로 보이고, ONNX Runtime 1.24.2 의 `LICENSE`·`ThirdPartyNotices.txt` 원문(`app/src/main/assets/notices/`, 커밋함 — AAR 에 없어 같은 판 PyPI 배포본에서 꺼냄, sha256 은 `THIRD_PARTY_NOTICES.md` 와 `CodecTest` 가 맞춘다)과 Android 의존(Compose·AndroidX·CameraX·ZXing·JNA·kotlinx.coroutines, Apache-2.0)을 보인다. Cargo 의존의 라이선스 목록은 아직 싣지 않는다. `scripts/gen-licenses.sh` 가 만드는 `notices/cargo-licenses.txt`(Android 두 ABI 포함)를 같은 자산으로 싣는 일이 남았다([배포](distribution.md) 「라이선스 고지」).
 - **화면 언어(D-75 「언어」):** Android 13 이상은 일반 화면의 「화면 언어」가 시스템 앱별 언어 화면(`ACTION_APP_LOCALE_SETTINGS`)을 연다. 13 아래는 일반 화면에 고르기(시스템 언어 따르기·한국어·English)를 보이고, 고른 값을 앱 SharedPreferences `app_locale`(백업은 매니페스트가 끈다)에만 둔다 — 시스템 언어로 돌아가면 키를 지운다. `MainActivity`·IME 서비스의 `attachBaseContext` 가 `AppLocale.wrap`(`createConfigurationContext`)으로 적용하고, 고르면 화면을 다시 만든다. AppCompat 은 들이지 않았다. 이 값은 설정 DB 에 쓰지 않으므로(기기 설정 `ui.language` 를 읽지도 쓰지도 않는다) 동기화·진단 사본에도 없다 — `ScreensTest.theAppLanguagePickerNeverTouchesTheSettingsDatabase` 가 고정한다. `attachBaseContext` 는 core 가 열리기 전에 돌므로 core 를 부르지 않는 것이 맞다.
 
 ## 동기화 (작업 E)
@@ -299,7 +299,7 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 판을 올릴 때마다 사람이 실제 기기(arm64, 가능하면 제조사가 다른 둘 — 예: Pixel·Samsung)로 돈다. 말소리가 필요하므로 음성 트랙이다(D-53). 데스크톱 실제 앱·실제 데이터 폴더와는 부딪히지 않는다. 기기 고유의 차이는 CI 가 막지 못한다(D-72 「대가」). 목록의 원본은 D-75 「시험과 확인」이고, 결과는 판단 기록과 `eval/reports/` 에 남긴다.
 
 - [ ] 첫 실행 흐름 전부: 키보드 켜기, 마이크 권한, 릴레이 QR, 직접 연결, 동기화 QR, 해 보기.
-- [ ] **배포 전에 할 것(작업 D 리뷰):** ① Cargo 의존의 라이선스 목록이 앱에 없다(`THIRD_PARTY_NOTICES.md` 머리의 「출시 빌드 때 도구로 따로 만든다」 도구가 아직 없다) — 만들어 「판 정보·라이선스」에 같은 자산으로 싣기 전에는 APK 를 배포하지 않는다. ② `SttProviderView`·`LlmProviderView` 의 `baseUrl` 은 평범한 `String` 이라 레코드 `toString` 에 주소가 그대로 찍힌다(userinfo·쿼리에 키를 넣은 주소면 키도). `check-ffi-sensitive` 의 낱말에 걸리지 않는 자리다 — 지금 그 레코드를 로그에 넣는 코드는 없지만, 넣지 않는 것을 리뷰가 본다.
+- [ ] **배포 전에 할 것(작업 D 리뷰):** ① Cargo 의존의 라이선스 목록이 앱에 없다 — `notices/cargo-licenses.txt`(`scripts/gen-licenses.sh` 가 만든다)를 「판 정보·라이선스」에 같은 자산으로 싣기 전에는 APK 를 배포하지 않는다. ② `SttProviderView`·`LlmProviderView` 의 `baseUrl` 은 평범한 `String` 이라 레코드 `toString` 에 주소가 그대로 찍힌다(userinfo·쿼리에 키를 넣은 주소면 키도). `check-ffi-sensitive` 의 낱말에 걸리지 않는 자리다 — 지금 그 레코드를 로그에 넣는 코드는 없지만, 넣지 않는 것을 리뷰가 본다.
 - [ ] 화면(작업 D): 시스템 입력기 설정에서 돌아오면 「켜져 있어요」로 바뀌는지, 마이크 권한 「다시 묻지 않음」 뒤 앱 정보 단추, 키 칸이 있는 화면이 최근 앱 미리보기·화면 녹화에 검게 나오는지(`FLAG_SECURE`), 키를 저장한 뒤 칸이 비고 「키: 있음」, QR 화면의 카메라 권한 요청·거절 뒤 붙여넣기, 데스크톱·릴레이 화면의 QR 을 실제로 읽는지(작은 화면, 모아레), 「통합 처리로 받아쓰기」 확인 뒤 키보드 위 줄이 릴레이 호스트로 바뀌는지, 설치된 앱 목록(런처 앱만), 기록 복사 뒤 클립보드 미리보기에 글이 보이지 않는지(13 이상), 진단 정보 공유 창, 앱별 언어 화면(13 이상)과 한국어·영어 전환, 「판 정보·라이선스」에서 ONNX Runtime 고지가 열리는지(큰 글이 느린지), 앱 아이콘.
 - [ ] 여러 앱(카카오톡, Slack, Chrome 주소창과 본문, Gmail, 메모 앱)에서 받아쓰기·넣기, 프로필 자동 선택, 칩으로 바꾸기, `press_enter`.
 - [ ] 비밀번호 칸(앱 로그인, 웹 로그인)에서 마이크가 꺼지는지, Chrome 시크릿 탭에서 기록에 남지 않는지.
@@ -330,5 +330,5 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 | 작업 | 더하는 것 |
 | --- | --- |
 | D-72 C 후속 | 세션 겉면을 `RealFfiTest` 에(취소가 진행 중 HTTP 를 끊는지, `SessionListener` 가 던진 예외) — 파사드에 세션이 있고(D-75 작업 B), 원격 STT 제공자는 `SettingValue.Map` 으로 만들 수 있다(D-75 작업 D). |
-| D-75 D 후속 | 프로필 `stt.remote` 만 있는 설정의 「STT 없음」 판정, Cargo 의존 라이선스 목록(도구가 생기면). 준비 상태의 동기화 줄은 작업 E 가 넣었다 |
+| D-75 D 후속 | 프로필 `stt.remote` 만 있는 설정의 「STT 없음」 판정, Cargo 의존 라이선스 목록(`notices/cargo-licenses.txt`)을 앱에 싣기. 준비 상태의 동기화 줄은 작업 E 가 넣었다 |
 | D-75 E 후속 | 동기화 상태가 바뀐 것을 열린 화면에 알리기(데스크톱 `SyncChanged` 의 자리 — 지금 동기화 화면은 누른 뒤에만, 홈은 앞에 올 때 다시 읽는다), 팩 가져오기가 생기면 「없는 팩」 줄에서 그 화면으로 |

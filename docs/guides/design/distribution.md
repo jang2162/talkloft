@@ -33,7 +33,7 @@ Windows는 개발 중 서명이 필요 없다.
 - Entitlements: `com.apple.security.device.audio-input`(마이크). hardened runtime에서는 이것이 없으면 녹음이 무음이 된다. 접근성은 entitlement가 아니라 사용자 허락이다.
 - 앱 번들 안의 모든 실행 파일을 서명한다: `talkloft-app`, `talkloft`(CLI), 엔진 워커로 다시 띄우는 실행 파일(같은 파일이라 추가 없음).
 - 공증: `notarytool`에 App Store Connect API 키로 제출하고, 통과하면 `stapler`로 결과를 붙인다.
-- 형식: `.dmg` 안에 `.app`. CLI는 `Talkloft.app/Contents/MacOS/talkloft`에 넣고, 설정 창의 "CLI 설치"가 링크를 건다(D-21).
+- 형식: `.dmg` 안에 `.app`. CLI는 `Talkloft.app/Contents/MacOS/talkloft`에 넣고, 링크를 거는 설정 창의 "CLI 설치"(D-21)는 아직 구현하지 않았다.
 - 출시 빌드는 `scripts/macos-release-build.sh` 로 만든다. 순서: CLI 릴리스 빌드 → 번들(`pnpm --dir apps/desktop/ui bundle --bundles app --config …/tauri.release.conf.json`, Tauri 번들러의 서명·공증은 끈다) → CLI 를 번들에 넣기 → CLI(`--identifier dev.talkloft.cli`) 다음 번들 서명(`--options runtime`, `--entitlements apps/desktop/src-tauri/Entitlements.plist`, `--timestamp`) → 검사(`codesign --verify --deep --strict`, 두 실행 파일의 runtime 플래그와 audio-input) → 앱 zip 공증·`stapler` → `hdiutil` 로 `.dmg`(앱과 `/Applications` 링크) → `.dmg` 서명·공증·`stapler` → `spctl` 확인 → `.sha256`. 앱에도 공증 결과를 붙이므로 `.dmg` 에서 꺼낸 앱을 네트워크 없이 처음 열어도 Gatekeeper 가 통과시킨다. Tauri 의 dmg 번들은 Finder 를 AppleScript 로 움직이므로 쓰지 않는다.
 - 스크립트는 `TALKLOFT_RELEASE_STEP` 으로 두 단계로 나눠 돌 수 있다: `build` 는 서명 값을 읽지 않고 번들(CLI 포함)까지, `package` 는 그 번들의 서명부터 `.sha256` 까지. 기본 `all` 은 둘을 이어 돌아 로컬에서 한 번에 끝낸다. 출시 워크플로는 나눠 불러, 비밀값·잠금이 풀린 키체인·API 키 파일이 빌드(의존성의 `build.rs`, `tauri build`) 동안 없게 한다.
 - 번들 식별자(`dev.talkloft.desktop`)와 CLI 서명 식별자(`dev.talkloft.cli`)는 개발 빌드와 같다(D-32). 인증서가 달라 개발 빌드에서 준 접근성·마이크 권한은 출시 빌드로 이어지지 않는다.

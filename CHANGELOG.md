@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The admin console has a new look built on a shared design system. What it does has not changed.
 - The app sends a relay token only to the server that issued it. If the server address changes, even from an IP address to a name or from `http` to `https`, connect to the relay again.
 - Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app and can no longer be used for API keys.
 - Sync now reports an error if the server address you connected with redirects to another address. Make that address answer directly, or disconnect each Mac and connect it again with the final address. See [Move sync to a new address](docs/manual/en/how-to/self-host-server.md#move-sync-to-a-new-address).

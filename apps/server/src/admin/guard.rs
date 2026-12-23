@@ -140,16 +140,19 @@ pub(super) async fn check(State(console): State<Shared>, request: Request, next:
     next.run(request).await
 }
 
+/// 해시는 iPhone 에서 창을 열 때 react-aria 가 넣는 `<style>` 하나의 것이다(뒤 화면이 끌리지 않게 하는 `overscroll-behavior`).
+/// 그 글이 바뀌면 `apps/server/ui/src/csp.test.ts` 가 새 값을 알린다.
+const CSP: &str = "default-src 'self'; \
+    style-src 'self' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; \
+    frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
 /// 모든 응답에 붙인다(거절한 것도).
 pub(super) async fn headers(request: Request, next: Next) -> Response {
     let api = request.uri().path().starts_with("/api");
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     let fixed = [
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        ),
+        (header::CONTENT_SECURITY_POLICY, CSP),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
     ];

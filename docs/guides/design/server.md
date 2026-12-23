@@ -74,7 +74,7 @@
 - **바꾸는 요청:** `GET`·`HEAD` 가 아니면 `Origin` 이 공개 주소의 origin 이거나, 루프백 `Host` 에 `http://<Host>` 여야 한다(403 `bad_origin`). 본문은 `Content-Type: application/json` 만 받고(415 `not_json`) 256 KiB 까지다(413 `too_large`).
 - **로그인:** `POST /api/login {"key"}`. 쿠키 `talkloft_admin_session` 은 `HttpOnly`·`SameSite=Strict`·`Path=/` 이고 `Origin` 이 `https` 면 `Secure` 다. 30분 쓰지 않거나, 12시간이 지나거나, 서버가 다시 뜨거나, 관리자 키를 다시 만들면(다른 프로세스에서도) 끝난다. 쿠키는 포트를 구분하지 않아 같은 호스트의 다른 서비스도 받는다. 믿지 않는 서비스가 있는 호스트면 콘솔에 따로 호스트 이름을 준다.
 - **로그인 없이 되는 것:** `/api/login` 과 화면 파일의 `GET`·`HEAD` 뿐이다. 화면 파일은 `/`, `/index.html` 과 실행 파일에 넣은 파일의 정확한 경로다. 나머지는 없는 경로(목록에 없는 `/assets/…` 포함)까지 401 `not_logged_in` 이다.
-- **응답:** 모두 `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 화면 파일은 `/assets/…`(이름에 해시가 있다)만 `public, max-age=31536000, immutable` 이고 나머지는 `no-store` 다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
+- **응답:** 모두 `Content-Security-Policy: default-src 'self'; style-src 'self' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 를 달고, `/api` 는 `Cache-Control: no-store` 를 더한다. 화면 파일은 `/assets/…`(이름에 해시가 있다)만 `public, max-age=31536000, immutable` 이고 나머지는 `no-store` 다. 오류 본문은 `{"error": 코드, "problems": [...]}` 다.
 
 | API | 답 |
 | --- | --- |
@@ -126,7 +126,7 @@
   - `src/styles.css` 에는 앱의 배치만 둔다. 부품의 모양을 덮지 않고, 레이어 밖에서 부품을 이기는 태그 선택자(`button` 등)를 쓰지 않는다.
   - 묻는 창(`ConfirmDialog`)은 처음 초점이 「취소」(계정 삭제처럼 입력이 있으면 그 칸), 입력 창(`FormDialog`)은 첫 입력이다. 처리하는 동안 Esc 로 닫히지 않고, 닫히면 누른 단추로, 그 단추가 사라졌으면 화면 제목으로 초점이 간다.
   - `toast`·`useConfirm` 은 `UIProvider` 가 있어야 뜬다. 지금은 쓰지 않아 두지 않는다(번들이 gzip 10KB 는다).
-- **CSP:** 인라인 `script`·`style` 과 `data:` 를 쓰지 않는다. 바깥 주소에서 받는 것이 없다. `index.html` 의 `<meta id="react-aria-pressable-style">` 는 react-aria 가 `<style>` 을 넣지 않게 하는 표시라 지우지 않는다. iPhone 에서는 창을 열 때 react-aria 가 스크롤을 막는 `<style>` 을 하나 더 넣다가 막혀 콘솔 오류가 남는다. 앱에서 막을 길이 없다.
+- **CSP:** 인라인 `script`·`style` 과 `data:` 를 쓰지 않는다. 바깥 주소에서 받는 것이 없다. `index.html` 의 `<meta id="react-aria-pressable-style">` 는 react-aria 가 `<style>` 을 넣지 않게 하는 표시라 지우지 않는다. iPhone 에서 창을 열 때 넣는 `<style>` 하나는 서버의 머리가 그 내용의 해시로 허락한다. `unsafe-inline` 은 열지 않는다. react-aria 를 올려 그 내용이 바뀌면 화면 시험(`csp.test.ts`)이 새 해시를 알린다.
 - **개발:** 콘솔을 `TALKLOFT_ADMIN_LISTEN=127.0.0.1:8788` 로 띄우고 `pnpm --filter talkloft-server-ui dev` 를 연다(`/api` 를 콘솔로 넘긴다).
 
 ### 릴레이 API

@@ -22,6 +22,7 @@ const HOUR: i64 = 60 * MINUTE;
 const HOST: &str = "localhost:8788";
 const ORIGIN: &str = "http://localhost:8788";
 const PUBLIC: &str = "https://admin.example";
+const CSP: &str = "default-src 'self'; style-src 'self' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 struct Reply {
     status: u16,
@@ -478,10 +479,7 @@ async fn every_reply_carries_the_security_headers() {
         ),
     ];
     for (reply, api) in replies {
-        assert_eq!(
-            reply.header("content-security-policy"),
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-        );
+        assert_eq!(reply.header("content-security-policy"), CSP);
         assert_eq!(reply.header("x-content-type-options"), "nosniff");
         assert_eq!(reply.header("referrer-policy"), "no-referrer");
         if api {
@@ -508,11 +506,7 @@ async fn screen_files_carry_the_security_headers() {
     for path in paths {
         let reply = console.get(path, "").await;
         assert_eq!(reply.status, 200, "{path}");
-        assert_eq!(
-            reply.header("content-security-policy"),
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-            "{path}"
-        );
+        assert_eq!(reply.header("content-security-policy"), CSP, "{path}");
         assert_eq!(reply.header("x-content-type-options"), "nosniff", "{path}");
         assert_eq!(reply.header("referrer-policy"), "no-referrer", "{path}");
         // 해시가 든 자산만 오래 두고, 그것을 가리키는 화면은 늘 새로 받는다.

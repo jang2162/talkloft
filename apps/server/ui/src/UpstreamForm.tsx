@@ -1,5 +1,5 @@
 // 추론 서버 항목 하나: 목록의 줄과 그 아래의 폼. 편집은 곧바로 초안에 담긴다.
-import { Alert, Badge, Button, Checkbox, Code, Field, NativeSelect, Stack, Text, TextInput } from "@develma/ui";
+import { Alert, Badge, Button, Checkbox, Code, Field, IconButton, ListItem, NativeSelect, Stack, SystemIcon, TextInput } from "@develma/ui";
 import { useRef, useState } from "react";
 import { errorText, type Tone } from "./format";
 import { type Key, t } from "./i18n/index.ts";
@@ -90,107 +90,112 @@ export function UpstreamRow(props: RowProps) {
   const model = typeof item.settings.model === "string" ? item.settings.model : DEFAULT_MODEL[kindOf(item.settings)];
 
   return (
-    <li id={`item-${item.uid}`} tabIndex={-1}>
-      <div className="what">
+    <ListItem
+      id={`item-${item.uid}`}
+      tabIndex={-1}
+      title={
         <strong>
           {index + 1}. <bdi>{item.id}</bdi>
         </strong>
-        <Text size="sm" color="muted">
-          {[KIND_NAMES[kindOf(item.settings)] ?? kindOf(item.settings), hostOf(item.settings), model]
-            .filter(Boolean)
-            .join(" · ")}
-        </Text>
-        <Stack direction="row" gap="xs" wrap>
-          <Badge color={badgeColor[tone]}>{t(status)}</Badge>
-          {isCloud(item.settings) && <Badge color="warn">{t("relayScreen.cloud")}</Badge>}
-          <Badge>{t(keyLabel(view, role, saved, item))}</Badge>
-        </Stack>
-      </div>
-      <Stack direction="row" gap="sm" wrap>
-        <Button
-          size="sm"
-          sizing="square"
-          color="neutral"
-          aria-label={of(t("relayScreen.up"))}
-          disabled={index === 0}
-          disabledMode="aria"
-          onClick={() => reorder(index - 1)}
-        >
-          ↑
-        </Button>
-        <Button
-          size="sm"
-          sizing="square"
-          color="neutral"
-          aria-label={of(t("relayScreen.down"))}
-          disabled={index === list.length - 1}
-          disabledMode="aria"
-          onClick={() => reorder(index + 1)}
-        >
-          ↓
-        </Button>
-        <Button
-          size="sm"
-          color="neutral"
-          aria-label={of(t("relayScreen.test"))}
-          disabled={noTest}
-          disabledMode="aria"
-          onClick={() => onTest(role, item)}
-        >
-          {t("relayScreen.test")}
-        </Button>
-        <Button
-          size="sm"
-          color="neutral"
-          aria-label={of(t(expanded ? "relayScreen.fold" : "relayScreen.edit"))}
-          aria-expanded={expanded}
-          onClick={() => onOpen(expanded ? null : item.uid)}
-        >
-          {t(expanded ? "relayScreen.fold" : "relayScreen.edit")}
-        </Button>
-        <Button
-          size="sm"
-          color="danger"
-          aria-label={of(t("relayScreen.remove"))}
-          onClick={() => {
-            // 지운 줄의 초점은 `body` 로 떨어진다.
-            document.getElementById(`list-${role}`)?.focus();
-            onEdit({ ...draft, [role]: list.filter((other) => other !== item) });
-          }}
-        >
-          {t("relayScreen.remove")}
-        </Button>
-      </Stack>
-      <span className="visually-hidden" role="status">
-        {moved}
+      }
+      action={
+        <>
+          <IconButton
+            size="sm"
+            color="neutral"
+            icon={<SystemIcon name="arrowUp" />}
+            label={of(t("relayScreen.up"))}
+            tooltip={t("relayScreen.up")}
+            disabled={index === 0}
+            disabledMode="aria"
+            onClick={() => reorder(index - 1)}
+          />
+          <IconButton
+            size="sm"
+            color="neutral"
+            icon={<SystemIcon name="arrowDown" />}
+            label={of(t("relayScreen.down"))}
+            tooltip={t("relayScreen.down")}
+            disabled={index === list.length - 1}
+            disabledMode="aria"
+            onClick={() => reorder(index + 1)}
+          />
+          <Button
+            size="sm"
+            color="neutral"
+            aria-label={of(t("relayScreen.test"))}
+            disabled={noTest}
+            disabledMode="aria"
+            onClick={() => onTest(role, item)}
+          >
+            {t("relayScreen.test")}
+          </Button>
+          <Button
+            size="sm"
+            color="neutral"
+            aria-label={of(t(expanded ? "relayScreen.fold" : "relayScreen.edit"))}
+            aria-expanded={expanded}
+            onClick={() => onOpen(expanded ? null : item.uid)}
+          >
+            {t(expanded ? "relayScreen.fold" : "relayScreen.edit")}
+          </Button>
+          <Button
+            size="sm"
+            color="danger"
+            aria-label={of(t("relayScreen.remove"))}
+            onClick={() => {
+              // 지운 줄의 초점은 `body` 로 떨어진다.
+              document.getElementById(`list-${role}`)?.focus();
+              onEdit({ ...draft, [role]: list.filter((other) => other !== item) });
+            }}
+          >
+            {t("relayScreen.remove")}
+          </Button>
+        </>
+      }
+      footer={
+        <>
+          <span className="visually-hidden" role="status">
+            {moved}
+          </span>
+          <Stack gap="xs">
+            {isCloud(item.settings) && <Hint>{t("relayScreen.fee")}</Hint>}
+            {issues.map((issue) => (
+              <Alert color="warn" key={issue}>
+                {t(issueText(saved, item, issue))}
+              </Alert>
+            ))}
+            {problemsAt(state, item).map((place) => (
+              <Alert color="danger" key={place.line}>
+                {errorText(state.failure!.code)}{" "}
+                <Code size="sm" color="inherit">
+                  {place.line}
+                </Code>
+              </Alert>
+            ))}
+            {/* 읽는 도구가 결과를 알도록 자리를 늘 둔다. */}
+            <div role="status">{tested && <Result tested={tested} />}</div>
+          </Stack>
+          {expanded && (
+            <UpstreamForm
+              role={role}
+              item={item}
+              saved={saved}
+              onChange={(next) => onEdit({ ...draft, [role]: list.map((other) => (other === item ? next : other)) })}
+            />
+          )}
+        </>
+      }
+    >
+      {[KIND_NAMES[kindOf(item.settings)] ?? kindOf(item.settings), hostOf(item.settings), model]
+        .filter(Boolean)
+        .join(" · ")}
+      <span className="badges">
+        <Badge color={badgeColor[tone]}>{t(status)}</Badge>
+        {isCloud(item.settings) && <Badge color="warn">{t("relayScreen.cloud")}</Badge>}
+        <Badge>{t(keyLabel(view, role, saved, item))}</Badge>
       </span>
-      <Stack gap="xs" className="below">
-        {isCloud(item.settings) && <Hint>{t("relayScreen.fee")}</Hint>}
-        {issues.map((issue) => (
-          <Alert color="warn" key={issue}>
-            {t(issueText(saved, item, issue))}
-          </Alert>
-        ))}
-        {problemsAt(state, item).map((place) => (
-          <Alert color="danger" key={place.line}>
-            {errorText(state.failure!.code)}{" "}
-            <Code size="sm" color="inherit">
-              {place.line}
-            </Code>
-          </Alert>
-        ))}
-        {/* 읽는 도구가 결과를 알도록 자리를 늘 둔다. */}
-        <div role="status">{tested && <Result tested={tested} />}</div>
-      </Stack>
-      {expanded && (
-        <UpstreamForm
-          role={role}
-          item={item}
-          saved={saved}
-          onChange={(next) => onEdit({ ...draft, [role]: list.map((other) => (other === item ? next : other)) })}
-        />
-      )}
-    </li>
+    </ListItem>
   );
 }
 
@@ -259,7 +264,7 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
   );
 
   return (
-    <Stack gap="sm" className="upstream-form below">
+    <Stack gap="sm" className="upstream-form">
       <Field label={t("relayScreen.field.id")} description={t("relayScreen.idHint")}>
         <TextInput
           value={item.id}

@@ -8,6 +8,8 @@ import {
   EmptyState,
   Field,
   Heading,
+  List,
+  ListItem,
   NativeSelect,
   Stack,
   Text,
@@ -36,7 +38,7 @@ import { lang, t } from "./i18n/index.ts";
 import { LinkDialog } from "./LinkDialog";
 import { Hint, Loading, PageHead } from "./Page";
 import type {
-  Accounts as List,
+  Accounts as Data,
   InviteReply,
   LinkReply,
   Overview,
@@ -48,7 +50,7 @@ type Link = { title: string; reply: LinkReply; note: string | null };
 
 /** 열 때, 「새로 고침」을 누를 때, 바꾼 뒤에만 읽는다. */
 export function Accounts() {
-  const [list, setList] = useState<List | null>(null);
+  const [list, setList] = useState<Data | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function Accounts() {
     let read = true;
     try {
       const [accounts, server] = await Promise.all([
-        api.get<List>("/api/accounts"),
+        api.get<Data>("/api/accounts"),
         api.get<Overview>("/api/overview"),
       ]);
       if (turn !== latest.current) return true;
@@ -130,7 +132,7 @@ export function Accounts() {
 }
 
 type ViewProps = {
-  list: List | null;
+  list: Data | null;
   overview: Overview | null;
   busy: boolean;
   failed: string | null;
@@ -164,11 +166,7 @@ export function AccountsView(props: ViewProps) {
       disabled={!list || !!blocked}
       aria-label={of === undefined ? undefined : `${label}: ${of}`}
       aria-describedby={blocked ? "blocked" : undefined}
-      onClick={(e) => {
-        // Safari 는 눌러도 단추에 초점을 주지 않는다. 창이 닫힐 때 돌아올 곳이다.
-        e.currentTarget.focus();
-        onOpen(dialog);
-      }}
+      onClick={() => onOpen(dialog)}
     >
       {label}
     </Button>
@@ -225,28 +223,28 @@ export function AccountsView(props: ViewProps) {
                   {account.devices.length === 0 ? (
                     <Hint>{t("accounts.noDevices")}</Hint>
                   ) : (
-                    <ul className="rows">
+                    <List wrap divider flush>
                       {account.devices.map((device) => (
-                        <li key={device.id}>
-                          <div className="what">
-                            <bdi>{device.name}</bdi>
-                            <Text size="sm" color="muted">
-                              {t(device.access === "full" ? "accounts.full" : "accounts.relayOnly")} ·{" "}
-                              {seen(device.last_seen_at)}
-                            </Text>
-                          </div>
-                          <Stack direction="row" gap="sm" wrap>
-                            {canMove(device, list.accounts) &&
-                              button(t("accounts.move"), { kind: "move", account, device }, { of: device.name })}
-                            {button(
-                              t("accounts.revoke"),
-                              { kind: "revoke", account, device },
-                              { of: device.name, danger: true },
-                            )}
-                          </Stack>
-                        </li>
+                        <ListItem
+                          key={device.id}
+                          title={<bdi>{device.name}</bdi>}
+                          action={
+                            <>
+                              {canMove(device, list.accounts) &&
+                                button(t("accounts.move"), { kind: "move", account, device }, { of: device.name })}
+                              {button(
+                                t("accounts.revoke"),
+                                { kind: "revoke", account, device },
+                                { of: device.name, danger: true },
+                              )}
+                            </>
+                          }
+                        >
+                          {t(device.access === "full" ? "accounts.full" : "accounts.relayOnly")} ·{" "}
+                          {seen(device.last_seen_at)}
+                        </ListItem>
                       ))}
-                    </ul>
+                    </List>
                   )}
                   <Stack direction="row" gap="sm" wrap>
                     {button(t("accounts.rename"), { kind: "rename", account }, { of: account.name })}
@@ -280,22 +278,24 @@ export function AccountsView(props: ViewProps) {
               {list.invites.length === 0 ? (
                 <Hint>{t("accounts.noInvites")}</Hint>
               ) : (
-                <ul className="rows">
+                <List wrap divider flush>
                   {list.invites.map((invite) => {
                     const title = inviteTitle(invite, list.accounts);
                     return (
-                      <li key={invite.id}>
-                        <div className="what">
-                          <bdi>{title}</bdi>
-                          <Text size="sm" color="muted">
-                            {expiryText(now, invite)}
-                          </Text>
-                        </div>
-                        {button(t("accounts.delete"), { kind: "deleteInvite", invite }, { of: title, danger: true })}
-                      </li>
+                      <ListItem
+                        key={invite.id}
+                        title={<bdi>{title}</bdi>}
+                        action={button(
+                          t("accounts.delete"),
+                          { kind: "deleteInvite", invite },
+                          { of: title, danger: true },
+                        )}
+                      >
+                        {expiryText(now, invite)}
+                      </ListItem>
                     );
                   })}
-                </ul>
+                </List>
               )}
             </CardBody>
           </Card>
@@ -307,7 +307,7 @@ export function AccountsView(props: ViewProps) {
 
 type DialogProps = {
   open: DialogState;
-  list: List;
+  list: Data;
   onClose: () => void;
   /** 바꾼 것을 다시 읽고 창을 닫는다. */
   onDone: (notice?: string) => Promise<void>;
@@ -360,7 +360,7 @@ export function AccountDialog({ open, list, onClose, onDone, onLink }: DialogPro
   );
 }
 
-const othersOf = (open: DialogState, list: List) =>
+const othersOf = (open: DialogState, list: Data) =>
   list.accounts.filter((a) => !("account" in open) || a.id !== open.account.id);
 
 /** `description` 이 있으면 묻는 창(`ConfirmDialog`), 없으면 입력 창(`FormDialog`)이다. */
@@ -374,7 +374,7 @@ type Ask = {
 };
 
 /** 창의 문구와 입력 칸. 창은 서버에서 그려지지 않아 시험은 이것을 본다. */
-export function askOf(open: DialogState, list: List, input: Input, set: (next: Partial<Input>) => void): Ask {
+export function askOf(open: DialogState, list: Data, input: Input, set: (next: Partial<Input>) => void): Ask {
   const nameField = (label: string) => (
     <Field label={label}>
       <TextInput value={input.name} onChange={(e) => set({ name: e.target.value })} required autoComplete="off" autoFocus />

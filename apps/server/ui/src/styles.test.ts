@@ -7,16 +7,11 @@ import { fileURLToPath } from "node:url";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("레이어 밖의 태그 선택자는 ui 부품을 이기므로 앱이 직접 그리는 것에만 쓴다", () => {
+test("레이어 밖의 태그 선택자는 ui 부품을 이기므로 body 말고는 쓰지 않는다", () => {
   const css = read("./styles.css").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;/g, "");
   const selectors = [...css.matchAll(/([^{}]+)\{/g)].flatMap(([, list]) => list.split(",").map((s) => s.trim()));
-  assert.ok(selectors.length > 10);
-  for (const selector of selectors) {
-    if (selector === "body") continue;
-    assert.match(selector, /^\./, selector);
-    const tags = selector.replace(/\[[^\]]*\]|:[a-z-]+|\.[a-z-]+/g, " ").match(/[a-z]\w*/g) ?? [];
-    for (const tag of tags) assert.ok(["a", "li"].includes(tag), selector);
-  }
+  assert.ok(selectors.length > 5);
+  for (const selector of selectors) assert.match(selector, /^(body|\.[a-z-]+)$/, selector);
 });
 
 test("brand.css 는 `pnpm brand` 가 낸 그대로다", () => {

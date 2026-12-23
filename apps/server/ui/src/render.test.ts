@@ -88,7 +88,7 @@ test("로그인: 키 칸은 저장을 권하지 않게 하고 값을 들고 있�
 
 const { AccountsView, askOf } = await import("./Accounts.tsx");
 const { LinkBody } = await import("./LinkDialog.tsx");
-const { Failure, failureOf, returnTarget } = await import("./ConfirmDialog.tsx");
+const { Failure, failureOf } = await import("./ConfirmDialog.tsx");
 const { ApiError } = await import("./api.ts");
 
 const longName = `<img src=x onerror=alert(1)>${"가".repeat(30)}`;
@@ -208,7 +208,7 @@ const linkBody = (note: string | null = null) =>
 test("링크 창: 지금만 보인다는 것, 고를 수 있는 링크, 여백 있는 QR", () => {
   const html = render("ko", linkBody("알림"));
   assert.ok(html.indexOf(t("link.once")) >= 0 && html.indexOf(t("link.once")) < html.indexOf(t("link.copy")));
-  assert.match(html, /<input[^>]*readOnly=""[^>]*value="talkloft:\/\/x\?token=secret"/i);
+  assert.match(html, /<textarea[^>]*readOnly=""[^>]*>talkloft:\/\/x\?token=secret<\/textarea>/i);
   assert.match(html, /<svg[^>]*viewBox="-4 -4 29 29"/);
   assert.match(html, /<rect[^>]*fill="#ffffff"/);
   assert.match(html, /<path d="M0 0h1v1h-1z" fill="#000000"/);
@@ -255,13 +255,4 @@ test("창의 실패: problems 를 보이고, ApiError 가 아니어도 문구가
   assert.match(other, /role="alert"/);
   assert.ok(other.includes(t("error.unexpected")));
   assert.ok(!other.includes("boom") && !other.includes("undefined"));
-});
-
-test("초점: 누른 것이 남았으면 거기로, 사라졌으면 화면 제목으로, 이미 옮겼으면 그대로", () => {
-  const to = (isConnected: boolean) => ({ isConnected });
-  const [button, gone, title] = [to(true), to(false), to(true)];
-  assert.equal(returnTarget(false, button, title), button);
-  assert.equal(returnTarget(false, gone, title), title);
-  assert.equal(returnTarget(false, null, title), title);
-  assert.equal(returnTarget(true, button, title), null);
 });

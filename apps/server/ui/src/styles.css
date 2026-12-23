@@ -7,39 +7,6 @@
 
 body {
   margin: 0;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-
-.nav {
-  display: flex;
-  gap: 4px;
-}
-
-.nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--ui-h-sm);
-  padding: 0 var(--ui-px);
-  border-radius: var(--ui-radius);
-  color: var(--ui-fg);
-  text-decoration: none;
-}
-
-.nav a:hover {
-  background: var(--ui-hover);
-}
-
-.nav a[aria-current="page"] {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent-text);
-  font-weight: 600;
-}
-
-.nav a:focus-visible,
-.rows > li:focus-visible {
-  outline: 2px solid var(--ui-focus);
-  outline-offset: 2px;
 }
 
 .page {
@@ -48,20 +15,9 @@ body {
   padding: 24px 16px 72px;
 }
 
-/* 화면을 바꾼 뒤 초점을 받는 제목. 누르는 것이 아니라 테두리를 그리지 않는다. */
-.focus-title:focus {
-  outline: none;
-}
-
 .login {
   max-width: 420px;
   margin: 24px auto;
-}
-
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-  gap: 16px;
 }
 
 .facts {
@@ -80,33 +36,11 @@ body {
   padding-left: 20px;
 }
 
-.rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rows > li {
+.badges {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--ui-border);
-}
-
-.what {
-  display: grid;
-  flex: 1 1 200px;
-  gap: 2px;
-  min-width: 0;
-}
-
-/* 줄 아래의 알림과 폼은 줄 전체를 쓴다. */
-.below {
-  flex: 0 0 100%;
-  min-width: 0;
+  gap: 4px;
+  margin-top: 2px;
 }
 
 .exact {

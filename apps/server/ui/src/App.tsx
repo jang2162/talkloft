@@ -1,4 +1,4 @@
-import { Alert, AppHeader, Button, NativeSelect, Stack } from "@develma/ui";
+import { Alert, AppHeader, Button, NativeSelect, NavBar, NavBarItem, Stack } from "@develma/ui";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Accounts } from "./Accounts";
 import { api, ApiError } from "./api";
@@ -77,7 +77,7 @@ export function App() {
 
   // 화면이 바뀌면 제목으로 초점을 옮긴다. 누른 것이 사라져 초점이 `body` 로 떨어지지 않게 한다.
   useEffect(() => {
-    if (session === "in") pageTitle()?.focus();
+    if (session === "in") pageTitle.current?.focus();
   }, [session, route]);
 
   /** 해시는 이미 바뀌었다(뒤로 가기 포함). 지금 화면의 주소를 다시 쌓는다. */
@@ -119,8 +119,7 @@ export function App() {
               <Button
                 size="sm"
                 color="neutral"
-                onClick={(e) => {
-                  e.currentTarget.focus();
+                onClick={() => {
                   if (dirty) setLeaving(true);
                   else logout();
                 }}
@@ -132,13 +131,13 @@ export function App() {
         }
       >
         {session === "in" && (
-          <nav className="nav" aria-label={t("app.nav")}>
+          <NavBar aria-label={t("app.nav")}>
             {NAV.map(([to, label]) => (
-              <a key={to} href={hrefOf(to)} aria-current={route === to ? "page" : undefined}>
+              <NavBarItem key={to} href={hrefOf(to)} isCurrent={route === to}>
                 {t(label)}
-              </a>
+              </NavBarItem>
             ))}
-          </nav>
+          </NavBar>
         )}
       </AppHeader>
       <main className="page">

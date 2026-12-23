@@ -1,42 +1,11 @@
-// 콘솔의 창. 모양과 초점 가두기, Esc 는 @develma/ui 가 맡고, 여기서는 돌아갈 초점과 서버 오류의 문구를 잇는다.
+// 콘솔의 창. 모양, 초점, Esc 는 @develma/ui 가 맡고, 여기서는 서버 오류의 문구를 잇는다.
 import { Alert, Button, ConfirmDialog as UiConfirmDialog, Dialog, Stack } from "@develma/ui";
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { oneAtATime } from "./accountsLogic";
 import { ApiError } from "./api";
 import { errorText } from "./format";
 import { t } from "./i18n/index.ts";
 import { pageTitle, Problems } from "./Page";
-
-type Target = { isConnected: boolean };
-
-/** 창이 닫힌 뒤 초점이 갈 곳: 누른 것, 사라졌으면 화면 제목. 알림처럼 이미 다른 곳으로 옮겼으면 두고 온다. */
-export function returnTarget<T extends Target>(moved: boolean, opener: T | null, title: T | null): T | null {
-  if (moved) return null;
-  return opener?.isConnected ? opener : title;
-}
-
-let lastOpener: HTMLElement | null = null;
-
-/** 창에서 곧바로 뜬 창(초대 → 링크)은 앞 창을 연 것을 이어받는다. 앞 창의 단추는 곧 사라진다. */
-function openerNow(): HTMLElement | null {
-  const active = document.activeElement as HTMLElement | null;
-  if (!active?.closest('[role="dialog"], [role="alertdialog"]')) lastOpener = active === document.body ? null : active;
-  return lastOpener;
-}
-
-/** `Dialog` 는 `current` 를 창이 사라진 뒤에 읽으므로 그때의 화면을 보고 정한다. */
-export function useReturnFocus(): RefObject<HTMLElement | null> {
-  const [ref] = useState(() => {
-    const opener = openerNow();
-    return {
-      get current() {
-        const active = document.activeElement;
-        return returnTarget(active !== null && active !== document.body, opener, pageTitle());
-      },
-    };
-  });
-  return ref;
-}
 
 export type Failed = { code: string; problems: string[] };
 
@@ -79,22 +48,10 @@ export function ConfirmDialog({
   onClose,
   children,
 }: Props & { description: string; danger?: boolean }) {
-  const returnFocusRef = useReturnFocus();
-  // ui 는 `onConfirm` 이 끝나면 창이 이미 사라졌어도 닫으라고 부른다. 그사이 연 다른 창을 닫으면 안 된다.
-  const shown = useRef(false);
-  useEffect(() => {
-    shown.current = true;
-    return () => {
-      shown.current = false;
-    };
-  }, []);
-
   return (
     <UiConfirmDialog
       isOpen
-      onOpenChange={(open) => {
-        if (!open && shown.current) onClose();
-      }}
+      onOpenChange={(open) => !open && onClose()}
       title={title}
       description={description}
       tone={danger ? "danger" : "default"}
@@ -103,20 +60,9 @@ export function ConfirmDialog({
       isConfirmDisabled={blocked}
       onConfirm={onConfirm}
       errorMessage={(error) => <Failure failure={failureOf(error)} />}
-      returnFocusRef={returnFocusRef}
+      fallbackFocusRef={pageTitle}
     >
-      {children && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            // ui 의 확인 창에는 폼이 없어 입력의 Enter 가 아무 일도 하지 않는다. 확인은 아래 줄의 마지막 단추다.
-            const buttons = event.currentTarget.closest('[role$="dialog"]')?.querySelectorAll("button");
-            buttons?.[buttons.length - 1]?.click();
-          }}
-        >
-          <Stack gap="sm">{children}</Stack>
-        </form>
-      )}
+      {children}
     </UiConfirmDialog>
   );
 }
@@ -124,7 +70,6 @@ export function ConfirmDialog({
 /** 입력 창. 처음 초점은 `autoFocus` 를 준 첫 입력이다. 브라우저의 입력 검사를 거친 뒤에만 `onConfirm` 을 부른다. */
 export function FormDialog({ title, confirmLabel, blocked, onConfirm, onClose, children }: Props) {
   const form = useId();
-  const returnFocusRef = useReturnFocus();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failed | null>(null);
   const [once] = useState(oneAtATime);
@@ -152,7 +97,7 @@ export function FormDialog({ title, confirmLabel, blocked, onConfirm, onClose, c
       title={title}
       size="sm"
       showCloseButton={false}
-      returnFocusRef={returnFocusRef}
+      fallbackFocusRef={pageTitle}
       footer={
         <>
           <Button color="neutral" disabled={busy} disabledMode="aria" onClick={onClose}>

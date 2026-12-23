@@ -4,8 +4,12 @@ import type { ReactNode } from "react";
 import type { Tone } from "./format";
 import { t } from "./i18n/index.ts";
 
-/** 화면을 바꾸거나 창을 닫은 뒤 초점이 갈 곳. */
-export const pageTitle = () => document.querySelector<HTMLElement>("main h1 .focus-title");
+/** 화면을 바꾼 뒤와, 창을 연 단추가 사라졌을 때 초점이 갈 곳. 읽을 때의 제목이다. */
+export const pageTitle = {
+  get current() {
+    return document.querySelector<HTMLElement>("main h1");
+  },
+};
 
 export const alertColor = { ok: "success", info: "info", warn: "warn", error: "danger" } as const satisfies Record<Tone, string>;
 
@@ -17,10 +21,8 @@ type PageHeadProps = { title: string; badge?: ReactNode; children?: ReactNode };
 export function PageHead({ title, badge, children }: PageHeadProps) {
   return (
     <Stack direction="row" justify="between" align="center" gap="sm" wrap>
-      <Heading level={1} size="md">
-        <span className="focus-title" tabIndex={-1}>
-          {title} {badge}
-        </span>
+      <Heading level={1} size="md" tabIndex={-1}>
+        {title} {badge}
       </Heading>
       {children && (
         <Stack direction="row" gap="sm" wrap>

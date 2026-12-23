@@ -10,6 +10,7 @@ import {
   DescriptionList,
   EmptyState,
   Heading,
+  List,
   Stack,
   Text,
 } from "@develma/ui";
@@ -211,10 +212,7 @@ export function RelayScreen(props: ScreenProps) {
                 color="neutral"
                 disabled={!view.previous}
                 aria-describedby={view.previous ? undefined : "no-previous"}
-                onClick={(e) => {
-                  e.currentTarget.focus();
-                  onRestore();
-                }}
+                onClick={onRestore}
               >
                 {t("relayScreen.restore")}
               </Button>
@@ -330,11 +328,11 @@ export function RelayScreen(props: ScreenProps) {
                       {draft[role].length === 0 ? (
                         <EmptyState size="sm" title={t("relayScreen.empty")} />
                       ) : (
-                        <ol className="rows">
+                        <List as="ol" wrap divider flush>
                           {draft[role].map((item, index) => (
                             <UpstreamRow key={item.uid} {...props} role={role} item={item} index={index} />
                           ))}
-                        </ol>
+                        </List>
                       )}
                       <Stack direction="row">
                         <Button

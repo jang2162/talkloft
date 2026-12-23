@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, CardBody, CardHeader, DescriptionItem, DescriptionList, Heading, Stack, Text } from "@develma/ui";
+import { Alert, Badge, Button, Card, CardBody, CardHeader, DescriptionItem, DescriptionList, Grid, Heading, Stack, Text } from "@develma/ui";
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { errorText, relaySummary } from "./format";
@@ -53,7 +53,7 @@ export function OverviewView({ data, busy, failed, onRefresh }: Props) {
       {!data && busy && <Loading />}
       {data && relay && (
         <>
-          <div className="cards">
+          <Grid minColWidth="lg">
             <Card>
               <CardHeader>
                 <Heading level={2} size="title">
@@ -89,7 +89,7 @@ export function OverviewView({ data, busy, failed, onRefresh }: Props) {
                 </DescriptionList>
               </CardBody>
             </Card>
-          </div>
+          </Grid>
           <Card>
             <CardHeader>
               <Heading level={2} size="title">

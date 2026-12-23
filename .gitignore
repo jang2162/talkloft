@@ -68,6 +68,7 @@ node_modules/
 /.ruler/browser/99-reference.md
 /.ruler/codegraph/99-reference.md
 /.ruler/container-deploy/99-reference.md
+/.ruler/develma-ui/99-reference.md
 /.ruler/github-release/99-reference.md
 /.ruler/github-release/macos/99-reference.md
 /.ruler/github-release/macos/tauri/99-reference.md
@@ -121,6 +122,11 @@ node_modules/
 /docs/guideline/container-deploy/01-environment.md
 /docs/guideline/container-deploy/02-override.md
 /docs/guideline/container-deploy/03-komodo.md
+/docs/guideline/develma-ui/00-screens.md
+/docs/guideline/develma-ui/01-setup-upgrade.md
+/docs/guideline/develma-ui/02-missing.md
+/docs/guideline/develma-ui/03-verify.md
+/docs/guideline/develma-ui/SETUP.md
 /docs/guideline/github-release/00-release-flow.md
 /docs/guideline/github-release/01-tag-version.md
 /docs/guideline/github-release/02-workflow-security.md

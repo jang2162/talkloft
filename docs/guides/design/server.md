@@ -121,7 +121,12 @@
 - **저장의 답을 못 받으면:** 저장됐을 수 있다고 알리고 다시 읽게 한다.
 - **상태:** 저절로 다시 읽지 않는다. 저장 직후의 `unchecked` 는 「확인 중」이고 사람이 「새로 고침」을 누른다.
 - **관리자 키:** 로그인 요청에만 쓰고 상태·저장소·주소에 남기지 않는다. 브라우저에 저장하는 것은 고른 화면 언어뿐이다.
-- **CSP:** 인라인 `script`·`style` 과 `data:` 를 쓰지 않는다. 바깥 주소에서 받는 것이 없다.
+- **모양:** 부품은 공개 npm 의 [`@develma/ui`](https://github.com/jang2162/develma-ui) 를 쓴다([D-98](../../adr/d-98-server-console-develma-ui.md)). 크기는 기본(`regular`)이고 터치 기기에서는 저절로 커진다. 밝은·어두운 모양은 시스템 설정을 따른다.
+  - 색은 `src/brand.css` 이고 `pnpm --filter talkloft-server-ui brand` 가 강조색 둘에서 만든다. 손으로 고치지 않는다. `@develma/ui` 를 올리면 다시 만든다(시험이 견준다).
+  - `src/styles.css` 에는 앱의 배치만 둔다. 부품의 모양을 덮지 않고, 레이어 밖에서 부품을 이기는 태그 선택자(`button` 등)를 쓰지 않는다.
+  - 묻는 창(`ConfirmDialog`)은 처음 초점이 「취소」, 입력 창(`FormDialog`)은 첫 입력이다. 처리하는 동안 Esc 로 닫히지 않고, 닫히면 누른 단추로, 그 단추가 사라졌으면 화면 제목으로 초점이 간다.
+  - `toast`·`useConfirm` 은 `UIProvider` 가 있어야 뜬다. 지금은 쓰지 않아 두지 않는다(번들이 gzip 10KB 는다).
+- **CSP:** 인라인 `script`·`style` 과 `data:` 를 쓰지 않는다. 바깥 주소에서 받는 것이 없다. `index.html` 의 `<meta id="react-aria-pressable-style">` 는 react-aria 가 `<style>` 을 넣지 않게 하는 표시라 지우지 않는다.
 - **개발:** 콘솔을 `TALKLOFT_ADMIN_LISTEN=127.0.0.1:8788` 로 띄우고 `pnpm --filter talkloft-server-ui dev` 를 연다(`/api` 를 콘솔로 넘긴다).
 
 ### 릴레이 API

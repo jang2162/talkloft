@@ -1,3 +1,4 @@
+import { Alert, AppHeader, Button, NativeSelect, Stack } from "@develma/ui";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Accounts } from "./Accounts";
 import { api, ApiError } from "./api";
@@ -7,6 +8,7 @@ import { type Key, type Lang, t } from "./i18n/index.ts";
 import { chooseLang, useLang } from "./i18n/react";
 import { Login } from "./Login";
 import { Overview } from "./Overview";
+import { Loading, pageTitle } from "./Page";
 import { Relay } from "./Relay";
 import { reduce, routeToShow, type Session, titleOf } from "./session";
 
@@ -75,7 +77,7 @@ export function App() {
 
   // 화면이 바뀌면 제목으로 초점을 옮긴다. 누른 것이 사라져 초점이 `body` 로 떨어지지 않게 한다.
   useEffect(() => {
-    if (session === "in") document.querySelector<HTMLElement>("main h1")?.focus();
+    if (session === "in") pageTitle()?.focus();
   }, [session, route]);
 
   /** 해시는 이미 바뀌었다(뒤로 가기 포함). 지금 화면의 주소를 다시 쌓는다. */
@@ -95,13 +97,42 @@ export function App() {
 
   return (
     <>
-      <header className="top">
-        <span className="brand">
-          <img src="/favicon.svg" alt="" width="22" height="22" />
-          {t("app.title")}
-        </span>
+      <AppHeader
+        brand={
+          <>
+            <img src="/favicon.svg" alt="" width="22" height="22" />
+            {t("app.title")}
+          </>
+        }
+        end={
+          <>
+            <NativeSelect
+              size="sm"
+              aria-label={t("app.language")}
+              value={lang}
+              onChange={(e) => chooseLang(e.target.value as Lang)}
+            >
+              <option value="ko">한국어</option>
+              <option value="en">English</option>
+            </NativeSelect>
+            {session === "in" && (
+              <Button
+                size="sm"
+                color="neutral"
+                onClick={(e) => {
+                  e.currentTarget.focus();
+                  if (dirty) setLeaving(true);
+                  else logout();
+                }}
+              >
+                {t("app.logout")}
+              </Button>
+            )}
+          </>
+        }
+      >
         {session === "in" && (
-          <nav aria-label={t("app.nav")}>
+          <nav className="nav" aria-label={t("app.nav")}>
             {NAV.map(([to, label]) => (
               <a key={to} href={hrefOf(to)} aria-current={route === to ? "page" : undefined}>
                 {t(label)}
@@ -109,59 +140,42 @@ export function App() {
             ))}
           </nav>
         )}
-        <div className="top-tools">
-          <select
-            aria-label={t("app.language")}
-            value={lang}
-            onChange={(e) => chooseLang(e.target.value as Lang)}
-          >
-            <option value="ko">한국어</option>
-            <option value="en">English</option>
-          </select>
-          {session === "in" && (
-            <button
-              type="button"
-              className="secondary"
-              onClick={(e) => {
-                e.currentTarget.focus();
-                if (dirty) setLeaving(true);
-                else logout();
-              }}
-            >
-              {t("app.logout")}
-            </button>
+      </AppHeader>
+      <main className="page">
+        <Stack>
+          {failed && (
+            <Alert color="danger" live="assertive">
+              {errorText(failed)}
+            </Alert>
           )}
-        </div>
-      </header>
-      <main>
-        {failed && (
-          <p className="callout tone-error" role="alert">
-            {errorText(failed)}
-          </p>
-        )}
-        {session === "checking" && <p className="hint">{t("app.loading")}</p>}
-        {session === "out" && <Login lost={lost} onLogin={() => setSession("in")} />}
-        {typeof session === "object" && (
-          <>
-            <p className="callout tone-error" role="alert">
+          {session === "checking" && <Loading />}
+          {session === "out" && <Login lost={lost} onLogin={() => setSession("in")} />}
+          {typeof session === "object" && (
+            <Alert
+              color="danger"
+              live="assertive"
+              action={
+                <Button size="sm" color="neutral" onClick={check}>
+                  {t("app.retry")}
+                </Button>
+              }
+            >
               {errorText(session.error)}
-            </p>
-            <button type="button" onClick={check}>
-              {t("app.retry")}
-            </button>
-          </>
-        )}
-        {session === "in" &&
-          (route === "overview" ? (
-            <Overview />
-          ) : route === "accounts" ? (
-            <Accounts />
-          ) : (
-            <Relay onDirty={setDirty} />
-          ))}
+            </Alert>
+          )}
+          {session === "in" &&
+            (route === "overview" ? (
+              <Overview />
+            ) : route === "accounts" ? (
+              <Accounts />
+            ) : (
+              <Relay onDirty={setDirty} />
+            ))}
+        </Stack>
         {session === "in" && (asking || leaving) && (
           <ConfirmDialog
             title={t("leave.title")}
+            description={t("leave.body")}
             confirmLabel={t("leave.go")}
             danger
             onClose={() => {
@@ -174,9 +188,7 @@ export function App() {
                 logout();
               } else setDirty(false);
             }}
-          >
-            <p>{t("leave.body")}</p>
-          </ConfirmDialog>
+          />
         )}
       </main>
     </>

@@ -1,13 +1,16 @@
+import { Alert, Button, Card, CardBody, CardHeader, Field, Heading, Stack } from "@develma/ui";
 import { type FormEvent, useRef, useState } from "react";
 import { api, ApiError, sendKey } from "./api";
 import { errorText } from "./format";
 import { t } from "./i18n/index.ts";
+import { KeyInput } from "./KeyInput";
 
 /** 관리자 키는 입력 칸에만 있고 상태로 옮기지 않는다. */
 export function Login({ onLogin, lost = false }: { onLogin: () => void; lost?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const wrongKey = failed === "bad_key";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -24,26 +27,39 @@ export function Login({ onLogin, lost = false }: { onLogin: () => void; lost?: b
   };
 
   return (
-    <form className="card login" onSubmit={submit}>
-      <h1>{t("login.title")}</h1>
-      {lost && (
-        <p className="callout tone-warn" role="alert">
-          {t("login.lost")}
-        </p>
-      )}
-      <label className="field">
-        {t("login.key")}
-        <input ref={input} type="password" autoComplete="new-password" spellCheck={false} required autoFocus />
-      </label>
-      <p className="hint">{t("login.help")}</p>
-      {failed && (
-        <p className="callout tone-error" role="alert">
-          {errorText(failed)}
-        </p>
-      )}
-      <button type="submit" aria-disabled={busy}>
-        {t("login.submit")}
-      </button>
+    <form className="login" onSubmit={submit}>
+      <Card>
+        <CardHeader>
+          <Heading level={1} size="md">
+            {t("login.title")}
+          </Heading>
+        </CardHeader>
+        <CardBody>
+          <Stack>
+            {lost && (
+              <Alert color="warn" live="assertive">
+                {t("login.lost")}
+              </Alert>
+            )}
+            <Field
+              label={t("login.key")}
+              description={t("login.help")}
+              isInvalid={wrongKey}
+              errorMessage={wrongKey && <span role="alert">{errorText(failed)}</span>}
+            >
+              <KeyInput ref={input} required autoFocus />
+            </Field>
+            {failed && !wrongKey && (
+              <Alert color="danger" live="assertive">
+                {errorText(failed)}
+              </Alert>
+            )}
+            <Button type="submit" loading={busy} disabledMode="aria">
+              {t("login.submit")}
+            </Button>
+          </Stack>
+        </CardBody>
+      </Card>
     </form>
   );
 }

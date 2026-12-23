@@ -1,4 +1,19 @@
-import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Alert,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  Checkbox,
+  EmptyState,
+  Field,
+  Heading,
+  NativeSelect,
+  Stack,
+  Text,
+  TextInput,
+} from "@develma/ui";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   afterChangeNotice,
   blockedReason,
@@ -6,6 +21,7 @@ import {
   confirmBlocked,
   type DialogState,
   expiryText,
+  type Input,
   inviteTitle,
   lastSeen,
   noticeAfterLink,
@@ -14,10 +30,11 @@ import {
   revokeNotice,
 } from "./accountsLogic";
 import { api, type ApiError } from "./api";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmDialog, FormDialog } from "./ConfirmDialog";
 import { errorText } from "./format";
 import { lang, t } from "./i18n/index.ts";
 import { LinkDialog } from "./LinkDialog";
+import { Hint, Loading, PageHead } from "./Page";
 import type {
   Accounts as List,
   InviteReply,
@@ -38,7 +55,6 @@ export function Accounts() {
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<DialogState | null>(null);
   const [link, setLink] = useState<Link | null>(null);
-  const noticeRef = useRef<HTMLParagraphElement>(null);
   const latest = useRef(0);
 
   /**
@@ -70,7 +86,7 @@ export function Accounts() {
 
   // 긴 목록 아래에서 누른 뒤에도 알림이 보인다. 창이 초점을 돌려준 뒤에 옮긴다.
   useEffect(() => {
-    if (notice && !open && !link) noticeRef.current?.focus();
+    if (notice && !open && !link) document.getElementById("accounts-notice")?.focus();
   }, [notice, open, link]);
 
   return (
@@ -81,7 +97,6 @@ export function Accounts() {
         busy={busy}
         failed={failed}
         notice={notice}
-        noticeRef={noticeRef}
         onRefresh={() => {
           if (busy) return;
           setNotice(null);
@@ -120,13 +135,12 @@ type ViewProps = {
   busy: boolean;
   failed: string | null;
   notice: string | null;
-  noticeRef?: Ref<HTMLParagraphElement>;
   onRefresh: () => void;
   onOpen: (dialog: DialogState) => void;
 };
 
 export function AccountsView(props: ViewProps) {
-  const { list, overview, busy, failed, notice, noticeRef, onRefresh, onOpen } = props;
+  const { list, overview, busy, failed, notice, onRefresh, onOpen } = props;
   const number = new Intl.NumberFormat(lang());
   const now = Date.now();
   const noInvite = blockedReason(overview, "sync");
@@ -138,10 +152,14 @@ export function AccountsView(props: ViewProps) {
     at === null ? lastSeen(now, at) : t("accounts.lastSeen", { when: lastSeen(now, at) });
 
   /** `of` 는 같은 이름의 단추가 여럿일 때 화면 낭독기가 가르는 대상이다. */
-  const button = (label: string, dialog: DialogState, of?: string, blocked?: string | null) => (
-    <button
-      type="button"
-      className="secondary"
+  const button = (
+    label: string,
+    dialog: DialogState,
+    { of, blocked, danger }: { of?: string; blocked?: string | null; danger?: boolean } = {},
+  ) => (
+    <Button
+      size={of === undefined ? "md" : "sm"}
+      color={danger ? "danger" : "neutral"}
       // 목록이 없으면 창이 뜨지 않는다.
       disabled={!list || !!blocked}
       aria-label={of === undefined ? undefined : `${label}: ${of}`}
@@ -153,116 +171,137 @@ export function AccountsView(props: ViewProps) {
       }}
     >
       {label}
-    </button>
+    </Button>
   );
 
   return (
-    <>
-      <div className="page-head">
-        <h1 tabIndex={-1}>{t("nav.accounts")}</h1>
-        <div className="actions">
-          {button(t("accounts.createInvite"), { kind: "invite" }, undefined, noInvite)}
-          {button(t("accounts.createAccount"), { kind: "account" })}
-          <button type="button" className="secondary" onClick={onRefresh} aria-disabled={busy}>
-            {t("overview.refresh")}
-          </button>
-        </div>
-      </div>
+    <Stack>
+      <PageHead title={t("nav.accounts")}>
+        {button(t("accounts.createInvite"), { kind: "invite" }, { blocked: noInvite })}
+        {button(t("accounts.createAccount"), { kind: "account" })}
+        <Button color="neutral" onClick={onRefresh} disabled={busy} disabledMode="aria">
+          {t("overview.refresh")}
+        </Button>
+      </PageHead>
       {failed && (
-        <p className="callout tone-error" role="alert">
+        <Alert color="danger" live="assertive">
           {errorText(failed)}
-        </p>
+        </Alert>
       )}
       {notice && (
-        <p ref={noticeRef} tabIndex={-1} className="callout tone-warn" role="status">
+        <Alert id="accounts-notice" tabIndex={-1} color="warn" live="polite">
           {notice}
-        </p>
+        </Alert>
       )}
       {reasons.length > 0 && (
-        <div className="callout tone-info" id="blocked">
+        <Alert color="info" id="blocked">
           {reasons.map((reason) => (
-            <p key={reason}>{reason}</p>
+            <Text as="p" key={reason} color="inherit">
+              {reason}
+            </Text>
           ))}
-        </div>
+        </Alert>
       )}
-      {!list && busy && <p className="hint">{t("app.loading")}</p>}
+      {!list && busy && <Loading />}
       {list && (
         <>
-          {list.accounts.length === 0 && <p className="hint">{t("accounts.empty")}</p>}
-          <div className="stack">
-            {list.accounts.map((account) => (
-              <section className="card" key={account.id}>
-                <h2>
+          {list.accounts.length === 0 && <EmptyState size="sm" variant="outlined" title={t("accounts.empty")} />}
+          {list.accounts.map((account) => (
+            <Card key={account.id}>
+              <CardHeader>
+                <Heading level={2} size="title">
                   <bdi>{account.name}</bdi>
-                </h2>
-                <ul className="facts">
-                  <li>{t("accounts.devices", { count: number.format(account.devices.length) })}</li>
-                  <li>{t(account.relay_enabled ? "accounts.relayAllowed" : "accounts.relayBlocked")}</li>
-                  <li>{seen(account.last_seen_at)}</li>
-                  <li>{t(account.has_recovery_key ? "accounts.hasRecovery" : "accounts.noRecovery")}</li>
-                  <li>{t("accounts.rows", { count: number.format(account.rows) })}</li>
-                </ul>
-                {account.devices.length === 0 ? (
-                  <p className="hint">{t("accounts.noDevices")}</p>
-                ) : (
-                  <ul className="rows">
-                    {account.devices.map((device) => (
-                      <li key={device.id}>
-                        <div className="what">
-                          <bdi>{device.name}</bdi>
-                          <span className="hint">
-                            {t(device.access === "full" ? "accounts.full" : "accounts.relayOnly")} ·{" "}
-                            {seen(device.last_seen_at)}
-                          </span>
-                        </div>
-                        <div className="actions">
-                          {canMove(device, list.accounts) &&
-                            button(t("accounts.move"), { kind: "move", account, device }, device.name)}
-                          {button(t("accounts.revoke"), { kind: "revoke", account, device }, device.name)}
-                        </div>
-                      </li>
-                    ))}
+                </Heading>
+              </CardHeader>
+              <CardBody>
+                <Stack gap="sm">
+                  <ul className="facts">
+                    <li>{t("accounts.devices", { count: number.format(account.devices.length) })}</li>
+                    <li>{t(account.relay_enabled ? "accounts.relayAllowed" : "accounts.relayBlocked")}</li>
+                    <li>{seen(account.last_seen_at)}</li>
+                    <li>{t(account.has_recovery_key ? "accounts.hasRecovery" : "accounts.noRecovery")}</li>
+                    <li>{t("accounts.rows", { count: number.format(account.rows) })}</li>
                   </ul>
-                )}
-                <div className="actions">
-                  {button(t("accounts.rename"), { kind: "rename", account }, account.name)}
-                  {account.relay_enabled
-                    ? button(t("accounts.relayOff"), { kind: "relayOff", account }, account.name)
-                    : button(t("accounts.relayOn"), { kind: "relayOn", account }, account.name)}
-                  {button(t("accounts.relayDevice"), { kind: "relayDevice", account }, account.name, noDevice)}
-                  {account.has_recovery_key &&
-                    button(t("accounts.recovery"), { kind: "recovery", account }, account.name, noInvite)}
-                  {button(t("accounts.delete"), { kind: "delete", account }, account.name)}
-                </div>
-              </section>
-            ))}
-          </div>
-          <section className="card invites">
-            <h2>{t("accounts.invites")}</h2>
-            {list.invites.length === 0 ? (
-              <p className="hint">{t("accounts.noInvites")}</p>
-            ) : (
-              <ul className="rows">
-                {list.invites.map((invite) => {
-                  const title = inviteTitle(invite, list.accounts);
-                  return (
-                    <li key={invite.id}>
-                      <div className="what">
-                        <bdi>{title}</bdi>
-                        <span className="hint">{expiryText(now, invite)}</span>
-                      </div>
-                      <div className="actions">
-                        {button(t("accounts.delete"), { kind: "deleteInvite", invite }, title)}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+                  {account.devices.length === 0 ? (
+                    <Hint>{t("accounts.noDevices")}</Hint>
+                  ) : (
+                    <ul className="rows">
+                      {account.devices.map((device) => (
+                        <li key={device.id}>
+                          <div className="what">
+                            <bdi>{device.name}</bdi>
+                            <Text size="sm" color="muted">
+                              {t(device.access === "full" ? "accounts.full" : "accounts.relayOnly")} ·{" "}
+                              {seen(device.last_seen_at)}
+                            </Text>
+                          </div>
+                          <Stack direction="row" gap="sm" wrap>
+                            {canMove(device, list.accounts) &&
+                              button(t("accounts.move"), { kind: "move", account, device }, { of: device.name })}
+                            {button(
+                              t("accounts.revoke"),
+                              { kind: "revoke", account, device },
+                              { of: device.name, danger: true },
+                            )}
+                          </Stack>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <Stack direction="row" gap="sm" wrap>
+                    {button(t("accounts.rename"), { kind: "rename", account }, { of: account.name })}
+                    {account.relay_enabled
+                      ? button(t("accounts.relayOff"), { kind: "relayOff", account }, { of: account.name })
+                      : button(t("accounts.relayOn"), { kind: "relayOn", account }, { of: account.name })}
+                    {button(
+                      t("accounts.relayDevice"),
+                      { kind: "relayDevice", account },
+                      { of: account.name, blocked: noDevice },
+                    )}
+                    {account.has_recovery_key &&
+                      button(
+                        t("accounts.recovery"),
+                        { kind: "recovery", account },
+                        { of: account.name, blocked: noInvite },
+                      )}
+                    {button(t("accounts.delete"), { kind: "delete", account }, { of: account.name, danger: true })}
+                  </Stack>
+                </Stack>
+              </CardBody>
+            </Card>
+          ))}
+          <Card>
+            <CardHeader>
+              <Heading level={2} size="title">
+                {t("accounts.invites")}
+              </Heading>
+            </CardHeader>
+            <CardBody>
+              {list.invites.length === 0 ? (
+                <Hint>{t("accounts.noInvites")}</Hint>
+              ) : (
+                <ul className="rows">
+                  {list.invites.map((invite) => {
+                    const title = inviteTitle(invite, list.accounts);
+                    return (
+                      <li key={invite.id}>
+                        <div className="what">
+                          <bdi>{title}</bdi>
+                          <Text size="sm" color="muted">
+                            {expiryText(now, invite)}
+                          </Text>
+                        </div>
+                        {button(t("accounts.delete"), { kind: "deleteInvite", invite }, { of: title, danger: true })}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </CardBody>
+          </Card>
         </>
       )}
-    </>
+    </Stack>
   );
 }
 
@@ -277,172 +316,195 @@ type DialogProps = {
 
 /** 창 하나의 입력과 요청. 입력은 창과 함께 사라진다. */
 export function AccountDialog({ open, list, onClose, onDone, onLink }: DialogProps) {
-  const others = list.accounts.filter((a) => !("account" in open) || a.id !== open.account.id);
-  const [name, setName] = useState(open.kind === "rename" ? open.account.name : "");
-  const [relay, setRelay] = useState(true);
-  const [days, setDays] = useState("7");
-  const [target, setTarget] = useState(others[0]?.id ?? "");
-  const input = { name, relay, days, target };
+  const [input, setInput] = useState<Input>(() => ({
+    name: open.kind === "rename" ? open.account.name : "",
+    relay: true,
+    days: "7",
+    target: othersOf(open, list)[0]?.id ?? "",
+  }));
 
   const send = <T,>() => {
     const { path, body } = requestFor(open, input);
     return api.post<T>(path, body);
   };
-  const done = async () => {
-    await send();
-    await onDone();
-  };
   const linked = async (of: string, note: string | null = null) => {
     const reply = await send<InviteReply | RelayDeviceReply | LinkReply>();
     onLink({ title: `${t("link.title")} · ${of}`, reply, note });
   };
+  const onConfirm = async () => {
+    switch (open.kind) {
+      case "invite":
+        return linked(input.name.trim());
+      case "recovery":
+        return linked(open.account.name);
+      case "relayDevice":
+        return linked(input.name.trim(), relayDeviceNeedsRelay(open.account));
+      case "revoke":
+        return onDone(revokeNotice(open.device.name, await send<RevokeReply>()));
+      default:
+        await send();
+        return onDone();
+    }
+  };
 
-  const textField = (label: string) => (
-    <label className="field">
-      {label}
-      <input type="text" value={name} onChange={(e) => setName(e.target.value)} required autoComplete="off" />
-    </label>
+  const { title, confirmLabel, description, danger, fields } = askOf(open, list, input, (next) =>
+    setInput((now) => ({ ...now, ...next })),
+  );
+  const shared = { title, confirmLabel, blocked: confirmBlocked(open, input), onConfirm, onClose };
+  return description === undefined ? (
+    <FormDialog {...shared}>{fields}</FormDialog>
+  ) : (
+    <ConfirmDialog {...shared} description={description} danger={danger}>
+      {fields}
+    </ConfirmDialog>
+  );
+}
+
+const othersOf = (open: DialogState, list: List) =>
+  list.accounts.filter((a) => !("account" in open) || a.id !== open.account.id);
+
+/** `description` 이 있으면 묻는 창(`ConfirmDialog`), 없으면 입력 창(`FormDialog`)이다. */
+type Ask = { title: string; confirmLabel: string; description?: string; danger?: boolean; fields?: ReactNode };
+
+/** 창의 문구와 입력 칸. 창은 서버에서 그려지지 않아 시험은 이것을 본다. */
+export function askOf(open: DialogState, list: List, input: Input, set: (next: Partial<Input>) => void): Ask {
+  const nameField = (label: string) => (
+    <Field label={label}>
+      <TextInput value={input.name} onChange={(e) => set({ name: e.target.value })} required autoComplete="off" autoFocus />
+    </Field>
   );
   const relayField = (
-    <label className="check">
-      <input type="checkbox" checked={relay} onChange={(e) => setRelay(e.target.checked)} />
+    <Checkbox isSelected={input.relay} onChange={(relay) => set({ relay })}>
       {t("accounts.allowRelay")}
-    </label>
+    </Checkbox>
   );
-  const daysField = (
-    <label className="field">
-      {t("accounts.days")}
-      <input type="number" min={1} max={90} value={days} onChange={(e) => setDays(e.target.value)} required />
-    </label>
-  );
-
-  const shell = (
-    title: string,
-    confirmLabel: string,
-    onConfirm: () => Promise<void>,
-    children: ReactNode,
-    danger = false,
-  ) => (
-    <ConfirmDialog
-      title={title}
-      confirmLabel={confirmLabel}
-      danger={danger}
-      blocked={confirmBlocked(open, input)}
-      onClose={onClose}
-      onConfirm={onConfirm}
-    >
-      {children}
-    </ConfirmDialog>
+  const daysField = (autoFocus = false) => (
+    <Field label={t("accounts.days")}>
+      <TextInput
+        type="number"
+        min={1}
+        max={90}
+        value={input.days}
+        onChange={(e) => set({ days: e.target.value })}
+        required
+        autoFocus={autoFocus}
+      />
+    </Field>
   );
   const create = t("accounts.create");
 
   switch (open.kind) {
     case "invite":
-      return shell(
-        t("accounts.createInvite"),
-        create,
-        () => linked(name.trim()),
-        <>
-          {textField(t("accounts.name"))}
-          {relayField}
-          {daysField}
-        </>,
-      );
+      return {
+        title: t("accounts.createInvite"),
+        confirmLabel: create,
+        fields: (
+          <>
+            {nameField(t("accounts.name"))}
+            {relayField}
+            {daysField()}
+          </>
+        ),
+      };
     case "account":
-      return shell(
-        t("accounts.createAccount"),
-        create,
-        done,
-        <>
-          {textField(t("accounts.name"))}
-          {relayField}
-        </>,
-      );
+      return {
+        title: t("accounts.createAccount"),
+        confirmLabel: create,
+        fields: (
+          <>
+            {nameField(t("accounts.name"))}
+            {relayField}
+          </>
+        ),
+      };
     case "rename":
-      return shell(t("accounts.rename"), t("accounts.save"), done, textField(t("accounts.name")));
+      return {
+        title: t("accounts.rename"),
+        confirmLabel: t("accounts.save"),
+        fields: nameField(t("accounts.name")),
+      };
     case "relayOn":
-      return shell(
-        t("accounts.relayOnTitle", { name: open.account.name }),
-        t("accounts.relayOn"),
-        done,
-        <p>{t("accounts.relayOnBody")}</p>,
-      );
+      return {
+        title: t("accounts.relayOnTitle", { name: open.account.name }),
+        confirmLabel: t("accounts.relayOn"),
+        description: t("accounts.relayOnBody"),
+      };
     case "relayOff":
-      return shell(
-        t("accounts.relayOffTitle", { name: open.account.name }),
-        t("accounts.relayOff"),
-        done,
-        <p>{t("accounts.relayOffBody", { count: open.account.devices.length })}</p>,
-        true,
-      );
+      return {
+        title: t("accounts.relayOffTitle", { name: open.account.name }),
+        confirmLabel: t("accounts.relayOff"),
+        description: t("accounts.relayOffBody", { count: open.account.devices.length }),
+        danger: true,
+      };
     case "recovery":
-      return shell(
-        t("accounts.recovery"),
-        create,
-        () => linked(open.account.name),
-        <>
-          <p>{t("accounts.recoveryBody", { name: open.account.name })}</p>
-          {daysField}
-        </>,
-      );
+      return {
+        title: t("accounts.recovery"),
+        confirmLabel: create,
+        fields: (
+          <>
+            <Text as="p">{t("accounts.recoveryBody", { name: open.account.name })}</Text>
+            {daysField(true)}
+          </>
+        ),
+      };
     case "relayDevice": {
       const note = relayDeviceNeedsRelay(open.account);
-      return shell(
-        t("accounts.relayDevice"),
-        create,
-        () => linked(name.trim(), note),
-        <>
-          {note && <p className="callout tone-warn">{note}</p>}
-          {textField(t("accounts.deviceName"))}
-        </>,
-      );
+      return {
+        title: t("accounts.relayDevice"),
+        confirmLabel: create,
+        fields: (
+          <>
+            {note && <Alert color="warn">{note}</Alert>}
+            {nameField(t("accounts.deviceName"))}
+          </>
+        ),
+      };
     }
     case "delete":
-      return shell(
-        t("accounts.deleteTitle", { name: open.account.name }),
-        t("accounts.delete"),
-        done,
-        <>
-          <p>{t("accounts.deleteBody", { count: open.account.devices.length, rows: open.account.rows })}</p>
-          {/* 이름의 이어진 공백까지 그대로 보여야 똑같이 넣는다. */}
-          <p className="exact">
-            <bdi>{open.account.name}</bdi>
-          </p>
-          {textField(t("accounts.deleteConfirm"))}
-        </>,
-        true,
-      );
+      return {
+        title: t("accounts.deleteTitle", { name: open.account.name }),
+        confirmLabel: t("accounts.delete"),
+        description: t("accounts.deleteBody", { count: open.account.devices.length, rows: open.account.rows }),
+        danger: true,
+        fields: (
+          <>
+            {/* 이름의 이어진 공백까지 그대로 보여야 똑같이 넣는다. */}
+            <Text as="p" weight="bold">
+              <bdi className="exact">{open.account.name}</bdi>
+            </Text>
+            {nameField(t("accounts.deleteConfirm"))}
+          </>
+        ),
+      };
     case "move":
-      return shell(
-        `${t("accounts.move")} · ${open.device.name}`,
-        t("accounts.move"),
-        done,
-        <label className="field">
-          {t("accounts.moveTo")}
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            {others.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>,
-      );
+      return {
+        title: `${t("accounts.move")} · ${open.device.name}`,
+        confirmLabel: t("accounts.move"),
+        fields: (
+          <Field label={t("accounts.moveTo")}>
+            <NativeSelect value={input.target} onChange={(e) => set({ target: e.target.value })} autoFocus>
+              {othersOf(open, list).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+        ),
+      };
     case "revoke":
-      return shell(
-        t("accounts.revokeTitle", { name: open.device.name }),
-        t("accounts.revoke"),
-        async () => onDone(revokeNotice(open.device.name, await send<RevokeReply>())),
-        <p>{t(open.device.access === "full" ? "accounts.revokeFull" : "accounts.revokeRelay")}</p>,
-        true,
-      );
+      return {
+        title: t("accounts.revokeTitle", { name: open.device.name }),
+        confirmLabel: t("accounts.revoke"),
+        description: t(open.device.access === "full" ? "accounts.revokeFull" : "accounts.revokeRelay"),
+        danger: true,
+      };
     case "deleteInvite":
-      return shell(
-        t("accounts.inviteDeleteTitle", { name: inviteTitle(open.invite, list.accounts) }),
-        t("accounts.delete"),
-        done,
-        <p>{t("accounts.inviteDeleteBody")}</p>,
-        true,
-      );
+      return {
+        title: t("accounts.inviteDeleteTitle", { name: inviteTitle(open.invite, list.accounts) }),
+        confirmLabel: t("accounts.delete"),
+        description: t("accounts.inviteDeleteBody"),
+        danger: true,
+      };
   }
 }

@@ -40,7 +40,7 @@ function render(state: State, open: string | null = null, lang: "ko" | "en" = "k
 }
 
 const count = (html: string, text: string) => html.split(text).length - 1;
-const button = (html: string, label: string) => new RegExp(`<button[^>]*>${label}</button>`).exec(html)?.[0];
+const button = (html: string, label: string) => new RegExp(`<button[^>]*><span[^>]*>${label}</span></button>`).exec(html)?.[0];
 const editFirst = (s: State, field: string, value: unknown) =>
   reduceRelay(s, {
     type: "edit",
@@ -210,12 +210,12 @@ test("버린 새 키: 새 항목에도 「키를 쓰지 않음」이 보이고 �
   const s = reduceRelay(added, { type: "edit", draft: { ...added.draft!, llm: [moved] } });
   const html = render(s, moved.uid);
   assert.ok(html.includes(t("relayScreen.issue.reenterKey")));
-  assert.ok(html.includes("키를 쓰지 않음</label>"));
+  assert.ok(html.includes("키를 쓰지 않음</span></label>"));
   assert.ok(!html.includes(t("relayScreen.keyHidden")));
   const fresh = newItem("llm", s.draft!);
   const discarded = setField({ ...fresh, newKey: "sk" }, "base_url", "http://10.0.0.3/v1");
   const n = reduceRelay(s, { type: "edit", draft: { ...s.draft!, llm: [discarded] } });
-  assert.ok(render(n, discarded.uid).includes("키를 쓰지 않음</label>"));
+  assert.ok(render(n, discarded.uid).includes("키를 쓰지 않음</span></label>"));
 });
 
 test("저장의 답을 못 받으면 저장됐을 수 있다고 알리고 다시 읽게 한다", () => {
@@ -261,6 +261,6 @@ test("자리만 있는 시험 거절은 빈 code 를 그리지 않는다", () =>
     const item = s.draft!.llm[1];
     s = reduceRelay(s, { type: "testing", item });
     s = reduceRelay(s, { type: "tested", item, failure: { code, places: locate(["llm[0]"], { stt: [item], llm: [item] }) } });
-    assert.ok(!render(s).includes("<code></code>"), code);
+    assert.doesNotMatch(render(s), /<code[^>]*><\/code>/, code);
   }
 });

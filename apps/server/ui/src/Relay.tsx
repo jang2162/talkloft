@@ -1,9 +1,25 @@
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  Code,
+  DescriptionItem,
+  DescriptionList,
+  EmptyState,
+  Heading,
+  Stack,
+  Text,
+} from "@develma/ui";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { oneAtATime } from "./accountsLogic";
 import { api } from "./api";
 import { ConfirmDialog, failureOf } from "./ConfirmDialog";
 import { errorText, relaySummary } from "./format";
 import { t } from "./i18n/index.ts";
+import { alertColor, badgeColor, Hint, Loading, PageHead } from "./Page";
 import {
   type Draft,
   isDirty,
@@ -108,6 +124,7 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
       {asking === "reload" && (
         <ConfirmDialog
           title={t("reload.title")}
+          description={t("reload.body")}
           confirmLabel={t("reload.go")}
           danger
           onClose={() => setAsking(null)}
@@ -115,28 +132,25 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
             setAsking(null);
             await load();
           }}
-        >
-          <p>{t("reload.body")}</p>
-        </ConfirmDialog>
+        />
       )}
       {asking === "restore" && view?.previous && (
         <ConfirmDialog
           title={t("relayScreen.restoreTitle")}
+          description={t("relayScreen.restoreBody")}
           confirmLabel={t("relayScreen.restoreGo")}
           danger
           onClose={() => setAsking(null)}
           onConfirm={restore}
         >
-          <p>{t("relayScreen.restoreBody")}</p>
-          <dl>
+          <DescriptionList size="sm">
             {ROLES.map((role) => (
-              <div className="pair" key={role}>
-                <dt>{t(`relayScreen.${role}`)}</dt>
-                <dd>{view.previous![role].join(", ") || t("relayScreen.none")}</dd>
-              </div>
+              <DescriptionItem key={role} term={t(`relayScreen.${role}`)}>
+                {view.previous![role].join(", ") || t("relayScreen.none")}
+              </DescriptionItem>
             ))}
-          </dl>
-          {dirty && <p className="callout tone-warn">{t("relayScreen.restoreLost")}</p>}
+          </DescriptionList>
+          {dirty && <Alert color="warn">{t("relayScreen.restoreLost")}</Alert>}
         </ConfirmDialog>
       )}
     </>
@@ -182,20 +196,19 @@ export function RelayScreen(props: ScreenProps) {
   const off = loadFailed === "relay_off";
 
   return (
-    <>
-      <div className="page-head">
-        <h1 tabIndex={-1}>
-          {t("nav.relay")} {summary && <span className={`badge tone-${summary.tone}`}>{summary.label}</span>}
-        </h1>
+    <Stack>
+      <PageHead
+        title={t("nav.relay")}
+        badge={summary && <Badge color={badgeColor[summary.tone]}>{summary.label}</Badge>}
+      >
         {!off && (
-          <div className="actions">
-            <button type="button" className="secondary" onClick={onRefresh} aria-disabled={loading || saving}>
+          <>
+            <Button color="neutral" onClick={onRefresh} disabled={loading || saving} disabledMode="aria">
               {t("overview.refresh")}
-            </button>
+            </Button>
             {view && (
-              <button
-                type="button"
-                className="secondary"
+              <Button
+                color="neutral"
                 disabled={!view.previous}
                 aria-describedby={view.previous ? undefined : "no-previous"}
                 onClick={(e) => {
@@ -204,130 +217,147 @@ export function RelayScreen(props: ScreenProps) {
                 }}
               >
                 {t("relayScreen.restore")}
-              </button>
+              </Button>
             )}
             {view?.editable && (
-              <button type="button" onClick={() => !saveOff && onSave()} aria-disabled={saveOff}>
+              <Button onClick={onSave} loading={saving} disabled={saveOff} disabledMode="aria">
                 {t("relayScreen.save")}
-              </button>
+              </Button>
             )}
-          </div>
+          </>
         )}
-      </div>
+      </PageHead>
       {loadFailed && (
-        <p className={`callout tone-${off ? "info" : "error"}`} role={off ? undefined : "alert"}>
+        <Alert color={off ? "info" : "danger"} live={off ? undefined : "assertive"}>
           {errorText(loadFailed)}
-        </p>
+        </Alert>
       )}
-      {!view && loading && <p className="hint">{t("app.loading")}</p>}
+      {!view && loading && <Loading />}
       {view && draft && !off && (
         <>
           {notice && (
-            <p id="relay-result" tabIndex={-1} className="callout tone-ok" role="status">
+            <Alert id="relay-result" tabIndex={-1} color="success" live="polite">
               {t(`relayScreen.${notice}`)}
-            </p>
+            </Alert>
           )}
           {failure && (
-            <div id="relay-result" tabIndex={-1} className="callout tone-error" role="alert">
-              <p>{failure.code === "network" ? t("relayScreen.saveUnknown") : errorText(failure.code)}</p>
-              {(failure.code === "stale" || failure.code === "network") && (
-                <button type="button" className="secondary" onClick={onRefresh}>
-                  {t("relayScreen.reload")}
-                </button>
-              )}
+            <Alert
+              id="relay-result"
+              tabIndex={-1}
+              color="danger"
+              live="assertive"
+              action={
+                (failure.code === "stale" || failure.code === "network") && (
+                  <Button size="sm" color="neutral" onClick={onRefresh}>
+                    {t("relayScreen.reload")}
+                  </Button>
+                )
+              }
+            >
+              {failure.code === "network" ? t("relayScreen.saveUnknown") : errorText(failure.code)}
               {failure.places.length > 0 && (
-                <ul>
+                <ul className="problems">
                   {failure.places.map((place, i) => (
                     <li key={i}>
                       {place.role && <>{placeName(place)} </>}
-                      <code>{place.line}</code>{" "}
+                      <Code size="sm" color="inherit">
+                        {place.line}
+                      </Code>{" "}
                       {place.uid && draft[place.role!].some((item) => item.uid === place.uid) && (
-                        <button type="button" className="secondary" onClick={() => onGoto(place.uid!)}>
+                        <Button size="sm" color="neutral" onClick={() => onGoto(place.uid!)}>
                           {t("relayScreen.goto")}
-                        </button>
+                        </Button>
                       )}
                     </li>
                   ))}
                 </ul>
               )}
-            </div>
+            </Alert>
           )}
-          {!view.editable && <p className="callout tone-warn">{t("relayScreen.notEditable")}</p>}
-          {!view.previous && (
-            <p className="hint" id="no-previous">
-              {t("relayScreen.noPrevious")}
-            </p>
-          )}
+          {!view.editable && <Alert color="warn">{t("relayScreen.notEditable")}</Alert>}
+          {!view.previous && <Hint id="no-previous">{t("relayScreen.noPrevious")}</Hint>}
           {(view.state === "invalid" || view.state === "missing_keys") && (
-            <div className={`callout tone-${summary!.tone}`}>
-              {view.state === "missing_keys" && <p>{t("relay.hint.missing_keys")}</p>}
-              <ul>
+            <Alert color={alertColor[summary!.tone]}>
+              {view.state === "missing_keys" && t("relay.hint.missing_keys")}
+              <ul className="problems">
                 {locate(view.problems, {
                   stt: view.stt.map((entry) => entry.id),
                   llm: view.llm.map((entry) => entry.id),
                 }).map((place, i) => (
                   <li key={i}>
                     {place.role && <>{placeName(place)} </>}
-                    <code>{place.line}</code>
+                    <Code size="sm" color="inherit">
+                      {place.line}
+                    </Code>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Alert>
           )}
-          {dirty && <p className="callout tone-info">{t("relayScreen.unsaved")}</p>}
+          {dirty && <Alert color="info">{t("relayScreen.unsaved")}</Alert>}
           {pending.length > 0 && (
-            <div className="callout tone-warn">
-              <p>{t("relayScreen.blocked")}</p>
-              <ul>
+            <Alert color="warn">
+              {t("relayScreen.blocked")}
+              <ul className="problems">
                 {pending.map(({ role, index, item, issue }) => (
                   <li key={`${item.uid}-${issue}`}>
                     {t("relayScreen.place", { role: t(`relayScreen.${role}`), n: index + 1, id: item.id })}:{" "}
                     {t(issueText(savedOf(view!, role, item), item, issue))}{" "}
-                    <button type="button" className="secondary" onClick={() => onGoto(item.uid)}>
+                    <Button size="sm" color="neutral" onClick={() => onGoto(item.uid)}>
                       {t("relayScreen.goto")}
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Alert>
           )}
-          {checking && <p className="hint">{t("relayScreen.checkingHint")}</p>}
+          {checking && <Hint>{t("relayScreen.checkingHint")}</Hint>}
           {view.editable && (
             // `inert`: 읽거나 저장하는 동안의 편집은 답이 덮는다.
-            <div className="stack" inert={loading || saving}>
+            <Stack inert={loading || saving}>
               {ROLES.map((role) => (
-                <section className="card" key={role}>
-                  <h2 tabIndex={-1}>{t(`relayScreen.${role}`)}</h2>
-                  <p className="hint">{t("relayScreen.order")}</p>
-                  {draft[role].length === 0 ? (
-                    <p className="hint">{t("relayScreen.empty")}</p>
-                  ) : (
-                    <ol className="rows">
-                      {draft[role].map((item, index) => (
-                        <UpstreamRow key={item.uid} {...props} role={role} item={item} index={index} />
-                      ))}
-                    </ol>
-                  )}
-                  <div className="actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={`${t("relayScreen.add")}: ${t(`relayScreen.${role}`)}`}
-                      onClick={() => {
-                        const item = newItem(role, draft);
-                        onEdit({ ...draft, [role]: [...draft[role], item] });
-                        onGoto(item.uid);
-                      }}
-                    >
-                      {t("relayScreen.add")}
-                    </button>
-                  </div>
-                </section>
+                <Card key={role}>
+                  <CardHeader>
+                    <Heading level={2} size="title" id={`list-${role}`} tabIndex={-1}>
+                      {t(`relayScreen.${role}`)}
+                    </Heading>
+                    <Text size="sm" color="muted">
+                      {t("relayScreen.order")}
+                    </Text>
+                  </CardHeader>
+                  <CardBody>
+                    <Stack gap="sm">
+                      {draft[role].length === 0 ? (
+                        <EmptyState size="sm" title={t("relayScreen.empty")} />
+                      ) : (
+                        <ol className="rows">
+                          {draft[role].map((item, index) => (
+                            <UpstreamRow key={item.uid} {...props} role={role} item={item} index={index} />
+                          ))}
+                        </ol>
+                      )}
+                      <Stack direction="row">
+                        <Button
+                          size="sm"
+                          color="neutral"
+                          aria-label={`${t("relayScreen.add")}: ${t(`relayScreen.${role}`)}`}
+                          onClick={() => {
+                            const item = newItem(role, draft);
+                            onEdit({ ...draft, [role]: [...draft[role], item] });
+                            onGoto(item.uid);
+                          }}
+                        >
+                          {t("relayScreen.add")}
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </CardBody>
+                </Card>
               ))}
-            </div>
+            </Stack>
           )}
         </>
       )}
-    </>
+    </Stack>
   );
 }

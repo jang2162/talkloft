@@ -1,5 +1,5 @@
 import { Alert, Button, Card, CardBody, CardHeader, Field, Heading, Stack } from "@develma/ui";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, ApiError, sendKey } from "./api";
 import { errorText } from "./format";
 import { t } from "./i18n/index.ts";
@@ -11,6 +11,9 @@ export function Login({ onLogin, lost = false }: { onLogin: () => void; lost?: b
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const wrongKey = failed === "bad_key";
+
+  // `autoFocus` 는 너무 이르다. 창에서 로그인이 끊기면 그때까지 화면이 `inert` 라 초점을 받지 못한다.
+  useEffect(() => input.current?.focus(), []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -47,7 +50,7 @@ export function Login({ onLogin, lost = false }: { onLogin: () => void; lost?: b
               isInvalid={wrongKey}
               errorMessage={wrongKey && <span role="alert">{errorText(failed)}</span>}
             >
-              <KeyInput ref={input} required autoFocus />
+              <KeyInput ref={input} required />
             </Field>
             {failed && !wrongKey && (
               <Alert color="danger" live="assertive">

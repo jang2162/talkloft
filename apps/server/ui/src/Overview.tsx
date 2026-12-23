@@ -93,9 +93,8 @@ export function OverviewView({ data, busy, failed, onRefresh }: Props) {
           <Card>
             <CardHeader>
               <Heading level={2} size="title">
-                {t("overview.relay")}
+                {t("overview.relay")} <Badge color={badgeColor[relay.tone]}>{relay.label}</Badge>
               </Heading>
-              <Badge color={badgeColor[relay.tone]}>{relay.label}</Badge>
             </CardHeader>
             <CardBody>
               <Stack gap="sm">

@@ -347,10 +347,10 @@ export function AccountDialog({ open, list, onClose, onDone, onLink }: DialogPro
     }
   };
 
-  const { title, confirmLabel, description, danger, fields } = askOf(open, list, input, (next) =>
+  const { description, danger, fields, ...ask } = askOf(open, list, input, (next) =>
     setInput((now) => ({ ...now, ...next })),
   );
-  const shared = { title, confirmLabel, blocked: confirmBlocked(open, input), onConfirm, onClose };
+  const shared = { ...ask, onConfirm, onClose };
   return description === undefined ? (
     <FormDialog {...shared}>{fields}</FormDialog>
   ) : (
@@ -364,7 +364,14 @@ const othersOf = (open: DialogState, list: List) =>
   list.accounts.filter((a) => !("account" in open) || a.id !== open.account.id);
 
 /** `description` 이 있으면 묻는 창(`ConfirmDialog`), 없으면 입력 창(`FormDialog`)이다. */
-type Ask = { title: string; confirmLabel: string; description?: string; danger?: boolean; fields?: ReactNode };
+type Ask = {
+  title: string;
+  confirmLabel: string;
+  blocked?: boolean;
+  description?: string;
+  danger?: boolean;
+  fields?: ReactNode;
+};
 
 /** 창의 문구와 입력 칸. 창은 서버에서 그려지지 않아 시험은 이것을 본다. */
 export function askOf(open: DialogState, list: List, input: Input, set: (next: Partial<Input>) => void): Ask {
@@ -466,6 +473,7 @@ export function askOf(open: DialogState, list: List, input: Input, set: (next: P
         confirmLabel: t("accounts.delete"),
         description: t("accounts.deleteBody", { count: open.account.devices.length, rows: open.account.rows }),
         danger: true,
+        blocked: confirmBlocked(open, input),
         fields: (
           <>
             {/* 이름의 이어진 공백까지 그대로 보여야 똑같이 넣는다. */}
@@ -480,6 +488,7 @@ export function askOf(open: DialogState, list: List, input: Input, set: (next: P
       return {
         title: `${t("accounts.move")} · ${open.device.name}`,
         confirmLabel: t("accounts.move"),
+        blocked: confirmBlocked(open, input),
         fields: (
           <Field label={t("accounts.moveTo")}>
             <NativeSelect value={input.target} onChange={(e) => set({ target: e.target.value })} autoFocus>

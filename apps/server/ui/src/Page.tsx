@@ -17,14 +17,11 @@ type PageHeadProps = { title: string; badge?: ReactNode; children?: ReactNode };
 export function PageHead({ title, badge, children }: PageHeadProps) {
   return (
     <Stack direction="row" justify="between" align="center" gap="sm" wrap>
-      <Stack direction="row" align="center" gap="sm" wrap>
-        <Heading level={1} size="md">
-          <span className="focus-title" tabIndex={-1}>
-            {title}
-          </span>
-        </Heading>
-        {badge}
-      </Stack>
+      <Heading level={1} size="md">
+        <span className="focus-title" tabIndex={-1}>
+          {title} {badge}
+        </span>
+      </Heading>
       {children && (
         <Stack direction="row" gap="sm" wrap>
           {children}

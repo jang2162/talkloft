@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { test } from "node:test";
-import { confirmBlocked, type DialogState } from "./accountsLogic.ts";
+import type { DialogState } from "./accountsLogic.ts";
 import type { Account, Accounts, Overview } from "./types.ts";
 
 register("./test/tsx-hooks.mjs", import.meta.url);
@@ -71,7 +71,7 @@ test("개요: 꺼진 역할은 꺼졌다고 보이고 릴레이 상태도 함께
 test("개요: 주소가 없으면 넣을 값을 알리고, 실패는 alert 로 보인다", () => {
   const html = render("ko", overview({ data: { ...data, public_url: null }, failed: "network" }));
   assert.ok(html.includes(t("overview.noPublicUrl")));
-  assert.match(html, /role="alert".*서버에 닿지 못했습니다\./);
+  assert.match(html.slice(html.indexOf('role="alert"'), html.indexOf("<dl")), /서버에 닿지 못했습니다\./);
 });
 
 test("개요: 읽는 동안 새로 고침은 초점을 잃지 않게 aria-disabled 다", () => {
@@ -169,17 +169,18 @@ test("계정: 꺼진 역할과 없는 공개 주소는 링크 단추를 막고 �
 const blank = { name: "", relay: true, days: "7", target: "a2" };
 
 /** 창은 `document` 가 있어야 그려진다. 창에 들어가는 글과 입력 칸을 본다. */
-const dialog = (open: DialogState, lang: "ko" | "en" = "ko") => {
+const dialog = (open: DialogState, lang: "ko" | "en" = "ko", input = blank) => {
   setLang(lang);
-  const { title, confirmLabel, description, danger, fields } = askOf(open, list, blank, () => {});
-  return { danger, html: render(lang, createElement("div", null, title, description, fields, confirmLabel)) };
+  const { title, confirmLabel, description, danger, blocked, fields } = askOf(open, list, input, () => {});
+  return { description, danger, blocked, html: render(lang, createElement("div", null, title, description, fields, confirmLabel)) };
 };
 
 test("확인 창: 무엇이 끊기는지 적고, 계정 삭제는 이름을 넣기 전에 꺼져 있다", () => {
   const remove: DialogState = { kind: "delete", account: home };
   assert.ok(dialog(remove).html.includes("되돌릴 수 없습니다"));
   assert.ok(dialog(remove).html.includes("저장한 행 12개"));
-  assert.equal(confirmBlocked(remove, blank), true);
+  assert.equal(dialog(remove).blocked, true);
+  assert.equal(dialog(remove, "ko", { ...blank, name: longName }).blocked, false);
   const revoke = (at: number) => dialog({ kind: "revoke", account: home, device: home.devices[at] });
   assert.ok(revoke(0).html.includes(t("accounts.revokeFull")));
   assert.ok(revoke(1).html.includes(t("accounts.revokeRelay")));
@@ -237,7 +238,8 @@ test("계정: 알림은 초점을 받을 수 있는 status 다", () => {
 });
 
 test("릴레이 켜기도 확인 창을 거치고 요금을 알린다", () => {
-  const { html } = dialog({ kind: "relayOn", account: other });
+  const { html, description } = dialog({ kind: "relayOn", account: other });
+  assert.ok(description, "description 이 있어야 확인 창이다");
   assert.ok(html.includes("추론 서버를 쓰게 됩니다"));
   assert.ok(html.includes("요금이 들 수 있습니다"));
 });

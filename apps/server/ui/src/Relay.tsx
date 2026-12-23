@@ -321,7 +321,7 @@ export function RelayScreen(props: ScreenProps) {
                     <Heading level={2} size="title" id={`list-${role}`} tabIndex={-1}>
                       {t(`relayScreen.${role}`)}
                     </Heading>
-                    <Text size="sm" color="muted">
+                    <Text size="sm" color="muted" weight="regular">
                       {t("relayScreen.order")}
                     </Text>
                   </CardHeader>

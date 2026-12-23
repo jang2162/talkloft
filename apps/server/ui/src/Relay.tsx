@@ -69,9 +69,9 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
 
   useEffect(() => {
     if (!goto) return;
-    const row = document.getElementById(`item-${goto}`);
-    row?.focus();
-    row?.scrollIntoView({ block: "nearest" });
+    document.getElementById(`item-${goto}`)?.focus();
+    // 초점은 항목의 제목 줄로 가서, 그 아래 열린 폼은 화면 밖에 남을 수 있다.
+    document.getElementById(`form-${goto}`)?.scrollIntoView({ block: "nearest" });
     setGoto(null);
   }, [goto]);
 

@@ -264,7 +264,7 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
   );
 
   return (
-    <Stack gap="sm" className="upstream-form">
+    <Stack gap="sm" id={`form-${item.uid}`} className="upstream-form">
       <Field label={t("relayScreen.field.id")} description={t("relayScreen.idHint")}>
         <TextInput
           value={item.id}

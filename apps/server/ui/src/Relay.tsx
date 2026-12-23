@@ -20,7 +20,7 @@ import { api } from "./api";
 import { ConfirmDialog, failureOf } from "./ConfirmDialog";
 import { errorText, relaySummary } from "./format";
 import { t } from "./i18n/index.ts";
-import { alertColor, badgeColor, Hint, Loading, PageHead } from "./Page";
+import { alertColor, badgeColor, Hint, Loading, PageHead, pageTitle } from "./Page";
 import {
   type Draft,
   isDirty,
@@ -59,7 +59,10 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     dispatch({ type: "loading" });
     try {
       const next = await api.get<RelayView>("/api/relay");
-      if (turn === latest.current) dispatch({ type: "loaded", view: next });
+      if (turn !== latest.current) return;
+      // 새로 읽으면 거절 알림이 사라진다. 그 안의 「다시 읽기」에 있던 초점이 `body` 로 떨어지지 않게 먼저 옮긴다.
+      if (document.getElementById("relay-result")?.contains(document.activeElement)) pageTitle.current?.focus();
+      dispatch({ type: "loaded", view: next });
     } catch (error) {
       if (turn === latest.current) dispatch({ type: "loadFailed", code: failureOf(error).code });
     }

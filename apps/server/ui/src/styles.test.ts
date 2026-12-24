@@ -28,3 +28,10 @@ test("brand.css 는 `pnpm brand` 가 낸 그대로다", () => {
 test("react-aria 가 CSP 에 막힐 <style> 을 넣지 않게 하는 표시가 있다", () => {
   assert.match(read("../index.html"), /<meta id="react-aria-pressable-style" \/>/);
 });
+
+test("되돌릴 수 없는 확인 창의 입력에서 Enter 로 확인하게 켜지 않는다", () => {
+  const source = read("./ConfirmDialog.tsx");
+  assert.doesNotMatch(source, /confirmsOnEnter/);
+  // `danger` 가 아니면 Enter 가 확인이 된다.
+  assert.match(source, /tone=\{danger \? "danger" : "default"\}/);
+});

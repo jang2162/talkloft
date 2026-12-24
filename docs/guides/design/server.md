@@ -124,7 +124,7 @@
 - **모양:** 부품은 공개 npm 의 [`@develma/ui`](https://github.com/jang2162/develma-ui) 를 쓴다([D-98](../../adr/d-98-server-console-develma-ui.md)). 지금 판은 `apps/server/ui/package.json` 이 정본이다. 크기는 기본(`regular`)이고 터치 기기에서는 저절로 커진다. 밝은·어두운 모양은 시스템 설정을 따른다.
   - 색은 `src/brand.css` 이고 `pnpm --filter talkloft-server-ui brand` 가 강조색 둘에서 만든다. 손으로 고치지 않는다. `@develma/ui` 를 올리면 다시 만든다(시험이 견준다).
   - `src/styles.css` 에는 앱의 배치만 둔다. 부품의 모양을 덮지 않고, 레이어 밖에서 부품을 이기는 태그 선택자(`button` 등)를 쓰지 않는다.
-  - 묻는 창(`ConfirmDialog`)은 처음 초점이 「취소」(계정 삭제처럼 입력이 있으면 그 칸), 입력 창(`FormDialog`)은 첫 입력이다. 처리하는 동안 Esc 로 닫히지 않고, 닫히면 누른 단추로, 그 단추가 사라졌으면 화면 제목으로 초점이 간다.
+  - 묻는 창(`ConfirmDialog`)은 처음 초점이 「취소」(계정 삭제처럼 입력이 있으면 그 칸), 입력 창(`FormDialog`)은 첫 입력이다. 되돌릴 수 없는 일을 묻는 창은 그 칸에서 누른 Enter 로 확인하지 않는다(`confirmsOnEnter` 를 켜지 않는다). 입력 창은 Enter 로 보낸다. 처리하는 동안 Esc 로 닫히지 않고, 닫히면 누른 단추로, 그 단추가 사라졌으면 화면 제목으로 초점이 간다.
   - `toast`·`useConfirm` 은 `UIProvider` 가 있어야 뜬다. 지금은 쓰지 않아 두지 않는다(번들이 gzip 10KB 는다).
 - **CSP:** 인라인 `script`·`style` 과 `data:` 를 쓰지 않는다. 바깥 주소에서 받는 것이 없다. `index.html` 의 `<meta id="react-aria-pressable-style">` 는 react-aria 가 `<style>` 을 넣지 않게 하는 표시라 지우지 않는다. iPhone 에서 창을 열 때 넣는 `<style>` 하나는 서버의 머리가 그 내용의 해시로 허락한다. `unsafe-inline` 은 열지 않는다. react-aria 를 올려 그 내용이 바뀌면 화면 시험(`csp.test.ts`)이 새 해시를 알린다.
 - **개발:** 콘솔을 `TALKLOFT_ADMIN_LISTEN=127.0.0.1:8788` 로 띄우고 `pnpm --filter talkloft-server-ui dev` 를 연다(`/api` 를 콘솔로 넘긴다).

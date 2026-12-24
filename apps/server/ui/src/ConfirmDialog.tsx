@@ -58,6 +58,8 @@ export function ConfirmDialog({
       confirmLabel={confirmLabel}
       cancelLabel={t("dialog.cancel")}
       isConfirmDisabled={blocked}
+      // 계정 삭제는 이름을 똑같이 넣어야 단추가 켜진다. 그 칸의 Enter 도 확인이다(`danger` 의 기본은 아니다).
+      confirmsOnEnter
       onConfirm={onConfirm}
       errorMessage={(error) => <Failure failure={failureOf(error)} />}
       fallbackFocusRef={pageTitle}

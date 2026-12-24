@@ -1,5 +1,5 @@
 @layer properties, theme, base, legacy, ui, components, utilities;
-@layer ui.tokens, ui.theme, ui.reset, ui.components, ui.utilities;
+@layer ui.tokens, ui.theme, ui.reset, ui.components, ui.utilities, ui.join;
 
 @layer ui.theme {
 	:root,

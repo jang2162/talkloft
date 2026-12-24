@@ -1,3 +1,4 @@
+import { UIProvider } from "@develma/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -12,6 +13,9 @@ if (!root) {
 startLang();
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {/* 묻는 단추를 두 번 두드린 둘째 누름이 확인 창의 단추까지 누르지 않게 한다. 토스트는 쓰지 않는다. */}
+    <UIProvider toastRegion={false}>
+      <App />
+    </UIProvider>
   </StrictMode>,
 );

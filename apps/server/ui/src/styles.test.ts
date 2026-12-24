@@ -35,3 +35,7 @@ test("되돌릴 수 없는 확인 창의 입력에서 Enter 로 확인하게 켜
   // `danger` 가 아니면 Enter 가 확인이 된다.
   assert.match(source, /tone=\{danger \? "danger" : "default"\}/);
 });
+
+test("두 번 두드린 둘째 누름을 거르는 UIProvider 가 뿌리에 있다", () => {
+  assert.match(read("./main.tsx"), /<UIProvider toastRegion=\{false\}>\s*<App \/>/);
+});

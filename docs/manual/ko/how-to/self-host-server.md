@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/self-host-server.md @ Unreleased -->
+<!-- source: docs/manual/en/how-to/self-host-server.md @ v0.3.0 -->
 # 내 Talkloft 서버 띄우기
 
 서버 하나를 띄워 모든 Mac 의 설정을 같게 유지하고, 원하면 받아쓰기를 내 추론 서버에서 처리합니다. Docker 컨테이너를 돌릴 수 있는 사람을 위한 문서입니다.

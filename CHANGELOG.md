@@ -4,7 +4,7 @@ All notable changes to Talkloft are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-25
 
 ### Added
 
@@ -17,7 +17,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The admin console has a new look built on a shared design system. What it does has not changed.
 - The app sends a relay token only to the server that issued it. If the server address changes, even from an IP address to a name or from `http` to `https`, connect to the relay again.
 - Key names that start with `talkloft-sync-` or `relay_origin.` belong to the app and can no longer be used for API keys.
 - Sync now reports an error if the server address you connected with redirects to another address. Make that address answer directly, or disconnect each Mac and connect it again with the final address. See [Move sync to a new address](docs/manual/en/how-to/self-host-server.md#move-sync-to-a-new-address).
@@ -108,6 +107,7 @@ Built as a release draft on 2026-12-04 and not published. Everything here ships 
 - Opt-in update checks through GitHub Releases. Updates are signature-checked and applied when Talkloft restarts.
 - The `talkloft` command-line tool for settings, history, the dictionary, prompts, stats, and evaluation, and an MCP server for agents.
 
+[0.3.0]: https://github.com/jang2162/talkloft/releases/tag/v0.3.0
 [0.2.0]: https://github.com/jang2162/talkloft/releases/tag/v0.2.0
 [0.1.1]: https://github.com/jang2162/talkloft/releases/tag/v0.1.1
 [0.1.0]: https://github.com/jang2162/talkloft/releases/tag/v0.1.0

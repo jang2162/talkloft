@@ -21,8 +21,8 @@ LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답�
 - 프롬프트 지시문은 영어로 쓴다. 작은 로컬 모델이 영어 지시를 더 잘 따르고, VoiceInk에서 검증된 문구를 출발점으로 쓸 수 있다. 예시는 한국어·한영 혼용으로 넣는다.
 - 받아쓴 텍스트 안에 `</TRANSCRIPT>`가 있으면 태그를 망가뜨리지 않게 이스케이프한다. `</TRANSCRIPT`(대소문자 무시)를 `<\/TRANSCRIPT`로 바꾼다. 사용자 예시의 `input`도 같은 방식으로 감싼다.
 - 화면 주변 텍스트, 클립보드, 앱 이름은 보내지 않는다. 스타일은 프로필로 이미 정해지기 때문이다. 선택 텍스트는 후속 6단계부터 맥락으로 보낼 수 있다(`<SELECTED_TEXT>`, [D-20](selection-context.md)).
-- 요청 매개변수: `temperature` 0(받는 모델에만, D-29), `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소(설정의 `effort`·`reasoning_effort`, 생략하면 보내지 않는다. Anthropic에는 `thinking`을 보내지 않는다). 표본 추출 매개변수를 거부하는 모델에는 `temperature`를 싣지 않고, 트레이스에는 실제로 실은 매개변수만 남긴다([제공자 인터페이스](providers.md) 「LLM 제공자」). 기본 설정은 `effort`·`reasoning_effort`를 두지 않아 추론이 모델 기본값으로 돈다. 어떻게 할지는 사용자 결정 29([사용자 결정 반영 판단 기록](../../superpowers/reports/2026-10-16-user-decisions.md))를 기다린다.
-- `max_output_tokens`의 입력 토큰 추정치는 받아쓴 텍스트(user 메시지)만 센다. system을 넣으면 상한이 의미가 없어진다. 공백을 뺀 ASCII 4글자를 1토큰, 그 밖의 글자(한글 등)를 1글자 2토큰으로 넉넉히 잡는다. 모자라면 정리 결과가 잘린다.
+- 요청 매개변수: `temperature` 0(받는 모델에만, D-29), `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소(설정의 `effort`·`reasoning_effort`, 생략하면 보내지 않는다. Claude Haiku 5.5는 `thinking`을 끈다, [D-95](../../adr/d-95-anthropic-thinking-off.md)). 표본 추출 매개변수를 거부하는 모델에는 `temperature`를 싣지 않고, 트레이스에는 실제로 실은 매개변수만 남긴다([제공자 인터페이스](providers.md) 「LLM 제공자」). 기본 설정은 `anthropic-fast`에 `effort: low`, `local`에 `reasoning_effort: none`을 둔다(D-06, D-07).
+- `max_output_tokens`의 입력 토큰 추정치는 받아쓴 텍스트(user 메시지)만 센다. system을 넣으면 상한이 의미가 없어진다. 공백을 뺀 ASCII 4글자를 1토큰, 그 밖의 글자(한글 등)를 1글자 2토큰으로 넉넉히 잡는다. 모자라면 정리 결과가 잘린다. 추론 토큰은 세지 않으므로, 추론이 켜질 수 있는 모델의 여유는 제공자가 더한다(D-95).
 - LLM 정리는 core의 `Trace::run_llm(체인, Cleaner, 취소 토큰)` 하나로만 부른다. 요청은 `Cleaner`가 만들고 체인의 모든 칸에 출력 검사를 끼운다. 검사를 건너뛰고 체인을 돌리거나 정리 요청을 만드는 공개 API는 없다(규칙 9).
 
 ## system 템플릿
@@ -126,9 +126,41 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
 
 명령 방식([D-20](selection-context.md#명령-방식))은 같은 정리 단계 뒤에 2(빈 결과)와 설명문만 본다. 설명문은 첫 줄이 「다음은 수정된 텍스트입니다:」·「Here is the rewritten text:」 꼴인 것이다(`failure: explanation`, 다시 쓸 선택 텍스트의 첫 줄도 그 꼴이면 거르지 않는다). 3~5는 하지 않는다 — 지시에 따라 길이가 크게 바뀔 수 있고, 입력이 지시라 용어·베낀 구절을 볼 것이 없다. 그 응답의 `guard_json` 에는 `length_range` 가 없다(`input_chars` 는 선택 텍스트의 글자 수, `length_ratio` 는 참고 값).
 
+미리보기 패널의 지시 수정은 아래 「미리보기 패널의 지시 수정」에 있다.
+
 기준값(스타일별 길이 비율 범위, 30%)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 `--guard-*` 인자([평가](evaluation.md) 「채점 도구」)로 기준값을 바꿔 돌리고, 고른 값은 D-45로 내장값에 고정했다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
 
 검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss, copied_chars}`(`copied_chars` 는 베낀 가장 긴 구절의 글자 수, 없으면 싣지 않는다). 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
+
+## 미리보기 패널의 지시 수정
+
+전체 내용 수정과 선택영역 수정([D-92](../../adr/d-92-preview-editor-voice-edits.md), [플로팅 UI](floating-ui.md) 「음성 수정」)의 요청과 검사다. 코드는 `talkloft-core` 의 `Cleaner::edit` 이다.
+
+| 목적 | 프롬프트 판 | 답으로 받는 것 |
+| --- | --- | --- |
+| 전체 내용 수정 | `d92.all.1` | 고친 글 전체 |
+| 선택영역 수정 | `d92.selection.1` | 선택한 부분을 대신할 글만 |
+
+user 메시지는 둘이 같다. 선택이 없으면 `<SELECTED_TEXT>` 표시가 없다.
+
+```text
+<FULL_TEXT>
+{앞}<SELECTED_TEXT>{선택}</SELECTED_TEXT><CURSOR_HERE/>{뒤}
+</FULL_TEXT>
+<INSTRUCTION>{받아쓴 지시, 사전 치환 후}</INSTRUCTION>
+```
+
+- system 은 고정 문구다. 명령 방식처럼 정리 규칙·스타일·사용자 지침·용어 목록·예시를 싣지 않는다. 지시가 한 낱말이어도 LLM 을 부른다.
+- `max_output_tokens` 는 지시와 바꿀 글의 토큰 추정치를 더해 3배 + 256 이다. 「마크다운으로」처럼 글이 늘어나는 지시가 잘리지 않게 명령 방식보다 넉넉히 잡는다.
+- 글과 지시 안의 같은 이름의 태그는 여는 것과 닫는 것을 모두 바꾸어 싣는다(`</FULL_TEXT` → `<\/FULL_TEXT`). 모델이 바꾼 표기를 그대로 옮기면 원래 글로 되돌린다.
+
+검사는 명령 방식처럼 빈 결과와 설명문만 거른다. 정리 단계는 셋이 다르다.
+
+- 모델이 베낀 표시 태그를 벗긴다. 사용자의 글이나 지시에 같은 태그가 있으면 전체를 감싼 한 겹만 벗긴다. 다 벗기면 사용자의 글이 사라진다. `<INSTRUCTION>` 은 벗기지 않는다.
+- 따옴표·코드 펜스·라벨은 원래 글이 그랬거나 감싸는 것이 시킨 일이면 남긴다(「따옴표로 감싸 줘」).
+- 선택영역 수정에 글 전체를 답했으면 앞뒤를 잘라 선택에 해당하는 부분만 쓴다. 선택 앞뒤의 글이 합쳐 20자(공백 제외) 이상이고 답의 앞뒤와 모두 맞을 때만이다. 공백과 줄바꿈의 차이는 보지 않는다.
+    - 선택한 글 자체가 「앞 + 무엇 + 뒤」 꼴이면 자르지 않는다. 같은 줄이 되풀이되는 글에서는 어느 쪽인지 가를 수 없고, 자르면 진짜 답을 잃는다.
+    - 자르지 못하면 답 전체가 선택한 자리에 들어간다. 선택 밖의 글은 어느 때도 바뀌지 않는다.
 
 ## 짧은 발화 건너뛰기
 

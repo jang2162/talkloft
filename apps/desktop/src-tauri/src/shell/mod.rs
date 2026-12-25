@@ -1,6 +1,7 @@
 //! Tauri 쪽 조립: runtime 을 띄우고 받아쓰기 흐름에 실제 포트를 꽂고, 트레이·알약·설정 감시·준비 상태를 돌린다.
 //! 설정 DB를 읽지 못하면 받아쓰기를 시작하지 않고 트레이와 설정 창으로 선택지만 보인다(`settings_db`).
 
+pub mod anchor;
 pub mod hotkeys;
 pub mod idle;
 pub mod key_capture;
@@ -221,8 +222,10 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         &crate::ui_language::preferred_languages(),
     ));
 
-    let pill = Pill::create(app)?;
-    let preview_panel = PreviewPanel::create(app)?;
+    // 알약이 정한 자리를 패널이 이어 쓴다.
+    let anchors = Arc::default();
+    let pill = Pill::create(app, Arc::clone(&anchors))?;
+    let preview_panel = PreviewPanel::create(app, anchors)?;
     let (commands, receiver) = std::sync::mpsc::channel();
     let secure_input = SecureInput::new(app);
     let hotkeys = Hotkeys::new(platform, commands, Arc::clone(&secure_input));

@@ -14,6 +14,9 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
   retry_last: null
   fix_last: null
   edit_selection: null     # 선택 텍스트 명령 편집 (D-20)
+  panel_edit_all: cmd+k          # 미리보기 패널 안에서만 들음(D-92, Windows 기본값은 ctrl+k·ctrl+j·ctrl+r). 전체 내용 수정. 다른 단축키와 겹치면 쓰지 않음
+  panel_edit_selection: cmd+j    # 선택영역 수정
+  panel_respeak: cmd+r           # 다시 녹음
 
 audio:
   input_device: default    # 장치 이름 또는 default
@@ -72,6 +75,8 @@ llm:
   chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
   timeout_ms: 2000                    # 제공자별 기본값
   budget_ms: 3500                     # 키를 뗀 뒤부터 잰 발화 전체 예산
+  edit_timeout_ms: 15000              # 미리보기 패널에서 지시로 고칠 때의 제공자 하나 타임아웃. 1~120000 (D-92)
+  edit_budget_ms: 30000               # 그 수정 하나 전체의 예산. 1~120000 (D-92)
   providers:
     local:
       type: openai_compatible

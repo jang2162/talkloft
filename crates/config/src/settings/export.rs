@@ -301,6 +301,9 @@ fn config_order() -> Order {
         &mut hotkeys.retry_last,
         &mut hotkeys.fix_last,
         &mut hotkeys.edit_selection,
+        &mut hotkeys.panel_edit_all,
+        &mut hotkeys.panel_edit_selection,
+        &mut hotkeys.panel_respeak,
     ] {
         *slot = Some(binding());
     }

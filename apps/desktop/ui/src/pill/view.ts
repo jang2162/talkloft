@@ -43,6 +43,8 @@ export type PillView =
       /** 단추가 명령에 싣는 발화 ID. 이 녹음이 끝난 뒤 닿은 클릭이 다음 녹음을 바꾸지 않게 한다. */
       utteranceId: string;
       preview: PillPreview | null;
+      /** 앞 글의 미리보기가 이 녹음이 끝나기를 기다린다. */
+      previewWaiting: boolean;
       /** 「완료」 옆 키. 없거나 다른 단축키에 진 키면 `null`. */
       finishKeys: string | null;
     }
@@ -114,6 +116,7 @@ export function pillView(state: PillState, theme: Theme, mac: boolean): PillView
         warming: state.warming,
         utteranceId: state.utterance_id,
         preview: previewView(state.output, pillKeys(state.keys.preview, mac)),
+        previewWaiting: state.preview_waiting,
         finishKeys: pillKeys(state.keys.finish, mac),
       };
     case "processing":
@@ -134,7 +137,7 @@ function previewView(output: PillOutput | null, keys: string | null): PillPrevie
 }
 
 /** 단추 옆 키. 자리가 좁아 수정 키 없는 `enter` 는 이름 대신 기호로 보인다. */
-function pillKeys(keys: string | null, mac: boolean): string | null {
+export function pillKeys(keys: string | null, mac: boolean): string | null {
   if (!keys) return null;
   return keys === "enter" ? "↵" : keyLabel(keys, mac);
 }

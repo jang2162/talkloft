@@ -72,7 +72,7 @@ erDiagram
 | `language` | TEXT | 요청한 STT 언어(`stt.language`, 예: `ko`). 엔진에는 모델이 알린 표기(`ko-KR` 등)로 옮겨 넘기지만 여기에는 요청 값을 남긴다([제공자](providers.md) 「STT 제공자」). 자동 감지면 모델이 감지한 언어 |
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
-| `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL. 미리보기 방식이면 패널에 띄운 정리 결과이고(고친 것은 `correction`의 `preview_edit`), 미리보기에서 `Esc`로 취소한 발화도 그 결과를 남긴다([D-52](../../adr/d-52-preview-cancel-keeps-result.md)) |
+| `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL. 미리보기 방식이면 패널에 띄운 정리 결과이고(고친 것은 `correction`의 `preview_edit`), 미리보기에서 `Esc`로 취소한 발화도 그 결과를 남긴다([D-52](../../adr/d-52-preview-cancel-keeps-result.md)). 결과가 나와 패널이나 입력 차례를 기다리다 취소된 발화도 남긴다(`preview_ms` 는 NULL, [D-92](../../adr/d-92-preview-editor-voice-edits.md)) |
 | `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `insert_failed`(넣을 글이 있고 앱이 입력 칸에 넣지 못했다고 알림, `final_text` 있음, [D-78](../../adr/d-78-insert-failed-status.md)), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다. Android(D-72 `report_insert`)는 넣을 글이 있는 발화를 처리 끝에 `insert_unconfirmed` 로 쓰고, 넣었다고 알리면 `inserted`, 넣지 못했다고 알리면 `insert_failed` 로 바꾼다. `insert_failed` 는 「입력하지 못한 받아쓰기 · 넣기」(D-75)로 넣었다고 알리면 `inserted` 가 된다. 아무것도 알리지 않은 발화는 `insert_unconfirmed` 로 남아 통계의 「입력 성공」에 든다(D-78). Android 미리보기 띠에서 버린 발화는 데스크톱 미리보기의 `Esc` 처럼 `cancelled` 이고 `final_text` 가 남는다(D-75 작업 C, `report_preview`). 데스크톱은 `insert_failed` 를 쓰지 않는다(데스크톱 알림의 `insert_failed` 는 기록이 `failed` 인 경우다) |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델. STT 체인(D-55)에서 조각마다 제공자가 다르면 마지막으로 성공한 조각의 것이다(조각별은 트레이스 `chunks_json`) |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
@@ -82,9 +82,9 @@ erDiagram
 | `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source`, `selection_editable` | TEXT, INTEGER | 선택 텍스트 맥락과, 선택이 있던 곳이 편집 가능했는지 (D-20) |
 | `output_mode` | TEXT | `auto`, `preview` (D-19). 프로필 값이 아니라 이번 발화가 실제로 간 쪽을 남긴다(녹음 중에 이번만 미리보기로 바꾼 것도 `preview`) |
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
-| `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
+| `preview_edit_count` | INTEGER | 미리보기에서 글에 남은 조작 수. 데스크톱은 직접 고친 것을 몇 번이든 1로, 음성 수정은 하나씩 센다. 글이 정리 결과와 같으면 0이다(D-92). Android 와 옛 행은 바꾼 조각 수다 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
-| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 열린 미리보기 패널이 닫히기를 기다린 시간(다른 발화의 편집 시간)은 넣지 않는다. 입력하지 못했거나 취소된 발화는 비운다. 미리보기면 패널이 떴을 때 남긴다(D-51). |
+| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 열린 미리보기 패널이 닫히기를 기다린 시간(다른 발화의 편집 시간)과 진행 중인 녹음이 끝나기를 기다린 시간은 넣지 않는다. 입력하지 못했거나 취소된 발화는 비운다. 미리보기면 패널이 떴을 때 남긴다(D-51). |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
 | `chunk_count` | INTEGER | VAD 조각 수 |
 | `llm_input_tokens`, `llm_output_tokens` | INTEGER | API 사용량 확인용 |
@@ -109,10 +109,23 @@ erDiagram
 | `created_at`, `updated_at`, `deleted_at` | INTEGER | |
 | `corrected_text` | TEXT | 사용자가 고친 최종 텍스트 |
 | `source` | TEXT | `history_edit`(기록 화면에서 수정), `fix_last`(단축키로 연 편집 창에서 수정), `preview_edit`(입력 전 미리보기에서 수정, D-19) |
-| `edit_ops_json` | TEXT | 미리보기에서 조각별로 한 조작(직접 편집, 원문 되돌리기, 다시 말하기, 삭제). D-19 |
+| `edit_ops_json` | TEXT | 미리보기에서 한 조작. 형식은 아래 둘이다 |
 | `use_as_example` | INTEGER | NOT NULL, 기본 0. 1이면 few-shot 예시 후보 |
 
 인덱스: `(utterance_id, created_at)`(발화의 최신 수정 조회).
+
+`edit_ops_json` 의 형식은 둘이고 읽는 쪽은 둘 다 받는다. 글·지시·알아들은 말은 넣지 않는다.
+
+| 쓰는 곳 | 형식 | 조작 |
+| --- | --- | --- |
+| 데스크톱 패널([D-92](../../adr/d-92-preview-editor-voice-edits.md)) | 일어난 순서의 목록. `[{"op":"edit"},{"op":"edit_selection"}]` | `edit`(직접 고침), `edit_all`(전체 내용 수정), `edit_selection`(선택영역 수정), `respeak`(다시 녹음), `append`(커서에 추가) |
+| Android 의 띠, D-92 전의 데스크톱 | 조각마다의 조작([D-19](../../adr/d-19-floating-ui.md)) | 직접 편집, 원문 되돌리기, 다시 말하기, 삭제, 전체 편집(`edit_all`) |
+
+`edit_all` 은 두 형식에서 뜻이 다르다. 옛 형식에서는 손으로 글 전체를 고친 것이다.
+
+- 다시 정리는 앞 조작을 버리므로 목록에 남지 않는다. 되돌린 조작도 남지 않는다.
+- 명령 방식(`mode = command`)의 패널에서 고친 글도 `preview_edit` 로 남는다.
+- 패널이 쓰는 행은 `use_as_example = 0` 이다. few-shot 예시 후보를 고르는 쪽(7단계)은 데스크톱 형식에 `edit_all`·`edit_selection` 이 있는 행과 명령 방식의 발화를 뺀다. 그 글은 말한 내용을 정리한 것이 아니라 지시로 다시 쓴 것이다.
 
 - 쌍의 "원문"은 `utterance.raw_text`(STT 원문)와 `utterance.final_text`(LLM 결과) 둘 다 남아 있으므로 따로 복사하지 않는다. 사전 갱신은 `raw_text`와 `corrected_text`를, LLM few-shot은 `replaced_text`와 `corrected_text`를 비교한다.
 - 한 발화에 수정이 여러 번이면 행을 추가한다(추가 전용). 가장 최근 행이 유효하다. 「가장 최근」은 `created_at`이 가장 큰 행이고, 같으면 `id`가 큰 행이다. 삽입 순서(`rowid`)는 기기마다 달라서 쓰지 않는다.

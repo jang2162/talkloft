@@ -311,6 +311,35 @@ fn recording_keys_survive_export_and_import() {
     assert_eq!(hotkeys.finish_recording, None);
 }
 
+/// 패널 단축키와 음성 수정의 시간 제한도 바꾼 값과 「없음」이 내보내고 다시 읽어도 같다.
+#[test]
+fn panel_keys_and_edit_limits_survive_export_and_import() {
+    let mut settings = initial_settings(Platform::MacOs);
+    let text = text_of(&export(&settings, &[Part::Config], &plain()), Part::Config).to_owned();
+    for line in [
+        "\n#   panel_edit_all:\n#     keys: cmd+k\n",
+        "\n  # edit_timeout_ms: 15000 ",
+        "\n  # edit_budget_ms: 30000 ",
+    ] {
+        assert!(text.contains(line), "{line:?}\n{text}");
+    }
+
+    settings.config.insert(
+        "hotkeys".into(),
+        json!({ "panel_edit_all": "f6", "panel_respeak": null }),
+    );
+    let llm = settings.config["llm"].as_object_mut().unwrap();
+    llm.insert("edit_timeout_ms".into(), json!(20_000));
+    let files = export(&settings, &Part::ALL, &plain());
+    let back = reimport(&files, &Settings::default());
+    assert_eq!(back, settings);
+    let config = back.to_config_set(Platform::MacOs).unwrap().value.config;
+    let all = config.hotkeys.panel_edit_all.unwrap();
+    assert_eq!(all.keys.as_deref(), Some("f6"));
+    assert_eq!(config.hotkeys.panel_respeak, None);
+    assert_eq!(config.llm.edit_timeout_ms, 20_000);
+}
+
 /// 옛 입력 방식 `preview_on_change` 는 내보낼 때 새 값으로 쓴다. 저장된 값은 그대로다.
 #[test]
 fn export_writes_the_new_mode() {

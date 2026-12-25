@@ -8,6 +8,8 @@ export const prefs = {
   tabs: { input: "Input", speech: "Speech Recognition", cleanup: "Cleanup" },
   input: {
     hotkeys: "Shortcuts",
+    panelHotkeys: "Preview panel",
+    panelHotkeysHint: "Work only inside the preview panel. The same keys stay free in other apps",
     recordMode: "Recording mode",
     cancelHint: "Only intercepted while recording or processing",
     setHotkey: "Set shortcut",
@@ -41,6 +43,9 @@ export const prefs = {
     retry_last: "Reprocess last utterance",
     fix_last: "Fix last result",
     edit_selection: "Edit selected text",
+    panel_edit_all: "Edit all",
+    panel_edit_selection: "Edit selection",
+    panel_respeak: "Say again",
   },
   modes: {
     hybrid: "Hold while speaking (0.5 s or longer), or tap to start and tap again to stop",

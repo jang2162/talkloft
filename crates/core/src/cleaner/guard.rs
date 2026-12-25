@@ -10,7 +10,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::prompt::BaseStyle;
+use super::prompt::{BaseStyle, unescape_edit_tags};
+use crate::edit::{EditPurpose, EditTarget};
 use crate::sensitive::Sensitive;
 
 /// 길이 비율 허용 범위(양 끝 포함).
@@ -168,7 +169,7 @@ pub(crate) fn check(
     settings: &GuardSettings,
 ) -> Checked {
     let mut removed = Removed::default();
-    let cleaned = clean(input, output, &mut removed);
+    let cleaned = clean(input, output, false, &mut removed);
 
     let input_chars = count_non_space(input);
     let output_chars = count_non_space(&cleaned);
@@ -222,7 +223,52 @@ pub(crate) fn check(
 /// 꼴이면 거르지 않는다)에 쓴다. `input_chars` 는 선택 텍스트의 글자 수, `length_ratio` 는 참고로만 남긴다.
 pub(crate) fn check_command(output: &str, selected: &str, settings: &GuardSettings) -> Checked {
     let mut removed = Removed::default();
-    let cleaned = clean(selected, output, &mut removed);
+    let cleaned = clean(selected, output, false, &mut removed);
+    rewrite_result(cleaned, selected, removed, settings)
+}
+
+/// 패널의 음성 수정(D-92)의 출력 검사. 빈 결과와 설명문만 거르는 것은 [`check_command`] 와 같다. 결과는 바꿀 자리에 그대로
+/// 넣을 글이다([`EditTarget::spaced`]).
+///
+/// 정리 단계가 더하는 것은 둘이다: 모델이 베낀 표시 태그를 벗기고, 선택영역 수정인데 글 전체를 돌려줬으면 고친 부분만
+/// 남긴다([`cut_to_selection`]).
+pub(crate) fn check_edit(
+    output: &str,
+    instruction: &str,
+    target: &EditTarget,
+    purpose: EditPurpose,
+    settings: &GuardSettings,
+) -> Checked {
+    let mut removed = Removed::default();
+    let [before, original, after] = target.split(purpose);
+    let output = strip_thinking(output.to_owned(), &mut removed);
+    // 사용자의 글이나 지시에 같은 이름의 태그가 있으면 답의 태그가 그것일 수 있다.
+    let own_tags = [target.text().expose().as_str(), instruction]
+        .iter()
+        .any(|text| MARKUP.is_match(text));
+    let output = strip_markup(&output, purpose, own_tags);
+    let output = unescape_edit_tags(output.trim()).into_owned();
+    // 전체 내용 수정은 앞뒤가 비어 자르지 않는다.
+    let cut = |answer: &str| {
+        cut_to_selection(answer, [before, original, after]).map(|middle| middle.trim().to_owned())
+    };
+    // 정리가 글 전체의 첫 라벨을 지우기 전에 먼저 본다. 전체를 펜스로 감싼 답은 정리한 뒤에야 맞는다.
+    let cleaned = cut(&output).unwrap_or_else(|| {
+        let cleaned = clean(original, &output, true, &mut removed);
+        cut(&cleaned).unwrap_or(cleaned)
+    });
+    let mut checked = rewrite_result(cleaned, original, removed, settings);
+    checked.text = target.spaced(purpose, checked.text.expose());
+    checked
+}
+
+/// 다시 쓴 글 `cleaned` 의 검사 결과. `selected` 는 다시 쓰기 전의 글이다.
+fn rewrite_result(
+    cleaned: String,
+    selected: &str,
+    removed: Removed,
+    settings: &GuardSettings,
+) -> Checked {
     let input_chars = count_non_space(selected);
     let output_chars = count_non_space(&cleaned);
     let length_ratio =
@@ -314,6 +360,69 @@ fn squash_spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// --- 패널의 음성 수정 (D-92) ---
+
+/// [`wrap_edit`](super::prompt::wrap_edit) 의 글·선택·커서 표시. `<INSTRUCTION>` 은 넣지 않는다 — 프롬프트를 쓰는 사람의
+/// 글에 흔한 이름이라, 벗기면 시킨 결과를 지울 수 있다.
+static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)<\s*/?\s*(?:full_text|selected_text|cursor_here)\s*/?\s*>")
+        .expect("valid regex")
+});
+static SELECTED_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)<selected_text>(.*?)</selected_text>").expect("valid regex")
+});
+static WHOLE_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^\s*(?:<full_text>(.*)</full_text>|<selected_text>(.*)</selected_text>)\s*$")
+        .expect("valid regex")
+});
+
+/// 답에 베낀 표시 태그를 벗긴다. 선택영역 수정의 답에 선택 표시가 한 쌍 있으면 그 안이 답이다.
+///
+/// 글에 같은 이름의 태그가 있으면(`own_tags`) 안쪽의 것이 사용자의 글일 수 있어 전체를 감싼 한 겹만 벗긴다.
+fn strip_markup(output: &str, purpose: EditPurpose, own_tags: bool) -> String {
+    if own_tags {
+        let inner = WHOLE_BLOCK
+            .captures(output)
+            .and_then(|c| c.get(1).or(c.get(2)));
+        return inner.map_or(output, |m| m.as_str()).to_owned();
+    }
+    let mut output = output;
+    if purpose == EditPurpose::Selection {
+        let mut blocks = SELECTED_BLOCK.captures_iter(output);
+        if let (Some(block), None) = (blocks.next(), blocks.next()) {
+            output = block.get(1).map_or(output, |m| m.as_str());
+        }
+    }
+    MARKUP.replace_all(output, "").into_owned()
+}
+
+/// 선택한 부분만 돌려받아야 하는데 답이 「앞의 글 + 무엇 + 뒤의 글」이면 그 무엇. 아니면 `None` 이고 답을 그대로 쓴다.
+///
+/// 앞뒤가 짧으면 진짜 답이 우연히 겹칠 수 있어, 합쳐 [`COPIED_PHRASE_CHARS`] 자(공백 제외) 이상일 때만 본다. 선택한 글도
+/// 같은 꼴이면(같은 줄이 되풀이되는 글에서 한 줄을 골랐다) 답이 고친 선택인지 글 전체인지 가를 수 없어 자르지 않는다 —
+/// 자르면 진짜 답의 일부가 사라진다.
+fn cut_to_selection<'a>(answer: &'a str, [before, selected, after]: [&str; 3]) -> Option<&'a str> {
+    if count_non_space(before) + count_non_space(after) < COPIED_PHRASE_CHARS
+        || between(selected, before, after).is_some()
+    {
+        return None;
+    }
+    between(answer, before, after)
+}
+
+/// `text` 가 `before` 로 시작해 `after` 로 끝나면 그 사이. 공백은 보지 않는다 — 모델이 줄바꿈과 띄어쓰기를 바꿔 옮긴다.
+fn between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str> {
+    let letters = |c: &char| !c.is_whitespace();
+    let mut rest = text;
+    for c in before.chars().filter(letters) {
+        rest = rest.trim_start().strip_prefix(c)?;
+    }
+    for c in after.chars().rev().filter(letters) {
+        rest = rest.trim_end().strip_suffix(c)?;
+    }
+    Some(rest)
+}
+
 // --- 정리 ---
 
 static THINK_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
@@ -349,9 +458,8 @@ const QUOTE_PAIRS: &[(char, char)] = &[
     ('`', '`'),
 ];
 
-fn clean(input: &str, output: &str, removed: &mut Removed) -> String {
-    let mut s = output.to_owned();
-
+/// 사고 블록을 지운다.
+fn strip_thinking(mut s: String, removed: &mut Removed) -> String {
     let blocks = THINK_BLOCK.find_iter(&s).count();
     if blocks > 0 {
         s = THINK_BLOCK.replace_all(&s, "").into_owned();
@@ -365,10 +473,18 @@ fn clean(input: &str, output: &str, removed: &mut Removed) -> String {
         s = THINK_TAIL.replace(&s, "").into_owned();
         think += 1;
     }
-    removed.think_blocks = u32::try_from(think).unwrap_or(u32::MAX);
+    removed.think_blocks += u32::try_from(think).unwrap_or(u32::MAX);
+    s
+}
+
+/// `edit` 는 사용자의 글을 고친 답(패널의 음성 수정)인가. 그때는 감싼 것이 글이나 지시의 몫일 수 있어, 원래 글도 그렇게
+/// 감싸져 있거나 안이 원래 글과 같으면(「따옴표로 감싸 줘」) 지우지 않는다.
+fn clean(input: &str, output: &str, edit: bool, removed: &mut Removed) -> String {
+    let mut s = strip_thinking(output.to_owned(), removed);
 
     let tags = TRANSCRIPT_TAG.find_iter(&s).count();
-    if tags > 0 {
+    // 패널의 음성 수정은 이 태그를 보내지 않으므로 있으면 사용자의 글이다.
+    if tags > 0 && !edit {
         s = TRANSCRIPT_TAG.replace_all(&s, "").into_owned();
         removed.transcript_tags = u32::try_from(tags).unwrap_or(u32::MAX);
     }
@@ -377,22 +493,32 @@ fn clean(input: &str, output: &str, removed: &mut Removed) -> String {
     let input_label = LABEL
         .find(input.trim_start())
         .map(|m| m.as_str().trim().to_lowercase());
+    let original = input.trim();
+    let asked = |inner: &str| edit && inner.trim() == original;
+    let fenced = edit && CODE_FENCE.is_match(original);
+    let quoted = edit && unwrap_quotes(original).is_some();
     let mut s = s.trim().to_owned();
     loop {
         let before = s.len();
         if let Some(m) = LABEL.find(&s) {
             // 입력도 같은 라벨로 시작하면 말한 내용이다(「결과: 테스트 세 개 실패」).
             let same = input_label.as_deref() == Some(m.as_str().trim().to_lowercase().as_str());
-            if !same {
+            if !same && !asked(&s[m.end()..]) {
                 s = s[m.end()..].trim().to_owned();
                 removed.labels += 1;
             }
         }
-        if let Some(c) = CODE_FENCE.captures(&s) {
+        if let Some(c) = CODE_FENCE.captures(&s)
+            && !fenced
+            && !asked(&c[1])
+        {
             s = c[1].trim().to_owned();
             removed.code_fences += 1;
         }
-        if let Some(inner) = unwrap_quotes(&s) {
+        if let Some(inner) = unwrap_quotes(&s)
+            && !quoted
+            && !asked(inner)
+        {
             s = inner.trim().to_owned();
             removed.quotes += 1;
         }

@@ -19,6 +19,7 @@ import { fromResult, type Load } from "./logic";
 import {
   dictationRecording,
   hotkeyRemovable,
+  inPreviewPanel,
   levelPreviewController,
   mediaModeSplit,
   micPreviewWanted,
@@ -96,15 +97,41 @@ export function Preferences() {
 }
 
 function InputTab({ view, store, results }: { view: ScreenView; store: Store<ScreenEdit>; results: RowResults }) {
+  return (
+    <>
+      <HotkeyGroups view={view} store={store} results={results} />
+
+      <MicGroup view={view} store={store} results={results} />
+
+      {view.media_during_recording && <MediaGroup media={view.media_during_recording} store={store} results={results} />}
+
+      <DictationLanguage view={view} store={store} results={results} />
+
+      <p className="hint">{t().prefs.input.footer}</p>
+    </>
+  );
+}
+
+/** 단축키 묶음 둘: 어디서나 듣는 것(녹음 방식과 함께)과 미리보기 패널 안에서만 듣는 것. */
+export function HotkeyGroups({
+  view,
+  store,
+  results,
+}: {
+  view: Pick<ScreenView, "hotkeys" | "profiles" | "record_mode">;
+  store: Store<ScreenEdit>;
+  results: RowResults;
+}) {
   const run = (field: string, edit: ScreenEdit) => void store(field, edit);
   const text = t().prefs.input;
   const mode = view.record_mode;
+  const hotkeyRow = (field: HotkeyField) => (
+    <HotkeyRow key={field.action} field={field} profiles={view.profiles.profiles} store={store} results={results} />
+  );
   return (
     <>
       <Group title={text.hotkeys}>
-        {view.hotkeys.map((field) => (
-          <HotkeyRow key={field.action} field={field} profiles={view.profiles.profiles} store={store} results={results} />
-        ))}
+        {view.hotkeys.filter((field) => !inPreviewPanel(field.action)).map(hotkeyRow)}
         <Row
           label={text.recordMode}
           hint={modeLabel(mode.value)}
@@ -121,13 +148,9 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
         </Row>
       </Group>
 
-      <MicGroup view={view} store={store} results={results} />
-
-      {view.media_during_recording && <MediaGroup media={view.media_during_recording} store={store} results={results} />}
-
-      <DictationLanguage view={view} store={store} results={results} />
-
-      <p className="hint">{text.footer}</p>
+      <Group title={text.panelHotkeys} hint={text.panelHotkeysHint}>
+        {view.hotkeys.filter((field) => inPreviewPanel(field.action)).map(hotkeyRow)}
+      </Group>
     </>
   );
 }

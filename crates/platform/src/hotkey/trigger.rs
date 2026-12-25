@@ -152,6 +152,12 @@ impl RecordTrigger {
         self.recording
     }
 
+    /// 마지막 누름을 떨림과 탭의 기준에서 뺀다. 녹음 중인지는 그대로다.
+    pub fn forget_press(&mut self) {
+        self.last_press = None;
+        self.last_tap = None;
+    }
+
     /// 녹음이 바깥(취소, 다른 단축키, 처리 실패)에서 끝났다. 다음 누름은 새 녹음으로 본다.
     pub fn recording_ended(&mut self) {
         self.recording = false;

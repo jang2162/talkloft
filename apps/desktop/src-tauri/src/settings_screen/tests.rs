@@ -547,7 +547,7 @@ fn the_two_recording_keys_have_rows_right_after_cancel() {
         .iter()
         .map(|h| (h.action, h.keys.as_deref()))
         .collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 11);
     assert_eq!(
         rows[..4],
         [
@@ -701,6 +701,151 @@ fn a_stored_overlap_is_explained_on_its_row_and_blocks_no_save() {
     let (view, warnings) = saved(set_hotkey(&runtime, HotkeyName::PreviewOnce, "f6"));
     assert_eq!(field(&view, HotkeyName::PreviewOnce).yields_to, None);
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// 이미 `cmd+k` 를 전역으로 쓰던 설정이 패널의 새 기본 단축키(D-92)와 겹쳐도, 다른 칸을 저장할 때 경고가 되풀이되지 않고
+/// 저장된 단축키도 그대로다.
+#[test]
+fn a_stored_overlap_with_a_panel_key_is_not_repeated_on_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let keys = HotkeyName::PasteLast;
+    let stored_key = format!("{}+k", Platform::current().primary_modifier());
+    import_hotkeys(&runtime, json!({ "paste_last": stored_key }));
+    let overlaps = || {
+        let warnings = runtime.stored_settings().unwrap().warnings;
+        warnings
+            .iter()
+            .filter(|d| d.path.to_string() == "hotkeys.panel_edit_all")
+            .count()
+    };
+    assert_eq!(overlaps(), 1);
+
+    let (view, warnings) = saved(set_hotkey(&runtime, HotkeyName::PreviewOnce, "f6"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        field(&view, keys).keys.as_deref(),
+        Some(stored_key.as_str())
+    );
+    assert_eq!(
+        stored(&runtime).config["hotkeys"],
+        json!({ "paste_last": stored_key, "preview_once": { "keys": "f6" } })
+    );
+    assert_eq!(overlaps(), 1);
+}
+
+/// 패널 단축키 셋도 줄이 있고, 바꾸고 없애고 되돌린다.
+#[test]
+fn the_panel_keys_have_rows_that_are_saved_removed_and_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let primary = Platform::current().primary_modifier();
+    let action = HotkeyName::PanelRespeak;
+    let shown = view(&runtime);
+    for (action, key) in [
+        (HotkeyName::PanelEditAll, "k"),
+        (HotkeyName::PanelEditSelection, "j"),
+        (HotkeyName::PanelRespeak, "r"),
+    ] {
+        let row = field(&shown, action);
+        assert_eq!(row.keys, Some(format!("{primary}+{key}")));
+        assert_eq!((row.origin, &row.yields_to), (Origin::Default, &None));
+    }
+    let (after, warnings) = saved(set_hotkey(&runtime, action, "ctrl+shift+m"));
+    assert_eq!(field(&after, action).keys.as_deref(), Some("ctrl+shift+m"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (after, _) = saved(edit(&runtime, ScreenEdit::NoHotkey { action }));
+    assert_eq!(field(&after, action).keys, None);
+    assert_eq!(field(&after, action).origin, Origin::Stored);
+    let reset = ScreenEdit::Reset {
+        field: ScreenField::Hotkey(action),
+    };
+    let (after, _) = saved(edit(&runtime, reset));
+    assert_eq!(field(&after, action), field(&shown, action));
+}
+
+/// 에디터가 쓰는 키, 글자, 패널이 알아볼 수 없는 키는 까닭마다 다른 코드로 거부한다.
+#[test]
+fn a_panel_key_the_panel_cannot_use_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let primary = Platform::current().primary_modifier();
+    for (keys, code) in [
+        (format!("{primary}+z"), FieldErrorCode::PanelEditorKey),
+        (format!("{primary}+1"), FieldErrorCode::PanelEditorKey),
+        (format!("{primary}+enter"), FieldErrorCode::PanelEditorKey),
+        ("shift+a".into(), FieldErrorCode::PanelTypingKey),
+        ("right_option".into(), FieldErrorCode::PanelKeyUnreadable),
+    ] {
+        let errors = rejected_errors(set_hotkey(&runtime, HotkeyName::PanelEditAll, &keys));
+        assert_eq!(
+            errors,
+            [FieldError::config("hotkeys.panel_edit_all", code)],
+            "{keys}"
+        );
+    }
+    assert_eq!(stored(&runtime), before);
+}
+
+/// 패널 키와의 새 겹침은 패널 키를 저장하든 전역 단축키를 저장하든 거부한다.
+#[test]
+fn a_new_overlap_with_a_panel_key_is_refused_from_either_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let hotkey = |name| YieldView::Hotkey { name };
+    let key = |key: &str| format!("{}+{key}", Platform::current().primary_modifier());
+    use HotkeyName::{Cancel, PanelEditAll, PanelEditSelection, PanelRespeak, PasteLast, Record};
+    saved(set_hotkey(&runtime, PasteLast, "ctrl+alt+v"));
+    refused_as_taken(&runtime, PanelRespeak, "ctrl+alt+v", hotkey(PasteLast));
+    refused_as_taken(&runtime, PanelEditAll, &key("r"), hotkey(PanelRespeak));
+    refused_as_taken(&runtime, PanelRespeak, &key("k"), hotkey(PanelEditAll));
+    refused_as_taken(&runtime, PasteLast, &key("j"), hotkey(PanelEditSelection));
+    refused_as_taken(&runtime, Cancel, &key("r"), hotkey(PanelRespeak));
+    let errors = rejected_errors(set_hotkey(&runtime, Record, &key("k")));
+    assert_eq!(
+        errors,
+        [FieldError::config(
+            "hotkeys.record.keys",
+            FieldErrorCode::HotkeyTaken {
+                by: hotkey(PanelEditAll)
+            }
+        )]
+    );
+}
+
+/// 이미 저장된 겹침은 패널 키의 줄에 까닭이 보이고, 다른 칸의 저장도 같은 키의 재저장도 막지 않는다.
+#[test]
+fn a_stored_overlap_with_a_panel_key_is_explained_on_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let key = |key: &str| format!("{}+{key}", Platform::current().primary_modifier());
+    import_hotkeys(
+        &runtime,
+        json!({ "paste_last": key("k"), "panel_respeak": key("j") }),
+    );
+    let reason = |view: &ScreenView, action| field(view, action).yields_to.clone();
+    let hotkey = |name| Some(YieldView::Hotkey { name });
+    let shown = view(&runtime);
+    assert_eq!(
+        reason(&shown, HotkeyName::PanelEditAll),
+        hotkey(HotkeyName::PasteLast)
+    );
+    assert_eq!(
+        reason(&shown, HotkeyName::PanelRespeak),
+        hotkey(HotkeyName::PanelEditSelection)
+    );
+    for (action, keys) in [
+        (HotkeyName::RetryLast, "f14".to_owned()),
+        (HotkeyName::PasteLast, key("k")),
+        (HotkeyName::PanelRespeak, key("j")),
+        (HotkeyName::PanelEditAll, key("k")),
+    ] {
+        let (_, warnings) = saved(set_hotkey(&runtime, action, &keys));
+        assert!(warnings.is_empty(), "{action:?}: {warnings:?}");
+    }
+    let (after, _) = saved(set_hotkey(&runtime, HotkeyName::PanelEditAll, "ctrl+alt+e"));
+    assert_eq!(reason(&after, HotkeyName::PanelEditAll), None);
 }
 
 /// 저장한 결과에서 빠지는 것은 진 단축키의 경고뿐이다. 같은 단축키 줄의 다른 경고(수정 키 겹침)와 다른 몫의 경고는

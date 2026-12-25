@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use crate::hotkey::PanelAction;
 use crate::platform::Platform;
 use crate::version::FileKind;
 
@@ -34,10 +35,16 @@ pub fn default_text(kind: FileKind, platform: Platform) -> Option<Cow<'static, s
     }
 }
 
-/// 설계 예시는 macOS 기준이다. Windows는 녹음 단축키 기본값만 다르다(D-16).
+/// 설계 예시는 macOS 기준이다. Windows는 녹음 단축키(D-16)와 미리보기 패널 단축키(D-92)의 기본값만 다르다.
 fn windows_config() -> String {
-    let mac = format!("keys: {}", Platform::MacOs.default_record_keys());
-    let windows = format!("keys: {}", Platform::Windows.default_record_keys());
-    debug_assert_eq!(CONFIG.matches(&mac).count(), 1);
-    CONFIG.replacen(&mac, &windows, 1)
+    let record = |platform: Platform| format!("keys: {}", platform.default_record_keys());
+    let panel =
+        |platform: Platform, name: &str| format!("{name}: {}+", platform.primary_modifier());
+    let names = PanelAction::ALL.map(PanelAction::key);
+    std::iter::once((record(Platform::MacOs), record(Platform::Windows)))
+        .chain(names.map(|name| (panel(Platform::MacOs, name), panel(Platform::Windows, name))))
+        .fold(CONFIG.to_owned(), |text, (mac, windows)| {
+            debug_assert_eq!(text.matches(&mac).count(), 1);
+            text.replacen(&mac, &windows, 1)
+        })
 }

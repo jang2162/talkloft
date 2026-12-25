@@ -18,8 +18,12 @@ use crate::{http, sampling};
 /// Messages API 의 고정 판. 바꾸면 응답 모양이 달라질 수 있다.
 const API_VERSION: &str = "2023-06-01";
 
-/// `LlmRequest::temperature` 는 받는 모델에만 보낸다(`sampling`). 추론은 모델 기본값을 따르고, 지연은
-/// [`AnthropicLlm::with_effort`] 로만 줄인다(아래 `Params` 주석).
+/// 추론이 켜질 수 있는 요청의 `max_tokens` 에 더하는 여유. 추론 토큰도 `max_tokens` 에 드는데,
+/// `LlmRequest::max_output_tokens` 는 답 길이만 보고 잡은 값이다(D-95).
+const THINKING_HEADROOM: u32 = 1024;
+
+/// `LlmRequest::temperature` 는 받는 모델에만 보내고, 추론은 끌 수 있는 모델에서 끈다(`sampling`). 끌 수
+/// 없는 모델의 지연은 [`AnthropicLlm::with_effort`] 로 줄인다(아래 `Params` 주석).
 pub struct AnthropicLlm {
     id: String,
     model: String,
@@ -88,10 +92,16 @@ impl AnthropicLlm {
     /// 요청 본문의 매개변수. 본문([`MessagesRequest`])과 트레이스 기록([`LlmProvider::request_params`])이
     /// 둘 다 이것으로 만들어 갈라지지 않는다.
     fn params(&self, req: &LlmRequest) -> Params<'_> {
+        let effort = self.effort.as_deref();
+        let thinking_off = sampling::anthropic_thinking_off(&self.model, effort);
+        // `temperature` 를 받는 모델은 요청하지 않으면 추론하지 않는다. 받지 않는 새 모델은 켤 수 있다.
+        let may_think = !thinking_off && !self.sends_temperature;
+        let headroom = if may_think { THINKING_HEADROOM } else { 0 };
         Params {
             temperature: self.sends_temperature.then_some(req.temperature),
-            max_tokens: req.max_output_tokens,
-            output_config: self.effort.as_deref().map(|effort| OutputConfig { effort }),
+            max_tokens: req.max_output_tokens.saturating_add(headroom),
+            thinking: thinking_off.then_some(Thinking { kind: "disabled" }),
+            output_config: effort.map(|effort| OutputConfig { effort }),
         }
     }
 }
@@ -119,19 +129,29 @@ struct MessagesRequest<'a> {
     params: Params<'a>,
 }
 
-// `temperature` 는 받는 모델에만, `thinking` 은 보내지 않는다.
+// `temperature` 는 받는 모델에만, `thinking` 은 끌 수 있는 모델을 끌 때만 보낸다. 어느 모델인지는 `sampling`
+// 한 곳이 정한다.
 // - Opus 4.7 이후·Opus 5·5.5·Sonnet 5·Fable 은 `temperature`·`top_p`·`top_k` 를 보내기만 해도 400,
-//   Sonnet 5.5·Haiku 5.5 는 기본값이 아닌 값이면 400 이다. 어느 모델이 받는지는 `sampling` 한 곳이 정한다.
-// - `thinking` 을 생략해도 추론이 꺼지지 않는다. 위 모델들은 생략하면 adaptive 추론이 켜지고, 끄는 방법이
-//   모델마다 다르다(Opus 5.5 는 끌 수 없고, Sonnet 5.5 는 `between_tools` 가 최저, Haiku 5.5 는 effort
-//   `high` 이하에서만 `disabled`). 모델별 분기를 두지 않고 지연은 `output_config.effort` 로 조절한다.
+//   Sonnet 5.5·Haiku 5.5 는 기본값이 아닌 값이면 400 이다.
+// - `thinking` 을 생략해도 추론이 꺼지지 않는 모델이 있다. 추론 토큰이 `max_tokens` 를 다 쓰면 답이 한 글자도
+//   없이 잘리고, effort 를 낮춰도 추론이 사라지지 않는다. 그래서 기본 모델인 Haiku 5.5 는 effort `high`
+//   이하에서 `disabled` 를 보낸다(`xhigh`·`max` 와 함께면 400). 끄는 방법은 모델마다 다르다: Opus 5.5 는
+//   끌 수 없고 Sonnet 5.5 는 `between_tools` 만 받는다. 끄지 않은 모델에는 `THINKING_HEADROOM` 을 더한다.
 #[derive(Serialize)]
 struct Params<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
     max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Thinking>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     output_config: Option<OutputConfig<'a>>,
+}
+
+#[derive(Serialize)]
+struct Thinking {
+    #[serde(rename = "type")]
+    kind: &'static str,
 }
 
 #[derive(Serialize)]

@@ -6,14 +6,14 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use crate::config_file::{
-    Config, LlmProviderType, RAW_PROVIDER, SttConfig, SttMode, SttProviderType,
+    Config, LlmProviderType, MAX_EDIT_TIMEOUT_MS, RAW_PROVIDER, SttConfig, SttMode, SttProviderType,
 };
 use crate::de::FileContext;
 use crate::diagnostic::{Diagnostic, DiagnosticKind, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::hotkey::{
     Chord, DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, YieldedTo,
-    split_yielded, typing_key_refusal,
+    panel_key_refusal, split_yielded, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
 use crate::packs::{self, LanguagePack, MAX_MIXED};
@@ -245,6 +245,17 @@ pub(crate) fn config(
             );
         }
     }
+    for (key, value) in [
+        ("edit_timeout_ms", config.llm.edit_timeout_ms),
+        ("edit_budget_ms", config.llm.edit_budget_ms),
+    ] {
+        if !(1..=MAX_EDIT_TIMEOUT_MS).contains(&value) {
+            sink.error(
+                llm.key(key),
+                format!("`{key}`는 1 이상 {MAX_EDIT_TIMEOUT_MS} 이하여야 한다"),
+            );
+        }
+    }
     check_chain(
         &mut sink,
         &llm.key("chain"),
@@ -285,6 +296,7 @@ pub(crate) fn config(
 
     if platform.has_global_hotkeys() {
         global_hotkeys(&mut sink, config);
+        panel_hotkeys(&mut sink, config, platform);
     }
 
     let vad = root().key("vad");
@@ -342,6 +354,18 @@ fn global_hotkeys(sink: &mut Sink<'_>, config: &Config) {
                     },
                 )
             }
+        }
+    }
+}
+
+/// 미리보기 패널 단축키(D-92)의 표기와 받는 키. 겹침은 프로필 단축키까지 아는 `yielded_hotkeys` 가 경고로 낸다.
+fn panel_hotkeys(sink: &mut Sink<'_>, config: &Config, platform: Platform) {
+    for hotkey in config.hotkeys.panel() {
+        let path = hotkey.action.origin().path;
+        if let Err(error) = Chord::parse(&hotkey.keys) {
+            sink.error(path, error.to_string());
+        } else if let Some(reason) = panel_key_refusal(&hotkey.keys, platform) {
+            sink.error(path, reason);
         }
     }
 }
@@ -544,9 +568,20 @@ fn hotkey_collisions(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnos
     }
 }
 
-/// 다른 단축키와 겹쳐 등록하지 않는 `preview_once`·`finish_recording` 을 알린다. 이미 저장된 설정이 새 기본 키와 겹쳐도
+/// 다른 단축키와 겹쳐 쓰지 않는 `preview_once`·`finish_recording` 과 패널 단축키를 알린다. 이미 저장된 설정이 새 기본 키와 겹쳐도
 /// 읽을 수 있어야 하므로 오류가 아니라 경고다.
 fn yielded_hotkeys(set: &ConfigSet, context: &FileContext, out: &mut Vec<Diagnostic>) {
+    let place = |origin: &HotkeyOrigin| format!("{}의 `{}`", origin.file.file_name(), origin.path);
+    let mut warn = |name: &str, keys: &str, winner: String| {
+        out.push(Diagnostic {
+            kind: DiagnosticKind::YieldedHotkey,
+            ..context.at_value(
+                Severity::Warning,
+                root().key("hotkeys").key(name),
+                format!("`{keys}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않는다"),
+            )
+        });
+    };
     for hotkey in set.yielded_hotkeys() {
         let name = match hotkey.action {
             HotkeyAction::Preview => "preview_once",
@@ -554,24 +589,15 @@ fn yielded_hotkeys(set: &ConfigSet, context: &FileContext, out: &mut Vec<Diagnos
             _ => continue,
         };
         let winner = match &hotkey.to {
-            YieldedTo::Hotkey(origin) => {
-                format!("{}의 `{}`", origin.file.file_name(), origin.path)
-            }
+            YieldedTo::Hotkey(origin) => place(origin),
             YieldedTo::DropSelection => {
                 format!("녹음 중 선택 텍스트를 빼는 고정 키 `{DROP_SELECTION_KEYS}`")
             }
         };
-        out.push(Diagnostic {
-            kind: DiagnosticKind::YieldedHotkey,
-            ..context.at_value(
-                Severity::Warning,
-                root().key("hotkeys").key(name),
-                format!(
-                    "`{}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않는다",
-                    hotkey.keys
-                ),
-            )
-        });
+        warn(name, &hotkey.keys, winner);
+    }
+    for hotkey in set.panel_hotkeys().yielded {
+        warn(hotkey.action.key(), &hotkey.keys, place(&hotkey.to));
     }
 }
 

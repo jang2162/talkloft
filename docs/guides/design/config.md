@@ -41,6 +41,9 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
   retry_last: null
   fix_last: null
   edit_selection: null     # 선택 텍스트 명령 편집 (D-20)
+  panel_edit_all: cmd+k          # 미리보기 패널 안에서만 들음(D-92, Windows 기본값은 ctrl+k·ctrl+j·ctrl+r). 전체 내용 수정. 다른 단축키와 겹치면 쓰지 않음
+  panel_edit_selection: cmd+j    # 선택영역 수정
+  panel_respeak: cmd+r           # 다시 녹음
 
 audio:
   input_device: default    # 장치 이름 또는 default
@@ -110,6 +113,8 @@ llm:
   chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
   timeout_ms: 2000                    # 제공자별 기본값
   budget_ms: 3500                     # 키를 뗀 뒤부터 잰 발화 전체 예산
+  edit_timeout_ms: 15000              # 미리보기 패널에서 지시로 고칠 때의 제공자 하나 타임아웃. 1~120000 (D-92)
+  edit_budget_ms: 30000               # 그 수정 하나 전체의 예산. 1~120000 (D-92)
   providers:
     local:
       type: openai_compatible
@@ -170,12 +175,14 @@ stats:                     # 통계 대시보드 (D-18)
 - STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`)는 10초(D-55·D-73, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.
 - LLM 제공자의 `base_url`은 버전 경로까지 적는다(`.../v1`). `anthropic`은 생략하면 `https://api.anthropic.com/v1`이다.
-- 추론 정도는 선택 필드다(D-29). `effort`(`low`·`medium`·`high`·`xhigh`·`max`)는 `anthropic`에만, `reasoning_effort`(`none`·`minimal`·`low`·`medium`·`high`·`xhigh`·`max`)는 `openai_compatible`에만 쓴다. 다른 종류의 제공자에 쓰면 오류다(보내지 않는 값이 남으면 사람이 추론을 껐다고 믿게 된다). 생략하면 요청에 싣지 않고 모델 기본값으로 돈다. `reasoning_effort`는 서버·모델마다 이 중 일부만 받는다.
+- 추론 정도는 선택 필드다(D-29). `effort`(`low`·`medium`·`high`·`xhigh`·`max`)는 `anthropic`에만, `reasoning_effort`(`none`·`minimal`·`low`·`medium`·`high`·`xhigh`·`max`)는 `openai_compatible`에만 쓴다. 다른 종류의 제공자에 쓰면 오류다(보내지 않는 값이 남으면 사람이 추론을 껐다고 믿게 된다). 생략하면 요청에 싣지 않고 모델 기본값으로 돈다. Claude Haiku 5.5는 `effort`가 없거나 `high` 이하면 앱이 추론을 끈다([D-95](../../adr/d-95-anthropic-thinking-off.md)). `reasoning_effort`는 서버·모델마다 이 중 일부만 받는다.
 - `api_key` 값은 참조만 허용한다. `keychain:<이름>`은 OS 보안 저장소(서비스 `talkloft`, 계정 `<이름>`), `env:<변수>`는 환경 변수다. 평문 키는 읽기를 거부하고 오류를 낸다. 숫자·불리언 값도 평문으로 본다. Android(2단계)에서 `keychain:<이름>` 은 앱의 비밀 저장소(Keystore AES 키로 감싼 `noBackupFilesDir` 아래 파일)의 `<이름>` 항목이고, `env:` 는 늘 없음이다([D-72](../../adr/d-72-android-ffi-boundary.md)).
 - 모르는 키라도 이름이 API 키 자리로 보이고(`key`, `*_key`, `*-key`, 이름에 `apikey`·`api_key`·`api-key`·`token`·`secret`·`password`가 든 것) 값이 참조가 아니면 오류다.
 - 체인이나 프로필에서 정의되지 않은 제공자 이름을 쓰면 오류다. 정의만 하고 쓰지 않는 제공자는 허용한다.
 - `raw`는 예약된 이름이다. 제공자 ID로 쓰거나 체인에 적으면 오류다. 같은 제공자가 체인에 두 번 나오면 경고하고 두 번째는 시도하지 않는다.
 - 단축키가 서로 겹치면(전역 단축키끼리, 프로필 전용 단축키 포함) 오류다. `preview_once`·`finish_recording`이 다른 단축키나 고정 키 `backspace`와 겹친 것은 경고이고 그 두 키를 쓰지 않는다([D-92](../../adr/d-92-preview-editor-voice-edits.md)). 수정 키만 쓴 단축키가 다른 단축키를 누르는 도중에 먼저 눌리면 경고한다. 등록이 읽지 못할 것이 확실한 표기(키가 둘, 좌우를 붙인 `fn`, `plus`)는 오류다. 겹침을 판단하는 표기 정규화는 [단축키와 프로필](hotkeys-profiles.md#녹음-단축키-동작-방식)에 있다.
+- 미리보기 패널의 단축키(`panel_edit_all`·`panel_edit_selection`·`panel_respeak`, [D-92](../../adr/d-92-preview-editor-voice-edits.md))가 다른 단축키와 겹치면 경고이고 그 키를 쓰지 않는다. 에디터의 고정 키, 수정 키 없는 입력 키(F 키는 된다), 수정 키만 쓴 것, `fn`, 마우스 단추는 오류다. 목록은 [단축키와 프로필](hotkeys-profiles.md#미리보기-패널의-단축키)에 있다.
+- `llm.edit_timeout_ms`·`llm.edit_budget_ms`는 1~120000이다. 벗어나면 오류다. 뜻은 [제공자 인터페이스](providers.md#미리보기-패널의-지시-수정-d-92)에 있다.
 - 늘 등록되는 단축키(`cancel`·`preview_once`·`finish_recording` 밖의 전역 단축키)와 프로필 단축키(꺼진 프로필 포함)에 수정 키 없는 입력 키·Shift만 붙인 입력 키를 쓰면 오류다(D-36, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」).
 - `stats.prices`에 정의되지 않은 LLM 제공자가 있으면 경고한다.
 - `stats.typing_cpm`은 1 이상이어야 한다(절약 시간 식이 이 값으로 나눈다). `stats.prices`의 `input_per_mtok`·`output_per_mtok`는 0 이상의 수여야 한다. 어기면 오류다([통계](stats-dashboard.md) 「설정」).
@@ -489,7 +496,7 @@ flowchart LR
 
 | 화면·탭 | 항목 | 쓰는 키 |
 | --- | --- | --- |
-| 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `preview_once`, `finish_recording`, `paste_last`, `retry_last`, `fix_last`), 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-68) | `hotkeys.*` |
+| 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `preview_once`, `finish_recording`, `paste_last`, `retry_last`, `fix_last`), 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-68), 「미리보기 패널」 묶음의 「전체 내용 수정」·「선택영역 수정」·「다시 녹음」(`panel_edit_all`·`panel_edit_selection`·`panel_respeak`, D-92) | `hotkeys.*` |
 | 기본 설정 · 입력 | 입력 장치(목록에서 고르기, 기본 장치)와 음량 막대 | `audio.input_device` |
 | 기본 설정 · 입력 | 녹음 중 미디어(그대로 두기·일시 정지·볼륨 낮추기) — [단축키와 프로필](hotkeys-profiles.md) 「녹음 중 미디어」. macOS 가 아니면 보이지 않는다(D-89) | `audio.media_during_recording` |
 | 기본 설정 · 입력 | 받아쓰기 언어(주 언어 팩), 섞어 쓰는 언어, 언어 자동 감지 — [언어 팩](language-packs.md) 「설정 창」 | 사전 몫 `language.primary`·`language.mixed`, `stt.language`(자동 감지 `null`, 끄면 지움) |
@@ -506,6 +513,7 @@ flowchart LR
     - 수정 키 없는 `Delete` 도 다른 키처럼 기록한다. 쓸 수 없는 칸이면 저장할 때 거부한다.
     - 기록 중에 온 키와 누르고 있는 키의 반복은 키캡 단추를 누르지 않는다. 그래서 `Enter`·`Space` 를 기록해도 「그만두기」가 눌리지 않고, 키보드로는 `Esc` 로 그만둔다.
     - `cancel`·`preview_once`·`finish_recording` 칸은 단독 입력 키를 받는다. 이번 저장으로 `preview_once`·`finish_recording` 과 새로 겹치면 어느 쪽을 저장하든 「<상대 이름>에서 이미 쓰는 키예요」로 거부하고 아무것도 쓰지 않는다. 이미 겹쳐 쓰지 않는 두 키의 줄은 키를 그대로 보이고 아래에 「…와 같은 키라서 지금은 쓰지 않아요」를 적는다([단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」).
+    - 「미리보기 패널」 칸도 새로 생기는 겹침을 같은 방법으로 거부하고, 진 키의 줄에 까닭을 적는다. 받지 않는 키는 `panel_key_refusal` 의 까닭으로 거부한다.
 - 녹음 방식은 네 가지(`hybrid`·`push_to_talk`·`toggle`·`double_tap`, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」) 모두 고른다. 꼴은 D-68 이 남긴 둘(4칸 분할 버튼, 2칸 + 「자세히」) 중 4칸 분할 버튼이다. 2칸 + 「자세히」는 기본값 hybrid 를 「자세히」 뒤에 숨기는데, D-68 이 넷을 남긴 까닭이 「두 칸이면 기본값을 화면에서 고를 수 없다」였다. 고른 방식의 설명은 라벨 아래 한 줄이다.
 - 입력 장치의 「시스템 기본 장치」는 `audio.input_device: default`를 쓴다(첫 실행 안내 3단계도 같다). 「기본값으로」는 키를 지운다.
 - 음량 막대는 고른 장치가 실제로 들리는지 보인다. 마이크는 입력 탭이 보이고 설정 창에 포커스가 있는 동안만 열고, 녹음을 시작하면 닫는다. 첫 실행 안내 3단계의 음량 확인과 같은 명령(`start_level_preview`·`stop_level_preview`)이다(D-68).
@@ -544,7 +552,7 @@ flowchart LR
 - 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) 자체 서버 주소가 없거나 루프백(`localhost`·루프백 IP)이고 macOS 기기 메모리가 24GB 미만이면 칸 아래에 「메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있다」를 보인다([D-46](../../adr/d-46-hardware-spec.md)). 고르는 것은 막지 않는다.
 - 방식이 API를 쓰면 「받아쓴 텍스트가 Anthropic으로 전송된다」를 칸 아래에 보인다(첫 실행 안내 1단계와 같은 표현). 방식이 로컬을 쓰고 자체 서버 주소가 루프백이 아니면 「받아쓴 텍스트가 <호스트>로 전송된다」를 보인다(호스트는 주소의 호스트 부분, D-55). 판정은 `OpenAiCompatibleLlm`의 `text_leaves_device`와 같다.
 - 자기 체인을 가진 프로필(`profiles.*.llm.chain`)은 이 칸을 따르지 않는다. 칸 아래에 그 프로필 이름과 체인을 보인다(기본 `ai_coding`: `[local]`). `llm.enabled: false`인 프로필도 이름과 「정리 안 함」으로 보인다.
-- 다른 필드(`timeout_ms`·`budget_ms`·`effort`·`reasoning_effort`, 다른 제공자)는 화면에 없다. 가져오기로 고친다.
+- 다른 필드(`timeout_ms`·`budget_ms`·`edit_timeout_ms`·`edit_budget_ms`·`effort`·`reasoning_effort`, 다른 제공자)는 화면에 없다. 가져오기로 고친다.
 
 ## 설정 화면: 음성 인식(STT) 방식
 

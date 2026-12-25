@@ -39,8 +39,9 @@ export const errors = {
     diagnostics_unreadable: (detail: string) => `Couldn't collect the diagnostics: ${detail}`,
     file_write: (detail: string) => `Couldn't write the file: ${detail}`,
     preview_closed: "The preview is already closed",
-    preview_segment: "That sentence doesn't exist",
-    preview_busy: "Re-cleaning or re-dictating. Try again when it finishes",
+    preview_result: "That cleanup result doesn't exist",
+    preview_no_words: "There's nothing heard to run again. Say it again",
+    preview_busy: "Cleaning up again or editing by voice. Try again when it finishes",
     preview_profile: "No profile has that number",
     preview_command: "Not available in a preview that edits selected text",
     playground_too_many_calls: (estimated: number, limit: number) =>

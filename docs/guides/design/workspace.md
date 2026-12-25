@@ -230,6 +230,9 @@ CLI 설치(아직 구현하지 않음): 앱 설정 창의 "CLI 설치"가 macOS�
 
 - `apps/desktop/ui`: React + TypeScript + Vite, 패키지 관리자는 pnpm.
 - 창 세 종류: 설정 창, 녹음 알약, 미리보기 패널(D-19). 알약과 패널은 같은 웹뷰 페이지의 다른 경로로 띄운다.
+- 미리보기 패널의 에디터는 CodeMirror 6 이다(`@codemirror/state`·`view`·`commands`, [D-92](../../adr/d-92-preview-editor-voice-edits.md)). 코드는 `ui/src/preview/editor/` 에 있다.
+    - **`index.html` 의 빈 `<style id="style-nonce"></style>` 를 지우지 않는다.** CodeMirror 는 스타일을 실행 중에 넣는데 출시 빌드의 CSP 가 nonce 없는 스타일을 막는다. Tauri 는 빌드 때 `style` 요소에 nonce 자리를 넣고 페이지를 열 때마다 값을 바꾼다. 에디터가 그 값을 읽어 쓴다. 개발 서버에는 CSP 가 없어, 지우면 출시 빌드에서만 깨진다. 시험 `index_html_keeps_the_place_for_the_style_nonce` 가 막는다.
+    - 에디터나 패널을 고치면 `pnpm --filter talkloft-ui webkit-check` 를 돌린다. 화면 없는 WebKit 에 같은 CSP 로 띄워 조합·잠금·선택·배치를 본다. CI 는 돌리지 않는다. 처음에는 `pnpm --filter talkloft-ui exec playwright install webkit` 이 필요하다. 진짜 한글 입력기는 보지 못하므로 [수동 확인](../manual-check.md)의 「미리보기」 행을 함께 본다.
 - 설정 창의 내비는 네 묶음이다([D-68](../../adr/d-68-desktop-ui-redesign.md)): 홈 / 받아쓰기(기본 설정·프로필·사전) / 활동(기록·통계) / 관리(API 키·가져오기·내보내기·문제 해결). 설정 도우미(첫 실행 안내)는 내비에 없는 전용 화면이다. 화면의 틀과 조작은 [설정](config.md) 「설정 창의 틀」.
 - 화면의 기초는 공용이다: 색 토큰(로고 색에서 만든 청록 강조색, 그쪽으로 살짝 기운 중립색, [D-90](../../adr/d-90-logo-accent-color.md)), 대비 기준, 다크 모드, 시스템 글꼴, SVG 아이콘 한 벌(D-68). 색은 `styles.css` 의 토큰으로만 쓰고 대비는 `styles.test.ts` 가 잰다. 글자 아이콘과 프로필 이모지를 아이콘 자리에 쓰지 않는다.
 - 로고 원본은 `apps/desktop/src-tauri/icons/source/` 의 SVG 셋(앱 아이콘, macOS 여백을 둔 앱 아이콘, 메뉴 막대 마크)과 `apps/desktop/ui/public/favicon.svg`(32px 이하용, 설정 창과 설정 도우미 왼쪽 위에도 쓴다)다. 앱 아이콘·메뉴 막대 아이콘·README 로고는 `scripts/gen-icons.mjs` 로 만들어 커밋한다. Android 런처 아이콘은 같은 마크를 벡터 자원으로 옮긴 것이라(`apps/android/app/src/main/res/drawable/ic_launcher_*.xml`) 로고가 바뀌면 손으로 함께 고친다.

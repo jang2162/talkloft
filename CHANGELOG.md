@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Edit the preview by voice. Say what to change, and Talkloft rewrites the whole text (**⌘K**) or only the part you selected (**⌘J**). You can also say the selected part again (**⌘R**), or press the record shortcut to add text at the cursor. If an edit fails, your text stays as it was, and you can run the same words again without speaking.
+- Undo and redo (**⌘Z**, **⌘⇧Z**) in the preview cover typing, voice edits, and cleaning up again with another profile.
+- Three shortcuts for the preview panel in **General > Input**: **Edit all**, **Edit selection**, and **Say again**. You can change or remove them. They work only inside the panel.
+- `llm.edit_timeout_ms` and `llm.edit_budget_ms` set how long a voice edit may take. The defaults are 15 and 30 seconds. If you use a relay, its own time limit can end a long edit sooner. See [If an edit takes too long](docs/manual/en/how-to/review-before-typing.md#if-an-edit-takes-too-long).
 - The server keeps daily totals for each account and device: speaking time, tokens, and requests, and the calls to each inference server. `talkloft-server usage` shows them by month. They hold no text, audio, or times of day, and the server deletes them after 13 months. See [What the server operator can see](docs/manual/en/data-and-privacy.md#what-the-server-operator-can-see).
 - `talkloft-server account limit` sets limits for an account: monthly speaking hours, monthly cleanup tokens, dictations at once, sync storage, devices, and sync requests per minute. There are no limits until you set one. A dictation that has started always finishes, and an account over its storage limit can still download, delete, and change its sync key.
 - `TALKLOFT_RELAY_MAX_SESSIONS` sets how many dictations the relay processes at once for all accounts. The default is still 32.
@@ -15,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The preview panel has new keys. ⌘Enter now inserts the text without sending it.** Before, it inserted the text and then pressed Enter. To insert and send, press **⌘⇧Enter**. Enter alone now starts a new line instead of inserting.
+- **The preview panel is now one text editor instead of a list of sentences.** Letters and Space type text, so the single-key shortcuts (**E**, **R**, **I**, **?**, and **1**–**9**), holding Space, **⌘E**, and moving between sentences are gone. Press **⌘1**–**⌘9** to clean up again with another profile. The marks on changed sentences and putting back one sentence are gone too.
+- The preview panel opens where the recording pill was, and the pill stays hidden while the panel is open.
+- If you start another dictation before the preview opens, the preview waits until that recording ends. Pressing Esc during that recording no longer discards the text that is waiting.
+- While the preview panel is open, the **Edit selected text** shortcut changes the part you selected in the panel.
 - Updating the server upgrades its database. You can still go back to 0.3.0 afterwards.
 - The server takes very large sync uploads one at a time and splits very large downloads into more pages. Ordinary sync is not affected.
 - An account keeps its 10 newest codes for connecting another device. Older ones stop working.
@@ -22,6 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Cleanup with Claude Haiku 5.5, the default API model, no longer fails on some short dictations. The model's thinking used up the output limit, so the cleaned text was cut off and Talkloft fell back to your next provider or to the text without cleanup. Talkloft now turns thinking off for this model, unless `effort` is `xhigh` or `max`.
+- Other Claude models that may think before they answer get a higher output limit.
+- In the preview panel, **right ⌘** and **right Option** now work in key combinations such as **⌘Enter** even when that key alone is a record shortcut. Before, the key started a recording, so **right ⌘** and Enter did not insert the text with the default settings. Pressing the key alone still records.
 - Dictation through the relay no longer waits while another device uploads a large sync.
 
 ## [0.3.0] - 2026-12-25

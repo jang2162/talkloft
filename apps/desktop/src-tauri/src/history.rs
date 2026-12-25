@@ -248,8 +248,8 @@ pub fn save_correction(
     Ok(Some(correction.id.to_string()))
 }
 
-/// 미리보기에서 고친 결과(storage.md `correction`, `source = preview_edit`). `edit_ops_json` 은 조각별 조작
-/// (`talkloft_core::preview::PreviewDraft::ops_json`)이다. 발화 행이 먼저 있어야 한다(외래 키).
+/// 미리보기에서 고친 결과(storage.md `correction`, `source = preview_edit`). `edit_ops_json` 은 일어난 순서의
+/// 조작 목록이다. Android 의 미리보기는 조각별 조작(`talkloft_core::preview::PreviewDraft::ops_json`)을 적는다. 발화 행이 먼저 있어야 한다(외래 키).
 pub fn save_preview_correction(
     store: &Store,
     device_id: DeviceId,

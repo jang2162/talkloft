@@ -1,6 +1,6 @@
 # Review text before it is typed
 
-Check the cleaned-up text in the preview panel, fix a sentence, and then insert it. This guide is for people who dictate prompts or documents where every word matters.
+Check the cleaned-up text in the preview panel, change it by typing or by voice, and then insert it. This guide is for people who dictate prompts or documents where every word matters.
 
 ## Turn on the preview
 
@@ -39,28 +39,71 @@ If another shortcut already uses the same key, Talkloft keeps that shortcut. The
 
 ## Read the panel
 
-The panel splits the text into sentences. The top line shows the app the text goes into and how many sentences changed. Sentences that cleanup changed a lot carry a mark, such as **Tone changed**.
+The panel opens where the recording pill was. It is a text editor that holds the whole text, with the cursor at the end. Click anywhere and type to change the text.
 
-When you select a sentence, the panel highlights the changed words and shows what you said before cleanup.
+The top line shows the app the text goes into and the profiles you can switch to. To see which models and prompt produced the text, use the info button on the right.
 
-## Keys
+If you start another dictation before the panel opens, the panel waits until you finish recording. The pill then shows **Earlier text is waiting**.
+
+## Insert or cancel
 
 | Key | What it does |
 | --- | --- |
-| <kbd>↑</kbd> <kbd>↓</kbd> | Move between sentences |
-| <kbd>E</kbd> or click | Edit the selected sentence |
-| <kbd>⌘</kbd><kbd>E</kbd> | Edit all the text at once |
-| <kbd>R</kbd> | Put back what you said before cleanup |
-| Hold <kbd>Space</kbd> | Say the selected sentence again. It is cleaned up and replaces only that sentence. |
-| <kbd>Delete</kbd> | Delete the selected sentence |
-| <kbd>1</kbd>–<kbd>9</kbd> | Clean up the whole text again with another profile |
-| <kbd>I</kbd> | Show which models and prompt produced the text |
-| <kbd>Enter</kbd> | Insert |
-| <kbd>⌘</kbd><kbd>Enter</kbd> | Insert, then press Enter |
-| <kbd>Esc</kbd> | Cancel. The result stays in the history. |
-| <kbd>?</kbd> | Show all keys for the current state |
+| <kbd>⌘</kbd><kbd>Enter</kbd> | Insert |
+| <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Enter</kbd> | Insert, then press Enter to send |
+| <kbd>Enter</kbd> | Start a new line |
+| <kbd>⌘</kbd><kbd>Z</kbd> | Undo typing, a voice edit, or a cleanup with another profile |
+| <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Z</kbd> | Redo |
+| <kbd>⌘</kbd><kbd>1</kbd>–<kbd>⌘</kbd><kbd>9</kbd> | Clean up the whole text again with another profile |
+| <kbd>Esc</kbd> | Stop a voice edit or cleanup that is running. Otherwise, close what is open on top, then cancel the preview. |
 
-After you cancel, you can still paste the result later with the **Paste last result again** shortcut. Set it in **General > Input**.
+Cleaning up again replaces your changes. Press <kbd>⌘</kbd><kbd>Z</kbd> to get them back.
+
+To see every key you can use now, press **All keys** at the bottom of the panel.
+
+After you cancel, the result stays in the history. You can paste it later with the **Paste last result again** shortcut. Set it in **General > Input**.
+
+## Change the text by voice
+
+| To do this | Start with | Then say |
+| --- | --- | --- |
+| Change the whole text | <kbd>⌘</kbd><kbd>K</kbd> or **Edit all** | What to change, such as "make it shorter" |
+| Change one part | Select it, then <kbd>⌘</kbd><kbd>J</kbd> or **Edit** | What to change, such as "make this a list" |
+| Say one part again | Select it, then <kbd>⌘</kbd><kbd>R</kbd>, **Say again**, or the record shortcut | The new text for that part |
+| Add text at the cursor | With nothing selected, the record shortcut | The text to add |
+
+1. Start with one of the keys or buttons above.
+2. Speak. You cannot type in the panel until the edit is done.
+3. To finish, press the same key again, the record shortcut, or <kbd>Enter</kbd>, or use **Done**. If you held the record shortcut to start, release it.
+
+Talkloft underlines the part that changed. Press <kbd>⌘</kbd><kbd>Z</kbd> to undo it.
+
+**Edit all** and **Edit selection** need a language model. If the profile has cleanup turned off, you cannot use them.
+
+### If a voice edit fails
+
+Your text stays as it was. The panel shows the reason and the words it heard. Press **Try again** to run the same words again without speaking, or choose another way to use them.
+
+The panel forgets those words when you start another voice edit, type in the text, or close the panel.
+
+### If an edit takes too long
+
+Talkloft waits up to 15 seconds for each provider and 30 seconds for one edit. To change these limits, set `llm.edit_timeout_ms` and `llm.edit_budget_ms` in your settings file and import it.
+
+If cleanup goes through a model relay, the relay has its own time limit for each language model. The default is 2 seconds, so an edit of a long text can fail early. Raise the limit in one of these places:
+
+- In the admin console, set **Time limit (ms)** for that language model, for example to `15000`.
+- In `relay.yaml`, set `timeout_ms` for that language model.
+
+With a higher limit, dictation through the relay also waits longer when that model does not answer. See [Add inference servers and keys](self-host-server.md#add-inference-servers-and-keys).
+
+### Change or remove the voice edit shortcuts
+
+1. Open **General > Input** and find **Edit all**, **Edit selection**, and **Say again** under **Preview panel**.
+2. To change a shortcut, press its key and then press the new key.
+3. To remove a shortcut, press the **✕** button next to its key. The buttons in the panel still work.
+
+These shortcuts work only inside the panel. In other apps, the same keys do what they always do.
 
 ## Next steps
 

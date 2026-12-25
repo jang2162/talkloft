@@ -25,8 +25,16 @@ pub trait KeyRegistrar {
 pub enum CommandKind {
     /// 녹음 시작(`record`, 프로필 전용, `edit_selection`).
     Start,
+    /// 다른 녹음 단축키가 시작한 녹음 중에 이 녹음 단축키로 시작하려 했다. 받아쓰기면 무시하고, 미리보기 패널의 음성 수정이면
+    /// 그 녹음을 끝낸다. 누른 쪽의 상태는 남지 않는다.
+    StartBlocked,
     /// 녹음 종료.
     Stop,
+    /// 녹음을 시작한, 수정 키만 쓴 단축키를 다른 키 없이 뗐다. 녹음은 이어진다. `at` 은 시작한 명령의 것이다.
+    Settled,
+    /// 수정 키만 쓴 녹음 단축키가 다른 키와 함께 눌린 조합이었다([`HotkeyRouter::chord`]). `at` 은 그 누름이 낸 명령의
+    /// 것이라 어느 명령을 되돌릴지 안다.
+    Chord,
     /// 한 번에 끝나는 동작(`cancel`, `paste_last`, `retry_last`, `fix_last`). 누를 때 낸다.
     Trigger,
 }
@@ -38,8 +46,9 @@ pub struct HotkeyCommand {
     /// 눌림·뗌을 받은 순간. 녹음 종료면 키를 뗀 시각이라 LLM 발화 예산의 기준이 된다. 명령을 처리하는 쪽이
     /// 늦게 꺼내도 이 시각은 밀리지 않는다.
     pub at: Instant,
-    /// 녹음 종료([`CommandKind::Stop`])에만 뜻이 있다: 누른 채 녹음하다 키를 떼서 끝났으면 `true`(`push_to_talk`,
-    /// `hybrid` 길게), 다시 눌러 끝냈거나 두 번 탭으로 끝냈으면 `false`. 시작·한 번에 끝나는 동작에서는 늘 `false`.
+    /// 녹음 종료([`CommandKind::Stop`])에서는 누른 채 녹음하다 키를 떼서 끝났으면 `true`(`push_to_talk`,
+    /// `hybrid` 길게), 다시 눌러 끝냈거나 두 번 탭으로 끝냈으면 `false`. 녹음 시작에서는 수정 키만 쓴
+    /// 단축키를 누른 채면 `true` — 이어 오는 키에 따라 녹음이 아니라 조합일 수 있다. 한 번에 끝나는 동작에서는 늘 `false`.
     pub held: bool,
 }
 
@@ -74,6 +83,9 @@ enum Behavior {
 /// 눌린 채로 내려야 하는 키([`HotkeyRouter::set_busy`])의 등록을 붙잡아 두는 가장 긴 시간. 뗌 알림이 오지 않아도(이벤트
 /// 탭이 잠시 꺼짐, Secure Input) 다른 앱의 그 키가 계속 막히지 않게 한다.
 pub const HELD_KEY_LIMIT: Duration = Duration::from_secs(2);
+
+/// 뗀 뒤 이 안에 온 [`HotkeyRouter::chord`] 는 그 누름의 것이다. 다른 키의 알림은 화면을 거쳐 와 뗌보다 늦을 수 있다.
+pub const CHORD_GRACE: Duration = Duration::from_millis(500);
 
 /// 바쁠 때만 등록하는 단축키(`cancel`, `preview_once`, `finish_recording`, 선택 텍스트 빼기 `Backspace`,
 /// [`HotkeyAction::only_while_busy`])를 지금 어디까지 등록할지(D-59, D-20).
@@ -118,6 +130,16 @@ struct Entry {
     inherited_press: bool,
 }
 
+/// 다른 키가 눌릴 때 함께 눌려 있던 녹음 단축키 하나([`HotkeyRouter::chord`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldHotkey {
+    /// 설정 표기.
+    pub keys: String,
+    /// 그 누름이 화면에 오지 않았다. 등록한 단축키의 누름은 등록기가 가로채므로, 왔으면 단축키로 듣지 않은 누름이다
+    /// (Shift 를 먼저 누른 `⇧⌘` 의 `⌘`). 화면이 알 수 없으면(`fn`) `false`.
+    pub intercepted: bool,
+}
+
 /// 지금 단계에서 등록해 둔, 바쁠 때만 쓰는 단축키.
 struct BusyEntry<Id> {
     id: Id,
@@ -134,6 +156,17 @@ struct Lingering<Id> {
     until: Instant,
 }
 
+/// 수정 키만 쓴 녹음 단축키의 마지막 누름. 다른 키가 이어 오면 녹음이 아니라 조합이었던 것이 된다.
+struct Press<Id> {
+    id: Id,
+    released_at: Option<Instant>,
+    /// 이 누름이 낸 첫 명령의 시각과, 그것이 녹음 시작인지.
+    command: Option<(Instant, bool)>,
+    /// 떼면서 그 녹음을 끝냈다. 다시 누르면 떨림으로 무시했어도 새 누름이다.
+    ended: bool,
+    chorded: bool,
+}
+
 pub struct HotkeyRouter<R: KeyRegistrar> {
     registrar: R,
     platform: Platform,
@@ -148,6 +181,10 @@ pub struct HotkeyRouter<R: KeyRegistrar> {
     busy: HotkeyBusy,
     /// 지금 녹음을 시작한 녹음 단축키.
     owner: Option<R::Id>,
+    /// `owner` 의 녹음 중에 누른 다른 녹음 단축키와 그 누름의 상태([`CommandKind::StartBlocked`]). 그 단축키의 제 상태에
+    /// 섞으면 녹음이 끝난 뒤의 첫 누름이 떨림이나 두 번째 탭으로 읽힌다.
+    blocked: Option<(R::Id, RecordTrigger)>,
+    press: Option<Press<R::Id>>,
     /// 마지막으로 받은 목록과 그 결과. 같은 목록이 다시 오면 아무것도 바꾸지 않는다.
     last: Option<(Vec<RegisteredHotkey>, Vec<RegistrationReport>)>,
 }
@@ -170,6 +207,8 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
             lingering: Vec::new(),
             busy: HotkeyBusy::Idle,
             owner: None,
+            blocked: None,
+            press: None,
             last: None,
         }
     }
@@ -389,6 +428,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
     /// 녹음이 바깥에서 끝났다(취소, 처리 실패 등). 모든 녹음 단축키를 처음 상태로 되돌린다.
     pub fn recording_ended(&mut self) {
         self.owner = None;
+        self.blocked = None;
         for entry in self.entries.values_mut() {
             if let Behavior::Record(trigger) = &mut entry.behavior {
                 trigger.recording_ended();
@@ -398,9 +438,107 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
 
     /// 등록기가 알린 눌림·뗌 하나를 명령으로 바꾼다.
     ///
-    /// 녹음은 한 번에 하나다. 한 녹음 단축키가 시작한 녹음이 끝나기 전에는 다른 녹음 단축키의
-    /// 눌림을 무시한다.
+    /// 녹음은 한 번에 하나다. 한 녹음 단축키가 시작한 녹음이 끝나기 전에는 다른 녹음 단축키가 녹음을 시작하지 못하고
+    /// [`CommandKind::StartBlocked`] 만 낸다.
     pub fn on_key(&mut self, id: R::Id, edge: KeyEdge, at: Instant) -> Option<HotkeyCommand> {
+        let modifiers_only = self.entries.get(&id).filter(|entry| {
+            entry.hotkey.key.is_none() && matches!(entry.behavior, Behavior::Record(_))
+        });
+        let Some((action, mode)) = modifiers_only.map(|e| (e.action.clone(), e.mode)) else {
+            return self.command_for(id, edge, at);
+        };
+        if edge == KeyEdge::Released && mode == HotkeyMode::DoubleTap {
+            let chorded = self.press.as_mut().filter(|p| p.id == id && p.chorded);
+            if let Some(press) = chorded {
+                // 조합의 뗌은 탭이 아니다.
+                press.released_at = Some(at);
+                return None;
+            }
+        }
+        let mut command = self.command_for(id, edge, at);
+        let issued = command
+            .as_ref()
+            .map(|c| (c.at, c.kind == CommandKind::Start));
+        let own = self.press.as_mut().filter(|press| press.id == id);
+        match (edge, own) {
+            (KeyEdge::Pressed, own) => {
+                if let Some(command) = &mut command {
+                    command.held = command.kind == CommandKind::Start;
+                }
+                match own {
+                    // 떨림으로 무시한 누름은 앞 누름이 이어지는 것이다.
+                    Some(press)
+                        if issued.is_none() && mode != HotkeyMode::DoubleTap && !press.ended =>
+                    {
+                        press.released_at = None;
+                    }
+                    _ => {
+                        self.press = Some(Press {
+                            id,
+                            released_at: None,
+                            command: issued,
+                            ended: false,
+                            chorded: false,
+                        });
+                    }
+                }
+                command
+            }
+            (KeyEdge::Released, Some(press)) => {
+                press.released_at = Some(at);
+                press.ended = command.as_ref().is_some_and(|c| c.held);
+                if press.command.is_none() {
+                    press.command = issued;
+                    return command;
+                }
+                let started = press.command.filter(|(_, started)| *started);
+                let settled = started.filter(|_| self.owner == Some(id));
+                command.or_else(|| {
+                    settled.map(|(at, _)| HotkeyCommand {
+                        action,
+                        kind: CommandKind::Settled,
+                        at,
+                        held: false,
+                    })
+                })
+            }
+            (KeyEdge::Released, None) => command,
+        }
+    }
+
+    /// 다른 키가 눌렸다고 화면이 알렸다. 수정 키만 쓴 녹음 단축키를 누른 채였으면 그 누름은 조합이다: 떨림과 탭으로 세지
+    /// 않고, 그 누름이 낸 명령이 있으면 [`CommandKind::Chord`] 를 돌려준다. 녹음을 버릴지는 앱이 정하고
+    /// [`recording_ended`](Self::recording_ended)로 알린다.
+    ///
+    /// `held` 는 그 키가 눌릴 때 화면이 보기에 누르고 있던 녹음 단축키들이다. 마지막 누름이 그 가운데 하나여야 한다 — 다른
+    /// 단축키로 말하고 막 뗀 말을 버리면 안 된다. 이미 뗐으면 [`HeldHotkey::intercepted`] 이고 [`CHORD_GRACE`] 안일 때만 그
+    /// 누름의 것으로 본다. 한 누름에 한 번만 낸다.
+    pub fn chord(&mut self, held: &[HeldHotkey], at: Instant) -> Option<HotkeyCommand> {
+        let press = self.press.as_mut().filter(|press| !press.chorded)?;
+        let entry = self.entries.get_mut(&press.id)?;
+        let named = held
+            .iter()
+            .find(|h| parse_keys(&h.keys, self.platform).is_ok_and(|keys| keys == entry.hotkey))?;
+        if press.released_at.is_some_and(|released| {
+            !named.intercepted || at.saturating_duration_since(released) > CHORD_GRACE
+        }) {
+            return None;
+        }
+        press.chorded = true;
+        let (id, command) = (press.id, press.command);
+        self.blocked = self.blocked.take().filter(|(blocked, _)| *blocked != id);
+        if let Behavior::Record(trigger) = &mut entry.behavior {
+            trigger.forget_press();
+        }
+        command.map(|(at, _)| HotkeyCommand {
+            action: entry.action.clone(),
+            kind: CommandKind::Chord,
+            at,
+            held: false,
+        })
+    }
+
+    fn command_for(&mut self, id: R::Id, edge: KeyEdge, at: Instant) -> Option<HotkeyCommand> {
         if let Some(i) = self.lingering.iter().position(|l| l.id == id) {
             if edge == KeyEdge::Released {
                 self.lingering.swap_remove(i);
@@ -419,11 +557,24 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
         }
         if self.owner.is_some_and(|owner| owner != id) {
             if let Some(Entry {
+                action,
+                mode,
                 behavior: Behavior::Record(_),
                 ..
             }) = self.entries.get(&id)
             {
-                return None;
+                let (_, trigger) = match &mut self.blocked {
+                    Some(blocked) if blocked.0 == id => blocked,
+                    blocked => blocked.insert((id, RecordTrigger::new(*mode))),
+                };
+                trigger.on_edge(edge, at)?;
+                trigger.recording_ended();
+                return Some(HotkeyCommand {
+                    action: action.clone(),
+                    kind: CommandKind::StartBlocked,
+                    at,
+                    held: false,
+                });
             }
         }
         let entry = self.entries.get_mut(&id)?;
@@ -446,6 +597,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
                 }
                 TriggerCommand::Stop { held } => {
                     self.owner = None;
+                    self.blocked = None;
                     (CommandKind::Stop, held)
                 }
             },
@@ -820,7 +972,7 @@ mod tests {
         let at = |ms| t0 + Duration::from_millis(ms);
 
         let start = r.on_key(id, Pressed, at(0)).unwrap();
-        assert!(!start.held);
+        assert!(start.held, "아직 누르고 있다");
         let held = r.on_key(id, Released, at(2000)).unwrap();
         assert_eq!((held.kind, held.held), (CommandKind::Stop, true));
 
@@ -828,7 +980,12 @@ mod tests {
             r.on_key(id, Pressed, at(3000)).unwrap().kind,
             CommandKind::Start
         );
-        assert_eq!(r.on_key(id, Released, at(3100)), None, "짧은 탭은 핸즈프리");
+        let settled = r.on_key(id, Released, at(3100)).unwrap();
+        assert_eq!(
+            (settled.kind, settled.at),
+            (CommandKind::Settled, at(3000)),
+            "짧은 탭은 핸즈프리"
+        );
         let tapped = r.on_key(id, Pressed, at(6000)).unwrap();
         assert_eq!((tapped.kind, tapped.held), (CommandKind::Stop, false));
     }
@@ -863,8 +1020,14 @@ mod tests {
             r.on_key(profile, Pressed, ms(0)).strip(),
             cmd(ai.clone(), CommandKind::Start)
         );
-        assert_eq!(r.on_key(profile, Released, ms(50)).strip(), None);
-        assert_eq!(r.on_key(record, Pressed, ms(1000)).strip(), None);
+        assert_eq!(
+            r.on_key(profile, Released, ms(50)).strip(),
+            cmd(ai.clone(), CommandKind::Settled)
+        );
+        assert_eq!(
+            r.on_key(record, Pressed, ms(1000)).strip(),
+            cmd(HotkeyAction::Record, CommandKind::StartBlocked)
+        );
         assert_eq!(r.on_key(record, Released, ms(3000)).strip(), None);
         // 시작한 단축키로만 끝낸다. 끝난 뒤에는 record가 다시 먹는다.
         assert_eq!(
@@ -873,6 +1036,395 @@ mod tests {
         );
         assert_eq!(
             r.on_key(record, Pressed, ms(5000)).strip(),
+            cmd(HotkeyAction::Record, CommandKind::Start)
+        );
+    }
+
+    /// 다른 녹음 단축키가 시작한 녹음 중의 누름은 [`CommandKind::StartBlocked`] 하나만 내고, 그 단축키의 상태는 건드리지
+    /// 않는다. 녹음이 끝난 뒤에는 누른 적이 없는 것과 같다.
+    #[test]
+    fn a_blocked_start_leaves_no_state_behind() {
+        for mode in [
+            HotkeyMode::Hybrid,
+            HotkeyMode::PushToTalk,
+            HotkeyMode::Toggle,
+        ] {
+            let mut r = router();
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            r.set_bindings(
+                vec![
+                    binding(HotkeyAction::Record, "right_option", mode),
+                    binding(HotkeyAction::EditSelection, "right_cmd", HotkeyMode::Toggle),
+                ],
+                t0,
+            );
+            let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+            let edit = r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None));
+            r.on_key(edit, Pressed, ms(0));
+            r.on_key(edit, Released, ms(50));
+            assert_eq!(
+                r.on_key(record, Pressed, ms(1000)).strip(),
+                cmd(HotkeyAction::Record, CommandKind::StartBlocked),
+                "{mode:?}"
+            );
+            assert_eq!(r.on_key(record, Pressed, ms(1100)), None, "{mode:?}: 떨림");
+            assert_eq!(r.on_key(record, Released, ms(1200)), None, "{mode:?}");
+            // 시작한 단축키는 그대로 끝낸다.
+            assert_eq!(
+                r.on_key(edit, Pressed, ms(1300)).strip(),
+                cmd(HotkeyAction::EditSelection, CommandKind::Stop),
+                "{mode:?}"
+            );
+            assert_eq!(
+                r.on_key(record, Pressed, ms(1400)).strip(),
+                cmd(HotkeyAction::Record, CommandKind::Start),
+                "{mode:?}"
+            );
+        }
+    }
+
+    fn held(keys: &str) -> HeldHotkey {
+        HeldHotkey {
+            keys: keys.into(),
+            intercepted: true,
+        }
+    }
+
+    fn seen(keys: &str) -> HeldHotkey {
+        HeldHotkey {
+            intercepted: false,
+            ..held(keys)
+        }
+    }
+
+    /// 수정 키만 쓴 단축키 둘과 조합 하나를 같은 방식으로 등록한 라우터.
+    fn chordable(mode: HotkeyMode, t0: Instant) -> (HotkeyRouter<FakeRegistrar>, u32, u32, u32) {
+        let mut r = router();
+        r.set_bindings(
+            vec![
+                binding(HotkeyAction::Record, "right_option", mode),
+                binding(HotkeyAction::Profile("ai".into()), "right_cmd", mode),
+                binding(HotkeyAction::EditSelection, "ctrl+alt+e", mode),
+            ],
+            t0,
+        );
+        let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+        let profile = r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None));
+        let edit = r
+            .registrar()
+            .id_of(hk(Modifiers::CTRL | Modifiers::OPT, Key::E));
+        (r, record, profile, edit)
+    }
+
+    /// 누른 채 다른 키가 오면 그 누름의 시작을 가리키는 [`CommandKind::Chord`] 를 한 번 낸다. 앱이 버린 뒤에는 떼도 아무
+    /// 일이 없고, 바로 다시 눌러도 새 녹음이다.
+    #[test]
+    fn a_key_after_a_modifier_only_press_makes_it_a_chord() {
+        for mode in [
+            HotkeyMode::Hybrid,
+            HotkeyMode::PushToTalk,
+            HotkeyMode::Toggle,
+        ] {
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            let (mut r, _, profile, _) = chordable(mode, t0);
+            let ai = HotkeyAction::Profile("ai".into());
+            let start = r.on_key(profile, Pressed, ms(0)).unwrap();
+            assert_eq!((start.kind, start.held), (CommandKind::Start, true));
+            let chord = r
+                .chord(&[held("right_option"), held("right_cmd")], ms(60))
+                .unwrap();
+            assert_eq!((&chord.action, chord.kind), (&ai, CommandKind::Chord));
+            assert_eq!(chord.at, start.at, "{mode:?}");
+            assert_eq!(
+                r.chord(&[held("right_option"), held("right_cmd")], ms(70)),
+                None,
+                "{mode:?}: 한 번만"
+            );
+            r.recording_ended();
+            assert_eq!(r.on_key(profile, Released, ms(900)), None, "{mode:?}");
+            // 떨림으로 보지 않는다.
+            assert_eq!(
+                r.on_key(profile, Pressed, ms(950)).strip(),
+                cmd(ai, CommandKind::Start)
+            );
+        }
+    }
+
+    /// 알림은 화면을 거쳐 와 뗌보다 늦을 수 있다. 수정 키가 실린 키면 잠깐은 그 누름의 것이다. 오래 지났거나 수정 키가
+    /// 없던 키면 이미 끝난 누름이다.
+    #[test]
+    fn a_late_chord_belongs_to_the_press_just_released() {
+        for (mode, after) in [
+            (HotkeyMode::Hybrid, CommandKind::Settled),
+            (HotkeyMode::Toggle, CommandKind::Settled),
+            (HotkeyMode::PushToTalk, CommandKind::Stop),
+        ] {
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            for (key, late, found) in [
+                (held("right_option"), 500, true),
+                (held("right_option"), 501, false),
+                (seen("right_option"), 1, false),
+            ] {
+                let what = format!("{mode:?} {key:?} {late}");
+                let (mut r, record, _, _) = chordable(mode, t0);
+                let start = r.on_key(record, Pressed, ms(0)).unwrap();
+                assert_eq!(
+                    r.on_key(record, Released, ms(80)).strip(),
+                    cmd(HotkeyAction::Record, after)
+                );
+                let chord = r.chord(&[key], ms(80 + late));
+                assert_eq!(chord.map(|c| c.at), found.then_some(start.at), "{what}");
+            }
+        }
+    }
+
+    /// 화면이 알아본 단축키의 누름만 조합이 된다. 다른 단축키로 말하고 막 뗀 것은 그대로다. 둘을 함께 누르고 있으면 그 가운데
+    /// 누름을 낸 것이다.
+    #[test]
+    fn a_chord_belongs_only_to_a_hotkey_the_panel_named() {
+        for mode in [
+            HotkeyMode::Hybrid,
+            HotkeyMode::PushToTalk,
+            HotkeyMode::Toggle,
+        ] {
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            for released in [false, true] {
+                let what = format!("{mode:?} released={released}");
+                let (mut r, record, _, _) = chordable(mode, t0);
+                let start = r.on_key(record, Pressed, ms(0)).unwrap();
+                if released {
+                    r.on_key(record, Released, ms(900));
+                }
+                for other in [vec![], vec![held("right_cmd")], vec![seen("right_cmd")]] {
+                    assert_eq!(r.chord(&other, ms(960)), None, "{what} {other:?}");
+                }
+                for (first, second) in [(0, 1), (1, 0)] {
+                    let both = [held("right_alt"), seen("right_cmd")];
+                    let both = [both[first].clone(), both[second].clone()];
+                    let mut r = chordable(mode, t0).0;
+                    r.on_key(record, Pressed, ms(0)).unwrap();
+                    let chord = r.chord(&both, ms(100)).unwrap();
+                    assert_eq!((chord.at, chord.action), (start.at, HotkeyAction::Record));
+                }
+            }
+        }
+    }
+
+    /// 누른 채 말하고 뗀 말은 끝났다. 떨림 안에 다시 누른 것이 조합이어도 그 말을 가리키지 않는다.
+    #[test]
+    fn a_chord_does_not_reach_the_words_before_its_press() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (mut r, record, _, _) = chordable(HotkeyMode::PushToTalk, t0);
+        r.on_key(record, Pressed, ms(0)).unwrap();
+        let stop = r.on_key(record, Released, ms(300)).unwrap();
+        assert_eq!((stop.kind, stop.held), (CommandKind::Stop, true));
+        assert_eq!(r.on_key(record, Pressed, ms(400)), None, "떨림");
+        assert_eq!(r.chord(&[held("right_option")], ms(440)), None);
+        assert_eq!(r.on_key(record, Released, ms(480)), None);
+        assert_eq!(
+            r.on_key(record, Pressed, ms(600)).strip(),
+            cmd(HotkeyAction::Record, CommandKind::Start)
+        );
+    }
+
+    /// 화면은 설정의 정규 표기를 보낸다. 등록한 표기와 이름이 달라도 같은 단축키다.
+    #[test]
+    fn a_chord_is_named_in_the_canonical_notation() {
+        for keys in [
+            "right_option",
+            "option",
+            "cmd",
+            "left_ctrl",
+            "shift+ctrl",
+            "fn",
+            "fn+right_shift",
+        ] {
+            let t0 = Instant::now();
+            let mut r = router();
+            r.set_bindings(
+                vec![binding(HotkeyAction::Record, keys, HotkeyMode::Hybrid)],
+                t0,
+            );
+            let hotkey = parse_keys(keys, Platform::MacOs).unwrap();
+            let id = r.registrar().id_of(hotkey);
+            r.on_key(id, Pressed, t0).unwrap();
+            let canonical = talkloft_config::hotkey::modifiers_only(keys).unwrap();
+            assert!(r.chord(&[seen(&canonical)], t0).is_some(), "{canonical}");
+        }
+    }
+
+    /// `double_tap` 은 조합의 뗌을 탭으로 세지 않는다. `⌥←` 를 거듭 눌러도 시작하지 않고, 조합 앞의 탭과도 짝이 되지 않는다.
+    #[test]
+    fn a_chord_is_not_a_tap() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        // 알림이 뗌보다 먼저 온다.
+        let (mut r, record, _, _) = chordable(HotkeyMode::DoubleTap, t0);
+        r.on_key(record, Pressed, ms(0));
+        r.on_key(record, Released, ms(50));
+        for n in 0..4 {
+            assert_eq!(r.on_key(record, Pressed, ms(100 + n * 100)), None);
+            assert_eq!(
+                r.chord(
+                    &[held("right_option"), held("right_cmd")],
+                    ms(120 + n * 100)
+                ),
+                None,
+                "한 일이 없다"
+            );
+            assert_eq!(r.on_key(record, Released, ms(150 + n * 100)), None);
+        }
+        // 뒤에 오면 그 탭을 지운다.
+        r.on_key(record, Pressed, ms(600));
+        r.on_key(record, Released, ms(640));
+        assert_eq!(
+            r.chord(&[held("right_option"), held("right_cmd")], ms(650)),
+            None
+        );
+        r.on_key(record, Pressed, ms(700));
+        assert_eq!(r.on_key(record, Released, ms(740)), None);
+        // 이어진 탭은 짝이 된다. 그 탭이 조합이었다고 늦게 알려 오면 시작한 명령을 가리킨다.
+        r.on_key(record, Pressed, ms(800));
+        let start = r.on_key(record, Released, ms(840)).unwrap();
+        assert_eq!((start.kind, start.held), (CommandKind::Start, false));
+        let chord = r
+            .chord(&[held("right_option"), held("right_cmd")], ms(850))
+            .unwrap();
+        assert_eq!((chord.kind, chord.at), (CommandKind::Chord, start.at));
+    }
+
+    /// 두 번 탭으로 녹음하는 중의 조합은 녹음을 건드리지 않고, 그 뒤의 두 번 탭이 끝낸다.
+    #[test]
+    fn a_chord_during_a_double_tap_recording_keeps_it() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (mut r, record, _, _) = chordable(HotkeyMode::DoubleTap, t0);
+        let tap = |r: &mut HotkeyRouter<FakeRegistrar>, n| {
+            r.on_key(record, Pressed, ms(n));
+            r.on_key(record, Released, ms(n + 40)).strip()
+        };
+        tap(&mut r, 0);
+        assert_eq!(
+            tap(&mut r, 100),
+            cmd(HotkeyAction::Record, CommandKind::Start)
+        );
+        r.on_key(record, Pressed, ms(1000));
+        assert_eq!(
+            r.chord(&[held("right_option"), held("right_cmd")], ms(1020)),
+            None
+        );
+        r.on_key(record, Released, ms(1040));
+        assert_eq!(tap(&mut r, 1100), None);
+        assert_eq!(
+            tap(&mut r, 1200),
+            cmd(HotkeyAction::Record, CommandKind::Stop)
+        );
+    }
+
+    /// 녹음을 끝낸 누름과 다른 단축키의 녹음에 막힌 누름도 그 명령을 가리킨다. 무엇을 되돌릴지는 앱이 안다.
+    #[test]
+    fn a_chord_names_the_command_of_its_own_press() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (mut r, record, profile, _) = chordable(HotkeyMode::Hybrid, t0);
+        r.on_key(record, Pressed, ms(0));
+        r.on_key(record, Released, ms(50));
+        let blocked = r.on_key(profile, Pressed, ms(1000)).unwrap();
+        assert_eq!(
+            (blocked.kind, blocked.held),
+            (CommandKind::StartBlocked, false)
+        );
+        assert_eq!(
+            r.chord(&[held("right_option"), held("right_cmd")], ms(1050))
+                .unwrap()
+                .at,
+            blocked.at
+        );
+        assert_eq!(r.on_key(profile, Released, ms(1100)), None);
+        let stop = r.on_key(record, Pressed, ms(2000)).unwrap();
+        assert_eq!(stop.kind, CommandKind::Stop);
+        assert_eq!(
+            r.chord(&[held("right_option"), held("right_cmd")], ms(2050))
+                .unwrap()
+                .at,
+            stop.at
+        );
+        assert_eq!(r.on_key(record, Released, ms(2100)), None);
+    }
+
+    /// 떨림으로 다시 눌린 것은 앞 누름이 이어지는 것이다.
+    #[test]
+    fn a_bounce_does_not_hide_the_press_from_a_chord() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (mut r, record, _, _) = chordable(HotkeyMode::Hybrid, t0);
+        let start = r.on_key(record, Pressed, ms(0)).unwrap();
+        r.on_key(record, Released, ms(10));
+        assert_eq!(r.on_key(record, Pressed, ms(20)), None);
+        assert_eq!(
+            r.chord(&[seen("right_option")], ms(1000)).map(|c| c.at),
+            Some(start.at)
+        );
+    }
+
+    /// 다른 키가 든 단축키의 누름은 조합이 되지 않는다.
+    #[test]
+    fn a_hotkey_with_a_key_is_never_a_chord() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (mut r, _, _, edit) = chordable(HotkeyMode::Hybrid, t0);
+        let start = r.on_key(edit, Pressed, ms(0)).unwrap();
+        assert!(!start.held);
+        assert_eq!(
+            r.chord(&[held("right_option"), held("right_cmd")], ms(50)),
+            None
+        );
+        assert_eq!(r.on_key(edit, Released, ms(100)), None, "Settled 도 없다");
+        assert_eq!(
+            r.chord(&[held("right_option"), held("right_cmd")], ms(110)),
+            None
+        );
+    }
+
+    /// `double_tap` 은 두 번 탭해야 시작하려 한 것이다. 앞 녹음 중의 탭은 다음 녹음의 탭과 짝이 되지 않는다.
+    #[test]
+    fn a_double_tap_key_is_blocked_on_the_second_tap() {
+        let mut r = router();
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        r.set_bindings(
+            vec![
+                binding(HotkeyAction::Record, "right_option", HotkeyMode::DoubleTap),
+                binding(HotkeyAction::EditSelection, "right_cmd", HotkeyMode::Toggle),
+            ],
+            t0,
+        );
+        let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+        let edit = r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None));
+        let tap = |r: &mut HotkeyRouter<FakeRegistrar>, at| {
+            r.on_key(record, Pressed, ms(at));
+            r.on_key(record, Released, ms(at + 50)).strip()
+        };
+        r.on_key(edit, Pressed, ms(0));
+        assert_eq!(tap(&mut r, 1000), None);
+        assert_eq!(
+            tap(&mut r, 1200),
+            cmd(HotkeyAction::Record, CommandKind::StartBlocked)
+        );
+        assert_eq!(tap(&mut r, 1400), None);
+        // 앞 녹음이 끝나고 바로 시작한 다음 녹음에서도 짝이 되지 않는다.
+        r.on_key(edit, Pressed, ms(1500));
+        r.on_key(edit, Pressed, ms(2000));
+        assert_eq!(tap(&mut r, 2050), None);
+        r.on_key(edit, Pressed, ms(2500));
+        assert_eq!(tap(&mut r, 2600), None);
+        assert_eq!(
+            tap(&mut r, 2800),
             cmd(HotkeyAction::Record, CommandKind::Start)
         );
     }
@@ -1133,8 +1685,8 @@ mod tests {
         let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
         assert_eq!(
             r.on_key(record, Pressed, ms(1000)).strip(),
-            None,
-            "녹음 중에는 다른 녹음 단축키를 무시한다"
+            cmd(HotkeyAction::Record, CommandKind::StartBlocked),
+            "다른 녹음 단축키가 녹음을 새로 시작하지 않는다"
         );
         // 성공해 있던 단축키는 내리지 않아 녹음 상태가 이어진다.
         assert_eq!(r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None)), profile);

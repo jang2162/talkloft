@@ -18,7 +18,7 @@ Which mode you get depends on the shortcut you press.
 Where the result goes:
 
 - If the selection is in an editable field, Talkloft moves the cursor to the end of the selection and pastes there.
-- If the selection is in text you cannot edit, such as a chat history or a web page, the preview panel opens. Click the field you want to type into, then press <kbd>Enter</kbd>.
+- If the selection is in text you cannot edit, such as a chat history or a web page, the preview panel opens. Click the field you want to type into, click the panel, and then press <kbd>⌘</kbd><kbd>Enter</kbd>.
 
 ## Rewrite the selection by voice
 
@@ -27,7 +27,7 @@ The **Edit selected text** shortcut has no default key.
 1. Open **General > Input** and set the **Edit selected text** shortcut.
 2. Select the text to change.
 3. Press the shortcut and say what to change, for example "make it more polite" or "turn this into a list".
-4. The preview panel shows the **Original selection** and the **New text** side by side. Press <kbd>Enter</kbd> to replace the selection.
+4. The preview panel shows the **Original selection** and the **New text** side by side. Press <kbd>⌘</kbd><kbd>Enter</kbd> to replace the selection. Before that, you can [change the new text by voice](review-before-typing.md#change-the-text-by-voice).
 
 If the selection cannot be edited, Talkloft keeps the new text on the clipboard instead.
 

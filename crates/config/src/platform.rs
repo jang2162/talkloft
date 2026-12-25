@@ -32,6 +32,14 @@ impl Platform {
         !matches!(self, Self::Android)
     }
 
+    /// 에디터와 미리보기 패널의 단축키에 쓰는 수정 키(`⌘C` 자리).
+    pub const fn primary_modifier(self) -> &'static str {
+        match self {
+            Self::MacOs => "cmd",
+            Self::Windows | Self::Android => "ctrl",
+        }
+    }
+
     /// 녹음 단축키 기본값(D-16). 전역 단축키가 있는 OS([`Self::has_global_hotkeys`])에서만 부른다.
     ///
     /// # Panics

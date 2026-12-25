@@ -21,7 +21,7 @@ Developers who think in Korean often mix in English technical terms: "main ë¸Œëž
 - Dictate into any app: hold or tap a shortcut, speak, and the cleaned-up text is typed where your cursor is.
 - Keep your voice on your Mac: speech recognition runs on the device, and cleanup can use a local model through Ollama or LM Studio.
 - Pick a different setup per app with profiles: each profile has its own shortcut, tone, speech recognition, and cleanup settings.
-- Review the text sentence by sentence in a preview panel, edit or re-speak a sentence, then insert it.
+- Review the text in a preview panel, change it by typing or by saying what to change, then insert it.
 - Use selected text as context for a reply, or rewrite the selection by saying what to change.
 - Tune cleanup in the playground, then save the result as a profile, and see usage, time saved, and cost on the stats screen.
 - Bring your own servers: remote or cloud speech recognition (Deepgram, ElevenLabs), and one self-hosted server for end-to-end encrypted sync and a model relay, with a web admin console.

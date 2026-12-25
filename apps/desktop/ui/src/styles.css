@@ -40,6 +40,9 @@
   /* 미리보기의 문장 안 차이: 넣은 말 바탕, 지운 말 바탕(글자는 --fg 그대로라 대비는 바탕 위 글자와 같다). */
   --ins: #dff3e7;
   --del: #fde4e1;
+  /* 에디터의 선택 바탕(포커스가 있을 때, 없을 때). */
+  --sel: #b5dbe5;
+  --sel-idle: #d3dde1;
   /* 통계 차트 계열색(프로필·선). 바탕 위 막대·선으로 3:1 이상 */
   --chart-1: #0083a3;
   --chart-2: #c2410c;
@@ -85,6 +88,8 @@
     --rec: #ff6b63;
     --ins: #173a27;
     --del: #45201d;
+    --sel: #1f5563;
+    --sel-idle: #36444a;
     --chart-1: #2dc2e0;
     --chart-2: #fb923c;
     --chart-3: #b9a5ff;
@@ -992,13 +997,13 @@ button.chip-remove {
   margin: 4px 0;
 }
 
-.preview {
+.transfer-preview {
   list-style: none;
   padding: 0;
   margin: 8px 0;
 }
 
-.preview li {
+.transfer-preview li {
   padding: 6px 0;
   border-top: 1px solid var(--line);
 }
@@ -1544,6 +1549,13 @@ textarea.practice {
   opacity: 0.8;
 }
 
+.pill-waiting {
+  flex: none;
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
 .pill-always {
   color: var(--muted);
   font-size: 11.5px;
@@ -1777,7 +1789,7 @@ textarea.practice {
 }
 
 /* --- 미리보기 패널 ---------------------------------------------------------------------------
- * 창(src-tauri `shell::preview_panel` 의 WIDTH×HEIGHT, 560×360)을 가득 채운다. 조각이 많으면 목록만 스크롤한다. 테두리 대신
+ * 창(src-tauri `shell::preview_panel` 의 WIDTH×HEIGHT, 560×360)을 가득 채운다. 글이 길면 에디터만 스크롤한다. 테두리 대신
  * 가는 안쪽 선을 두는 까닭은 「녹음 알약」과 같다.
  */
 
@@ -1864,6 +1876,7 @@ textarea.practice {
 }
 
 .preview-summary {
+  flex: none;
   margin: 0;
   padding: 6px 12px 6px 28px;
   border-bottom: 1px solid var(--line);
@@ -1888,7 +1901,7 @@ textarea.practice {
 
 .preview-compare h2 {
   margin: 0;
-  padding: 6px 14px 0;
+  padding: 8px 12px 0;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
@@ -1901,135 +1914,69 @@ textarea.practice {
 .preview-compare-original p {
   flex: 1;
   margin: 0;
-  padding: 6px 14px;
+  padding: 6px 12px;
+  line-height: 1.6;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--muted);
 }
 
-.preview-segments {
+/*
+ * 미리보기의 글 칸(preview/editor/TextEditor.tsx). CodeMirror 의 기본 모양을 이 앱의 토큰으로 덮는다. 기본 모양의 선택자가
+ * 길어(`.cm-editor.cm-focused > .cm-scroller > …`) 같은 길이에 `.text-editor` 를 더해야 이긴다.
+ */
+.text-editor {
   flex: 1;
-  margin: 0;
-  padding: 6px 0;
-  list-style: none;
-  overflow-y: auto;
-}
-
-/* 설정 창의 가져오기 미리보기(`.preview li`)와 클래스 이름이 겹쳐 그 줄 모양을 여기서 덮는다. */
-.preview .preview-segment {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 6px 14px;
-  border-top: 0;
-  cursor: text;
-}
-
-.preview .preview-segment.selected {
-  padding: 8px 14px;
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.preview-segment.deleted .preview-text {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-
-.preview-index {
-  flex: none;
-  min-width: 1.2em;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.preview-segment.selected .preview-index {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.preview-body {
-  flex: 1;
+  min-height: 0;
   min-width: 0;
-  display: grid;
-  gap: 3px;
 }
 
-.preview-text {
-  white-space: pre-wrap;
-  word-break: break-word;
+.text-editor .cm-editor {
+  height: 100%;
 }
 
-/* 문장 안 차이(D-68): 지운 말은 취소선 + 옅은 빨강 바탕, 넣은 말은 옅은 초록 바탕. 색만으로 가르지 않게 지운 말에 취소선을
- * 둔다. 글자는 --fg 라 대비는 바탕 위 보통 글자와 같다. */
-.preview-del,
-.preview-ins {
-  border-radius: 3px;
-  padding: 0 1px;
+.text-editor .cm-editor.cm-focused {
+  outline: none;
 }
 
-.preview-del {
-  background: var(--del);
-  text-decoration: line-through;
+.text-editor .cm-editor .cm-scroller {
+  font-family: inherit;
+  line-height: 1.6;
 }
 
-/* 넣은 말은 바탕색만으로는 고른 줄 바탕(--accent-soft)과 구별되지 않아(1.01~1.02:1) 밑줄을 더한다. 밑줄 --ok 는 고른 줄
- * 바탕 위에서 밝음 5.30:1, 어두움 7.07:1 이다(비텍스트 3:1 이상). */
-.preview-ins {
-  background: var(--ins);
-  text-decoration: underline;
-  text-decoration-color: var(--ok);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
+/* 패널 창은 글을 고르지 못하게 해 두었다(`body.preview-window`). */
+.text-editor .cm-editor .cm-content {
+  padding: 10px 0;
+  cursor: text;
+  user-select: text;
+  word-break: keep-all;
 }
 
-.preview-original {
-  color: var(--muted);
-  font-size: 11.5px;
-  white-space: pre-wrap;
+.preview-compare .text-editor .cm-editor .cm-content {
+  padding-top: 6px;
 }
 
-.preview-marks {
-  flex: none;
-  display: flex;
-  gap: 6px;
+.text-editor .cm-editor .cm-line {
+  padding: 0 12px;
 }
 
-.preview-mark,
-.preview-op {
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 17px;
-  padding: 0 7px;
-  border-radius: 999px;
-  white-space: nowrap;
+.text-editor .cm-editor .cm-cursor {
+  border-left: 1.5px solid var(--fg);
 }
 
-.preview-mark {
-  color: var(--warn);
-  background: var(--warn-soft);
+.text-editor .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--sel-idle);
 }
 
-.preview-op {
-  color: var(--info);
-  background: var(--info-soft);
+.text-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--sel);
 }
 
-.preview-editor {
-  box-sizing: border-box;
-  width: 100%;
-  font: inherit;
-  color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  padding: 2px 6px;
-  resize: none;
-}
-
-.preview-editor-all {
-  min-height: 160px;
+/* 음성 수정이 바꾼 부분. 선택 바탕은 글자 뒤에 깔리므로 여기에 불투명한 바탕을 칠하면 고른 자리가 보이지 않는다. */
+.text-editor .text-editor-changed {
+  text-decoration: underline 2px var(--ok);
+  text-underline-offset: 4px;
 }
 
 .preview-ask {
@@ -2045,13 +1992,6 @@ textarea.practice {
 .preview-ask-buttons {
   display: flex;
   gap: 8px;
-}
-
-.preview-waiting {
-  margin: 0;
-  padding: 4px 12px;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 /* 위쪽 줄 번호 키 프로필 칩(D-61·D-68). 앞 셋과 「+N」만 보인다(preview/view.ts `chipRow`). 이름이 길면 줄임표. */
@@ -2099,33 +2039,170 @@ textarea.practice {
   cursor: default;
 }
 
+/* 음성 수정의 상태(preview/VoiceStatus.tsx). 안의 점·음량·시간·단추는 알약의 것이다. */
+.preview-voice {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+/* 선택한 글 옆에 뜨는 것: 단추, 음성 수정의 상태·실패·결과. 자리는 preview/place.ts 가 잰다. */
+.preview .floating {
+  position: absolute;
+  z-index: 1;
+  border-top: none;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow), 0 0 0 1px var(--line-strong);
+}
+
+.preview-bar {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+
+.preview .pill-button {
+  white-space: nowrap;
+}
+
+.preview .pill-button:disabled {
+  opacity: 0.5;
+}
+
+/* 누를 수 없는 단추는 마우스 이벤트를 내지 않아 패널이 포커스 이동을 막지 못한다. 뒤의 줄이 받게 한다. */
+.preview button:disabled {
+  pointer-events: none;
+}
+
+/* 아래쪽 「전체 내용 수정」 줄. 음성 수정의 상태 줄과 높이가 같아 바뀌어도 에디터가 움직이지 않는다. */
+.preview-actions {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+}
+
+.preview-actions > small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.preview-applied {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.preview-applied:not(.floating) {
+  margin-left: auto;
+}
+
+.preview-applied.floating {
+  padding: 4px 4px 4px 10px;
+}
+
+.preview-failed {
+  box-sizing: border-box;
+  display: grid;
+  gap: 5px;
+  flex: none;
+  padding: 7px 12px 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.preview-failed.floating {
+  max-width: 420px;
+}
+
+.preview-failed p {
+  margin: 0;
+}
+
+.preview-failed-reason {
+  color: var(--error);
+  font-weight: 600;
+}
+
+/* 말이 길어도 글을 다 가리지 않는다. */
+.preview-failed-heard {
+  max-height: 3em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.preview-failed-heard b {
+  margin-right: 4px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.preview-failed-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.preview-voice-text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.preview-voice .pill-levels {
+  flex: none;
+  width: 62px;
+}
+
+.preview-voice:not(.floating) .pill-time {
+  margin-right: auto;
+}
+
+/* 알림이 여럿이어도 에디터를 밀어내지 않는다. */
+.preview-notes {
+  flex: none;
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.preview-note,
 .preview-busy {
   margin: 0;
   padding: 4px 12px;
-  color: var(--info);
+  color: var(--muted);
   font-size: 12px;
 }
 
-.preview-segment .preview-busy {
-  flex: none;
-  padding: 0;
-  font-size: 11px;
+.preview-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
 }
 
-.preview-note {
-  margin: 0;
-  padding: 4px 12px;
+.preview-note.tone-warn {
   color: var(--warn);
-  font-size: 12px;
 }
 
-.preview-error {
-  margin: 0;
-  padding: 4px 12px;
+.preview-note.tone-error {
   color: var(--error);
 }
 
-/* 아래 키캡 줄(D-68): 키캡 넷 + 오른쪽 「? 모든 키」. */
+/* 아래 키캡 줄(D-68). 오른쪽 끝이 「모든 키」다. */
 .preview-keys {
   display: flex;
   align-items: center;
@@ -2151,9 +2228,10 @@ textarea.practice {
   color: var(--accent);
 }
 
-/* `?` 겹침: 패널 위에 뜨는 모든 키 목록. 아래 키캡 줄은 가리지 않는다. */
+/* 「모든 키」 겹침. 아래 키캡 줄은 가리지 않는다. */
 .preview-help {
   position: absolute;
+  z-index: 2;
   left: 12px;
   right: 12px;
   bottom: 44px;
@@ -2189,12 +2267,6 @@ textarea.practice {
   list-style: none;
 }
 
-.preview-help li,
-.preview-summary li {
-  padding: 0;
-  border-top: 0;
-}
-
 .preview-help li {
   display: flex;
   align-items: center;
@@ -2204,6 +2276,29 @@ textarea.practice {
 
 .preview-help li kbd {
   flex: none;
+}
+
+/* 문장 안 차이(D-68, 플레이그라운드): 지운 말은 취소선 + 옅은 빨강 바탕, 넣은 말은 옅은 초록 바탕. 색만으로 가르지 않게 지운 말에 취소선을
+ * 둔다. 글자는 --fg 라 대비는 바탕 위 보통 글자와 같다. */
+.preview-del,
+.preview-ins {
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.preview-del {
+  background: var(--del);
+  text-decoration: line-through;
+}
+
+/* 넣은 말은 바탕색만으로는 고른 줄 바탕(--accent-soft)과 구별되지 않아(1.01~1.02:1) 밑줄을 더한다. 밑줄 --ok 는 고른 줄
+ * 바탕 위에서 밝음 5.30:1, 어두움 7.07:1 이다(비텍스트 3:1 이상). */
+.preview-ins {
+  background: var(--ins);
+  text-decoration: underline;
+  text-decoration-color: var(--ok);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 /* --- 통계 (settings/Stats.tsx, stats-dashboard.md 「화면」, D-68 「통계」) ------------------------ */

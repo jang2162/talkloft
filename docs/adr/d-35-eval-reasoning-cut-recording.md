@@ -1,6 +1,6 @@
 # D-35 평가 설정의 추론 매개변수, 끊긴 녹음의 알림
 
-- 상태: 확정 (2026-10-17). [D-12](d-12-cleanup-prompt.md)·[D-14](d-14-evaluation.md)·[D-30](d-30-recording-pipeline.md)을 보완한다.
+- 상태: 확정 (2026-10-17). [D-12](d-12-cleanup-prompt.md)·[D-14](d-14-evaluation.md)·[D-30](d-30-recording-pipeline.md)을 보완한다. [D-95](d-95-anthropic-thinking-off.md)에서 보완(Claude Haiku 5.5 의 추론은 앱이 끔. 평가 설정에 `effort` 를 적는 것은 그대로).
 - 설계: [docs/guides/design/evaluation.md](../guides/design/evaluation.md) 「채점 도구」, [`eval/README.md`](../../eval/README.md) 「실행」, [docs/guides/design/providers.md](../guides/design/providers.md) 「체인과 폴백」
 
 ## 결정

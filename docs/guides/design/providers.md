@@ -226,7 +226,7 @@ pub struct LlmCapabilities {
 | 구현 | 대상 | 비고 |
 | --- | --- | --- |
 | `OpenAiCompatibleLlm` | OpenAI, Gemini(OpenAI 호환), Ollama, llama.cpp 서버, LM Studio, OpenRouter | `POST {base_url}/chat/completions`, `model`, 선택적 API 키(없으면 `Authorization`을 보내지 않음). system은 첫 메시지. 출력 상한은 `max_tokens`로 보낸다(로컬 서버가 모두 받는 이름) |
-| `AnthropicLlm` | Anthropic Messages API | `POST {base_url}/messages`, `x-api-key`, `anthropic-version: 2023-06-01`. `system`을 별도 필드로 전송. 응답의 `text` 블록만 잇고 `thinking` 등 다른 블록은 버린다. 요청에 `thinking`은 싣지 않는다. 키가 없으면 요청을 보내지 않고 `Auth` |
+| `AnthropicLlm` | Anthropic Messages API | `POST {base_url}/messages`, `x-api-key`, `anthropic-version: 2023-06-01`. `system`을 별도 필드로 전송. 응답의 `text` 블록만 잇고 `thinking` 등 다른 블록은 버린다. 요청의 `thinking`은 추론을 끌 때만 싣는다(아래). 키가 없으면 요청을 보내지 않고 `Auth` |
 
 - 응답은 스트리밍하지 않는다. 붙여넣기는 완성된 텍스트 하나만 쓰고, 출력 검사도 전체 텍스트가 있어야 한다.
 - `text_leaves_device`: `AnthropicLlm`은 늘 `true`, `OpenAiCompatibleLlm`은 `base_url`의 호스트가 `localhost`나 루프백 IP일 때만 `false`다(같은 망의 다른 기기는 `true`).
@@ -236,7 +236,8 @@ pub struct LlmCapabilities {
 - 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
 - 잘리거나 걸러진 답도 업스트림은 요금을 매긴다. 두 구현은 종료 사유를 보기 전에 토큰 수를 `TokenMeter`에 담는다. 부르는 쪽이 `TokenMeter`를 쥐므로 future를 버려도 담긴 값이 남는다. 지금 이것을 읽는 쪽은 릴레이뿐이다([통합 서버](server.md) 「사용량」).
 - 응답의 종료 사유는 허용 목록으로 본다. OpenAI 호환은 `stop`이나 사유 없음, Anthropic은 `end_turn`·`stop_sequence`나 사유 없음만 성공이다. 출력 한도에서 잘림(`length`, `max_tokens`, `model_context_window_exceeded`)은 `truncated`, 그 밖(`content_filter`, `refusal`, `tool_calls`, `pause_turn`, 모르는 값)은 내용이 있어도 `InvalidOutput`이다. 잘리거나 걸러진 텍스트를 붙여넣으면 말한 내용이 사라지기 때문이다.
-- 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로만 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29). `thinking`은 보내지 않는다. 끄는 방법이 모델마다 다르고 끌 수 없는 모델도 있어서다.
+- 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29).
+- 예외로 Claude Haiku 5.5는 `effort`가 없거나 `high` 이하면 `thinking: {"type":"disabled"}`로 추론을 끈다([D-95](../../adr/d-95-anthropic-thinking-off.md)). 추론 토큰도 `max_tokens`에 들어, 답 길이만 보고 잡은 상한을 추론이 다 쓰면 짧은 정리가 `truncated`로 실패한다. `xhigh`·`max`에서는 끄면 400이라 보내지 않는다. 끄는 방법은 모델마다 다르고 끌 수 없는 모델도 있어, 끄지 않은 모델 가운데 추론이 켜질 수 있는 것(`temperature`를 받지 않는 모델)은 `max_tokens`에 1024를 더한다. 판정은 아래 `temperature`와 같은 `sampling.rs`다.
 - `temperature`는 받는 모델에만 보낸다. 표본 추출 매개변수를 거부하는 모델(Claude 4.7 이후, OpenAI 추론 모델 o·gpt-5 계열)에는 싣지 않는다. 판정은 `crates/llm/src/sampling.rs`가 모델 이름으로 한다. Anthropic은 `temperature`를 받는 모델의 목록, OpenAI 호환은 거부하는 모델의 규칙이고, 목록은 그 한 곳에서 고친다. 목록이 낡으면 Anthropic 쪽은 결정성만 잃고, OpenAI 쪽은 400으로 그 칸이 `Unavailable`이 되며 트레이스에 보낸 값이 남는다.
 - 제공자는 `request_params`로 요청 본문에 실을 매개변수를 내고, 트레이스의 `llm_params_json`이 그것을 칸마다 남긴다([플레이그라운드](playground.md) 「저장소 변경 (D-10 확장)」). `complete`는 이 값과 같은 매개변수를 보내야 하므로 구현은 본문과 이 값을 한 함수에서 만든다.
 
@@ -288,6 +289,25 @@ sequenceDiagram
 - 한 조각이라도 STT가 실패하면 발화 전체를 입력하지 않는다. 녹음 중 오디오 입력이 끊기면(`AudioError`), 그때까지 전사에 성공한 조각이 하나 이상이면 그 텍스트로 처리(사전 치환, LLM 정리, 입력)를 이어 간다. 조각이 하나도 나오기 전에 끊기면 실패다. 성공한 조각의 텍스트가 모두 비면 이어 간 결과가 무음이라 `empty`다(D-30). 끊긴 것은 트레이스 `stt_params_json.audio_error`에만 남고, 사용자에게 따로 알리지 않는다(D-35). 입력 상태(`status`)는 입력 결과를 따른다.
 - 전사 결과가 비면(무음) 입력하지 않고 기록의 `status`를 `empty`로 남긴다.
 - 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다. LLM은 `llm_attempts_json`·`llm_skipped_reason`, STT는 조각마다 처리한 제공자·모델(`chunks_json`)과 실패한 시도와 그 조각 번호(`stt_params_json.failed_attempts`의 `chunk`)다. `utterance.stt_provider`·`stt_model`과 모델 출처·실은 용어(`stt_params_json`)는 마지막으로 성공한 조각의 것이다.
+
+### 미리보기 패널의 지시 수정 (D-92)
+
+전체 내용 수정과 선택영역 수정([플로팅 UI](floating-ui.md) 「음성 수정」)은 명령 방식과 같은 제공자를 부른다(프로필 `command_chain` → `chain` → `llm.chain`). 시간 제한만 다르다.
+
+| 설정 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `llm.edit_timeout_ms` | 15000 | 칸 하나의 제한. 제공자의 `timeout_ms` 는 쓰지 않는다 |
+| `llm.edit_budget_ms` | 30000 | 수정 하나의 예산. `llm.budget_ms` 는 쓰지 않는다 |
+
+- 예산은 받아쓰기가 끝난 때부터 잰다. 말이 길어 받아쓰기가 늦어도 고칠 시간이 줄지 않는다.
+- 프로필은 지금 글을 만든 정리 결과의 것이다. 다시 정리로 바꿨으면 바꾼 프로필이다. 값은 지금 설정에서 읽고, 그 프로필이 지워졌으면 결과를 만든 때의 구성을 쓴다.
+- 체인이 모두 실패해도 `raw` 로 가지 않는다. 글을 그대로 두고 까닭을 보인다.
+- 다시 녹음과 커서에 추가는 받아쓰기라 위 「체인과 폴백」의 시간 제한을 쓴다.
+
+⚠ **릴레이를 거치면 릴레이가 먼저 끊을 수 있다.** 제공자가 릴레이의 게이트웨이(`openai_compatible`, `base_url` 이 릴레이의 `/v1`)면 릴레이가 LLM 업스트림마다 자기 `timeout_ms`(없으면 2초)로 요청을 끊는다(`apps/relay/src/gateway.rs` 의 `complete`). 앱의 제한은 릴레이에 전해지지 않아, 긴 글의 수정은 15초가 되기 전에 실패한다. 글은 바뀌지 않는다.
+
+- 피하는 법: 관리자 콘솔의 「시간 제한(ms)」이나 `relay.yaml` 의 그 LLM `timeout_ms` 를 늘린다(예: 15000). 게이트웨이와 통합 처리의 받아쓰기도 그 LLM 이 답하지 않을 때 그만큼 더 기다릴 수 있다.
+- 제공자를 앱에서 바로 부르면 이 제한이 없다.
 
 ### STT 방식과 체인 (D-55)
 

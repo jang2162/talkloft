@@ -14,6 +14,7 @@ export const pill = {
   preview: "Preview",
   done: "Done",
   opensInPreview: "Opens in preview",
+  previewWaiting: "Earlier text is waiting",
   stage: {
     transcribing: "Transcribing",
     cleaning: "Cleaning up",

@@ -1,58 +1,95 @@
 import type {
+  EditPurpose,
+  Notice,
   PreviewBusy,
   PreviewCommand,
   PreviewHeader,
+  PreviewKeys,
   PreviewNote,
   PreviewProfile,
-  PreviewSegment,
   TraceSummary,
+  VoiceFailure,
+  VoiceStage,
 } from "../bindings";
+import { noticeText, noticeTone, type Tone } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
+import { type ModifierSides, panelShortcut, shortcutLabel } from "./panelKeys.ts";
 
 // 미리보기 패널(floating-ui.md 「미리보기 패널」)의 키 → 조작, 표시 문구. 순수 함수라 `view.test.ts` 가 시험한다.
 
-/** 키 이벤트에서 판단에 쓰는 것. `code` 는 물리 키라 한글 입력 소스에서도 `E` 키가 `KeyE` 다. */
+/** 키 이벤트에서 판단에 쓰는 것. `code` 는 물리 키라 입력기가 `key` 를 바꿔도 그대로다. */
 export type KeyInput = {
   key: string;
   code: string;
+  /** macOS 의 `⌘`, 그 밖의 `Ctrl`. */
+  mod: boolean;
   meta: boolean;
   ctrl: boolean;
   shift: boolean;
-  /** 입력기 조합 중(`isComposing` 또는 keyCode 229). 이때의 Enter·화살표는 조합을 끝내는 키라 조작으로 쓰지 않는다. */
+  alt: boolean;
+  sides: ModifierSides;
+  /** 누르고 있어 되풀이된 것. 패널의 조작은 한 번 누르면 한 번만 한다. 에디터의 편집 키는 되풀이된다. */
+  repeat: boolean;
+  /** 입력기 조합 중(`isComposing` 또는 keyCode 229). 이때의 `Enter`·`Esc`·화살표는 조합을 끝내는 키라 조작으로 쓰지 않는다. */
   composing: boolean;
 };
 
-/** 패널이 지금 받는 상태. */
-export type PanelMode = "browse" | "edit_segment" | "edit_all" | "ask_target";
+/** 패널이 지금 키를 받는 곳: 에디터, 또는 어디에 넣을지 묻는 단추. */
+export type PanelMode = "edit" | "ask_target";
 
-export type PanelAction =
-  | { kind: "move"; by: -1 | 1 }
-  | { kind: "edit" }
-  | { kind: "edit_all" }
-  | { kind: "revert" }
-  | { kind: "delete" }
-  | { kind: "insert"; enter: boolean }
-  | { kind: "cancel" }
-  | { kind: "info" }
-  | { kind: "commit_edit" }
-  | { kind: "cancel_edit" }
+export type PanelState = {
+  mode: PanelMode;
+  /** 다시 정리·음성 수정이 돈다. 멈추는 것 말고는 받지 않는다. */
+  busy: boolean;
+  /** 선택 텍스트 명령 방식(D-20)의 패널. 다시 정리가 없다. */
+  command: boolean;
+  /** 「모든 키」 겹침이 떠 있다. */
+  help: boolean;
+  /** 글 위에 선택 단추나 다시 실행할 목적을 고르는 것이 떠 있다. */
+  popup: boolean;
+  /** 음성 수정을 녹음하는 중이면 그 목적. */
+  recording: EditPurpose | null;
+  keys: PreviewKeys;
+};
+
+export type EscapeAction =
+  | { kind: "stop" }
+  | { kind: "close_help" }
   | { kind: "back" }
+  | { kind: "close_popup" }
+  | { kind: "cancel" };
+export type PanelAction =
+  | EscapeAction
+  | { kind: "insert"; enter: boolean }
+  | { kind: "reclean"; number: number }
+  /** 말로 고치기를 녹음한다. `voice_stop` 은 그 녹음을 끝낸다. */
+  | { kind: "voice"; purpose: EditPurpose }
+  | { kind: "voice_stop" }
   | { kind: "ask_move"; by: -1 | 1 }
   | { kind: "ask_confirm" }
-  | { kind: "reclean"; number: number }
-  | { kind: "hold_space" }
-  | { kind: "release_space" }
-  | { kind: "help" }
-  | { kind: "close_help" };
+  /** 지금은 하지 않지만 웹뷰도 쓰지 않게 막는다. */
+  | { kind: "ignore" };
+
+/** 수정 키만 쓴 녹음 단축키를 누른 채 녹음하고 있다. 다른 키가 이어 오면 없던 일이 된다. */
+export function keyHeld(busy: PreviewBusy | null): boolean {
+  return busy?.kind === "voice" && busy.stage.kind === "recording" && busy.stage.held;
+}
 
 /**
- * 이 키의 기본 동작을 막지 않는가. 편집 칸이 열려 있을 때 받은 `Esc`(편집 취소, 겹침 닫기 — D-87)는 입력기가 조합을
- * 끝내게 둔다. 나머지는 패널이 그 키를 다 쓰므로 막는다.
+ * 녹음 단축키를 누른 채 온 키의 조작 `wanted` 를, 그 누름을 되돌린 뒤의 작업 `busy` 에서 할 것으로. 같은 목적의 키는 도는 녹음을
+ * 끝내고, 다른 작업이 돌면 하지 않는다. `wasBusy` 는 누를 때 다른 작업이 돌고 있었다는 뜻이다. 그사이 끝났어도 하지 않는다 —
+ * 사용자는 그 결과를 아직 보지 못했다.
  */
-export function keepsDefault(action: PanelAction, mode: PanelMode): boolean {
-  const editing = mode === "edit_segment" || mode === "edit_all";
-  return editing && (action.kind === "cancel_edit" || action.kind === "close_help");
+export function afterChord(wanted: PanelAction, busy: PreviewBusy | null, wasBusy = false): PanelAction | null {
+  if (!busy) return wasBusy ? null : wanted;
+  const same = wanted.kind === "voice" && busy.kind === "voice" && busy.stage.kind === "recording" && busy.purpose === wanted.purpose;
+  return same ? { kind: "voice_stop" } : null;
+}
+
+/** 글을 쓰는 명령이라 누르는 순간부터 글을 더 받지 않는다. */
+export function locksText(action: PanelAction | null): boolean {
+  return action?.kind === "insert" || action?.kind === "reclean" || action?.kind === "voice";
 }
 
 /** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */
@@ -66,139 +103,52 @@ export function askChoiceAfter(choice: AskChoice, by: -1 | 1): AskChoice {
   return ASK_CHOICES[(i + by + n) % n];
 }
 
-/** `Space` 를 이만큼 누르고 있어야 다시 말하기를 시작한다(D-61). 짧게 누른 `Space` 는 아무것도 하지 않는다. */
-export const RESPEAK_HOLD_MS = 300;
+/** `Esc` 는 한 번에 하나만 닫는다: 도는 작업, 겹쳐 뜬 것, 묻는 안내, 패널 차례다. */
+export function escapeAction(panel: PanelState): EscapeAction {
+  if (panel.busy) return { kind: "stop" };
+  if (panel.help) return { kind: "close_help" };
+  if (panel.mode === "ask_target") return { kind: "back" };
+  if (panel.popup) return { kind: "close_popup" };
+  return { kind: "cancel" };
+}
 
 /**
- * 키 하나를 조작으로. `null` 이면 패널이 가로채지 않는다(편집 칸이 그대로 받는다). `⌘` 와 `Ctrl` 은 같게 본다
- * (floating-ui.md 의 `⌘Enter` / `Ctrl+Enter`).
+ * 키 하나를 조작으로. `null` 이면 패널이 가로채지 않고 에디터가 받는다. 수정 키 없는 글자는 어떤 상태에서도 조작이 아니다.
  *
- * `busy` 면 패널 안에서 다시 정리·다시 말하기가 돈다(D-61). 그동안은 줄 이동과 `Esc`(그 작업만 멈춤) 말고는 받지 않는다.
- * 편집 칸은 작업 중에 열리지 않는다.
- *
- * `command` 면 선택 텍스트 명령 방식(D-20)의 패널이다. 조각은 다시 쓴 글이라 `R`(원문으로)·`Space`(다시 말하기)·`1`~`9`
- * (다시 정리)는 가로채지 않는다(src-tauri 도 거절한다).
- *
- * `helpOpen` 이면 「? 모든 키」 겹침이 떠 있다. 그때 `Esc` 는 상태와 상관없이 겹침만 닫는다(D-87) — 겹침을 닫으려던
- * `Esc` 가 패널 전체를 취소하거나 고치던 것·작업을 버리지 않게.
+ * `⌘` 조합은 조합 중에도 받는다. 한글은 마지막 글자가 늘 조합 중이라 막으면 `⌘Enter` 를 두 번 눌러야 한다. 보내기 전에
+ * 에디터를 잠그며 조합을 끝내므로 그 글자가 빠지지 않는다(`session.ts`).
  */
-export function panelKey(
-  input: KeyInput,
-  mode: PanelMode,
-  busy = false,
-  commandPanel = false,
-  helpOpen = false,
-): PanelAction | null {
-  if (input.composing) return null;
-  const command = input.meta || input.ctrl;
-  if (helpOpen && input.key === "Escape") return { kind: "close_help" };
-  // `?` 는 모든 키 겹침을 열고 닫는다(D-68). 편집 칸이 열려 있으면 글자라 가로채지 않는다(겹침 단추로 연다). `Esc` 밖의
-  // 키 판정은 겹침과 상관없다 — 겹침이 떠 있어도 아래 그대로 동작하고, 화면이 겹침을 닫는다.
-  if (input.key === "?" && !command && mode !== "edit_segment" && mode !== "edit_all") return { kind: "help" };
-  if (busy) {
-    if (input.key === "Escape") return { kind: "cancel" };
-    if (input.key === "ArrowUp") return { kind: "move", by: -1 };
-    if (input.key === "ArrowDown") return { kind: "move", by: 1 };
-    // 다시 말하는 중 `Space` 를 누르고 있는 동안의 되풀이 keydown 이 페이지를 굴리지 않게 삼킨다.
-    if (input.key === " ") return { kind: "hold_space" };
+export function panelKey(input: KeyInput, panel: PanelState): PanelAction | null {
+  const once = (action: PanelAction): PanelAction => (input.repeat ? { kind: "ignore" } : action);
+  if (input.key === "Escape") return input.composing ? null : once(escapeAction(panel));
+  // AltGr 는 Windows 에서 Ctrl+Alt 로 온다. 기호를 넣는 키다.
+  const mod = input.mod && !input.alt;
+  // 조합 중의 `key` 는 `Process` 일 수 있다.
+  const enter = input.key === "Enter" || input.code === "Enter" || input.code === "NumpadEnter";
+  if (panel.mode === "ask_target") {
+    // 단추의 기본 동작에 기대지 않는다 — 포커스가 단추 밖으로 나가면 `Enter` 가 아무 데도 닿지 않는다. 고른 단추는 상태로 든다.
+    // 안내를 띄운 `⌘Enter` 를 아직 누르고 있다. `⌘` 만 먼저 떼도 단추를 고르지 않는다.
+    if (enter && input.repeat) return { kind: "ignore" };
+    if (mod || input.composing) return null;
+    if (input.key === "Enter" || input.key === " ") return once({ kind: "ask_confirm" });
+    if (input.key === "Tab") return { kind: "ask_move", by: input.shift ? -1 : 1 };
+    if (input.key === "ArrowLeft" || input.key === "ArrowUp") return { kind: "ask_move", by: -1 };
+    if (input.key === "ArrowRight" || input.key === "ArrowDown") return { kind: "ask_move", by: 1 };
     return null;
   }
-  switch (mode) {
-    case "edit_segment":
-      if (input.key === "Escape") return { kind: "cancel_edit" };
-      if (input.key === "Enter" && !input.shift) return { kind: "commit_edit" };
-      return null;
-    case "edit_all":
-      // 전체 편집은 여러 줄이라 Enter 는 줄바꿈이다. ⌘Enter 로 마친다.
-      if (input.key === "Escape") return { kind: "cancel_edit" };
-      if (input.key === "Enter" && command) return { kind: "commit_edit" };
-      return null;
-    case "ask_target":
-      // 단추의 기본 동작(포커스된 단추가 Enter·Space 를 받음)에 기대지 않는다 — 패널 루트가 포커스를 가져가면
-      // Enter 가 아무 데도 닿지 않았다(실제 앱 확인 2회차, 2026-11-11). 고른 단추는 상태로 들고 키로 누른다.
-      if (input.key === "Escape") return { kind: "back" };
-      if (command) return null;
-      if (input.key === "Enter" || input.key === " ") return { kind: "ask_confirm" };
-      if (input.key === "Tab") return { kind: "ask_move", by: input.shift ? -1 : 1 };
-      if (input.key === "ArrowLeft" || input.key === "ArrowUp") return { kind: "ask_move", by: -1 };
-      if (input.key === "ArrowRight" || input.key === "ArrowDown") return { kind: "ask_move", by: 1 };
-      return null;
-    case "browse":
-      break;
+  const { code, meta: cmd, ctrl, alt, shift, sides } = input;
+  const purpose = panelShortcut({ code, cmd, ctrl, alt, shift, sides }, panel.keys);
+  if (purpose) {
+    if (panel.recording === purpose) return once({ kind: "voice_stop" });
+    return panel.busy ? { kind: "ignore" } : once({ kind: "voice", purpose });
   }
-  if (input.key === "Enter") return { kind: "insert", enter: command };
-  if (input.key === "Escape") return { kind: "cancel" };
-  if (input.key === "ArrowUp") return { kind: "move", by: -1 };
-  if (input.key === "ArrowDown") return { kind: "move", by: 1 };
-  if (input.key === "Delete" || input.key === "Backspace") return command ? null : { kind: "delete" };
-  if (input.code === "KeyE") return command ? { kind: "edit_all" } : { kind: "edit" };
-  if (command) return null;
-  if (input.code === "KeyI") return { kind: "info" };
-  if (commandPanel) return null;
-  if (input.code === "KeyR") return { kind: "revert" };
-  // 보기 모드에서만 잰다 — 편집 칸이 열려 있으면 `Space` 는 글자다(위 `edit_*` 에서 `null`).
-  if (input.key === " ") return { kind: "hold_space" };
-  const digit = /^Digit([1-9])$/.exec(input.code);
-  if (digit && !input.shift) return { kind: "reclean", number: Number(digit[1]) };
+  if (!mod) return null;
+  if (enter) return panel.busy ? { kind: "ignore" } : once({ kind: "insert", enter: input.shift });
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(input.code);
+  if (digit && !input.shift && !panel.command) {
+    return panel.busy ? { kind: "ignore" } : once({ kind: "reclean", number: Number(digit[1]) });
+  }
   return null;
-}
-
-/** 키를 뗐을 때. 보기 모드의 `Space` 만 본다(다시 말하기 끝, D-61). */
-export function panelKeyUp(input: KeyInput, mode: PanelMode): PanelAction | null {
-  if (mode !== "browse") return null;
-  return input.key === " " ? { kind: "release_space" } : null;
-}
-
-/**
- * `Space` 를 길게 누르는 것을 잰다(D-61). 누르면 `press`, 0.3초가 지나면 `onHold`(다시 말하기 시작), 그 뒤 떼면
- * `onRelease`(끝). 그 전에 떼면 아무것도 하지 않는다. 시계와 타이머를 받아 시험에서 흉내 낸다.
- */
-type Timer = ReturnType<typeof setTimeout>;
-
-export class SpaceHold {
-  private timer: Timer | null = null;
-  private holding = false;
-  private readonly onHold: () => void;
-  private readonly onRelease: () => void;
-  private readonly schedule: (f: () => void, ms: number) => Timer;
-  private readonly unschedule: (t: Timer) => void;
-
-  // 노드 시험(타입 지우기만 함)이 매개변수 속성을 읽지 못해 필드를 따로 둔다.
-  // 기본 타이머는 화살표로 감싼다 — `this.schedule(...)` 로 부르면 수신자가 이 객체라 WebKit 이 `setTimeout` 을
-  // `TypeError` 로 거절하고 다시 말하기가 소리 없이 시작되지 않았다(앱 확인 결함 3).
-  constructor(
-    onHold: () => void,
-    onRelease: () => void,
-    schedule: (f: () => void, ms: number) => Timer = (f, ms) => setTimeout(f, ms),
-    unschedule: (t: Timer) => void = (t) => clearTimeout(t),
-  ) {
-    this.onHold = onHold;
-    this.onRelease = onRelease;
-    this.schedule = schedule;
-    this.unschedule = unschedule;
-  }
-
-  /** keydown. 되풀이 keydown 은 무시한다. */
-  press() {
-    if (this.timer !== null || this.holding) return;
-    this.timer = this.schedule(() => {
-      this.timer = null;
-      this.holding = true;
-      this.onHold();
-    }, RESPEAK_HOLD_MS);
-  }
-
-  /** keyup(또는 패널이 키를 잃음). */
-  release() {
-    if (this.timer !== null) {
-      this.unschedule(this.timer);
-      this.timer = null;
-    }
-    if (this.holding) {
-      this.holding = false;
-      this.onRelease();
-    }
-  }
 }
 
 /**
@@ -209,8 +159,8 @@ export class SpaceHold {
  * - 조합 끝이 먼저: 끝난 뒤 아직 어느 keydown 도 가져가지 않은 조합 끝은 [`COMPOSITION_END_GRACE_MS`] 안의 첫 keydown
  *   하나가 가져가 조합 키가 된다(그 키가 조합을 끝낸 키다). 두 이벤트 사이가 IPC 로 벌어져도 견디게 창을 넉넉히 두고,
  *   한 번만 쓰게 해 조합을 끝낸 뒤 사람이 누르는 다음 키는 막지 않는다.
- * - `Esc` 가 먼저: 편집 칸의 `Esc` 는 [`ESCAPE_SETTLE_MS`] 미뤘다가 [`escapeSettled`] 로 그사이 조합 이벤트
- *   (`compositionstart`·`compositionupdate`·`compositionend`, 조합 `beforeinput`)가 없었을 때만 편집을 끝낸다.
+ * - `Esc` 가 먼저: 에디터의 `Esc` 는 [`ESCAPE_SETTLE_MS`] 미뤘다가 [`escapeSettled`] 로 그사이 조합 이벤트
+ *   (`compositionstart`·`compositionupdate`·`compositionend`, 조합 `beforeinput`)가 없었을 때만 조작으로 쓴다.
  *
  * - 조합 이벤트가 없는 웹뷰(앱 확인 결함 2): 실제 패널은 compositionstart/update/end 와 `insertCompositionText` 를 한 번도
  *   보내지 않았다. 조합은 `insertText`(첫 자모) → `insertReplacementText`(바뀐 글자)와 keyCode 229 keydown 으로만 보이고,
@@ -218,13 +168,13 @@ export class SpaceHold {
  *   보면 「입력기가 글자를 쥐고 있음」으로 두고, 그 상태에서 글자 입력 [`IME_COMMIT_WINDOW_MS`] 안에 온 첫 조합 밖
  *   keydown 을 조합을 끝낸 키로 본다. 수정 키 keydown 은 상태를 건드리지 않고, 그 밖의 keydown·blur·편집 칸 바뀜은 푼다.
  *
- * 조합 중에 편집 칸이 사라지면(작업이 편집을 접음, 다른 줄을 눌러 편집 칸이 새로 그려짐, 패널이 닫힘)
- * `compositionend` 가 오지 않을 수 있다. 그래서 조합 상태는 편집 칸 하나([`editTarget`])에만 묶고, 편집 칸이 바뀌거나
- * 패널을 다시 열면([`reset`]) 버린다 — 안 그러면 갇힌 조합이 보기 모드의 `Enter`·`Esc` 까지 삼킨다(리뷰 반영 1회차).
+ * 조합 중에 에디터가 사라지거나 포커스를 잃으면(묻는 안내, 잠그며 조합을 끝냄, 패널이 닫힘) `compositionend` 가 오지
+ * 않을 수 있다. 그래서 조합 상태는 에디터 하나([`editTarget`])에만 묶고, 그것이 바뀌거나 포커스를 잃거나 패널을 다시
+ * 열면([`reset`]) 버린다 — 안 그러면 갇힌 조합이 뒤의 `Esc` 를 계속 삼킨다.
  */
 export const COMPOSITION_END_GRACE_MS = 300;
 
-/** 편집 칸의 `Esc` 를 이만큼 미뤄 그 뒤에 오는 조합 이벤트를 기다린다. 사람이 느끼지 못할 만큼 짧다. */
+/** 에디터의 `Esc` 를 이만큼 미뤄 그 뒤에 오는 조합 이벤트를 기다린다. 사람이 느끼지 못할 만큼 짧다. */
 export const ESCAPE_SETTLE_MS = 100;
 
 /**
@@ -280,9 +230,10 @@ export class CompositionTracker {
     if (isImeTextInput(inputType)) this.imeInputAt = now;
   }
 
-  /** 패널이 키를 잃었다. 입력기가 쥔 글자는 그때 확정되거나 버려진다. */
+  /** 에디터가 포커스를 잃었다. 입력기가 쥔 글자는 그때 확정되거나 버려진다. */
   blur() {
     this.imeHolding = false;
+    this.active = false;
   }
 
   /** 지금 열린 편집 칸([`editTarget`]). 바뀌면 그 전 편집 칸의 조합은 버린다. */
@@ -387,146 +338,74 @@ export function keyTrace(
   };
 }
 
-/** 열린 편집 칸을 가리키는 이름. 편집 칸이 없으면(보기·묻기) `null`. 조각 편집은 조각마다 다른 편집 칸이다. */
-export function editTarget(mode: PanelMode, selected: number): string | null {
-  switch (mode) {
-    case "edit_segment":
-      return `segment:${selected}`;
-    case "edit_all":
-      return "all";
-    default:
-      return null;
-  }
+/** 지금 키를 받는 에디터의 이름. 묻는 안내가 떠 있으면 `null`. 발화마다 다른 에디터다. */
+export function editTarget(mode: PanelMode, utteranceId: string): string | null {
+  return mode === "edit" ? utteranceId : null;
 }
 
-/**
- * 고르기·편집 칸 상태. `editedFrom` 은 편집 칸을 열 때 채운 글이다 — 다른 조각을 누를 때 고쳤는지 가른다.
- */
-export type EditState = { mode: PanelMode; selected: number; draft: string; editedFrom: string };
-
-/** 조각 `index` 의 고치기를 연다(`E`·클릭). 지운 조각은 원문으로 연다. 전체 편집 뒤라 조각이 하나면 전체 편집 칸이다. */
-export function startEdit(segments: readonly Pick<PreviewSegment, "text" | "original">[], index: number, whole: boolean): EditState {
-  const segment = segments[index];
-  const draft = segment ? segment.text || segment.original : "";
-  return { mode: whole ? "edit_all" : "edit_segment", selected: index, draft, editedFrom: draft };
-}
-
-/**
- * 조각 `index` 를 눌렀을 때(floating-ui.md 「미리보기 패널」). 보기에서는 그 조각을 고친다. 다른 조각을 고치는 중이면 고치던
- * 글을 그 조각에 확정하고(`commit`, 열 때 그대로면 보내지 않는다) 누른 조각의 글로 편집 칸을 다시 채운다. 고치던 조각
- * 자신(편집 칸 안의 클릭)은 아무것도 바꾸지 않는다. 대상 묻기 중에는 고르기만 한다.
- *
- * 열 때 그대로인 글을 확정하지 않는 것은 지운 조각 때문이다 — 지운 조각은 원문으로 열리므로 그대로 확정하면 되살아난다.
- * 앞뒤 공백만 다른 글도 그대로로 본다. core(`PreviewDraft::edit`)가 앞뒤 공백을 떼고 고치므로 공백만 더한 원문도 되살린다.
- */
-export function segmentClick(
-  state: EditState,
-  index: number,
-  segments: readonly Pick<PreviewSegment, "text" | "original">[],
-  whole: boolean,
-): { next: EditState; commit: { index: number; text: string } | null } {
-  switch (state.mode) {
-    case "browse":
-      return { next: startEdit(segments, index, whole), commit: null };
-    case "edit_segment": {
-      if (index === state.selected) return { next: state, commit: null };
-      const commit = state.draft.trim() === state.editedFrom.trim() ? null : { index: state.selected, text: state.draft };
-      return { next: startEdit(segments, index, whole), commit };
-    }
-    case "ask_target":
-      return { next: { ...state, selected: index }, commit: null };
-    case "edit_all":
-      // 전체 편집 칸은 조각 목록을 그리지 않아 누를 조각이 없다.
-      return { next: state, commit: null };
-  }
-}
-
-/** 키캡 하나: 키(「↵」「⌘↵」「E」)와 하는 일. */
+/** 키캡 하나: 키(「⌘↵」「Esc」)와 하는 일. */
 export type KeyCap = { keys: string; label: string };
 
-/**
- * 아래 키캡 줄(D-68): 보기 모드는 넷(↵ 입력, ⌘↵ 입력+전송, E 고치기, Esc 취소)이고 화면이 「? 모든 키」를 덧붙인다. 그
- * 밖의 키는 [`allKeys`] 겹침에만 있다. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. `command` 면 명령 방식 패널이다
- * (첫 키캡은 D-66 문구). 그 선택이 편집할 수 없는 곳이면(`replaceable` 이 아님) `Enter` 는 클립보드에만 남기고 `⌘↵`
- * 키캡은 두지 않는다.
- */
-export function keyCaps(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): KeyCap[] {
-  const cmd = mac ? "⌘" : "Ctrl+";
+/** 키캡을 고르는 데 쓰는 것. `replaceable` 이 아니면 명령 방식의 선택을 바꿀 수 없는 곳이다(D-66). */
+export type CapContext = {
+  mac: boolean;
+  mode: PanelMode;
+  busy: boolean;
+  command: { replaceable: boolean } | null;
+  keys: PreviewKeys;
+};
+
+/** 아래 키캡 줄(D-68). 나머지 키는 [`allKeys`] 겹침에만 있다. 작업 중에는 멈추기만 보인다. */
+export function keyCaps(context: CapContext): KeyCap[] {
   const k = t().preview.keys;
-  if (busy) return [cap("Esc", k.stop), cap("↑↓", k.move)];
-  switch (mode) {
-    case "edit_segment":
-      return [cap("↵", k.editDone), cap("Esc", k.editCancel)];
-    case "edit_all":
-      return [cap(`${cmd}↵`, k.editAllDone), cap("Esc", k.editAllCancel)];
-    case "ask_target":
-      return [cap("←→", k.choose), cap("↵", k.insertChoice), cap("Esc", k.back)];
-    case "browse":
-      return [...insertCaps(cmd, command, replaceable), cap("E", k.edit), cap("Esc", k.cancel)];
-  }
+  if (context.busy) return [cap("Esc", k.stop)];
+  if (context.mode === "ask_target") return [cap("←→", k.choose), cap("↵", k.insertChoice), cap("Esc", k.back)];
+  return [...insertCaps(context), cap(`${modKey(context.mac)}Z`, k.undo), cap("Esc", k.cancel)];
 }
 
-/**
- * `?` 겹침(D-68): 지금 상태에 맞는 모든 키. 표의 키(floating-ui.md 「미리보기 패널」)는 키캡 줄에 없어도 모두 동작한다.
- * 명령 방식은 `R`·`Space` 길게·`1`~`9` 를 받지 않으므로 뺀다(「명령 방식의 미리보기」).
- */
-export function allKeys(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): KeyCap[] {
-  const cmd = mac ? "⌘" : "Ctrl+";
+/** 「모든 키」 겹침: 지금 상태에 맞는 모든 키. */
+export function allKeys(context: CapContext): KeyCap[] {
   const k = t().preview.keys;
-  if (busy) return keyCaps(mode, mac, busy);
-  switch (mode) {
-    case "edit_segment":
-      return [cap("↵", k.editDone), cap("⇧↵", k.newline), cap("Esc", k.editCancel)];
-    case "edit_all":
-      return [cap(`${cmd}↵`, k.editAllDone), cap("↵", k.newline), cap("Esc", k.editAllCancel)];
-    case "ask_target":
-      return [cap("←→ · Tab", k.choose), cap("↵ · Space", k.insertChoice), cap("Esc", k.back)];
-    case "browse":
-      return [
-        ...insertCaps(cmd, command, replaceable),
-        cap("↑↓", k.move),
-        cap("E", k.edit),
-        ...(command ? [] : [cap("R", k.revert), cap(k.holdSpace, k.respeak), cap("1~9", k.reclean)]),
-        cap("Delete", k.delete),
-        cap(`${cmd}E`, k.editAll),
-        cap("I", k.info),
-        cap("Esc", k.cancel),
-      ];
+  if (context.busy) return keyCaps(context);
+  if (context.mode === "ask_target") {
+    return [cap("←→ · Tab", k.choose), cap("↵ · Space", k.insertChoice), cap("Esc", k.back)];
   }
+  const mod = modKey(context.mac);
+  const redo = context.mac ? "⌘⇧Z" : "Ctrl+Shift+Z";
+  const { purposes } = t().preview;
+  const voice = (["edit_all", "edit_selection", "respeak"] as const).flatMap((purpose) => {
+    const keys = shortcutLabel(context.keys[purpose], context.mac);
+    return keys ? [cap(keys, purposes[purpose])] : [];
+  });
+  return [
+    ...insertCaps(context),
+    cap("↵", k.newline),
+    cap(`${mod}Z`, k.undo),
+    cap(redo, k.redo),
+    ...(context.command ? [] : [cap(`${mod}1~9`, k.reclean)]),
+    ...voice,
+    cap(k.recordKey, k.append),
+    cap(k.recordKeySelected, k.respeak),
+    cap("Esc", k.cancel),
+  ];
+}
+
+/** 키캡과 칩에 쓰는 `⌘`·`Ctrl` 의 표기. 뒤에 글자를 바로 잇는다. */
+export function modKey(mac: boolean): string {
+  return mac ? "⌘" : "Ctrl+";
 }
 
 function cap(keys: string, label: string): KeyCap {
   return { keys, label };
 }
 
-function insertCaps(cmd: string, command: boolean, replaceable: boolean): KeyCap[] {
+function insertCaps({ mac, command }: CapContext): KeyCap[] {
   const k = t().preview.keys;
-  if (command && !replaceable) return [cap("↵", k.keepOnClipboard)];
-  if (command) return [cap("↵", k.replaceSelection), cap(`${cmd}↵`, k.replaceAndEnter)];
-  return [cap("↵", k.insert), cap(`${cmd}↵`, k.insertAndSend)];
-}
-
-/** 크게 바뀐 조각의 표시 문구. 바뀐 것이 없으면 `null`. */
-export function changeMark(segment: PreviewSegment): string | null {
-  const text = t().preview.changes;
-  const parts: string[] = [];
-  if (segment.tone_changed) parts.push(text.tone);
-  else if (segment.ending_changed) parts.push(text.ending);
-  if (segment.words_changed) parts.push(text.words);
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-/** 조각에 한 조작의 표시. */
-export function opLabel(op: string | null): string | null {
-  switch (op) {
-    case "edit":
-    case "revert":
-    case "delete":
-    case "respeak":
-      return t().preview.ops[op];
-    default:
-      return null;
-  }
+  const insert = `${modKey(mac)}↵`;
+  const send = mac ? "⌘⇧↵" : "Ctrl+Shift+↵";
+  if (command && !command.replaceable) return [cap(insert, k.keepOnClipboard)];
+  if (command) return [cap(insert, k.replaceSelection), cap(send, k.replaceAndEnter)];
+  return [cap(insert, k.insert), cap(send, k.insertAndSend)];
 }
 
 /** 번들 ID 를 사람이 읽을 이름으로. 설치된 앱 목록에 있으면 그 이름, 없으면 번들 ID 그대로. */
@@ -546,16 +425,13 @@ export function commandNote(command: { replaceable: boolean } | null): string | 
 }
 
 /**
- * 위쪽 줄(D-68): 「→ <붙여넣을 앱> 에 넣어요 · N곳 바뀜」. `target` 은 굵게 그리는 앱 이름이다. N 은 정리가 바꾼(또는 지운)
- * 조각 수. LLM 제공자는 여기 두지 않고 정보 요약([`summaryLines`])에 둔다. 체인이 모두 실패해 원문을 보이면 `warning`
- * 으로 알린다 — 제공자와 함께 머리에서 빠지면 실패가 보이지 않는다.
+ * 위쪽 줄(D-68): 「→ <붙여넣을 앱> 에 넣어요」. `target` 은 굵게 그리는 앱 이름이다. LLM 제공자는 정보 요약([`summaryLines`])에
+ * 둔다. 정리 체인이 모두 실패해 원문을 보이면 `warning` 으로 알린다.
  *
- * 명령 방식은 「→ <앱> 의 선택을 바꿔요」, 편집할 수 없는 곳이면 「→ 클립보드에 남겨요」(D-66). 조각의 원문이 조각
- * 자신이라 바뀐 수는 세지 않는다.
+ * 명령 방식은 「→ <앱> 의 선택을 바꿔요」, 편집할 수 없는 곳이면 「→ 클립보드에 남겨요」(D-66).
  */
 export function headLine(
   header: PreviewHeader,
-  segments: PreviewSegment[],
   names: ReadonlyMap<string, string>,
   command: PreviewCommand | null,
 ): { before: string; target: string | null; rest: string; warning: string | null } {
@@ -566,11 +442,10 @@ export function headLine(
       ? { before: text.replaceBefore, target, rest: text.replaceSelection, warning: null }
       : { before: "", target: null, rest: text.keepOnClipboard, warning: null };
   }
-  const changed = segments.filter((s) => s.op === "delete" || s.text !== s.original).length;
   return {
     before: text.insertBefore,
     target,
-    rest: text.insert(changed),
+    rest: text.insert,
     warning: cleanupFailed(header.llm_note) ? text.cleanupFailed : null,
   };
 }
@@ -629,17 +504,11 @@ export function waitingText(waiting: number): string | null {
   return waiting > 0 ? t().preview.waiting(waiting) : null;
 }
 
-/** 선택 칸을 조각 수 안으로. */
-export function clampIndex(index: number, count: number): number {
-  if (count <= 0) return 0;
-  return Math.min(Math.max(index, 0), count - 1);
-}
-
 /** 위쪽 줄에 보일 프로필 칩 수. 넘치면 「+N」이다(D-68). 패널 폭(560)에서 머리 문구와 정보 단추를 밀지 않는 수다. */
 export const VISIBLE_CHIPS = 3;
 
 /**
- * 위쪽 줄의 번호 키 프로필 칩(「1 기본」 「2 Slack」 「+2」, D-61·D-68). 앞 `max` 개를 보이되 지금 프로필이 그 밖이면
+ * 위쪽 줄의 번호 키 프로필 칩(「⌘1 기본」 「⌘2 Slack」 「+2」, D-61·D-68). 앞 `max` 개를 보이되 지금 프로필이 그 밖이면
  * 마지막 칸을 지금 프로필로 바꾼다 — 지금 결과를 낸 프로필이 늘 보이게. 숨은 칩의 번호 키도 그대로 동작한다.
  */
 export function chipRow(
@@ -656,155 +525,121 @@ export function chipRow(
   };
 }
 
-/** 문장 안 차이의 한 토막(D-68): 그대로 둔 말, 지운 말(취소선), 넣은 말(초록 바탕). */
-export type DiffPart = { kind: "same" | "del" | "ins"; text: string };
-
-/** 낱말 비교를 이 칸 수(원문 단위 수 × 결과 단위 수)까지만 한다. 넘으면 앞뒤 공통 부분만 남기고 가운데를 통째로 바꾼다. */
-const DIFF_MAX_CELLS = 160_000;
-
-/**
- * 고른 조각의 문장 안 차이: 원문(`PreviewSegment::original`, LLM 입력)에서 정리 결과(`text`)로. 순수 함수다.
- *
- * 비교 단위는 영문·숫자 낱말 하나(「rebase」를 반으로 가르지 않게)와 그 밖의 글자 하나(한글 음절, 공백, 문장부호)다.
- * 한국어는 띄어쓰기가 낱말 경계가 아니라(「main 에」→「main에」, 「깃헙에」→「GitHub에」) 공백으로 낱말을 나누면 조사까지
- * 통째로 바뀐 것으로 보인다. 글자 단위로 맞춘 뒤, 바뀐 곳 사이에 낀 짧은 공통 조각(공백뿐이거나 한 글자)은 바뀐 곳에 합친다
- * — 그대로 두면 「부탁드~~릴게~~려요~~.~~」처럼 흩어져 읽기 어렵다.
- */
-export function wordDiff(original: string, text: string): DiffPart[] {
-  const a = diffUnits(original);
-  const b = diffUnits(text);
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let end = 0;
-  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  const midA = a.slice(start, a.length - end);
-  const midB = b.slice(start, b.length - end);
-  const blocks: Block[] = [];
-  push(blocks, { same: a.slice(0, start).join("") });
-  for (const block of (midA.length + 1) * (midB.length + 1) > DIFF_MAX_CELLS ? replaceAll(midA, midB) : lcsBlocks(midA, midB)) {
-    push(blocks, block);
-  }
-  push(blocks, { same: a.slice(a.length - end).join("") });
-  return toParts(absorbShortSames(blocks));
-}
-
-type Block = { same: string } | { del: string; ins: string };
-
-function diffUnits(text: string): string[] {
-  return text.match(/[A-Za-z0-9]+|[\s\S]/gu) ?? [];
-}
-
-function replaceAll(a: string[], b: string[]): Block[] {
-  return [{ del: a.join(""), ins: b.join("") }];
-}
-
-/** 최장 공통 부분열로 맞춘다. 같은 길이면 앞에서 맞추는 쪽을 고른다(「스테이징은 ~~그 ~~오늘」). */
-function lcsBlocks(a: string[], b: string[]): Block[] {
-  const w = b.length + 1;
-  const table = new Uint32Array((a.length + 1) * w);
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i * w + j] =
-        a[i] === b[j] ? table[(i + 1) * w + j + 1] + 1 : Math.max(table[(i + 1) * w + j], table[i * w + j + 1]);
-    }
-  }
-  const blocks: Block[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      push(blocks, { same: a[i] });
-      i++;
-      j++;
-    } else if (j >= b.length || (i < a.length && table[(i + 1) * w + j] >= table[i * w + j + 1])) {
-      push(blocks, { del: a[i], ins: "" });
-      i++;
-    } else {
-      push(blocks, { del: "", ins: b[j] });
-      j++;
-    }
-  }
-  return blocks;
-}
-
-/** 같은 종류의 이웃 토막은 합친다. 빈 토막은 버린다. */
-function push(blocks: Block[], block: Block) {
-  if ("same" in block ? block.same === "" : block.del === "" && block.ins === "") return;
-  const last = blocks[blocks.length - 1];
-  if (last && "same" in last && "same" in block) last.same += block.same;
-  else if (last && "del" in last && "del" in block) {
-    last.del += block.del;
-    last.ins += block.ins;
-  } else blocks.push({ ...block });
-}
-
-function absorbShortSames(blocks: Block[]): Block[] {
-  const out: Block[] = [];
-  for (let k = 0; k < blocks.length; k++) {
-    const block = blocks[k];
-    const prev = out[out.length - 1];
-    const next = blocks[k + 1];
-    if ("same" in block && prev && "del" in prev && next && "del" in next && isShort(block.same)) {
-      prev.del += block.same + next.del;
-      prev.ins += block.same + next.ins;
-      k++;
-      continue;
-    }
-    push(out, block);
-  }
-  return out;
-}
-
-/**
- * 바뀐 곳 사이에 끼면 합칠 공통 조각: 공백뿐이거나 글자 하나. 영문 낱말은 비교 단위로는 하나지만 합치지 않는다 — 합치면
- * 정리가 손대지 않은 「rebase」가 지우고 다시 넣은 것으로 보인다.
- */
-function isShort(same: string): boolean {
-  return /^\s+$/u.test(same) || [...same].length === 1;
-}
-
-function toParts(blocks: Block[]): DiffPart[] {
-  const parts: DiffPart[] = [];
-  for (const block of blocks) {
-    if ("same" in block) parts.push({ kind: "same", text: block.same });
-    else {
-      if (block.del) parts.push({ kind: "del", text: block.del });
-      if (block.ins) parts.push({ kind: "ins", text: block.ins });
-    }
-  }
-  return parts;
-}
-
-/** 패널 안의 작업 표시. 다시 말하기는 그 조각에, 다시 정리는 패널 전체에 보인다. */
-export function busyText(busy: PreviewBusy | null): string | null {
-  if (!busy) return null;
+/** 다시 정리 중 표시. 음성 수정은 [`voiceText`] 가 따로 보인다. */
+export function recleanText(busy: PreviewBusy | null): string | null {
+  if (busy?.kind !== "recleaning") return null;
   const text = t().preview.busy;
-  switch (busy.kind) {
-    case "recleaning": {
-      const name = profileName({ id: busy.profile_id, name: busy.profile, name_is_default: busy.name_is_default });
-      return busy.loading_model ? text.loadingModel(name) : text.recleaning(name);
-    }
-    case "respeaking":
-      return busy.recording ? text.respeaking : text.cleaning;
+  const name = profileName({ id: busy.profile_id, name: busy.profile, name_is_default: busy.name_is_default });
+  return busy.loading_model ? text.loadingModel(name) : text.recleaning(name);
+}
+
+/** 음성 수정이 무엇을 하는 중인지. 녹음 중이면 목적만, 그 뒤에는 단계도 보인다. */
+export function voiceText(purpose: EditPurpose, stage: VoiceStage): string {
+  const name = t().preview.purposes[purpose];
+  const stages = t().pill.stage;
+  switch (stage.kind) {
+    case "recording":
+      return name;
+    case "transcribing":
+      return `${name} · ${stages.transcribing}`;
+    case "cleaning":
+      return `${name} · ${stage.loading_model ? stages.loadingModel : stages.cleaning}`;
   }
 }
 
-/** 조각 `index` 에 붙일 다시 말하기 표시. 고른 줄이 아니라 다시 말하는 조각에 붙인다. */
-export function segmentBusyText(busy: PreviewBusy | null, index: number): string | null {
-  return busy?.kind === "respeaking" && busy.index === index ? busyText(busy) : null;
-}
+/** 화면만 아는 알림: 정리가 실패한 말을 넣었다, 글이 바뀌어 결과를 넣지 않았다. */
+export type LocalNote = "voice_raw" | "stale";
+export type NoteView = { text: string; tone: Tone };
 
-/** 한 번 보일 알림 문구. */
-export function noteText(note: PreviewNote | null): string | null {
+/** 한 번 보일 알림. */
+export function noteView(note: PreviewNote | null): NoteView | null {
   if (!note) return null;
   const text = t().preview.notes;
-  return note.kind === "discarded_edits" ? text.discarded_edits(note.count) : text[note.kind];
+  switch (note.kind) {
+    case "notice":
+      return { text: noticeText(note.notice), tone: noticeTone(note.notice) };
+    case "discarded_edits":
+      return { text: text.discarded_edits(note.count), tone: "info" };
+    case "nothing_heard":
+      return { text: text.nothing_heard, tone: "info" };
+    case "needs_selection":
+    case "nothing_to_edit":
+    case "llm_off":
+      return { text: text[note.kind], tone: "warn" };
+    case "reclean_failed":
+      return { text: text.reclean_failed, tone: "error" };
+    case "voice_failed":
+      return note.heard ? null : { text: failureText(note.reason), tone: "error" };
+  }
+}
+
+export type VoiceFailed = Extract<PreviewNote, { kind: "voice_failed" }>;
+
+/** 알아들은 말로 다시 실행할 수 있는 실패. 말이 없으면 알림 한 줄([`noteView`])이다. */
+export function retryable(note: PreviewNote | null): VoiceFailed | null {
+  return note?.kind === "voice_failed" && note.heard ? note : null;
+}
+
+/** 글을 바꾸지 못한 까닭. */
+export function failureText(reason: VoiceFailure): string {
+  const text = t().preview.failed;
+  return text.unchanged(text.reasons[reason]);
 }
 
 /**
- * 패널 내용이 바뀌었다는 알림(`preview-panel-changed`) 뒤 고른 조각. 선택·모드는 그대로 두고, 조각이 줄었으면(다시 정리)
- * 마지막 조각으로 줄인다.
+ * 다시 실행할 수 있는 목적들. 같은 목적이 앞에 온다. 다시 녹음과 커서에 추가는 알아들은 말을 글에 넣으므로 그렇게 부른다 —
+ * 「다시 녹음」이라 하면 새로 말하려고 눌렀다가 지시가 글에 들어간다.
  */
-export function selectedAfterChange(selected: number, segments: number): number {
-  return clampIndex(selected, segments);
+export function retryPurposes({ purpose, purposes }: VoiceFailed): { purpose: EditPurpose; label: string }[] {
+  const text = t().preview;
+  const rest = purposes.filter((p) => p !== purpose).map((p) => ({ purpose: p, label: text.failed.retryAs[p] }));
+  return purposes.includes(purpose) ? [{ purpose, label: text.failed.retry }, ...rest] : rest;
+}
+
+/** 목적이 선택한 부분을 바꾸는 것인지. 그 상태와 결과는 선택한 글 옆에 보인다. */
+export function onSelection(purpose: EditPurpose): boolean {
+  return purpose === "edit_selection" || purpose === "respeak";
+}
+
+/** 음성 수정에 관해 지금 보일 것. `bar` 는 선택한 글 옆의 단추, `status` 는 그 밖의 하나다. `beside` 면 글 옆에 띄운다. */
+export type Floats<F> = {
+  status:
+    | { kind: "voice"; purpose: EditPurpose; stage: VoiceStage; beside: boolean }
+    | { kind: "failed"; note: F; beside: boolean }
+    | { kind: "applied"; purpose: EditPurpose; beside: boolean }
+    | null;
+  bar: boolean;
+};
+
+/**
+ * 선택 옆에는 한 번에 하나만 둔다. 작업이 돌면 그 상태뿐이고, 실패는 결과보다, 둘 다 선택 단추보다 먼저다. 새로 고른 글이
+ * 있으면 앞 결과는 아래로 내려 단추에 자리를 준다.
+ */
+export function floats<F extends VoiceFailed>(now: {
+  busy: PreviewBusy | null;
+  asking: boolean;
+  failed: F | null;
+  applied: EditPurpose | null;
+  selected: boolean;
+  barClosed: boolean;
+}): Floats<F> {
+  const { busy, failed, applied, selected } = now;
+  if (busy) {
+    const voice = busy.kind === "voice" ? busy : null;
+    return { status: voice && { ...voice, beside: onSelection(voice.purpose) }, bar: false };
+  }
+  if (now.asking) return { status: null, bar: false };
+  const status: Floats<F>["status"] = failed
+    ? { kind: "failed", note: failed, beside: selected && onSelection(failed.purpose) }
+    : applied && { kind: "applied", purpose: applied, beside: !selected && onSelection(applied) };
+  return { status, bar: selected && !now.barClosed && !status?.beside };
+}
+
+export function localNoteView(note: LocalNote | null): NoteView | null {
+  return note ? { text: t().preview.notes[note], tone: "warn" } : null;
+}
+
+/** 패널이 열린 동안 끝난 다른 받아쓰기의 알림. 이 패널의 글 이야기가 아니라고 앞에 밝힌다. */
+export function behindView(notice: Notice): NoteView {
+  return { text: t().preview.behind(noticeText(notice)), tone: noticeTone(notice) };
 }

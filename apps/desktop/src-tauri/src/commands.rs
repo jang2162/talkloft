@@ -13,7 +13,10 @@ use tauri::State;
 
 use crate::content_debug::ContentDebugStatus;
 use crate::diagnostics::{self, DiagnosticsExported, DiagnosticsPreview};
-use crate::dictation::{PreviewOp, PreviewSubmit, PreviewTarget, PreviewView};
+use crate::dictation::{
+    EditPurpose, HeldRecordKey, PreviewChord, PreviewSubmit, PreviewSync, PreviewTarget,
+    PreviewView,
+};
 use crate::events::{EditSource, PillState, PreviewPanelState};
 use crate::history::{self, HistoryDetail, HistoryItem};
 use crate::model_setup::{self, ModelStatus};
@@ -196,7 +199,7 @@ pub fn preview_panel_state(shell: State<'_, Shell>) -> Result<PreviewPanelState>
     Ok(services(&shell)?.preview_panel.current())
 }
 
-/// 열린 미리보기의 조각·위쪽 줄·트레이스 요약. 받아쓴 내용이라 로그에 남기지 않는다.
+/// 열린 미리보기의 글·위쪽 줄·트레이스 요약. 받아쓴 내용이라 로그에 남기지 않는다.
 #[tauri::command]
 #[specta::specta]
 pub fn preview_view(shell: State<'_, Shell>) -> Result<PreviewView> {
@@ -206,32 +209,33 @@ pub fn preview_view(shell: State<'_, Shell>) -> Result<PreviewView> {
         .map_err(CommandError::of_preview)
 }
 
-/// 조각 고치기·원문으로·지우기·전체 편집. 바뀐 상태를 돌려준다.
+/// 에디터가 바뀔 때마다 글의 사본을 받는다. 전역 `cancel` 과 앱 종료가 이것을 기록한다(D-92).
 #[tauri::command]
 #[specta::specta]
-pub fn preview_apply(shell: State<'_, Shell>, op: PreviewOp) -> Result<PreviewView> {
+pub fn preview_sync(shell: State<'_, Shell>, sync: PreviewSync) -> Result<()> {
     services(&shell)?
         .dictation
-        .preview_apply(&op)
+        .preview_sync(sync)
         .map_err(CommandError::of_preview)
 }
 
-/// `Enter`(`enter` 면 `⌘Enter`). 녹음을 시작한 앱이 더 이상 앞에 없으면 `ask_target` 을 돌려주고, 화면이 고른
+/// `⌘Enter`(`enter` 면 `⌘⇧Enter`): `sync` 의 글을 넣는다. 녹음을 시작한 앱이 더 이상 앞에 없으면 `ask_target` 을 돌려주고, 화면이 고른
 /// `target` 으로 다시 부른다. 포커스 앱을 읽으므로 블로킹 스레드에서 돈다.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_submit(
     shell: State<'_, Shell>,
+    sync: PreviewSync,
     enter: bool,
     target: Option<PreviewTarget>,
 ) -> Result<PreviewSubmit> {
     let dictation = Arc::clone(&services(&shell)?.dictation);
-    blocking(move || dictation.preview_submit(enter, target))
+    blocking(move || dictation.preview_submit(sync, enter, target))
         .await?
         .map_err(CommandError::of_preview)
 }
 
-/// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52).
+/// 패널을 취소한다(`Esc`). 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52).
 #[tauri::command]
 #[specta::specta]
 pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
@@ -241,7 +245,15 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
         .map_err(CommandError::of_preview)
 }
 
-/// `1`~`9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면
+/// 패널 안에서 도는 작업만 멈춘다(작업 중의 `Esc`). 작업이 이미 끝났으면 아무것도 하지 않고 패널은 남는다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_stop(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?.dictation.preview_stop();
+    Ok(())
+}
+
+/// `⌘1`~`⌘9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면
 /// `preview-panel-changed` 이벤트가 온다.
 #[tauri::command]
 #[specta::specta]
@@ -252,25 +264,46 @@ pub fn preview_reclean(shell: State<'_, Shell>, number: u32) -> Result<PreviewVi
         .map_err(CommandError::of_preview)
 }
 
-/// 보기 모드의 `Space` 를 0.3초 넘게 누르고 있다: 고른 조각의 다시 말하기 녹음을 시작한다(D-61).
+/// 패널의 글을 말로 고치는 녹음을 시작한다(D-92). 마이크를 열므로 블로킹 스레드에서 돈다.
 #[tauri::command]
 #[specta::specta]
-pub fn preview_respeak_start(shell: State<'_, Shell>) -> Result<()> {
-    services(&shell)?
-        .dictation
-        .preview_respeak_start()
+pub async fn preview_voice_start(shell: State<'_, Shell>, purpose: EditPurpose) -> Result<()> {
+    let dictation = Arc::clone(&services(&shell)?.dictation);
+    blocking(move || dictation.preview_voice_start(purpose))
+        .await?
         .map_err(CommandError::of_preview)
 }
 
-/// `Space` 를 뗐다: 다시 말하기 녹음을 끝낸다.
+/// 패널이 녹음 단축키 `held` 를 누른 채 온 다른 키를 받았다. 그 단축키의 누름이 방금 시작한 녹음이 있으면 버린 뒤에 답한다.
 #[tauri::command]
 #[specta::specta]
-pub fn preview_respeak_stop(shell: State<'_, Shell>) -> Result<()> {
-    services(&shell)?.dictation.preview_respeak_stop();
+pub async fn preview_chord(
+    shell: State<'_, Shell>,
+    held: Vec<HeldRecordKey>,
+) -> Result<PreviewChord> {
+    let dictation = Arc::clone(&services(&shell)?.dictation);
+    Ok(dictation.preview_chord(held).await)
+}
+
+/// 그 녹음을 끝낸다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_voice_stop(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?.dictation.preview_voice_stop();
     Ok(())
 }
 
-/// 패널의 편집 칸(조각 고치기·전체 편집)에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
+/// 실패한 음성 수정이 알아들은 말로 다시 한다. 다시 녹음하지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_voice_retry(shell: State<'_, Shell>, purpose: EditPurpose) -> Result<()> {
+    services(&shell)?
+        .dictation
+        .preview_voice_retry(purpose)
+        .map_err(CommandError::of_preview)
+}
+
+/// 패널의 에디터에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
 /// 입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
 /// 확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.
 #[tauri::command]

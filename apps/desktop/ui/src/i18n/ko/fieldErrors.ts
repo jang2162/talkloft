@@ -15,6 +15,10 @@ export const fieldErrors = {
   keys_unknown: (notation: string) => `handy-keys가 읽지 못하는 단축키 표기다: ${notation}`,
   typing_key: `${MODIFIERS} 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다`,
   mouse_button: `마우스 왼쪽·오른쪽 단추는 ${MODIFIERS} 없이 늘 등록되는 단축키로 쓸 수 없다`,
+  panel_key_unreadable:
+    "패널 단축키에는 수정 키만 쓴 것, `fn`, 마우스 단추를 쓸 수 없다. 패널이 알아볼 수 없거나 다른 키를 누르는 도중에 눌리기 때문이다",
+  panel_typing_key: `${MODIFIERS} 없이 누르는 키는 F 키만 패널 단축키로 쓸 수 있다. 패널에서는 그 키가 글자 입력이기 때문이다`,
+  panel_editor_key: "미리보기 에디터가 쓰는 키(복사·붙여넣기·되돌리기·입력·프로필 번호 등)는 패널 단축키로 쓸 수 없다",
   hotkey_taken: (name: string) => `${name}에서 이미 쓰는 키예요`,
   unknown_hotkey_mode: (value: string) => `모르는 방식 \`${value}\``,
   unknown_value: (value: string) => `모르는 값 \`${value}\``,

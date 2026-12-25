@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 use specta::Type;
+use talkloft_config::hotkey;
 use talkloft_platform::hotkey::KeysError;
 
 use super::YieldView;
@@ -31,7 +32,13 @@ pub enum FieldErrorCode {
     TypingKey,
     /// 늘 등록되는 단축키에 수정 키 없는 마우스 왼쪽·오른쪽 단추(D-36).
     MouseButton,
-    /// 녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다.
+    /// 패널 단축키에 패널이 알아볼 수 없는 키(수정 키만, `fn`, 마우스 단추, D-92).
+    PanelKeyUnreadable,
+    /// 패널 단축키에 수정 키 없는 입력 키.
+    PanelTypingKey,
+    /// 패널 단축키에 미리보기 에디터가 쓰는 키.
+    PanelEditorKey,
+    /// 녹음 중에만 쓰는 두 단축키(`preview_once`·`finish_recording`)나 패널 단축키와 새로 겹치는 키. `by` 는 그 키를 이미 쓰는 쪽이다.
     HotkeyTaken {
         by: YieldView,
     },
@@ -140,6 +147,9 @@ impl FieldErrorCode {
             Self::KeysUnknown { notation } => KeysError::Unknown(notation.clone()).to_string(),
             Self::TypingKey => talkloft_config::hotkey::TYPING_KEY_REFUSAL.to_owned(),
             Self::MouseButton => talkloft_config::hotkey::MOUSE_BUTTON_REFUSAL.to_owned(),
+            Self::PanelKeyUnreadable => hotkey::PANEL_UNREADABLE_KEY_REFUSAL.to_owned(),
+            Self::PanelTypingKey => hotkey::PANEL_TYPING_KEY_REFUSAL.to_owned(),
+            Self::PanelEditorKey => hotkey::PANEL_EDITOR_KEY_REFUSAL.to_owned(),
             Self::HotkeyTaken { by } => match by {
                 YieldView::Hotkey { name } => {
                     format!("`hotkeys.{}` 에서 이미 쓰는 키다", name.key())
@@ -234,6 +244,17 @@ impl FieldErrorCode {
         }
     }
 
+    /// 패널 단축키로 받지 않는 까닭(config `panel_key_refusal` 의 문장).
+    pub fn of_panel_key_refusal(reason: &str) -> Option<Self> {
+        [
+            Self::PanelKeyUnreadable,
+            Self::PanelTypingKey,
+            Self::PanelEditorKey,
+        ]
+        .into_iter()
+        .find(|code| code.message() == reason)
+    }
+
     /// 카탈로그 모델·양자화를 고르지 못한 까닭. `catalog_target` 이 돌려주는 둘 밖이면 `None` 이다.
     pub fn of_model_problem(problem: &ModelProblem) -> Option<Self> {
         match problem {
@@ -264,6 +285,9 @@ mod tests {
             KeysUnknown { notation: x() },
             TypingKey,
             MouseButton,
+            PanelKeyUnreadable,
+            PanelTypingKey,
+            PanelEditorKey,
             HotkeyTaken {
                 by: YieldView::Hotkey {
                     name: crate::settings_screen::HotkeyName::Cancel,

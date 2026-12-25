@@ -3,7 +3,11 @@
 
 use serde_json::json;
 use talkloft_config::config_file::HotkeysConfig;
-use talkloft_config::hotkey::{HotkeyAction, RegisteredHotkey, YieldedHotkey, YieldedTo};
+use talkloft_config::hotkey::{
+    HotkeyAction, PANEL_EDITOR_KEY_REFUSAL, PANEL_TYPING_KEY_REFUSAL, PANEL_UNREADABLE_KEY_REFUSAL,
+    PanelAction, PanelHotkey, RegisteredHotkey, YieldedHotkey, YieldedPanelHotkey, YieldedTo,
+    panel_key_refusal,
+};
 use talkloft_config::settings::initial_settings;
 use talkloft_config::{
     ConfigSet, Diagnostic, DiagnosticKind, FileKind, HotkeyBinding, HotkeyMode, HotkeyOrigin,
@@ -276,5 +280,286 @@ fn malformed_recording_keys_are_errors() {
                 .any(|d| d.path == KeyPath::root().key("hotkeys").key(name)),
             "{errors}"
         );
+    }
+}
+
+// --- 미리보기 패널 단축키 (D-92) ---
+
+/// 처음 값에 `config` 의 칸을 얹어 저장된 설정을 읽는다.
+fn load_stored(
+    config: serde_json::Value,
+    platform: Platform,
+) -> Result<(ConfigSet, Vec<Diagnostic>), Vec<Diagnostic>> {
+    let mut settings = initial_settings(platform);
+    for (part, values) in config.as_object().unwrap() {
+        let stored = settings.config.entry(part.clone()).or_insert(json!({}));
+        let values = values.as_object().unwrap().clone();
+        stored.as_object_mut().unwrap().extend(values);
+    }
+    match settings.to_config_set(platform) {
+        Ok(loaded) => Ok((loaded.value, loaded.warnings)),
+        Err(diagnostics) => Err(diagnostics.errors().cloned().collect()),
+    }
+}
+
+fn active(set: &ConfigSet) -> Vec<(PanelAction, String)> {
+    let panel = set.panel_hotkeys().active.into_iter();
+    panel
+        .map(|PanelHotkey { action, keys }| (action, keys))
+        .collect()
+}
+
+fn origin(file: FileKind, path: &str) -> HotkeyOrigin {
+    HotkeyOrigin {
+        file,
+        path: KeyPath::parse(path),
+    }
+}
+
+#[test]
+fn settings_without_the_new_keys_still_load() {
+    use PanelAction::{EditAll, EditSelection, Respeak};
+    let stored = json!({
+        "hotkeys": { "record": "f13", "cancel": "escape" },
+        "llm": { "timeout_ms": 1500 },
+    });
+    for (platform, primary) in [(Platform::MacOs, "cmd"), (Platform::Windows, "ctrl")] {
+        let (set, warnings) = load_stored(stored.clone(), platform).unwrap();
+        assert_eq!(warnings, [], "{platform:?}");
+        assert_eq!(set.config.llm.edit_timeout_ms, 15_000);
+        assert_eq!(set.config.llm.edit_budget_ms, 30_000);
+        assert_eq!(
+            active(&set),
+            [(EditAll, "k"), (EditSelection, "j"), (Respeak, "r")]
+                .map(|(action, key)| (action, format!("{primary}+{key}"))),
+        );
+        assert_eq!(set.panel_hotkeys().yielded, []);
+    }
+    let (android, warnings) = load_stored(json!({}), Platform::Android).unwrap();
+    assert_eq!(warnings, []);
+    assert_eq!(active(&android), []);
+    assert_eq!(android.config.llm.edit_timeout_ms, 15_000);
+}
+
+/// 업데이트 전에 `cmd+k` 를 다른 단축키로 쓰던 설정: 그대로 읽히고 사용자의 키가 이긴다. 경고는 저장할 때마다 되풀이하지
+/// 않도록 거를 수 있는 종류다.
+#[test]
+fn a_saved_global_cmd_k_wins_over_the_new_default() {
+    let stored = json!({ "hotkeys": { "paste_last": "cmd+k", "retry_last": "left_cmd+r" } });
+    let (set, warnings) = load_stored(stored.clone(), Platform::MacOs).unwrap();
+    assert_eq!(
+        keys_of(&set, &HotkeyAction::PasteLast).as_deref(),
+        Some("cmd+k")
+    );
+    assert_eq!(
+        active(&set),
+        [(PanelAction::EditSelection, "cmd+j".to_owned())]
+    );
+    assert_eq!(
+        set.panel_hotkeys().yielded,
+        [
+            YieldedPanelHotkey {
+                action: PanelAction::EditAll,
+                keys: "cmd+k".into(),
+                to: origin(FileKind::Config, "hotkeys.paste_last"),
+            },
+            YieldedPanelHotkey {
+                action: PanelAction::Respeak,
+                keys: "cmd+r".into(),
+                to: origin(FileKind::Config, "hotkeys.retry_last"),
+            },
+        ]
+    );
+    assert_eq!(warnings.len(), 2, "{warnings:#?}");
+    for (warning, (path, winner)) in warnings.iter().zip([
+        ("hotkeys.panel_edit_all", "hotkeys.paste_last"),
+        ("hotkeys.panel_respeak", "hotkeys.retry_last"),
+    ]) {
+        assert_eq!(warning.path, KeyPath::parse(path));
+        assert_eq!(warning.severity, Severity::Warning);
+        assert_eq!(warning.kind, DiagnosticKind::YieldedHotkey);
+        assert!(warning.message.contains(winner), "{}", warning.message);
+    }
+    // 저장된 값은 고쳐 쓰지 않는다.
+    let mut settings = initial_settings(Platform::MacOs);
+    settings
+        .config
+        .insert("hotkeys".into(), stored["hotkeys"].clone());
+    settings.to_config_set(Platform::MacOs).unwrap();
+    assert_eq!(settings.config["hotkeys"], stored["hotkeys"]);
+}
+
+#[test]
+fn a_profile_hotkey_and_an_earlier_panel_key_win_over_a_panel_key() {
+    let profiles = "version: 1\nprofiles:\n  - id: work\n    hotkey: cmd+k\n  - id: off\n    enabled: false\n    hotkey: cmd+j\n";
+    let set = load("version: 1\n", profiles);
+    assert_eq!(
+        set.panel_hotkeys().yielded,
+        [YieldedPanelHotkey {
+            action: PanelAction::EditAll,
+            keys: "cmd+k".into(),
+            to: origin(FileKind::Profiles, "profiles[0].hotkey"),
+        }]
+    );
+
+    // 서로 겹치면 앞의 것이 이기고, 진 것은 다른 것을 이기지 않는다.
+    let config = "version: 1\nhotkeys:\n  paste_last: left_cmd+f6\n  panel_edit_all: cmd+f6\n  panel_edit_selection: right_cmd+f6\n  panel_respeak: right_cmd+f6\n";
+    let (set, warnings) = load_with_warnings(config, "version: 1\n");
+    assert_eq!(
+        active(&set),
+        [(PanelAction::EditSelection, "right_cmd+f6".to_owned())]
+    );
+    let to: Vec<_> = set
+        .panel_hotkeys()
+        .yielded
+        .into_iter()
+        .map(|y| (y.action, y.to.path.to_string()))
+        .collect();
+    assert_eq!(
+        to,
+        [
+            (PanelAction::EditAll, "hotkeys.paste_last".to_owned()),
+            (
+                PanelAction::Respeak,
+                "hotkeys.panel_edit_selection".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(warnings.len(), 2, "{warnings:#?}");
+}
+
+/// `hotkeys.<name>: <keys>` 하나를 읽었을 때 그 칸의 오류.
+fn panel_error(name: &str, keys: &str, platform: Platform) -> Option<String> {
+    let errors = load_stored(json!({ "hotkeys": { name: keys } }), platform).err()?;
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].path, KeyPath::root().key("hotkeys").key(name));
+    Some(errors[0].message.clone())
+}
+
+#[test]
+fn a_plain_letter_is_refused() {
+    for action in PanelAction::ALL {
+        for (keys, reason) in [
+            ("k", PANEL_TYPING_KEY_REFUSAL),
+            ("shift+k", PANEL_TYPING_KEY_REFUSAL),
+            ("space", PANEL_TYPING_KEY_REFUSAL),
+            ("enter", PANEL_TYPING_KEY_REFUSAL),
+            ("cmd", PANEL_UNREADABLE_KEY_REFUSAL),
+            ("right_option", PANEL_UNREADABLE_KEY_REFUSAL),
+            ("fn+k", PANEL_UNREADABLE_KEY_REFUSAL),
+            ("cmd+mouse4", PANEL_UNREADABLE_KEY_REFUSAL),
+            ("mouseleft", PANEL_UNREADABLE_KEY_REFUSAL),
+        ] {
+            assert_eq!(
+                panel_error(action.key(), keys, Platform::MacOs).as_deref(),
+                Some(reason),
+                "{} {keys}",
+                action.key()
+            );
+        }
+        for keys in ["f6", "cmd+shift+k", "ctrl+alt+e", "right_cmd+u"] {
+            assert_eq!(panel_error(action.key(), keys, Platform::MacOs), None);
+        }
+        // 표기가 틀린 것은 표기 오류다.
+        let error = panel_error(action.key(), "cmd++", Platform::MacOs).unwrap();
+        assert!(error.contains("빈 칸"), "{error}");
+        assert_eq!(panel_key_refusal("cmd++", Platform::MacOs), None);
+    }
+}
+
+#[test]
+fn editor_keys_are_refused() {
+    let keys = [
+        "c",
+        "v",
+        "x",
+        "a",
+        "z",
+        "1",
+        "5",
+        "9",
+        "enter",
+        "return",
+        "shift+z",
+        "shift+enter",
+    ];
+    for (platform, primary, other) in [
+        (Platform::MacOs, "cmd", "ctrl"),
+        (Platform::Windows, "ctrl", "cmd"),
+    ] {
+        for key in keys {
+            for primary in [primary.to_owned(), format!("right_{primary}")] {
+                assert_eq!(
+                    panel_error("panel_respeak", &format!("{primary}+{key}"), platform).as_deref(),
+                    Some(PANEL_EDITOR_KEY_REFUSAL),
+                    "{platform:?} {primary}+{key}"
+                );
+            }
+            assert_eq!(panel_key_refusal(&format!("{other}+{key}"), platform), None);
+        }
+        assert_eq!(
+            panel_key_refusal("esc", platform),
+            Some(PANEL_EDITOR_KEY_REFUSAL)
+        );
+        for free in ["0", "shift+c", "alt+enter", "k"] {
+            assert_eq!(
+                panel_key_refusal(&format!("{primary}+{free}"), platform),
+                None
+            );
+        }
+    }
+    // 다시 하기의 다른 키는 Windows 에만 있다.
+    assert_eq!(
+        panel_key_refusal("ctrl+y", Platform::Windows),
+        Some(PANEL_EDITOR_KEY_REFUSAL)
+    );
+    assert_eq!(panel_key_refusal("cmd+y", Platform::MacOs), None);
+}
+
+#[test]
+fn panel_keys_are_never_registered_globally() {
+    let config = "version: 1\nhotkeys:\n  panel_edit_all: f6\n  panel_edit_selection: f7\n  panel_respeak: f8\n";
+    let set = load(config, "version: 1\n");
+    assert_eq!(set.panel_hotkeys().active.len(), 3);
+    let registered: Vec<String> = set.hotkeys().into_iter().map(|h| h.keys).collect();
+    assert_eq!(registered, ["right_option", "escape", "tab", "enter"]);
+    assert_eq!(set.yielded_hotkeys(), []);
+}
+
+#[test]
+fn null_turns_a_panel_key_off() {
+    let stored = json!({ "hotkeys": {
+        "paste_last": "cmd+k", "panel_edit_all": null, "panel_respeak": { "keys": null },
+    } });
+    let (set, warnings) = load_stored(stored, Platform::MacOs).unwrap();
+    assert_eq!(warnings, []);
+    assert_eq!(
+        active(&set),
+        [(PanelAction::EditSelection, "cmd+j".to_owned())]
+    );
+    assert_eq!(set.panel_hotkeys().yielded, []);
+}
+
+/// Android 는 패널이 없어 저장된 값도 보지 않는다.
+#[test]
+fn android_does_not_check_panel_keys() {
+    let stored = json!({ "hotkeys": { "panel_edit_all": "k" } });
+    let (_, warnings) = load_stored(stored, Platform::Android).unwrap();
+    assert_eq!(warnings, []);
+}
+
+#[test]
+fn edit_time_limits_have_a_range() {
+    for key in ["edit_timeout_ms", "edit_budget_ms"] {
+        for ok in [1, 120_000] {
+            assert!(load_stored(json!({ "llm": { key: ok } }), Platform::MacOs).is_ok());
+        }
+        for platform in [Platform::MacOs, Platform::Android] {
+            for bad in [0, 120_001] {
+                let errors = load_stored(json!({ "llm": { key: bad } }), platform).unwrap_err();
+                assert_eq!(errors.len(), 1, "{errors:#?}");
+                assert_eq!(errors[0].path, KeyPath::root().key("llm").key(key));
+            }
+        }
     }
 }

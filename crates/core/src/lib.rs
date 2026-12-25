@@ -9,6 +9,7 @@ mod audio;
 mod cancel;
 mod chain;
 mod cleaner;
+mod edit;
 mod llm;
 mod pipeline;
 pub mod playground;
@@ -38,9 +39,10 @@ pub use chain::{
 };
 pub use cleaner::{
     AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, COMMAND_PROMPT_VERSION, Checked, Cleaner,
-    GuardFailure, GuardReport, GuardSettings, RatioRange, Removed, ResolvedStyle, SkipReason,
-    estimate_tokens,
+    EDIT_ALL_PROMPT_VERSION, EDIT_SELECTION_PROMPT_VERSION, GuardFailure, GuardReport,
+    GuardSettings, RatioRange, Removed, ResolvedStyle, SkipReason, estimate_tokens,
 };
+pub use edit::{EditPurpose, EditTarget, Utf16Range};
 pub use llm::{
     ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult, TokenMeter,
 };

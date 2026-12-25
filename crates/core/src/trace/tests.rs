@@ -1203,6 +1203,15 @@ async fn preview_cancel_keeps_the_shown_result_and_the_preview_columns() {
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
     assert_eq!(row.fields.final_text, None);
     assert_eq!(row.fields.preview_ms, None);
+
+    // 결과가 나온 뒤 차례를 기다리다 취소된 발화는 패널이 없었어도 결과를 남긴다.
+    trace.kept_when_cancelled = true;
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
+    assert_eq!(row.fields.final_text.unwrap().expose(), "React 고쳤어.");
+    assert_eq!(row.fields.preview_ms, None);
+    // 취소가 아닌 실패에는 뜻이 없다.
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Failed);
+    assert_eq!(row.fields.final_text, None);
 }
 
 /// D-20: 맥락 방식 발화의 선택 텍스트 열. `store_context: false` 면 본문 없이 길이·해시만.
@@ -1356,4 +1365,38 @@ async fn the_language_pack_is_recorded_in_stt_params() {
         serde_json::json!({ "id": "ko", "revision": layer.revision, "source": "bundled", "mixed": ["en"] })
     );
     assert_eq!(run(None).await["language_pack"], Value::Null);
+}
+
+/// 패널의 음성 수정(D-92)의 입력은 지시다. 말투를 비교하지 않고, 걸린 응답의 다음 제공자로 간다.
+#[tokio::test(start_paused = true)]
+async fn a_voice_edit_goes_through_the_chain_without_a_tone_comparison() {
+    use crate::edit::{EditPurpose, EditTarget, Utf16Range};
+    let selection = Utf16Range { from: 3, to: 5 };
+    let target = EditTarget::new("내일 회의를 해요".into(), selection, 5).unwrap();
+    let cleaner = Cleaner::edit(target, EditPurpose::Selection);
+    let entry = |id: &str, answer: &str| {
+        let llm = FakeLlm::new(id, vec![Step::ok(answer, 10)]);
+        ChainEntry::new(llm as Arc<dyn LlmProvider>, None)
+    };
+    let chain = LlmChain::new(
+        vec![
+            entry("first", "다음은 수정된 텍스트입니다:\n모임"),
+            entry("second", "모임"),
+        ],
+        ms(30_000),
+    );
+    let cleaned = clean_when_ready(
+        &chain,
+        &cleaner,
+        &Sensitive::from("모임으로 바꿔 주세요"),
+        Instant::now(),
+        &CancelToken::new(),
+        "test",
+        std::future::ready(false),
+    )
+    .await;
+    assert!(cleaned.tone.is_none());
+    let llm = cleaned.llm.unwrap();
+    assert_eq!(llm.output.text().unwrap().expose(), "모임");
+    assert_eq!(llm.attempts.len(), 2);
 }

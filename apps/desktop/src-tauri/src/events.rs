@@ -26,8 +26,10 @@ pub enum PillState {
         /// 통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(D-74 `warming`, D-60 과 같은 표시). 알약은 녹음 표시 곁에
         /// 「모델을 올리는 중」을 보인다. 단계별 녹음은 늘 `false`.
         warming: bool,
-        /// 이번 발화의 입력 방식. 알약의 「미리보기」 단추가 이것을 보인다. 패널의 다시 말하기는 입력할 글이 아니라 `None`.
+        /// 이번 발화의 입력 방식. 알약의 「미리보기」 단추가 이것을 보인다. 패널의 음성 수정은 입력할 글이 아니라 `None` 이다(알약도 띄우지 않는다).
         output: Option<PillOutput>,
+        /// 앞 발화의 미리보기 패널이 이 녹음이 끝나기를 기다린다. 알약이 「앞 글이 확인을 기다려요」를 보인다.
+        preview_waiting: bool,
         /// 단추 옆에 보일 단축키.
         keys: PillKeys,
     },
@@ -157,7 +159,7 @@ pub enum ProfilePick {
     Default,
 }
 
-/// 미리보기 패널(floating-ui.md 「미리보기 패널」). 조각 텍스트는 싣지 않는다 — 패널이 `preview_view` 명령으로 읽는다.
+/// 미리보기 패널(floating-ui.md 「미리보기 패널」). 받아쓴 글은 싣지 않는다 — 패널이 `preview_view` 명령으로 읽는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PreviewPanelState {
@@ -165,8 +167,8 @@ pub enum PreviewPanelState {
     Open { utterance_id: String },
 }
 
-/// 열린 미리보기 패널의 내용이 바뀌었다(다시 정리·다시 말하기, D-61). 패널 창에만 보낸다. 받아쓴 글·조각은 싣지 않는다 —
-/// 패널이 선택·모드를 둔 채 `preview_view` 명령으로 다시 읽는다.
+/// 열린 미리보기 패널의 상태(작업·결과·알림·기다리는 수)가 바뀌었다(D-61). 패널 창에만 보낸다. 받아쓴 글은 싣지 않는다 —
+/// 패널이 `preview_view` 명령으로 다시 읽는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
 pub struct PreviewPanelChanged {
     pub utterance_id: String,
@@ -476,6 +478,7 @@ mod tests {
             selection: None,
             warming: false,
             output: Some(PillOutput::Auto),
+            preview_waiting: false,
             keys: PillKeys::default(),
         };
         assert!(recording.accepts_clicks());
@@ -493,7 +496,7 @@ mod tests {
         }
     }
 
-    /// D-61: 패널 내용이 바뀌었다는 알림은 발화 ID 하나뿐이다 — 받아쓴 글·조각은 싣지 않는다(규칙 3).
+    /// D-61: 패널 내용이 바뀌었다는 알림은 발화 ID 하나뿐이다 — 받아쓴 글은 싣지 않는다(규칙 3).
     #[test]
     fn preview_panel_changed_carries_only_the_utterance_id() {
         let value = serde_json::to_value(PreviewPanelChanged {

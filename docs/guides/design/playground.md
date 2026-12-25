@@ -318,7 +318,7 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | `utterance` | `llm_attempts_json` | TEXT | 시도한 제공자별 `{provider, outcome, elapsed_ms, detail?}` 배열. `outcome`은 `ok`, `timeout`, `unavailable`, `auth`, `invalid_output`, `cancelled`, `skipped_budget`(예산이 끝나 부르지 못함). `detail`은 메타데이터(상태 코드, 출력 검사 항목·수치)만 |
 | `utterance` | `prompt_version_id` | TEXT | 쓴 프롬프트 버전 |
 | `utterance` | `fewshot_ids` | TEXT | 쓴 예시 ID 목록(JSON 배열) |
-| `utterance` | `llm_params_json` | TEXT | 요청을 시도한 제공자마다 `{provider, params}` 배열(D-29). `params`는 그 제공자가 요청 본문에 실은 매개변수이고(내용·`model` 제외), 이름은 API 이름 그대로다(`temperature`, `max_tokens`, `stream`, `output_config`, `reasoning_effort`). 거부하는 모델이라 보내지 않은 `temperature`는 없다. 예산으로 건너뛰었거나 요청을 만들지 않은 제공자(키 없음)는 빠진다. 연결 실패·연결 전 시간 초과처럼 본문이 서버에 닿지 않은 시도도 실으려던 값이 남는다 |
+| `utterance` | `llm_params_json` | TEXT | 요청을 시도한 제공자마다 `{provider, params}` 배열(D-29). `params`는 그 제공자가 요청 본문에 실은 매개변수이고(내용·`model` 제외), 이름은 API 이름 그대로다(`temperature`, `max_tokens`, `stream`, `thinking`, `output_config`, `reasoning_effort`). 거부하는 모델이라 보내지 않은 `temperature`는 없다. 예산으로 건너뛰었거나 요청을 만들지 않은 제공자(키 없음)는 빠진다. 연결 실패·연결 전 시간 초과처럼 본문이 서버에 닿지 않은 시도도 실으려던 값이 남는다 |
 | `utterance` | `llm_raw_output` | TEXT | 출력 검사 전 원본 응답. `raw`로 끝났으면 마지막으로 검사에 걸린 응답 |
 | `utterance` | `guard_json` | TEXT | 출력 검사까지 간 응답마다 항목별 값과 결과([정리 프롬프트](cleanup-prompt.md) 「출력 검사」) |
 | `utterance` | `tone_shift`, `ending_changes` | TEXT, INTEGER | 말투 변화 표시 |

@@ -1,6 +1,6 @@
 # D-29 LLM 요청 매개변수와 출력 검사 기준
 
-- 상태: 확정 (2026-10-15). [D-12](d-12-cleanup-prompt.md)를 보완한다. 「`temperature` 0」 줄과 「영어 용어 30% 이상 누락」의 경계를 이 문서가 정한다. [D-10](d-10-storage-schema.md)(`llm_skipped_reason` `disabled`)을 보완한다.
+- 상태: 확정 (2026-10-15). [D-12](d-12-cleanup-prompt.md)를 보완한다. 「`temperature` 0」 줄과 「영어 용어 30% 이상 누락」의 경계를 이 문서가 정한다. [D-10](d-10-storage-schema.md)(`llm_skipped_reason` `disabled`)을 보완한다. [D-95](d-95-anthropic-thinking-off.md)에서 보완(Claude Haiku 5.5 는 `thinking` 을 끄고, 추론이 켜질 수 있는 모델은 `max_tokens` 에 여유를 더함).
 - 설계: [docs/guides/design/cleanup-prompt.md](../guides/design/cleanup-prompt.md) 「요청 구성」·「출력 검사」, [docs/guides/design/providers.md](../guides/design/providers.md) 「LLM 제공자」, [docs/guides/design/config.md](../guides/design/config.md) 「config.yaml」
 
 ## 결정

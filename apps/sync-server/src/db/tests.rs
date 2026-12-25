@@ -463,6 +463,54 @@ fn version_2_data_keeps_accounts_and_gets_names() {
     assert_eq!((new.name.as_str(), new.relay_enabled), ("새 노트북", false));
 }
 
+fn orgs(db: &Db) -> Vec<(String, String)> {
+    let conn = db.conn();
+    let mut stmt = conn
+        .prepare("SELECT id, org_id FROM account ORDER BY id")
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// 계정·초대·봉투가 든 3판(0.3.0)의 DB 를 올리면 모든 계정이 기본 조직이고 나머지는 그대로다.
+#[test]
+fn version_3_accounts_join_the_default_organization() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let token = version_2(&path);
+    MIGRATIONS
+        .to_version(&mut Connection::open(&path).unwrap(), 3)
+        .unwrap();
+
+    let db = Db::open(&path).unwrap();
+    let who = db.authenticate(&token, 6).unwrap().unwrap();
+    assert_eq!(
+        db.pull(&who, 0, 10).unwrap().rows[0].envelope.ciphertext,
+        "c"
+    );
+    let invited = db.redeem_invite("old-invite", "D9", "Mac", T0).unwrap();
+    let created = db.create_account("relay only", true, T0).unwrap();
+    // 앞 판의 서버가 이 DB 에 계정을 만드는 문장. 열을 모르므로 기본값이 채운다.
+    db.conn()
+        .execute(
+            "INSERT INTO account (id, created_at, name, relay_enabled) VALUES ('BY030', 1, 'x', 0)",
+            [],
+        )
+        .unwrap();
+
+    let orgs = orgs(&db);
+    assert_eq!(orgs.len(), 6);
+    for id in [invited.account_id.as_str(), created.as_str(), "BY030"] {
+        assert!(orgs.iter().any(|(found, _)| found == id), "{id}");
+    }
+    assert!(
+        orgs.iter().all(|(_, org)| org == DEFAULT_ORG_ID),
+        "{orgs:?}"
+    );
+}
+
 /// 3판 마이그레이션(SQL)과 새 초대([`invited_name`])가 같은 메모에서 같은 이름을 만든다.
 #[test]
 fn the_migration_and_new_invites_name_accounts_alike() {

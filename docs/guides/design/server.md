@@ -193,7 +193,7 @@
 
 | 테이블 | 한 행 | 열 |
 | --- | --- | --- |
-| `account` | 계정 | `id`(ULID), `name`, `relay_enabled`, `created_at`, `last_seq`(마지막으로 매긴 순번), `recovery_key`(`WrappedKey` JSON), `key_version`(지금 키 판, 1부터), `key_check`(지금 판의 확인 값, 바꾼 적이 없으면 NULL), `key_changed_at` |
+| `account` | 계정 | `id`(ULID), `org_id`(속한 조직, 아래 「조직 자리」), `name`, `relay_enabled`, `created_at`, `last_seq`(마지막으로 매긴 순번), `recovery_key`(`WrappedKey` JSON), `key_version`(지금 키 판, 1부터), `key_check`(지금 판의 확인 값, 바꾼 적이 없으면 NULL), `key_changed_at` |
 | `device` | 계정의 기기 | `account_id`·`id`(PK 둘), `name`, `token_hash`(해제하면 비움), `access`(`full`·`relay`), `connected_at`, `last_seen_at`(1분 단위로만 고쳐 쓴다), `revoked_at` |
 | `invite` | 초대 | `id`(관리용 ULID), `code_hash`, `note`, `account_name`·`relay_enabled`(생길 계정에 옮겨 적는다), `created_at`, `expires_at`, `used_at`, `account_id`(이 초대로 생긴 계정), `recover_account_id`(복구 초대가 되찾을 계정, 새 계정 초대는 NULL) |
 | `link_token` | 연결 토큰 | `token_hash`, `account_id`, `created_by`, `expires_at`. 쓰면 지우고, 지난 것은 새 토큰을 만들 때 지운다 |
@@ -202,6 +202,14 @@
 
 - 푸시 한 번은 트랜잭션 하나다(`BEGIN IMMEDIATE`). 연결 하나를 잠가 쓴다 — 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가 한 트랜잭션 안에서 끝난다. DB 일은 `spawn_blocking` 으로 돈다.
 - 계정을 지우면 기기·봉투·연결 토큰·복구본이 함께 지워진다(외래 키 `ON DELETE CASCADE`).
+
+### 조직 자리
+
+`account.org_id` 는 계정이 속한 조직이다(D-99). 조직 기능이 나오기 전에는 모든 계정이 `00000000-0000-7000-8000-000000000001` 이다.
+
+- 고르거나 보이는 화면·명령·API 가 없다. 와이어에도 나가지 않는다.
+- 조직 테이블과 외래 키가 없다. 조직의 원본은 관리 서버에 둔다([D-100](../../adr/d-100-control-server-boundary.md)).
+- 열에 기본값이 있어 앞 판의 서버가 만든 계정도 기본 조직에 든다. 빠뜨린 코드를 DB 가 잡지 못하므로 계정을 만드는 함수가 조직을 인자로 받는다.
 
 ### 판 올리기
 

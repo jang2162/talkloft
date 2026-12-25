@@ -20,6 +20,7 @@ const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_init.sql")),
     M::up(include_str!("migrations/0002_key_rotation.sql")),
     M::up(include_str!("migrations/0003_unified_server.sql")),
+    M::up(include_str!("migrations/0004_account_org.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
@@ -31,7 +32,7 @@ pub const SCHEMA_VERSION: u32 = MIGRATION_SLICE.len() as u32;
 const USED_COLUMNS: &[(&str, &str)] = &[
     (
         "account",
-        "id, created_at, last_seq, recovery_key, key_version, key_check, key_changed_at, name, relay_enabled",
+        "id, created_at, last_seq, recovery_key, key_version, key_check, key_changed_at, name, relay_enabled, org_id",
     ),
     (
         "device",
@@ -51,6 +52,9 @@ const USED_COLUMNS: &[(&str, &str)] = &[
     ),
     ("admin_key", "id, key_hash, created_at"),
 ];
+
+/// 조직 기능이 나오기 전의 하나뿐인 조직. 다른 서비스와 같은 값이다(D-99). 4판 마이그레이션의 기본값과 같다.
+pub const DEFAULT_ORG_ID: &str = "00000000-0000-7000-8000-000000000001";
 
 /// `last_seen_at` 을 이보다 잦게 고쳐 쓰지 않는다. 요청마다 쓰기가 하나 더 생기지 않게 한다.
 const LAST_SEEN_GRANULARITY_MS: i64 = 60_000;
@@ -431,7 +435,7 @@ impl Db {
         };
         let account_id = ulid::Ulid::generate().to_string();
         let name = invited_name(&account_name, &note, &account_id);
-        insert_account(&tx, &account_id, &name, relay_enabled, now)?;
+        insert_account(&tx, DEFAULT_ORG_ID, &account_id, &name, relay_enabled, now)?;
         tx.execute(
             "UPDATE invite SET used_at = ?1, account_id = ?2 WHERE id = ?3",
             params![now, account_id, invite],
@@ -864,7 +868,7 @@ impl Db {
     pub fn create_account(&self, name: &str, relay_enabled: bool, now: i64) -> Result<String> {
         let name = check_name(name)?;
         let id = ulid::Ulid::generate().to_string();
-        insert_account(&self.conn(), &id, name, relay_enabled, now)?;
+        insert_account(&self.conn(), DEFAULT_ORG_ID, &id, name, relay_enabled, now)?;
         Ok(id)
     }
 
@@ -1209,16 +1213,18 @@ fn invited_name(account_name: &str, note: &str, account_id: &str) -> String {
         .unwrap_or_else(|| account_id.chars().take(8).collect())
 }
 
+/// 조직을 인자로 받는다: 열에 기본값이 있어 빠뜨려도 DB 는 말하지 않는다.
 fn insert_account(
     conn: &Connection,
+    org_id: &str,
     id: &str,
     name: &str,
     relay_enabled: bool,
     now: i64,
 ) -> Result<()> {
     conn.execute(
-        "INSERT INTO account (id, created_at, name, relay_enabled) VALUES (?1, ?2, ?3, ?4)",
-        params![id, now, name, relay_enabled],
+        "INSERT INTO account (id, created_at, name, relay_enabled, org_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, now, name, relay_enabled, org_id],
     )?;
     Ok(())
 }

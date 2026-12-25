@@ -282,6 +282,7 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 
 - `KeystoreSecretCipher` 의 암호화·키 만들기는 JVM 에서 돌지 않는다(Robolectric 에 `AndroidKeyStore` 가 없다). 감싼 꼴 파싱만 `KeystoreFrameTest` 가 보고, 나머지는 기기 확인 몫이다(아래).
 - Robolectric 의 SDK 36 환경은 JDK 내부(`jdk.internal.access`)를 만지므로 단위 시험 JVM 에 `--add-exports=java.base/jdk.internal.access=ALL-UNNAMED` 를 준다(`app/build.gradle.kts`).
+- **시험은 네트워크를 쓰지 않는다.** Robolectric 의 Android 환경(SDK 34·36, 합쳐 약 360 MB)은 Gradle 이 의존으로 받아 sha256 을 확인하고 `app/build/robolectricSdks` 에 모은다(`robolectricSdks` 작업). 시험 JVM 은 `robolectric.dependency.dir` 로 그 폴더만 본다. 그냥 두면 Robolectric 이 시험 도중 `~/.m2` 로 재시도 없이 받는데, CI 의 Gradle 캐시는 그 자리를 담지 않아 실행마다 다시 받다가 떨어졌다. Robolectric 을 올리거나 시험에 새 SDK 를 쓰면 `libs.versions.toml` 의 `robolectric-sdk*` 와 `app/build.gradle.kts` 의 sha256 을 함께 고친다. 맞지 않으면 시험이 `Path is not a file: …` 로 필요한 이름을 알려 준다. 받기의 재시도는 `gradle.properties` 가 6번으로 늘린다.
 - **실제 ffi 시험(`RealFfiTest`, D-72 사용자 결정 5)은 `-Ptalkloft.hostFfiDir=<폴더>` 를 줄 때만 돈다.** 그 속성이 있으면 단위 시험 JVM 에 `jna.library.path` 와 「반드시 돈다」 표시(`talkloft.hostFfi=required`)가 들어가 라이브러리를 읽지 못하면 실패하고, 없으면 그 시험 12개는 건너뛴다(Ignored). 폴더는 저장소 루트 기준이다:
 
   ```sh

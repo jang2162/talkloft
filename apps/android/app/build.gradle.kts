@@ -131,6 +131,85 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
 }
 
+// ---- Robolectric 의 Android 환경 (android.md 「시험」) ----
+//
+// 그냥 두면 Robolectric 이 시험 도중에 이 파일들(합쳐 약 360 MB)을 ~/.m2 로 스스로 받는다. 재시도가 없고 CI 의 Gradle 캐시에도
+// 들지 않아, 한 번의 네트워크 오류로 시험이 떨어진다. 그래서 다른 의존처럼 Gradle 이 받고, sha256 을 확인해 한 폴더에 모은다.
+// `robolectric.dependency.dir` 가 있으면 Robolectric 은 네트워크를 쓰지 않는다. 시험이 새 SDK 를 쓰면(`@Config(sdk = …)`,
+// targetSdk) 여기와 libs.versions.toml 에 더한다.
+abstract class RobolectricSdksTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val jars: ConfigurableFileCollection
+
+    /** 파일 이름 → sha256. */
+    @get:Input abstract val sha256: MapProperty<String, String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun collect() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        val expected = sha256.get()
+        for (jar in jars.files) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            jar.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 20)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actual != expected[jar.name]) {
+                throw GradleException("${jar.name} sha256 is $actual, expected ${expected[jar.name]} (robolectricSdks).")
+            }
+            jar.copyTo(out.resolve(jar.name))
+        }
+    }
+}
+
+/** 시험 JVM 에 폴더를 알린다. 절대 경로가 시험 작업의 캐시 키에 들지 않게 한다. */
+class RobolectricSdksArgument(
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    val dir: Provider<Directory>,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf("-Drobolectric.dependency.dir=${dir.get().asFile.absolutePath}")
+}
+
+// Maven Central 의 값(`<jar>.sha256`)과 받은 파일의 값이 같은 것을 확인했다.
+val robolectricSdks = mapOf(
+    libs.robolectric.sdk34 to "3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701",
+    libs.robolectric.sdk36 to "16f1f751643d1d3d5592008846bbdfc1e57cff15e6ec303d26584de3b6ac25ec",
+)
+
+val collectRobolectricSdks = tasks.register<RobolectricSdksTask>("robolectricSdks") {
+    group = "talkloft"
+    description = "Verifies the Android runtimes Robolectric needs and puts them in one folder."
+    outputDir.set(layout.buildDirectory.dir("robolectricSdks"))
+}
+
+robolectricSdks.entries.forEachIndexed { index, (library, hash) ->
+    // 같은 모듈의 두 판이라 한 구성에 두면 높은 판 하나만 남는다.
+    val sdk = configurations.create("robolectricSdk$index") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
+    dependencies.add(sdk.name, library)
+    val fileName = library.get().let { "${it.name}-${it.version}.jar" }
+    collectRobolectricSdks.configure {
+        jars.from(sdk)
+        sha256.put(fileName, hash)
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgumentProviders.add(RobolectricSdksArgument(collectRobolectricSdks.flatMap { it.outputDir }))
+}
+
 // ---- 라이선스 고지를 APK 자산으로 (D-75 「배포와 서명」, android.md 「릴리스 확인」) ----
 //
 // 「정보」 화면은 저장소의 THIRD_PARTY_NOTICES.md 를 그대로 보인다 — 한 원본에서 복사하므로 둘이 갈리지 않는다. ONNX Runtime 의

@@ -2669,7 +2669,7 @@ export type SharedRelaysView = {
 export type SpeechEdit = 
 /**  기본 방식. 「이 기기만」은 `stt.mode` 를 지운다. 원격 서버가 없으면 원격 방식은 저장하지 않는다. */
 { kind: "set_mode"; mode: SpeechMode } | 
-/**  원격 서버 주소와 모델을 함께 저장한다. 원격 제공자가 없으면 만들고 `stt.remote` 를 같은 쓰기에서 쓴다. */
+/**  원격 서버의 주소와 모델을 함께 저장한다. 원격 제공자가 없으면 만들고 `stt.remote` 를 같은 쓰기에서 쓴다. */
 { kind: "set_server"; base_url: string; model: string } | 
 /**  원격 제공자의 주소 하나. */
 { kind: "set_base_url"; base_url: string } | 

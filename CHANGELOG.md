@@ -4,18 +4,20 @@ All notable changes to Talkloft are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-25
+
+This release is mostly about the self-hosted server. If you run one, we recommend updating it. The app works with the 0.3.0 server, and the 0.2.0 and 0.3.0 apps work with this server.
 
 ### Added
 
 - The server keeps daily totals for each account and device: speaking time, tokens, and requests, and the calls to each inference server. `talkloft-server usage` shows them by month. They hold no text, audio, or times of day, and the server deletes them after 13 months. See [What the server operator can see](docs/manual/en/data-and-privacy.md#what-the-server-operator-can-see).
-- `talkloft-server account limit` sets limits for an account: monthly speaking hours, monthly cleanup tokens, dictations at once, sync storage, devices, and sync requests per minute. There are no limits until you set one. A dictation that has started always finishes, and an account over its storage limit can still download, delete, and change its sync key.
+- `talkloft-server account limit` sets limits for an account: monthly speaking hours, monthly cleanup tokens, dictations at once, sync storage, devices, and sync requests per minute. There are no limits until you set one. **We recommend that you do not set limits on accounts in use yet.** The app does not say when a limit is reached: it processes the dictation on the Mac, or fails if speech recognition is set to remote only. A later version of the app will tell you. A dictation that has started always finishes, and an account over its storage limit can still download, delete, and change its sync key.
 - `TALKLOFT_RELAY_MAX_SESSIONS` sets how many dictations the relay processes at once for all accounts. The default is still 32.
 - `TRUST_PROXY` names the reverse proxy in front of the server. With it, the server limits connection attempts from each address.
 
 ### Changed
 
-- Updating the server upgrades its database. You can still go back to 0.3.0 afterwards.
+- Updating the server upgrades its database. To update from 0.3.0, back up the server, update your clone, and run `docker compose up -d --build` in `apps/server`. You can still go back to 0.3.0 afterwards. See [Back up the server](docs/manual/en/how-to/self-host-server.md#back-up-the-server).
 - The server takes very large sync uploads one at a time and splits very large downloads into more pages. Ordinary sync is not affected.
 - An account keeps its 10 newest codes for connecting another device. Older ones stop working.
 - `docker compose stop` now waits up to 40 seconds, so the server can finish the dictations it is processing.
@@ -127,6 +129,7 @@ Built as a release draft on 2026-12-04 and not published. Everything here ships 
 - Opt-in update checks through GitHub Releases. Updates are signature-checked and applied when Talkloft restarts.
 - The `talkloft` command-line tool for settings, history, the dictionary, prompts, stats, and evaluation, and an MCP server for agents.
 
+[0.4.0]: https://github.com/jang2162/talkloft/releases/tag/v0.4.0
 [0.3.0]: https://github.com/jang2162/talkloft/releases/tag/v0.3.0
 [0.2.0]: https://github.com/jang2162/talkloft/releases/tag/v0.2.0
 [0.1.1]: https://github.com/jang2162/talkloft/releases/tag/v0.1.1

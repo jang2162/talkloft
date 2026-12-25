@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
 use talkloft_sync_proto::{
-    Accepted, DeviceInfo, Envelope, LINK_TOKEN_TTL_MS, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION,
-    PullResponse, PulledRow, PushResponse, PushRow, Rejected, Seq, WrappedKey,
+    Accepted, DeviceInfo, Envelope, LINK_TOKEN_TTL_MS, MAX_PAGE_CHARS, MAX_ROWS_PER_REQUEST,
+    PROTOCOL_VERSION, PullResponse, PulledRow, PushResponse, PushRow, Rejected, Seq, WrappedKey,
 };
 
 use crate::token;
@@ -32,6 +32,7 @@ const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0004_account_org.sql")),
     M::up(include_str!("migrations/0005_usage.sql")),
     M::up(include_str!("migrations/0006_account_limit.sql")),
+    M::up(include_str!("migrations/0007_sync_limits.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
@@ -43,7 +44,7 @@ pub const SCHEMA_VERSION: u32 = MIGRATION_SLICE.len() as u32;
 const USED_COLUMNS: &[(&str, &str)] = &[
     (
         "account",
-        "id, created_at, last_seq, recovery_key, key_version, key_check, key_changed_at, name, relay_enabled, org_id",
+        "id, created_at, last_seq, recovery_key, key_version, key_check, key_changed_at, name, relay_enabled, org_id, storage_bytes, storage_grace",
     ),
     (
         "device",
@@ -75,6 +76,13 @@ const USED_COLUMNS: &[(&str, &str)] = &[
 
 /// 조직 기능이 나오기 전의 하나뿐인 조직. 다른 서비스와 같은 값이다(D-99). 4판 마이그레이션의 기본값과 같다.
 pub const DEFAULT_ORG_ID: &str = "00000000-0000-7000-8000-000000000001";
+
+/// 계정마다 살아 있는 연결 토큰 수.
+pub const MAX_LINK_TOKENS: u32 = 10;
+
+/// 저장 한도를 넘은 계정이 지우기 표시와 다시 봉하기로 늘릴 수 있는 양(행마다). 지운 행은 본문을 품은 채 지운 때를 더해
+/// 몇 글자 길어진다.
+pub const STORAGE_GRACE_PER_ROW: u64 = 64;
 
 /// 다른 프로세스의 쓰기(관리 명령)를 기다리는 시간.
 const WRITE_WAIT: Duration = Duration::from_secs(5);
@@ -118,6 +126,12 @@ pub enum Error {
     /// 동기화 기기는 다른 계정으로 옮기지 못한다 — 동기화 키가 계정의 것이다.
     #[error("only relay-only devices can be moved to another account")]
     NotRelayDevice,
+    /// 저장 한도를 넘은 계정이 더 늘리려 했다.
+    #[error("the account has used up its storage limit")]
+    StorageLimit,
+    /// 기기 수가 한도에 닿은 계정에 새 기기를 붙이려 했다. 코드는 쓰지 않는다.
+    #[error("the account has reached its device limit")]
+    DeviceLimit,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -448,6 +462,12 @@ impl Db {
         device_name: &str,
         now: i64,
     ) -> Result<Connected> {
+        self.look_up_code(
+            "SELECT 1 FROM invite
+             WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2 AND recover_account_id IS NULL",
+            code,
+            now,
+        )?;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let invite: Option<(String, String, String, bool)> = tx
@@ -485,6 +505,12 @@ impl Db {
         device_name: &str,
         now: i64,
     ) -> Result<Connected> {
+        self.look_up_code(
+            "SELECT 1 FROM invite
+             WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2 AND recover_account_id IS NOT NULL",
+            code,
+            now,
+        )?;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: Option<(String, String, bool)> = tx
@@ -514,6 +540,15 @@ impl Db {
         })
     }
 
+    /// 쓸 수 없는 코드는 읽기만으로 거절한다. 쓸 수 있는 코드는 쓰는 트랜잭션이 다시 본다.
+    fn look_up_code(&self, sql: &str, code: &str, now: i64) -> Result<()> {
+        let found: Option<i64> = self
+            .reader()
+            .query_row(sql, params![token::hash(code), now], |r| r.get(0))
+            .optional()?;
+        found.map(|_| ()).ok_or(Error::InvalidCode)
+    }
+
     // ---- 연결 토큰 ----
 
     /// 인증된 기기가 새 기기에 건넬 일회용 연결 토큰을 만든다. 돌려주는 값: (토큰, 만료 시각).
@@ -529,6 +564,13 @@ impl Db {
             "INSERT INTO link_token (token_hash, account_id, created_by, expires_at) VALUES (?1, ?2, ?3, ?4)",
             params![token::hash(&link), by.account_id, by.device_id, expires_at],
         )?;
+        // 살아 있는 토큰은 계정마다 마지막 몇 개다. 앱은 연결 창을 열 때마다 하나를 만든다.
+        conn.execute(
+            "DELETE FROM link_token WHERE account_id = ?1 AND token_hash NOT IN (
+               SELECT token_hash FROM link_token WHERE account_id = ?1
+               ORDER BY expires_at DESC, rowid DESC LIMIT ?2)",
+            params![by.account_id, MAX_LINK_TOKENS],
+        )?;
         Ok((link, expires_at))
     }
 
@@ -540,6 +582,11 @@ impl Db {
         device_name: &str,
         now: i64,
     ) -> Result<Connected> {
+        self.look_up_code(
+            "SELECT 1 FROM link_token WHERE token_hash = ?1 AND expires_at > ?2",
+            code,
+            now,
+        )?;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let hash = token::hash(code);
@@ -553,6 +600,7 @@ impl Db {
         let Some(account_id) = account_id else {
             return Err(Error::InvalidCode);
         };
+        check_device_room(&tx, &account_id, device_id)?;
         tx.execute(
             "DELETE FROM link_token WHERE token_hash = ?1",
             params![hash],
@@ -775,11 +823,12 @@ impl Db {
     pub fn push(&self, who: &Authed, rows: Vec<PushRow>) -> Result<PushResponse> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (mut last_seq, key_version): (Seq, u32) = tx.query_row(
-            "SELECT last_seq, key_version FROM account WHERE id = ?1",
+        let (mut last_seq, key_version, stored_before): (Seq, u32, i64) = tx.query_row(
+            "SELECT last_seq, key_version, storage_bytes FROM account WHERE id = ?1",
             params![who.account_id],
-            |r| Ok((r.get::<_, i64>(0)? as Seq, r.get(1)?)),
+            |r| Ok((r.get::<_, i64>(0)? as Seq, r.get(1)?, r.get(2)?)),
         )?;
+        let mut added_rows = 0i64;
         // 키를 바꾼 뒤에는 지금 키 판의 봉투만 받는다(D-79). 옛 판을 받아 두면 새 키만 가진 기기가 그 행을 읽지 못한다.
         for row in &rows {
             match row.envelope.key_version.cmp(&key_version) {
@@ -810,10 +859,10 @@ impl Db {
                         .as_deref()
                         .filter(|old| *old != envelope.row_id)
                 {
-                    tx.execute(
+                    added_rows -= deleted(tx.execute(
                         "DELETE FROM envelope WHERE account_id = ?1 AND row_id = ?2 AND key_version < ?3",
                         params![who.account_id, old, key_version],
-                    )?;
+                    )?);
                 }
                 response.rejected.push(Rejected {
                     row_id: envelope.row_id,
@@ -827,12 +876,13 @@ impl Db {
                 .filter(|old| *old != envelope.row_id)
             {
                 // 키 교체의 다시 봉하기: 옛 키 판으로 잠긴 같은 행을 지운다. 지금 판의 봉투는 지우지 않는다.
-                tx.execute(
+                added_rows -= deleted(tx.execute(
                     "DELETE FROM envelope WHERE account_id = ?1 AND row_id = ?2 AND key_version < ?3",
                     params![who.account_id, old, key_version],
-                )?;
+                )?);
             }
             last_seq += 1;
+            added_rows += i64::from(current.is_none());
             tx.execute(
                 "INSERT INTO envelope (account_id, row_id, seq, collection, key_version, nonce, ciphertext)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -858,6 +908,7 @@ impl Db {
             "UPDATE account SET last_seq = ?1 WHERE id = ?2",
             params![last_seq as i64, who.account_id],
         )?;
+        check_storage(&tx, &who.account_id, stored_before, added_rows)?;
         tx.commit()?;
         Ok(response)
     }
@@ -872,22 +923,31 @@ impl Db {
         )?;
         // 하나 더 읽어 다음 쪽이 있는지 안다.
         let since = i64::try_from(since).unwrap_or(i64::MAX);
-        let mut rows: Vec<PulledRow> = stmt
-            .query_map(params![who.account_id, since, i64::from(limit) + 1], |r| {
-                Ok(PulledRow {
-                    seq: r.get::<_, i64>(0)? as Seq,
-                    envelope: Envelope {
-                        row_id: r.get(1)?,
-                        collection: r.get(2)?,
-                        key_version: r.get(3)?,
-                        nonce: r.get(4)?,
-                        ciphertext: r.get(5)?,
-                    },
-                })
-            })?
-            .collect::<Result<_, _>>()?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
+        let found = stmt.query_map(params![who.account_id, since, i64::from(limit) + 1], |r| {
+            Ok(PulledRow {
+                seq: r.get::<_, i64>(0)? as Seq,
+                envelope: Envelope {
+                    row_id: r.get(1)?,
+                    collection: r.get(2)?,
+                    key_version: r.get(3)?,
+                    nonce: r.get(4)?,
+                    ciphertext: r.get(5)?,
+                },
+            })
+        })?;
+        let mut rows: Vec<PulledRow> = Vec::new();
+        let mut has_more = false;
+        let mut chars = 0;
+        for row in found {
+            let row = row?;
+            chars += row.envelope.ciphertext.len();
+            // 행 하나는 늘 싣는다. 비면 기기가 앞으로 나아가지 못한다.
+            if rows.len() == limit as usize || (chars > MAX_PAGE_CHARS && !rows.is_empty()) {
+                has_more = true;
+                break;
+            }
+            rows.push(row);
+        }
         drop(stmt);
         // 같은 연결에서 읽어 위 행들과 어긋나지 않는다(쓰기는 연결 하나를 잠가 한 줄로 선다).
         let (last_seq, key_version): (i64, u32) = conn.query_row(
@@ -1269,6 +1329,75 @@ fn insert_account(
         params![id, now, name, relay_enabled, org_id],
     )?;
     Ok(())
+}
+
+fn deleted(rows: usize) -> i64 {
+    i64::try_from(rows).unwrap_or(i64::MAX)
+}
+
+/// 푸시를 마친 저장량이 한도 안인가. 넘었어도 늘지 않았으면 받는다. 지우기와 다시 봉하기가 막히면 잃어버린 기기를 끊어
+/// 낼 수 없으므로, 행 수가 늘지 않는 푸시는 행마다 [`STORAGE_GRACE_PER_ROW`] 만큼 늘 수 있다. 그 합을 계정에 적어
+/// 되풀이해 늘리지 못하게 한다. `MemoryServer` 가 같은 규칙이다.
+fn check_storage(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+    before: i64,
+    added_rows: i64,
+) -> Result<()> {
+    let Some(limit) = limits::read_limits(tx, account_id)?.storage_bytes else {
+        return Ok(());
+    };
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let (after, grace): (i64, i64) = tx.query_row(
+        "SELECT storage_bytes, storage_grace FROM account WHERE id = ?1",
+        params![account_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let grown = after - before;
+    let grace_now = if after <= limit {
+        0
+    } else if grown <= 0 {
+        grace
+    } else {
+        let rows: i64 = tx.query_row(
+            "SELECT count(*) FROM envelope WHERE account_id = ?1",
+            params![account_id],
+            |r| r.get(0),
+        )?;
+        if added_rows > 0 || grace + grown > rows * STORAGE_GRACE_PER_ROW as i64 {
+            return Err(Error::StorageLimit);
+        }
+        grace + grown
+    };
+    if grace_now != grace {
+        tx.execute(
+            "UPDATE account SET storage_grace = ?1 WHERE id = ?2",
+            params![grace_now, account_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// 새 기기를 붙일 자리가 있는가. 이미 붙어 있는 기기가 다시 붙는 것은 새 기기가 아니다. 새 계정의 첫 기기와 복구 초대는
+/// 보지 않는다 — 복구 초대는 운영자가 모든 기기를 잃은 사람에게 준 것이다.
+fn check_device_room(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+    device_id: &str,
+) -> Result<()> {
+    let Some(limit) = limits::read_limits(tx, account_id)?.devices else {
+        return Ok(());
+    };
+    let (devices, known): (i64, bool) = tx.query_row(
+        "SELECT count(*), COALESCE(max(id = ?2), 0) FROM device
+         WHERE account_id = ?1 AND revoked_at IS NULL",
+        params![account_id, device_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if known || u64::try_from(devices).unwrap_or(0) < limit {
+        return Ok(());
+    }
+    Err(Error::DeviceLimit)
 }
 
 /// 한 행도 고치지 않았으면 그 대상이 없는 것이다.

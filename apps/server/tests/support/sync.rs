@@ -85,6 +85,18 @@ impl TestServer {
         }
     }
 
+    pub fn data_dir(&self) -> &std::path::Path {
+        self._dir.path()
+    }
+
+    /// 수 둘을 내는 질의. `?1` 은 계정 ID 다.
+    pub fn query(&self, sql: &str, account_id: &str) -> (i64, i64) {
+        rusqlite::Connection::open(self._dir.path().join(DB_FILE))
+            .unwrap()
+            .query_row(sql, [account_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    }
+
     /// 관리 명령 `invite create` 와 같은 일. 초대 코드를 돌려준다.
     pub fn invite(&self) -> String {
         self.db

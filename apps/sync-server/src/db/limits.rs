@@ -1,6 +1,6 @@
 //! 계정의 한도(D-99). 여기에는 숫자만 있다. 넘었는지는 쓰는 자리마다 본다.
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{Db, Error, Result};
 
@@ -13,16 +13,32 @@ pub enum LimitKind {
     Tokens,
     /// 동시에 처리하는 발화(열린 세션 + 게이트웨이 요청).
     Concurrent,
+    /// 봉투의 저장량(바이트).
+    StorageBytes,
+    /// 해제하지 않은 기기 수.
+    Devices,
+    /// 1분 동기화 요청 수.
+    RequestsPerMinute,
 }
 
 impl LimitKind {
-    pub const ALL: [Self; 3] = [Self::AudioMs, Self::Tokens, Self::Concurrent];
+    pub const ALL: [Self; 6] = [
+        Self::AudioMs,
+        Self::Tokens,
+        Self::Concurrent,
+        Self::StorageBytes,
+        Self::Devices,
+        Self::RequestsPerMinute,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::AudioMs => "audio_ms",
             Self::Tokens => "tokens",
             Self::Concurrent => "concurrent",
+            Self::StorageBytes => "storage_bytes",
+            Self::Devices => "devices",
+            Self::RequestsPerMinute => "requests_per_minute",
         }
     }
 }
@@ -33,6 +49,9 @@ pub struct AccountLimits {
     pub audio_ms: Option<u64>,
     pub tokens: Option<u64>,
     pub concurrent: Option<u64>,
+    pub storage_bytes: Option<u64>,
+    pub devices: Option<u64>,
+    pub requests_per_minute: Option<u64>,
 }
 
 impl AccountLimits {
@@ -41,6 +60,9 @@ impl AccountLimits {
             LimitKind::AudioMs => self.audio_ms,
             LimitKind::Tokens => self.tokens,
             LimitKind::Concurrent => self.concurrent,
+            LimitKind::StorageBytes => self.storage_bytes,
+            LimitKind::Devices => self.devices,
+            LimitKind::RequestsPerMinute => self.requests_per_minute,
         }
     }
 
@@ -49,6 +71,9 @@ impl AccountLimits {
             LimitKind::AudioMs => &mut self.audio_ms,
             LimitKind::Tokens => &mut self.tokens,
             LimitKind::Concurrent => &mut self.concurrent,
+            LimitKind::StorageBytes => &mut self.storage_bytes,
+            LimitKind::Devices => &mut self.devices,
+            LimitKind::RequestsPerMinute => &mut self.requests_per_minute,
         };
         *slot = Some(value);
     }
@@ -57,19 +82,7 @@ impl AccountLimits {
 impl Db {
     /// 계정의 한도. 모르는 계정도 한도가 없는 것으로 답한다. 받아쓰기의 길에서 부르므로 읽기 연결을 쓴다.
     pub fn limits(&self, account_id: &str) -> Result<AccountLimits> {
-        let conn = self.reader();
-        let mut stmt =
-            conn.prepare_cached("SELECT kind, value FROM account_limit WHERE account_id = ?1")?;
-        let mut rows = stmt.query(params![account_id])?;
-        let mut limits = AccountLimits::default();
-        while let Some(row) = rows.next()? {
-            let name: String = row.get(0)?;
-            // 더 새 서버가 적은 종류는 이 서버가 지키지 못하므로 건너뛴다.
-            if let Some(kind) = LimitKind::ALL.into_iter().find(|k| k.name() == name) {
-                limits.set(kind, u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0));
-            }
-        }
-        Ok(limits)
+        read_limits(&self.reader(), account_id)
     }
 
     /// 한도를 바꾼다. `None` 은 한도 없음이다. 주지 않은 종류는 그대로다.
@@ -120,4 +133,19 @@ impl Db {
         let count = |n: i64| u64::try_from(n).unwrap_or(0);
         Ok((count(found.0), count(found.1)))
     }
+}
+
+pub(super) fn read_limits(conn: &Connection, account_id: &str) -> Result<AccountLimits> {
+    let mut stmt =
+        conn.prepare_cached("SELECT kind, value FROM account_limit WHERE account_id = ?1")?;
+    let mut rows = stmt.query(params![account_id])?;
+    let mut limits = AccountLimits::default();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        // 더 새 서버가 적은 종류는 이 서버가 지키지 못하므로 건너뛴다.
+        if let Some(kind) = LimitKind::ALL.into_iter().find(|k| k.name() == name) {
+            limits.set(kind, u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0));
+        }
+    }
+    Ok(limits)
 }

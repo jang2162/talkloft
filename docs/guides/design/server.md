@@ -47,6 +47,7 @@
 | `--admin-listen` | `TALKLOFT_ADMIN_LISTEN` | 없음(콘솔 꺼짐) | 콘솔의 듣기 주소. 보통 8788. 아래 「콘솔 접근」 |
 | `--admin-public-url` | `TALKLOFT_ADMIN_PUBLIC_URL` | 없음 | 브라우저가 콘솔에 닿는 주소 |
 | 없음 | `TALKLOFT_RELAY_MAX_SESSIONS` | `32` | 릴레이가 동시에 여는 세션 수(모든 계정). 하나가 가장 나쁜 경우 메모리 약 38 MB 를 쥔다 |
+| 없음 | `TRUST_PROXY` | 없음 | `X-Forwarded-For` 를 믿을 앞단의 주소. IP, 대역, `loopback`·`linklocal`·`uniquelocal` 의 쉼표 목록. 모든 주소를 믿는 값은 거절한다. 아래 「늘 걸리는 보호」 |
 | 없음(DB 를 여는 모든 명령) | `MIGRATE_ON_START` | `true` | 거짓이면 판을 올리지 않는다. 아래 「판 올리기」 |
 
 - 옵션이 환경 변수를 이긴다. 빈 환경 변수는 없는 것이다.
@@ -176,7 +177,7 @@
 | `account list` | 이름, 기기 수, 릴레이 허용, 마지막 접속, 행 수, 순번, 키 판, 복구본 유무 |
 | `account create --name 이름 [--no-relay]` | 초대 없이 계정을 만든다(동기화 없이 릴레이만 쓰는 계정) |
 | `account rename <id> 이름` · `account relay <id> on\|off` | 이름 바꾸기, 릴레이 허용 |
-| `account limit <id> [--audio-hours N] [--tokens N] [--concurrent N]` | 계정의 한도를 바꾸고 지금 값을 보인다. 값 대신 `none` 이면 한도 없음. 아래 「한도」 |
+| `account limit <id> [--audio-hours N] [--tokens N] [--concurrent N] [--storage-mb N] [--devices N] [--requests-per-minute N]` | 계정의 한도를 바꾸고 지금 값을 보인다. 값 대신 `none` 이면 한도 없음. 아래 「한도」 |
 | `account delete <id> --yes` | 계정과 기기·봉투·복구본을 지운다 |
 | `device list [--account <id>]` | 해제한 기기 포함, 종류(`full`·`relay`) |
 | `device create --account <id> --name 이름 [--public-url URL]` | 릴레이만 쓰는 기기. 토큰을 보이고, 공개 주소(`--public-url` 또는 `PUBLIC_URL`)가 있으면 연결 링크 `talkloft-relay:` 와 터미널 QR 도 보인다. 데스크톱은 링크만 받으므로 기기를 연결하려면 공개 주소가 필요하다. 계정의 릴레이가 꺼져 있으면 경고한다 |
@@ -196,10 +197,10 @@
 
 | 테이블 | 한 행 | 열 |
 | --- | --- | --- |
-| `account` | 계정 | `id`(ULID), `org_id`(속한 조직, 아래 「조직 자리」), `name`, `relay_enabled`, `created_at`, `last_seq`(마지막으로 매긴 순번), `recovery_key`(`WrappedKey` JSON), `key_version`(지금 키 판, 1부터), `key_check`(지금 판의 확인 값, 바꾼 적이 없으면 NULL), `key_changed_at` |
+| `account` | 계정 | `id`(ULID), `org_id`(속한 조직, 아래 「조직 자리」), `name`, `relay_enabled`, `created_at`, `last_seq`(마지막으로 매긴 순번), `recovery_key`(`WrappedKey` JSON), `key_version`(지금 키 판, 1부터), `key_check`(지금 판의 확인 값, 바꾼 적이 없으면 NULL), `key_changed_at`, `storage_bytes`·`storage_grace`(아래 「한도」) |
 | `device` | 계정의 기기 | `account_id`·`id`(PK 둘), `name`, `token_hash`(해제하면 비움), `access`(`full`·`relay`), `connected_at`, `last_seen_at`(1분 단위로만 고쳐 쓴다), `revoked_at` |
 | `invite` | 초대 | `id`(관리용 ULID), `code_hash`, `note`, `account_name`·`relay_enabled`(생길 계정에 옮겨 적는다), `created_at`, `expires_at`, `used_at`, `account_id`(이 초대로 생긴 계정), `recover_account_id`(복구 초대가 되찾을 계정, 새 계정 초대는 NULL) |
-| `link_token` | 연결 토큰 | `token_hash`, `account_id`, `created_by`, `expires_at`. 쓰면 지우고, 지난 것은 새 토큰을 만들 때 지운다 |
+| `link_token` | 연결 토큰 | `token_hash`, `account_id`, `created_by`, `expires_at`. 쓰면 지우고, 지난 것은 새 토큰을 만들 때 지운다. 계정마다 마지막 10개만 살아 있다 |
 | `envelope` | 행마다 마지막 봉투 | `account_id`·`row_id`(PK 둘), `seq`(계정 안에서 유일), `collection`, `key_version`, `nonce`, `ciphertext` |
 | `admin_key` | 한 행 | `key_hash`, `created_at` |
 | `account_limit` | 계정의 한도 하나 | `account_id`·`kind`(PK 둘), `value`. 아래 「한도」 |
@@ -268,13 +269,42 @@
 | 달마다 음성 시간 | `audio_ms`(밀리초) | 세션 열기, 게이트웨이 전사 | 402 `limit_exceeded` |
 | 달마다 정리 토큰 | `tokens`(입력 + 출력, 추정 포함) | 정리하는 발화의 세션 열기, 게이트웨이 정리 | 402 `limit_exceeded` |
 | 동시 처리 | `concurrent` | 세션 열기, 게이트웨이 | 429 `too_large` |
+| 저장량 | `storage_bytes`(바이트, 명령은 MB = 100만) | 푸시 | 402 `limit_exceeded`. 통째로 거절한다 |
+| 기기 수 | `devices`(해제하지 않은 기기, 릴레이 기기 포함) | 연결 코드로 새 기기 붙이기 | 402 `limit_exceeded`. 코드는 쓰지 않는다 |
+| 1분 동기화 요청 | `requests_per_minute` | 동기화 주소의 토큰 확인 뒤 | 429 `rate_limited` |
 
 - 0은 「쓰지 못함」이다.
 - 바꾼 값은 도는 서버가 다음 요청부터 따른다. 서버를 다시 띄우지 않는다.
 - 달은 UTC 달력의 달이다. 쓴 양은 「사용량」의 이용량이고, 아직 DB 에 쓰지 않은 메모리의 몫도 더한다.
 - 받아들인 발화는 끝까지 한다. 자세한 규칙은 [모델 릴레이](relay.md) 「계정의 한도」다.
 - **옛 앱(0.3.0 이하)은 한도를 넘었다고 말해 주지 않는다.** 그 발화를 기기에서 처리하고, 음성 인식이 「원격만」이면 받아쓰기가 실패한다.
+- **머리말:** `Talkloft-Limit` 이 무엇을 넘었는지(`audio-month`·`tokens-month`·`storage`·`devices`·`requests-per-minute`), `Retry-After` 가 언제 풀리는지(달마다의 것과 1분 요청 수만)를 알린다. 본문의 칸은 늘리지 않는다.
+- **저장량**은 봉투의 행 이름·논스·암호문의 글자 수다. DB 트리거가 `account.storage_bytes` 에 센다. 그래서 앞 판의 서버로 되돌려 도는 동안의 푸시도 빠지지 않는다.
+- **저장 한도는 늘어나는 푸시만 막는다.** 받기, 지우기, 키 교체와 다시 봉하기는 된다. 한도를 낮춰도 저장된 것은 지우지 않는다.
+- **지운 항목은 저장량을 줄이지 않는다.** 앱은 지운 설정을 본문을 품은 채 지운 때를 더해 올린다. 그래서 한도를 넘은 동안에는 행 수가 늘지 않는 푸시에 행마다 64글자까지 여유를 주고, 쓴 여유를 `storage_grace` 에 적어 되풀이해 늘지 못하게 한다. 한도 안으로 돌아오면 0이 된다. 자리를 비우려면 한도를 올리거나 계정을 새로 만들어야 한다.
+- 한 푸시에 늘어나는 행과 지우기가 섞이면 함께 거절된다. 지금 앱은 둘을 나눠 올리지 않는다.
+- **기기 수:** 이미 붙어 있는 기기가 다시 붙는 것은 새 기기가 아니다. 새 계정의 첫 기기, 복구 초대, 운영자가 만드는 릴레이 기기는 막지 않는다.
+- **1분 요청 수:** 첫 동기화는 짧은 때에 요청이 몰린다(1년 기록이면 푸시 81번). 300 이상을 권한다. 릴레이의 요청은 세지 않는다 — 받아들인 발화의 조각을 막지 않기 위해서다.
 - 모르는 `kind` 는 건너뛴다. 앞 판의 서버로 되돌리면 그 서버가 모르는 한도는 지켜지지 않는다.
+
+### 늘 걸리는 보호
+
+한도를 정하지 않아도 걸린다. 정상 사용이 닿지 않는 값이고 모두 판단값이다(`apps/sync-server/src/guard.rs`).
+
+| 보호 | 값 | 닿으면 |
+| --- | --- | --- |
+| 함께 읽는 푸시 본문 | 4 MiB 이하는 합쳐 32 MiB, 그보다 큰 것은 합쳐 약 129 MiB(가장 큰 푸시 하나) | 자리가 날 때까지 기다린다 |
+| 한 계정이 함께 올리는 푸시 | 4 | 기다린다 |
+| 위의 기다림 | 25초 | 429 `rate_limited`, `Retry-After: 30` |
+| 푸시 본문을 받는 시간 | 60초(앱의 요청 제한과 같다) | 400 `bad_request` |
+| 풀 한 쪽의 봉투 | 16 MiB | 쪽을 나누고 `has_more` 로 알린다 |
+| 연결 코드의 조회 | 함께 2개. 쓸 수 없는 코드는 DB 를 쓰지 않고 거절한다 | 10초까지 기다리고 429 `rate_limited` |
+| 살아 있는 연결 토큰 | 계정마다 10 | 가장 오래된 것이 무효가 된다 |
+| 주소마다의 연결 시도 | 1분 30번. **`TRUST_PROXY` 가 있을 때만** 센다 | 429 `rate_limited` |
+
+- 꽉 찬 푸시(500행)도 기록이면 약 0.5 MB 다. 큰 자리는 행마다 8 KB 가 넘는 푸시만 쓴다.
+- `TRUST_PROXY` 가 없으면 주소를 세지 않는다. 프록시 뒤에서는 모든 사용자가 프록시의 주소 하나로 보여 함께 막힌다. IPv6 은 /64 로 센다.
+- 상태는 메모리에만 있다. 서버를 다시 띄우면 처음부터 센다.
 
 ### 판 올리기
 
@@ -381,7 +411,8 @@ docker compose up -d
 
 초대한 사람끼리 쓰는 지금은 두고, 공개 가입을 받는 단계에서 푼다.
 
-- **동시 처리 한도를 정하지 않은 계정은 릴레이 세션을 모두 쥘 수 있다.** 그런 계정에는 전체 32개, 기기당 4개의 상한뿐이다. 한 계정의 기기 8대가 4개씩 열면 다른 계정의 세션 열기는 429 `too_large` 다. 계정의 `full` 기기는 연결 링크로 기기를 스스로 늘릴 수 있고 기기 수에는 상한이 없다.
+- **풀의 응답을 함께 내보내는 양에는 상한이 없다.** 쪽 하나가 16 MiB 를 넘지 않을 뿐이다. 계정마다 줄이려면 1분 요청 수를 정한다.
+- **동시 처리 한도를 정하지 않은 계정은 릴레이 세션을 모두 쥘 수 있다.** 그런 계정에는 전체 32개, 기기당 4개의 상한뿐이다. 한 계정의 기기 8대가 4개씩 열면 다른 계정의 세션 열기는 429 `too_large` 다. 계정의 `full` 기기는 연결 링크로 기기를 스스로 늘릴 수 있다. 기기 수 한도로 함께 묶는다.
 
 ## 시험
 
@@ -398,6 +429,7 @@ docker compose up -d
 | `startup.rs` | 옛 데이터 폴더 거절, 틀린 `relay.yaml`, 다시 읽기 실패, 릴레이 폴더 권한 |
 | `cli.rs` | 명령, `SIGHUP` |
 | `relay_limits.rs` | 릴레이 한도: 열린 세션, 게이트웨이, 동시 처리, 머리말. 규칙의 경계는 `apps/relay/src/limits/tests.rs` |
+| `sync_limits.rs` | 동기화 한도와 늘 걸리는 보호. 메모리 서버와 같은 답인지. 자리와 주소의 규칙은 `apps/sync-server/src/guard/tests.rs` |
 | `usage.rs` | 이용량과 원가: 폴백, 잘림, 출력 검사, 시간 초과, 취소, 방치, 끊김, 다시 보내기, 토큰 없음, 게이트웨이. DB 를 쓰지 못하는 동안의 받아쓰기. 종료와 갑자기 죽음은 `cli.rs` |
 | `migrate.rs` | 옛 서버 둘에서 옮긴 뒤 옛 토큰, 거절 조건, 원본이 그대로인지 |
 | `sync_http.rs`·`sync_host.rs`·`sync_key_rotation.rs`·`sync_log.rs` | [동기화](sync.md) 「시험」 |

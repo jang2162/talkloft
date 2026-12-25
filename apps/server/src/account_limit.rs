@@ -38,13 +38,25 @@ pub struct Changes {
     /// 동시에 처리하는 발화 수.
     #[arg(long, value_name = "N|none")]
     concurrent: Option<Value>,
+    /// 동기화가 저장하는 양(MB, 100만 바이트). 줄여도 저장된 것은 지우지 않는다.
+    #[arg(long, value_name = "N|none")]
+    storage_mb: Option<Value>,
+    /// 연결한 기기 수.
+    #[arg(long, value_name = "N|none")]
+    devices: Option<Value>,
+    /// 1분 동기화 요청 수. 첫 동기화는 짧은 때에 100번 넘게 부를 수 있다.
+    #[arg(long, value_name = "N|none")]
+    requests_per_minute: Option<Value>,
 }
 
 /// (종류, 보이는 이름, DB 의 값으로 바꾸는 배수).
-const SHOWN: [(LimitKind, &str, u64); 3] = [
+const SHOWN: [(LimitKind, &str, u64); 6] = [
     (LimitKind::AudioMs, "audio hours per month", 3_600_000),
     (LimitKind::Tokens, "tokens per month", 1),
     (LimitKind::Concurrent, "dictations at once", 1),
+    (LimitKind::StorageBytes, "storage MB", 1_000_000),
+    (LimitKind::Devices, "devices", 1),
+    (LimitKind::RequestsPerMinute, "sync requests per minute", 1),
 ];
 
 impl Changes {
@@ -53,6 +65,9 @@ impl Changes {
             LimitKind::AudioMs => self.audio_hours,
             LimitKind::Tokens => self.tokens,
             LimitKind::Concurrent => self.concurrent,
+            LimitKind::StorageBytes => self.storage_mb,
+            LimitKind::Devices => self.devices,
+            LimitKind::RequestsPerMinute => self.requests_per_minute,
         }
     }
 }

@@ -2,6 +2,7 @@
 //! docs/guides/design/sync.md 「서버」가 원본이다.
 
 pub mod db;
+pub mod guard;
 pub mod http;
 pub mod token;
 
@@ -21,7 +22,7 @@ pub async fn serve(
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, http::router(db))
+    axum::serve(listener, http::router(db, None))
         .with_graceful_shutdown(shutdown)
         .await
 }

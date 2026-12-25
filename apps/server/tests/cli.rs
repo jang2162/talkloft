@@ -27,6 +27,7 @@ fn binary(data_dir: &Path) -> Command {
         "PORT",
         "MIGRATE_ON_START",
         "TALKLOFT_RELAY_MAX_SESSIONS",
+        "TRUST_PROXY",
     ] {
         command.env_remove(name);
     }
@@ -931,4 +932,28 @@ fn account_limits_are_shown_changed_and_removed() {
     }
     let error = fails(dir.path(), &["account", "limit", "nope", "--tokens", "1"]);
     assert!(error.contains("nope"), "{error}");
+}
+
+/// 믿는 프록시 뒤에서는 연결 시도를 보낸 주소마다 센다. 정하지 않으면 세지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn connection_attempts_are_counted_by_address_behind_a_trusted_proxy() {
+    let attempt = async |port: u16, from: &str| {
+        let body = r#"{"protocol":1,"code":"x","device_id":"D1","device_name":"Mac"}"#;
+        let request = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/v1/connect/invite"))
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", from)
+            .body(body);
+        request.send().await.unwrap().status().as_u16()
+    };
+    for (proxy, last) in [("loopback", 429), ("", 403)] {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Serve::start_with(dir.path(), None, &[("TRUST_PROXY", proxy)]);
+        let port = port_of(&server.wait_for("talkloft-server listening"));
+        for _ in 0..30 {
+            assert_eq!(attempt(port, "203.0.113.1").await, 403);
+        }
+        assert_eq!(attempt(port, "203.0.113.1").await, last, "{proxy:?}");
+        assert_eq!(attempt(port, "203.0.113.2").await, 403);
+    }
 }

@@ -312,6 +312,7 @@ impl Cli {
                         admin: settings.admin,
                         migrate_on_start: settings.migrate_on_start,
                         max_sessions: settings.max_sessions,
+                        trust_proxy: settings.trust_proxy,
                     },
                 )
             }
@@ -550,6 +551,8 @@ fn show_settings(settings: &Settings) {
     }
     println!("migrate on start: {}", settings.migrate_on_start);
     println!("relay sessions at once: {}", settings.max_sessions);
+    let trusted = settings.trust_proxy.is_some();
+    println!("trusted proxies: {}", if trusted { "set" } else { "none" });
 }
 
 /// 주소에 적힌 사용자 이름과 비밀번호를 가린다.

@@ -3,12 +3,13 @@
 //! 로그에는 요청 본문·주소·토큰을 남기지 않는다(D-71 「서버」). 한 요청에 한 줄: 요청 종류(경로 틀), 결과, 크기,
 //! 계정·기기 ID, 걸린 시간 — [`log_request`].
 
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes, HttpBody};
-use axum::extract::{DefaultBodyLimit, FromRequest, MatchedPath, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, MatchedPath, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -21,10 +22,11 @@ use talkloft_sync_proto::{
     MAX_DEVICE_NAME_CHARS, MAX_KEY_CHECK_CHARS, MAX_PUSH_BODY_BYTES, MAX_ROW_ID_CHARS,
     MAX_ROWS_PER_REQUEST, MAX_SMALL_BODY_BYTES, PROTOCOL_VERSION, PullRequest, PullResponse,
     PushRequest, PushResponse, PutRecoveryKey, RecoveryKeyResponse, RevokeDevice, RotateKey,
-    WrappedKey, path,
+    WrappedKey, limit, path,
 };
 
 use crate::db::{self, Authed, Db};
+use crate::guard::{Guard, PUSH_READ, TrustedProxies};
 use crate::now_ms;
 
 /// 로그 한 줄의 target. 시험이 이 줄만 골라 본다.
@@ -33,10 +35,16 @@ pub const REQUEST_LOG_TARGET: &str = "talkloft_sync_server::request";
 #[derive(Clone)]
 pub struct AppState {
     db: Arc<Db>,
+    guard: Arc<Guard>,
 }
 
-pub fn router(db: Arc<Db>) -> Router {
-    let state = AppState { db };
+/// `trusted` 는 `X-Forwarded-For` 를 믿을 앞단이다. 있으면 연결 시도를 주소마다 센다. 주소는 `ConnectInfo<SocketAddr>` 에서
+/// 온다.
+pub fn router(db: Arc<Db>, trusted: Option<TrustedProxies>) -> Router {
+    let state = AppState {
+        db,
+        guard: Arc::new(Guard::new(trusted)),
+    };
     let authed = Router::new()
         // 큰 본문 상한은 인증된 푸시에만 건다. 인증 미들웨어가 본문을 읽기 전에 토큰을 보므로, 토큰이 없는 쪽은
         // 이 상한까지 읽히지 않는다.
@@ -52,10 +60,12 @@ pub fn router(db: Arc<Db>) -> Router {
         .route(path::RECOVERY_KEY_GET, post(get_recovery_key))
         .route(path::KEY_ROTATE, post(rotate_key))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
-    Router::new()
+    let connect = Router::new()
         .route(path::CONNECT_INVITE, post(connect_invite))
         .route(path::CONNECT_LINK, post(connect_link))
         .route(path::CONNECT_RECOVER, post(connect_recover))
+        .route_layer(middleware::from_fn_with_state(state.clone(), count_connect));
+    Router::new()
         .route(path::HEALTH, get(|| async { "ok" }))
         .route(
             &format!("{}{{code}}", path::INVITE_LINK_PREFIX),
@@ -65,6 +75,7 @@ pub fn router(db: Arc<Db>) -> Router {
             &format!("{}{{code}}", path::RECOVER_LINK_PREFIX),
             get(recover_page),
         )
+        .merge(connect)
         .merge(authed)
         .fallback(|| async { ApiError::new(ErrorCode::NotFound, "no such endpoint") })
         .layer(DefaultBodyLimit::max(MAX_SMALL_BODY_BYTES))
@@ -78,6 +89,9 @@ pub fn router(db: Arc<Db>) -> Router {
 pub struct ApiError {
     code: ErrorCode,
     message: String,
+    /// 넘은 한도와 기다릴 시간. 머리말로 나간다.
+    limit: Option<&'static str>,
+    retry_after: Option<Duration>,
 }
 
 impl ApiError {
@@ -85,6 +99,23 @@ impl ApiError {
         Self {
             code,
             message: message.into(),
+            limit: None,
+            retry_after: None,
+        }
+    }
+
+    fn over_limit(which: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            limit: Some(which),
+            ..Self::new(ErrorCode::LimitExceeded, message)
+        }
+    }
+
+    /// 기다렸다 다시 하면 된다.
+    fn later(message: impl Into<String>, wait: Duration) -> Self {
+        Self {
+            retry_after: Some(wait),
+            ..Self::new(ErrorCode::RateLimited, message)
         }
     }
 
@@ -104,6 +135,8 @@ impl From<db::Error> for ApiError {
             db::Error::UnknownKeyVersion | db::Error::BadName | db::Error::NotRelayDevice => {
                 Self::bad(e.to_string())
             }
+            db::Error::StorageLimit => Self::over_limit(limit::STORAGE, e.to_string()),
+            db::Error::DeviceLimit => Self::over_limit(limit::DEVICES, e.to_string()),
             other => {
                 // DB 오류 문구에는 묶은 값이 들지 않는다(rusqlite 는 SQL 과 코드만 낸다).
                 tracing::error!(error = %other, "storage error");
@@ -125,6 +158,8 @@ impl IntoResponse for ApiError {
             ErrorCode::StaleKey | ErrorCode::KeyConflict | ErrorCode::NoRecoveryKey => {
                 StatusCode::CONFLICT
             }
+            ErrorCode::LimitExceeded => StatusCode::PAYMENT_REQUIRED,
+            ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         };
         let mut response = (
             status,
@@ -135,6 +170,14 @@ impl IntoResponse for ApiError {
             }),
         )
             .into_response();
+        let headers = response.headers_mut();
+        if let Some(which) = self.limit {
+            headers.insert(limit::HEADER, HeaderValue::from_static(which));
+        }
+        if let Some(wait) = self.retry_after {
+            let seconds = wait.as_millis().div_ceil(1000).max(1) as u64;
+            headers.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
         response.extensions_mut().insert(self.code);
         response
     }
@@ -202,19 +245,46 @@ async fn authenticate(
         return ApiError::new(ErrorCode::Unauthorized, "missing device token").into_response();
     };
     let db = state.db.clone();
-    let found = blocking(move || db.authenticate(&token, now_ms())).await;
-    let who = match found {
-        Ok(Some(who)) => who,
+    let found = blocking(move || {
+        let Some(who) = db.authenticate(&token, now_ms())? else {
+            return Ok(None);
+        };
+        let most = db.limits(&who.account_id)?.requests_per_minute;
+        Ok(Some((who, most)))
+    })
+    .await;
+    let (who, most) = match found {
+        Ok(Some(found)) => found,
         Ok(None) => {
             return ApiError::new(ErrorCode::Unauthorized, "unknown or revoked device token")
                 .into_response();
         }
         Err(e) => return e.into_response(),
     };
-    req.extensions_mut().insert(who.clone());
-    let mut response = next.run(req).await;
+    let refused = most.and_then(|most| state.guard.request(&who.account_id, most).err());
+    let mut response = match refused {
+        None => {
+            req.extensions_mut().insert(who.clone());
+            next.run(req).await
+        }
+        Some(wait) => ApiError {
+            limit: Some(limit::REQUESTS),
+            ..ApiError::later("this account sends too many requests", wait)
+        }
+        .into_response(),
+    };
     response.extensions_mut().insert(who);
     response
+}
+
+/// 연결 시도를 주소마다 센다(`TRUST_PROXY` 가 있을 때). 본문을 읽기 전이다.
+async fn count_connect(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>();
+    let peer = peer.map(|ConnectInfo(peer)| peer.ip());
+    match state.guard.connect(req.headers(), peer) {
+        Ok(()) => next.run(req).await,
+        Err(wait) => ApiError::later("too many connection attempts", wait).into_response(),
+    }
 }
 
 fn bearer(headers: &HeaderMap) -> Option<String> {
@@ -236,13 +306,48 @@ async fn blocking<T: Send + 'static>(
     }
 }
 
+/// 인증 없는 연결 주소의 DB 일. 함께 하는 수를 묶어 다른 요청의 토큰 확인이 밀리지 않게 한다.
+async fn connecting<T: Send + 'static>(
+    state: &AppState,
+    f: impl FnOnce() -> Result<T, db::Error> + Send + 'static,
+) -> Result<T, ApiError> {
+    let Some(_turn) = state.guard.connect_turn().await else {
+        return Err(ApiError::later(
+            "too many connection attempts",
+            Duration::from_secs(10),
+        ));
+    };
+    blocking(f).await
+}
+
 // ---- 처리기 ----
 
+/// 큰 본문을 함께 많이 읽지 않게, 읽기 전에 그 크기만큼 자리를 얻고 처리를 마칠 때까지 쥔다.
 async fn push(
     State(state): State<AppState>,
     Extension(who): Extension<Authed>,
-    Proto(request): Proto<PushRequest>,
+    req: Request,
 ) -> Result<Json<PushResponse>, ApiError> {
+    let declared = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok());
+    if declared.is_some_and(|n| n > MAX_PUSH_BODY_BYTES) {
+        return Err(ApiError::new(
+            ErrorCode::TooLarge,
+            "request body is too large",
+        ));
+    }
+    let Some(_room) = state.guard.push_room(&who.account_id, declared).await else {
+        return Err(ApiError::later(
+            "the server is receiving other uploads",
+            Duration::from_secs(30),
+        ));
+    };
+    let read = tokio::time::timeout(PUSH_READ, Proto::<PushRequest>::from_request(req, &state));
+    let Proto(request) = read
+        .await
+        .map_err(|_| ApiError::bad("the request body took too long to arrive"))??;
     if request.rows.len() > MAX_ROWS_PER_REQUEST as usize {
         return Err(ApiError::new(
             ErrorCode::TooLarge,
@@ -276,7 +381,7 @@ async fn connect_invite(
 ) -> Result<Response, ApiError> {
     check_device(&request)?;
     let db = state.db.clone();
-    let connected = blocking(move || {
+    let connected = connecting(&state, move || {
         db.redeem_invite(
             &request.code,
             &request.device_id,
@@ -295,7 +400,7 @@ async fn connect_link(
 ) -> Result<Response, ApiError> {
     check_device(&request)?;
     let db = state.db.clone();
-    let connected = blocking(move || {
+    let connected = connecting(&state, move || {
         db.redeem_link(
             &request.code,
             &request.device_id,
@@ -314,7 +419,7 @@ async fn connect_recover(
 ) -> Result<Response, ApiError> {
     check_device(&request)?;
     let db = state.db.clone();
-    let connected = blocking(move || {
+    let connected = connecting(&state, move || {
         db.redeem_recovery(
             &request.code,
             &request.device_id,

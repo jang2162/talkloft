@@ -21,6 +21,10 @@ pub const MAX_CIPHERTEXT_CHARS: usize = 256 * 1024;
 pub const MAX_PUSH_BODY_BYTES: usize =
     MAX_ROWS_PER_REQUEST as usize * (MAX_CIPHERTEXT_CHARS + 1024);
 
+/// 풀 한 쪽에 싣는 봉투의 크기(글자 수) 상한. 넘으면 행 수가 `limit` 에 못 미쳐도 쪽을 나누고 `has_more` 로 알린다.
+/// 보통의 봉투는 꽉 찬 쪽(500행)도 이보다 훨씬 작다.
+pub const MAX_PAGE_CHARS: usize = 16 * 1024 * 1024;
+
 /// 푸시 밖의 모든 요청 본문(바이트)의 상한. 인증 없는 연결 주소도 이것이라, 누구나 큰 본문으로 서버 메모리를
 /// 채우지 못한다. 가장 큰 것은 복구본(칸마다 1 KiB 이하)이다.
 pub const MAX_SMALL_BODY_BYTES: usize = 16 * 1024;
@@ -368,6 +372,19 @@ pub enum ErrorCode {
     KeyConflict,
     /// 복구 초대로 붙으려는 계정에 복구본이 없다(409). 초대는 쓰지 않는다.
     NoRecoveryKey,
+    /// 계정의 한도를 넘는다(402). 무엇인지는 머리말 [`limit::HEADER`] 다. 푸시면 통째로 거절되고, 연결이면 코드를 쓰지
+    /// 않는다. 본문에 칸을 더하지 않는다 — 옛 앱은 모르는 칸이 든 응답을 통째로 읽지 못한다(D-99).
+    LimitExceeded,
+    /// 요청이 너무 잦거나 서버가 바쁘다(429). `Retry-After` 초 뒤에 다시 하면 된다.
+    RateLimited,
+}
+
+/// 넘은 한도를 알리는 머리말과 그 값(D-99).
+pub mod limit {
+    pub const HEADER: &str = "talkloft-limit";
+    pub const STORAGE: &str = "storage";
+    pub const DEVICES: &str = "devices";
+    pub const REQUESTS: &str = "requests-per-minute";
 }
 
 #[cfg(test)]

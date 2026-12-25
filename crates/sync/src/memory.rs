@@ -2,15 +2,16 @@
 //!
 //! - 계정마다 순번 하나가 1부터 늘어난다.
 //! - 행(`row_id`)마다 마지막으로 받은 봉투 하나만 둔다.
+//! - 저장 한도를 넘으면 늘어나는 푸시를 통째로 거절한다. 지우기와 다시 봉하기는 받는다.
 //! - 푸시는 행마다 따로, 그 행의 지금 순번이 `base_seq` 와 같을 때만 받는다(없는 행은 `None` 일 때만).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use talkloft_sync_proto::{
-    Accepted, Envelope, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PullResponse,
-    PulledRow, PushRequest, PushResponse, RecoveryKeyResponse, Rejected, RotateKey, Seq,
-    WrappedKey,
+    Accepted, Envelope, MAX_PAGE_CHARS, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest,
+    PullResponse, PulledRow, PushRequest, PushResponse, RecoveryKeyResponse, Rejected, RotateKey,
+    Seq, WrappedKey,
 };
 
 use crate::transport::{Transport, TransportError};
@@ -28,6 +29,43 @@ struct State {
     key_version: u32,
     key_check: Option<String>,
     recovery: Option<WrappedKey>,
+    /// 저장 한도(바이트)와, 한도를 넘은 동안 지우기·다시 봉하기로 늘어난 양.
+    storage_limit: Option<usize>,
+    storage_grace: usize,
+}
+
+/// 저장 한도를 넘은 계정이 행마다 늘릴 수 있는 양. 서버의 `STORAGE_GRACE_PER_ROW` 와 같다.
+const STORAGE_GRACE_PER_ROW: usize = 64;
+
+impl State {
+    fn stored(&self) -> usize {
+        let sizes = self
+            .rows
+            .iter()
+            .map(|(id, (_, e))| id.len() + e.nonce.len() + e.ciphertext.len());
+        sizes.sum()
+    }
+
+    /// 이 푸시를 마친 상태를 받아들일 수 있는가(서버의 `check_storage`).
+    fn check_storage(&mut self, before: &State) -> Result<(), TransportError> {
+        let Some(limit) = self.storage_limit else {
+            return Ok(());
+        };
+        let after = self.stored();
+        if after <= limit {
+            self.storage_grace = 0;
+            return Ok(());
+        }
+        let grown = after.saturating_sub(before.stored());
+        let allowed = self.rows.len() * STORAGE_GRACE_PER_ROW;
+        if grown > 0
+            && (self.rows.len() > before.rows.len() || self.storage_grace + grown > allowed)
+        {
+            return Err(TransportError::Server("storage limit".to_owned()));
+        }
+        self.storage_grace += grown;
+        Ok(())
+    }
 }
 
 impl Default for State {
@@ -38,6 +76,8 @@ impl Default for State {
             key_version: 1,
             key_check: None,
             recovery: None,
+            storage_limit: None,
+            storage_grace: 0,
         }
     }
 }
@@ -62,6 +102,11 @@ impl MemoryServer {
 
     pub fn last_seq(&self) -> Seq {
         self.state().last_seq
+    }
+
+    /// 저장 한도(바이트). `None` 은 한도 없음이다.
+    pub fn set_storage_limit(&self, bytes: Option<usize>) {
+        self.state().storage_limit = bytes;
     }
 
     /// 계정의 지금 키 판.
@@ -110,7 +155,8 @@ impl MemoryServer {
         if request.rows.len() > MAX_ROWS_PER_REQUEST as usize {
             return Err(TransportError::Server("too many rows".to_owned()));
         }
-        let mut state = self.state();
+        let mut current_state = self.state();
+        let mut state = current_state.clone();
         for row in &request.rows {
             match row.envelope.key_version.cmp(&state.key_version) {
                 std::cmp::Ordering::Less => return Err(TransportError::StaleKey),
@@ -162,6 +208,8 @@ impl MemoryServer {
             state.rows.insert(row_id.clone(), (seq, row.envelope));
             response.accepted.push(Accepted { row_id, seq });
         }
+        state.check_storage(&current_state)?;
+        *current_state = state;
         Ok(response)
     }
 
@@ -214,8 +262,19 @@ impl MemoryServer {
             })
             .collect();
         newer.sort_by_key(|r| r.seq);
-        let has_more = newer.len() > limit;
-        newer.truncate(limit);
+        let mut chars = 0;
+        let fits = newer
+            .iter()
+            .take(limit)
+            .take_while(|r| {
+                chars += r.envelope.ciphertext.len();
+                chars <= MAX_PAGE_CHARS
+            })
+            .count();
+        // 행 하나는 늘 싣는다.
+        let fits = fits.max(1).min(newer.len());
+        let has_more = newer.len() > fits;
+        newer.truncate(fits);
         Ok(PullResponse {
             protocol: PROTOCOL_VERSION,
             rows: newer,

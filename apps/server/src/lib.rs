@@ -18,6 +18,7 @@ use talkloft_relay::{HealthTiming, SessionSettings};
 use talkloft_relay_proto::ConnectUri;
 use talkloft_sync_server::Db;
 use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE, migrate_in};
+pub use talkloft_sync_server::guard::TrustedProxies;
 
 pub use device::DbAuth;
 pub use relay_store::{RelayState, RelayStore};
@@ -61,6 +62,8 @@ pub struct ServerOptions {
     pub migrate_on_start: bool,
     /// 릴레이가 동시에 여는 세션 수(모든 계정). 세션 하나가 가장 나쁜 경우 약 38 MB 를 쥔다.
     pub max_sessions: usize,
+    /// `X-Forwarded-For` 를 믿을 앞단(`TRUST_PROXY`).
+    pub trust_proxy: Option<TrustedProxies>,
 }
 
 #[derive(Clone, Debug)]
@@ -146,11 +149,9 @@ impl Server {
 
     /// 기기 주소의 라우터.
     pub fn device_router(&self) -> axum::Router {
-        let sync = self
-            .options
-            .roles
-            .sync
-            .then(|| talkloft_sync_server::http::router(self.db.clone()));
+        let sync = self.options.roles.sync.then(|| {
+            talkloft_sync_server::http::router(self.db.clone(), self.options.trust_proxy.clone())
+        });
         device::router(
             sync,
             self.relay.clone(),
@@ -214,7 +215,10 @@ pub async fn run(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let writer = usage::spawn_writer(&server.usage);
-    let result = axum::serve(listener, server.device_router())
+    let service = server
+        .device_router()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    let result = axum::serve(listener, service)
         .with_graceful_shutdown(shutdown)
         .await;
     writer.abort();

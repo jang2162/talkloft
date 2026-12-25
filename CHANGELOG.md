@@ -9,12 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - The server keeps daily totals for each account and device: speaking time, tokens, and requests, and the calls to each inference server. `talkloft-server usage` shows them by month. They hold no text, audio, or times of day, and the server deletes them after 13 months. See [What the server operator can see](docs/manual/en/data-and-privacy.md#what-the-server-operator-can-see).
-- `talkloft-server account limit` sets monthly speaking hours, monthly cleanup tokens, and dictations at once for an account. There are no limits until you set one. A dictation that has started always finishes.
+- `talkloft-server account limit` sets limits for an account: monthly speaking hours, monthly cleanup tokens, dictations at once, sync storage, devices, and sync requests per minute. There are no limits until you set one. A dictation that has started always finishes, and an account over its storage limit can still download, delete, and change its sync key.
 - `TALKLOFT_RELAY_MAX_SESSIONS` sets how many dictations the relay processes at once for all accounts. The default is still 32.
+- `TRUST_PROXY` names the reverse proxy in front of the server. With it, the server limits connection attempts from each address.
 
 ### Changed
 
 - Updating the server upgrades its database. You can still go back to 0.3.0 afterwards.
+- The server takes very large sync uploads one at a time and splits very large downloads into more pages. Ordinary sync is not affected.
+- An account keeps its 10 newest codes for connecting another device. Older ones stop working.
 - `docker compose stop` now waits up to 40 seconds, so the server can finish the dictations it is processing.
 
 ### Fixed

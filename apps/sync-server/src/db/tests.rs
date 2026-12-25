@@ -1176,3 +1176,62 @@ fn limits_are_none_until_set_and_leave_with_the_account() {
     db.delete_account(id).unwrap();
     assert_eq!(db.limits(id).unwrap(), AccountLimits::default());
 }
+
+/// 저장량은 판을 올릴 때 한 번 세고, 그 뒤로는 DB 가 맞춘다. 앞 판의 서버가 쓴 것도 센다.
+#[test]
+fn storage_is_counted_by_the_migration_and_by_the_database_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    version_2(&path);
+    let db = Db::open(&path).unwrap();
+    let id = "01ZZZZZZZZMEMO";
+    let bytes = || -> i64 {
+        db.conn()
+            .query_row(
+                "SELECT storage_bytes FROM account WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(bytes(), 3);
+    // 앞 판의 서버가 하는 문장 셋.
+    let run = |sql: &str| {
+        db.conn().execute(sql, []).unwrap();
+        bytes()
+    };
+    let put =
+        "INSERT INTO envelope (account_id, row_id, seq, collection, key_version, nonce, ciphertext)
+         VALUES ('01ZZZZZZZZMEMO', 'y', 8, 'profile', 3, 'nn', 'cccc')
+         ON CONFLICT (account_id, row_id) DO UPDATE SET ciphertext = 'cc'";
+    assert_eq!(run(put), 3 + 7);
+    assert_eq!(run(put), 3 + 5);
+    assert_eq!(run("DELETE FROM envelope WHERE row_id = 'x'"), 5);
+    db.delete_account(id).unwrap();
+}
+
+#[test]
+fn only_the_newest_link_tokens_stay_alive() {
+    let (db, _dir) = db();
+    let (who, _) = account(&db, "D1");
+    let tokens: Vec<String> = (0..=MAX_LINK_TOKENS)
+        .map(|_| db.create_link_token(&who, T0).unwrap().0)
+        .collect();
+    let first = db.redeem_link(&tokens[0], "D2", "Mac", T0);
+    assert!(matches!(first, Err(Error::InvalidCode)));
+    db.redeem_link(&tokens[1], "D2", "Mac", T0).unwrap();
+}
+
+/// 모든 기기를 잃은 계정은 기기 수가 한도에 닿아 있어도 복구 초대로 되찾는다.
+#[test]
+fn a_recovery_invite_works_at_the_device_limit() {
+    let (db, _dir) = db();
+    let (who, _) = account(&db, "D1");
+    db.put_recovery_key(&who, &wrapped()).unwrap();
+    db.set_limits(&who.account_id, &[(LimitKind::Devices, Some(1))])
+        .unwrap();
+    let (_, code) = db
+        .create_recovery_invite(&who.account_id, T0, WEEK, "")
+        .unwrap();
+    db.redeem_recovery(&code, "D2", "New Mac", T0).unwrap();
+}

@@ -197,8 +197,6 @@ export const onboarding = {
     apps: (apps: string) => `Matching apps: ${apps}`,
     checking: "Checking",
     hotkey: (keys: string) => ` · profile shortcut: ${keys}`,
-    on: "On",
-    off: "Off",
     footBefore: "Other fields like target apps, model and cleanup method are edited in ",
     footLink: "Profiles",
     footAfter: " in the settings.",

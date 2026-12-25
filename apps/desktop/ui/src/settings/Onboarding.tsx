@@ -1,3 +1,4 @@
+import { Button, Code, DescriptionItem, DescriptionList, Heading, Kbd, Link, List, ListItem, NativeSelect, Progress, Radio, RadioGroup, Text, Textarea, TextInput } from "@develma/ui";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -86,8 +87,9 @@ import {
   savedMessage,
 } from "./screen";
 import { uiLanguageOptions } from "./homeLogic";
-import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
-import { Group, Icon, Row, RowNoteView, Split, Switch } from "./ui";
+import { Icon } from "../Icon";
+import { go, isMac, ReadinessList } from "./shared";
+import { Actions, Badge, Callout, ErrorState, Group, Hint, Loading, ProgressBar, Row, RowNoteView, Split, Switch, ToneText } from "./uikit";
 
 const ob = () => t().onboarding;
 
@@ -122,20 +124,20 @@ export function WizardLanguage({ initial }: { initial?: string } = {}) {
     });
   };
   return (
-    <label className="wizard-language">
-      <select aria-label={ob().language} value={value ?? "system"} disabled={value == null} onChange={(e) => pick(e.target.value)}>
+    <div className="wizard-language">
+      <NativeSelect aria-label={ob().language} value={value ?? "system"} disabled={value == null} onChange={(e) => pick(e.target.value)}>
         {uiLanguageOptions().map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
-      </select>
+      </NativeSelect>
       {error && (
-        <span className="tone-text tone-error" role="alert">
+        <ToneText tone="error" live>
           {error}
-        </span>
+        </ToneText>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -242,12 +244,14 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
         <div className="wizard-top">
           {/* 닫기만 한다. 설정도 단계 기록도 쓰지 않아 다음 실행은 기록 없는 첫 단계부터 연다(D-68). */}
           {index === 0 && <WizardLanguage />}
-          <button type="button" className="ghost" onClick={() => go(ROUTES.home)}>
+          <Button buttonStyle="plain" color="neutral" onClick={() => go(ROUTES.home)}>
             {ob().later}
-          </button>
+          </Button>
         </div>
         <div className="wizard-body">
-          <h1>{stepTitle(current)}</h1>
+          <Heading level={1} size="md">
+            {stepTitle(current)}
+          </Heading>
           <Step
             step={current}
             readiness={readiness}
@@ -261,36 +265,26 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
       </main>
 
       <footer className="wizard-actions">
-        <button type="button" className="secondary" disabled={!prev} onClick={() => prev && go(onboardingRoute(prev))}>
+        <Button color="neutral" disabled={!prev} onClick={() => prev && go(onboardingRoute(prev))}>
           {ob().back}
-        </button>
+        </Button>
         <div className="wizard-progress">
-          <div
-            className="wizard-progress-track"
-            role="progressbar"
-            aria-label={ob().progress}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress.percent}
-            aria-valuetext={progress.text}
-          >
-            <i style={{ width: `${progress.percent}%` }} />
-          </div>
+          <Progress aria-label={ob().progress} value={progress.percent} valueLabel={progress.text} />
           <small aria-hidden="true">{progress.text}</small>
         </div>
         {/* 보이는 단계의 마지막(전체 안내는 「업데이트」, 빠진 항목만 묻는 안내는 「다른 앱에서 해 보기」)에서 마친다. */}
         {next === null ? (
-          <button type="button" onClick={() => void complete()}>
+          <Button onClick={() => void complete()}>
             {ob().finish}
-          </button>
+          </Button>
         ) : (
           <>
-            <button type="button" className="ghost" onClick={() => void finish("skipped")}>
+            <Button buttonStyle="plain" color="neutral" onClick={() => void finish("skipped")}>
               {ob().skip}
-            </button>
-            <button type="button" onClick={() => void goNext()}>
+            </Button>
+            <Button onClick={() => void goNext()}>
               {downloadAndNext ? ob().downloadAndNext : ob().next}
-            </button>
+            </Button>
           </>
         )}
       </footer>
@@ -340,7 +334,7 @@ function Step({
 function IntroStep() {
   return (
     <>
-      <p className="lede">{ob().intro.lede}</p>
+      <Text as="p" color="muted">{ob().intro.lede}</Text>
       <Group>
         <Row label={ob().intro.voice} hint={ob().intro.voiceHint} />
         <Row label={ob().intro.text} hint={ob().intro.textHint} />
@@ -419,7 +413,7 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
   const restartForAx = !restart && offerRestartForAccessibility(trip, ax);
   return (
     <>
-      <p className="lede">{ob().permissions.lede}</p>
+      <Text as="p" color="muted">{ob().permissions.lede}</Text>
       <Group>
         <PermissionRow
           icon="mic"
@@ -447,30 +441,30 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
       </Group>
       {/* 상태를 모르면 「설정 열기」가 없으므로 켜라는 안내도 두지 않는다(`permissionCard`). */}
       {ax !== undefined && ax !== "not_required" && ax !== "granted" && ax !== "unknown" && (
-        <p className="hint">{ob().permissions.accessibilityHint}</p>
+        <Hint>{ob().permissions.accessibilityHint}</Hint>
       )}
       {restartForAx && (
-        <div className="callout tone-warn">
-          <p>{ob().permissions.stillOff}</p>
-          <div className="actions">
-            <button type="button" onClick={() => void commands.restartApp()}>
+        <Callout tone="warn">
+          <p className="kit-line">{ob().permissions.stillOff}</p>
+          <Actions>
+            <Button onClick={() => void commands.restartApp()}>
               {ob().restartApp}
-            </button>
-          </div>
-        </div>
+            </Button>
+          </Actions>
+        </Callout>
       )}
       {restart && (
-        <div className="callout tone-warn">
-          <p>{ob().permissions.restartNeeded}</p>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => void commands.retryHotkeys()}>
+        <Callout tone="warn">
+          <p className="kit-line">{ob().permissions.restartNeeded}</p>
+          <Actions>
+            <Button color="neutral" onClick={() => void commands.retryHotkeys()}>
               {ob().retry}
-            </button>
-            <button type="button" onClick={() => void commands.restartApp()}>
+            </Button>
+            <Button onClick={() => void commands.restartApp()}>
               {ob().restartApp}
-            </button>
-          </div>
-        </div>
+            </Button>
+          </Actions>
+        </Callout>
       )}
     </>
   );
@@ -515,13 +509,13 @@ function PermissionRow({
           <span className="visually-hidden">{ob().permissions.allowed}</span>
         </span>
       ) : card.kind === "request" ? (
-        <button type="button" disabled={card.busy} onClick={onRequest}>
+        <Button disabled={card.busy} onClick={onRequest}>
           {card.busy ? ob().permissions.pickInDialog : ob().permissions.request}
-        </button>
+        </Button>
       ) : card.kind === "settings" ? (
-        <button type="button" onClick={onSettings}>
+        <Button onClick={onSettings}>
           {ob().openSettings}
-        </button>
+        </Button>
       ) : null}
     </Row>
   );
@@ -606,7 +600,7 @@ function MicrophoneStep({ onHeard }: { onHeard: () => void }) {
   const list = devices.state === "ready" ? deviceChoices(devices.data) : null;
   return (
     <>
-      <p className="lede">{ob().microphone.lede}</p>
+      <Text as="p" color="muted">{ob().microphone.lede}</Text>
       <Group>
         <Row
           label={ob().microphone.level}
@@ -618,14 +612,14 @@ function MicrophoneStep({ onHeard }: { onHeard: () => void }) {
         </Row>
       </Group>
       {!heard && quiet && !error && (
-        <div className="callout tone-warn">
-          <p>{ob().microphone.quiet}</p>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => void commands.openPermissionSettings("microphone")}>
+        <Callout tone="warn">
+          <p className="kit-line">{ob().microphone.quiet}</p>
+          <Actions>
+            <Button color="neutral" onClick={() => void commands.openPermissionSettings("microphone")}>
               {ob().openSettings}
-            </button>
-          </div>
-        </div>
+            </Button>
+          </Actions>
+        </Callout>
       )}
 
       <Group title={ob().microphone.devices}>
@@ -644,21 +638,20 @@ function MicrophoneStep({ onHeard }: { onHeard: () => void }) {
             {d.used ? (
               <Badge tone="ok">{ob().microphone.inUse}</Badge>
             ) : (
-              <button
-                type="button"
-                className="secondary"
+              <Button
+                color="neutral"
                 aria-label={ob().microphone.useLabel(d.label)}
                 disabled={saving}
                 onClick={() => void choose(d.name)}
               >
                 {ob().microphone.use}
-              </button>
+              </Button>
             )}
           </Row>
         ))}
       </Group>
       {list?.missing && (
-        <p className="callout tone-warn">{ob().microphone.missing(list.missing)}</p>
+        <Callout tone="warn">{ob().microphone.missing(list.missing)}</Callout>
       )}
       <PickResult result={saved} />
     </>
@@ -736,7 +729,7 @@ function ModelStep({
   const view = progress ? downloadView(progress) : null;
   return (
     <>
-      <p className="lede">{ob().model.lede}</p>
+      <Text as="p" color="muted">{ob().model.lede}</Text>
       <Group>
         {model ? (
           <Row label={model.name} hint={ob().model.size(bytes(model.size_bytes), bytes(s.disk_free_bytes))}>
@@ -749,71 +742,56 @@ function ModelStep({
         )}
       </Group>
       {model && (
-        <details className="hint">
+        <details className="kit-hint">
           <summary>{ob().details}</summary>
-          <dl className="facts">
-            <div>
-              <dt>{ob().model.quant}</dt>
-              <dd>{model.quant}</dd>
-            </div>
-            <div>
-              <dt>{ob().model.license}</dt>
-              <dd>{model.license}</dd>
-            </div>
-          </dl>
+          <DescriptionList size="sm">
+            <DescriptionItem term={ob().model.quant}>{model.quant}</DescriptionItem>
+            <DescriptionItem term={ob().model.license}>{model.license}</DescriptionItem>
+          </DescriptionList>
         </details>
       )}
       {shortfall != null && (
-        <p className="callout tone-error">{ob().model.shortfall(bytes(shortfall))}</p>
+        <Callout tone="error">{ob().model.shortfall(bytes(shortfall))}</Callout>
       )}
       {s.meets_spec === false && (
-        <div className="callout tone-warn">
-          <p>{ob().model.belowSpec}</p>
+        <Callout tone="warn">
+          <p className="kit-line">{ob().model.belowSpec}</p>
           {lowSpec && (
             <>
-              <p>{ob().model.smaller(lowSpec.name, bytes(lowSpec.size_bytes))}</p>
-              <div className="actions">
-                <button type="button" disabled={downloading || switching} onClick={() => void switchToLowSpec()}>
+              <p className="kit-line">{ob().model.smaller(lowSpec.name, bytes(lowSpec.size_bytes))}</p>
+              <Actions>
+                <Button disabled={downloading || switching} onClick={() => void switchToLowSpec()}>
                   {ob().model.useSmaller(lowSpec.name)}
-                </button>
-              </div>
+                </Button>
+              </Actions>
             </>
           )}
           <PickResult result={picked} />
-        </div>
+        </Callout>
       )}
       {s.file.state !== "ready" && model && (
-        <div className="download">
-          <div className="actions">
-            <button type="button" disabled={downloading} onClick={() => void commands.startModelDownload(false)}>
+        <div className="kit-section">
+          <Actions>
+            <Button disabled={downloading} onClick={() => void commands.startModelDownload(false)}>
               {s.file.state === "partial" ? ob().model.resume : ob().model.download}
-            </button>
+            </Button>
             {downloading && (
-              <button type="button" className="secondary" onClick={() => void commands.cancelModelDownload()}>
+              <Button color="neutral" onClick={() => void commands.cancelModelDownload()}>
                 {ob().model.stop}
-              </button>
+              </Button>
             )}
-          </div>
+          </Actions>
           {view && (
             <>
               {view.percent != null && (
-                <div
-                  className="meter"
-                  role="progressbar"
-                  aria-label={ob().model.progress}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={view.percent}
-                >
-                  <i style={{ width: `${view.percent}%` }} />
-                </div>
+                <ProgressBar percent={view.percent} label={ob().model.progress} />
               )}
-              <p className={`tone-text tone-${view.tone}`} role="status">
+              <ToneText tone={view.tone} live>
                 {view.text}
-              </p>
+              </ToneText>
             </>
           )}
-          <p className="hint">{ob().model.moveOn}</p>
+          <Hint>{ob().model.moveOn}</Hint>
         </div>
       )}
       {startError && <ErrorState message={startError} />}
@@ -853,19 +831,18 @@ function PracticeStep({ readiness, onAllDone }: { readiness: Readiness | null; o
   }, [allDone]);
   if (!practiceOpen(readiness)) {
     return (
-      <div className="callout tone-info">
-        <p>{ob().practice.notReady}</p>
-        <a href={hrefOf(onboardingRoute("model"))}>{ob().practice.goModel}</a>
-      </div>
+      <Callout tone="info" action={<Link href={hrefOf(onboardingRoute("model"))}>{ob().practice.goModel}</Link>}>
+        {ob().practice.notReady}
+      </Callout>
     );
   }
   const keys = info?.record_keys;
   return (
     <>
-      <p className="lede">{ob().practice.lede}</p>
+      <Text as="p" color="muted">{ob().practice.lede}</Text>
       <Group>
         <Row label={ob().practice.hotkey} hint={info ? modeLabel(info.record_mode) : undefined}>
-          {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : <Badge tone="error">{ob().practice.noHotkey}</Badge>}
+          {keys ? <Kbd>{keyLabel(keys, isMac)}</Kbd> : <Badge tone="error">{ob().practice.noHotkey}</Badge>}
         </Row>
         {tasks.map((task) => (
           <Row key={task.style} label={task.text}>
@@ -880,9 +857,9 @@ function PracticeStep({ readiness, onAllDone }: { readiness: Readiness | null; o
           </Row>
         ))}
       </Group>
-      <textarea className="practice" placeholder={ob().practice.placeholder} rows={4} />
+      <Textarea className="kit-after" aria-label={ob().practice.placeholder} placeholder={ob().practice.placeholder} rows={4} />
       {results.length > 0 && (
-        <ul className="results">
+        <ul className="kit-hint kit-bullets">
           {results.map((r, i) => (
             <li key={i}>
               {ob().practice.result(i + 1, r.latency)}
@@ -931,21 +908,21 @@ function TryElsewhereStep({ readiness, onInserted }: { readiness: Readiness | nu
   const shown = result ? tryResultView(result) : null;
   return (
     <>
-      <p className="lede">{ob().tryElsewhere.lede}</p>
+      <Text as="p" color="muted">{ob().tryElsewhere.lede}</Text>
       <Group>
         <Row label={ob().practice.hotkey} hint={info ? modeLabel(info.record_mode) : undefined}>
-          {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : info && <Badge tone="error">{ob().practice.noHotkey}</Badge>}
+          {keys ? <Kbd>{keyLabel(keys, isMac)}</Kbd> : info && <Badge tone="error">{ob().practice.noHotkey}</Badge>}
         </Row>
       </Group>
       {shown ? (
-        <p className={`callout tone-${shown.tone}`} role="status">
+        <Callout tone={shown.tone} live>
           {shown.text}
-        </p>
+        </Callout>
       ) : (
-        <p className="hint">{ob().tryElsewhere.pill}</p>
+        <Hint>{ob().tryElsewhere.pill}</Hint>
       )}
-      <p className="hint">{isMac ? ob().tryElsewhere.menuBarMac : ob().tryElsewhere.trayWindows}</p>
-      <h2>{ob().tryElsewhere.todos}</h2>
+      <Hint>{isMac ? ob().tryElsewhere.menuBarMac : ob().tryElsewhere.trayWindows}</Hint>
+      <Heading level={2} size="title">{ob().tryElsewhere.todos}</Heading>
       <ReadinessList readiness={readiness} />
     </>
   );
@@ -990,16 +967,16 @@ function UpdatesStep() {
   };
   return (
     <>
-      <p className="lede">{ob().updates.lede}</p>
+      <Text as="p" color="muted">{ob().updates.lede}</Text>
       <Group>
         <Row label={text.auto} hint={text.autoHint}>
-          {on != null && <Switch label={text.auto} checked={on} onChange={pick} />}
+          {on != null && <Switch hideLabel label={text.auto} checked={on} onChange={pick} />}
         </Row>
       </Group>
       {error && (
-        <p className="tone-text tone-error" role="alert">
+        <ToneText tone="error" live>
           {ob().updates.saveFailed}: {error}
-        </p>
+        </ToneText>
       )}
     </>
   );
@@ -1031,8 +1008,8 @@ function LlmStep() {
   ];
   return (
     <>
-      <p className="lede">{ob().llm.lede}</p>
-      <p className="hint">{ob().llm.now(llmMethodLabel(llm.method, llm.chain))}</p>
+      <Text as="p" color="muted">{ob().llm.lede}</Text>
+      <Hint>{ob().llm.now(llmMethodLabel(llm.method, llm.chain))}</Hint>
       {/* 여기서 고르는 것은 아래 칸을 여는 것뿐이고 쓰지 않는다. 저장은 각 칸의 단추가 한다(고르는 그 자리에서 저장). */}
       <Split<LlmChoice | "">
         label={ob().llm.method}
@@ -1040,11 +1017,11 @@ function LlmStep() {
         value={choice ?? ""}
         onChange={(v) => v && setChoice(v)}
       />
-      {choice && <p className="hint">{choices.find((c) => c.value === choice)?.hint}</p>}
+      {choice && <Hint>{choices.find((c) => c.value === choice)?.hint}</Hint>}
       {choice === "local" && <LocalLlmChoice below={below} onSaved={read} />}
       {choice === "api" && <ApiLlmChoice llm={llm} onSaved={read} />}
       {choice === "none" && <NoLlmChoice onSaved={read} />}
-      <p className="hint">{ob().llm.apiThenLocal}</p>
+      <Hint>{ob().llm.apiThenLocal}</Hint>
     </>
   );
 }
@@ -1078,44 +1055,42 @@ function LocalLlmChoice({ below, onSaved }: { below: boolean | null; onSaved: ()
     onSaved();
   };
   return (
-    <div className="form">
-      {lowMemoryWarning("local_only", below) && <p className="callout tone-warn">{lowMemoryText()}</p>}
-      <div className="actions">
-        <button type="button" disabled={finding} onClick={() => void find()}>
+    <div className="kit-section">
+      {lowMemoryWarning("local_only", below) && <Callout tone="warn">{lowMemoryText()}</Callout>}
+      <Actions>
+        <Button disabled={finding} onClick={() => void find()}>
           {finding ? ob().llm.finding : ob().llm.find}
-        </button>
-      </div>
+        </Button>
+      </Actions>
       {found && !found.none && (
-        <ul className="server-list" aria-label={ob().llm.found}>
+        <RadioGroup aria-label={ob().llm.found} value={server ?? ""} onChange={setServer}>
           {found.found.map((s) => (
-            <li key={s.baseUrl}>
-              <label className="check">
-                <input type="radio" name="onboarding-server" checked={server === s.baseUrl} onChange={() => setServer(s.baseUrl)} />
-                <span>
-                  {s.name} <code>{s.baseUrl}</code> <span className="hint">{ob().llm.modelCount(s.models.length)}</span>
-                </span>
-              </label>
-            </li>
+            <Radio key={s.baseUrl} value={s.baseUrl}>
+              {s.name} <Code size="sm">{s.baseUrl}</Code> <span className="kit-hint">{ob().llm.modelCount(s.models.length)}</span>
+            </Radio>
           ))}
-        </ul>
+        </RadioGroup>
       )}
       {found?.none && <NotFound />}
       {picked && (
         <>
-          <h2>{ob().llm.models}</h2>
+          <Heading level={2} size="title">{ob().llm.models}</Heading>
           {picked.models.length === 0 ? (
-            <p className="hint">{ob().llm.noModels}</p>
+            <Hint>{ob().llm.noModels}</Hint>
           ) : (
-            <ul className="server-list" aria-label={ob().llm.models}>
+            <List divider className="kit-box" aria-label={ob().llm.models}>
               {picked.models.map((m) => (
-                <li key={m}>
-                  <span>{m}</span>
-                  <button type="button" className="secondary" disabled={saving} onClick={() => void use(picked.baseUrl, m)}>
-                    {ob().llm.useModel}
-                  </button>
-                </li>
+                <ListItem
+                  key={m}
+                  title={m}
+                  action={
+                    <Button size="sm" color="neutral" disabled={saving} onClick={() => void use(picked.baseUrl, m)}>
+                      {ob().llm.useModel}
+                    </Button>
+                  }
+                />
               ))}
-            </ul>
+            </List>
           )}
         </>
       )}
@@ -1154,30 +1129,30 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
   };
   const checked = check ? keyCheckText(check) : null;
   return (
-    <div className="form">
-      <p className="callout tone-info">{apiTransmissionText()}</p>
+    <div className="kit-section">
+      <Callout tone="info">{apiTransmissionText()}</Callout>
       {!llm.api_defined ? (
-        <p className="callout tone-warn">
+        <Callout tone="warn">
           {ob().llm.noProviderBefore}
-          <code>anthropic-fast</code>
+          <Code size="sm">anthropic-fast</Code>
           {ob().llm.noProviderAfter}
-        </p>
+        </Callout>
       ) : (
         <>
-          <p className="hint">
+          <Hint>
             {ob().llm.modelBefore}
-            <code>{llm.api_model}</code>
+            <Code size="sm">{llm.api_model}</Code>
             {ob().llm.modelAfter}
-          </p>
+          </Hint>
           {llm.api_key && !llm.api_key_env ? (
             <form
-              className="inline-form"
+              className="kit-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (llm.api_key) void storeKey(llm.api_key);
               }}
             >
-              <input
+              <TextInput
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -1186,39 +1161,39 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
               />
-              <button type="submit" disabled={busy || !key.trim()}>
+              <Button type="submit" disabled={busy || !key.trim()}>
                 {busy ? ob().llm.checking : ob().llm.storeKey}
-              </button>
+              </Button>
               {apiKeyReady(keys, llm) && (
-                <button type="button" className="secondary" disabled={busy} onClick={() => void chooseApi()}>
+                <Button color="neutral" disabled={busy} onClick={() => void chooseApi()}>
                   {ob().llm.useCurrentKey}
-                </button>
+                </Button>
               )}
             </form>
           ) : (
             <>
-              <p className="hint">
+              <Hint>
                 {llm.api_key ? ob().llm.envKey(llm.api_key) : ob().llm.noKey}
-              </p>
-              <div className="actions">
-                <button type="button" onClick={() => void chooseApi()}>
+              </Hint>
+              <Actions>
+                <Button onClick={() => void chooseApi()}>
                   {ob().llm.useApi}
-                </button>
-              </div>
+                </Button>
+              </Actions>
             </>
           )}
-          <p className="hint">{ob().llm.keyStored}</p>
-          <details className="hint">
+          <Hint>{ob().llm.keyStored}</Hint>
+          <details className="kit-hint">
             <summary>{ob().details}</summary>
             {ob().llm.keyReference}
-            <code>keychain:{llm.api_key ?? ob().llm.keyReferenceName}</code>
+            <Code size="sm">keychain:{llm.api_key ?? ob().llm.keyReferenceName}</Code>
           </details>
         </>
       )}
       {checked && (
-        <p className={`tone-text tone-${checked.tone}`} role="status">
+        <ToneText tone={checked.tone} live>
           {checked.text}
-        </p>
+        </ToneText>
       )}
       {error && <ErrorState message={error} />}
       <PickResult result={saved} />
@@ -1229,10 +1204,9 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
 function NoLlmChoice({ onSaved }: { onSaved: () => void }) {
   const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
   return (
-    <div className="form">
-      <div className="actions">
-        <button
-          type="button"
+    <div className="kit-section">
+      <Actions>
+        <Button
           onClick={() =>
             void savePick({ kind: "llm_method", method: "no_llm" }).then((r) => {
               setSaved(r);
@@ -1241,8 +1215,8 @@ function NoLlmChoice({ onSaved }: { onSaved: () => void }) {
           }
         >
           {ob().llm.noLlm}
-        </button>
-      </div>
+        </Button>
+      </Actions>
       <PickResult result={saved} />
     </div>
   );
@@ -1272,9 +1246,9 @@ function ProfilesStep() {
   };
   return (
     <>
-      <p className="lede">{ob().profiles.lede}</p>
+      <Text as="p" color="muted">{ob().profiles.lede}</Text>
       {profiles.length === 0 ? (
-        <p className="hint">{ob().profiles.empty}</p>
+        <Hint>{ob().profiles.empty}</Hint>
       ) : (
         <Group title={ob().profiles.title} count={profiles.length}>
           {profiles.map((p) => (
@@ -1300,17 +1274,18 @@ function ProfilesStep() {
               <Switch
                 checked={p.enabled}
                 onChange={(enabled) => void toggle(p.id, enabled)}
-                label={p.enabled ? ob().profiles.on : ob().profiles.off}
+                label={profileName(p)}
+                hideLabel
               />
             </Row>
           ))}
         </Group>
       )}
-      <p className="hint">
+      <Hint>
         {ob().profiles.footBefore}
-        <a href={hrefOf(ROUTES.profiles)}>{ob().profiles.footLink}</a>
+        <Link href={hrefOf(ROUTES.profiles)}>{ob().profiles.footLink}</Link>
         {ob().profiles.footAfter}
-      </p>
+      </Hint>
     </>
   );
 }

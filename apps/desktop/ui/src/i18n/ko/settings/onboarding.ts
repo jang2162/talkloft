@@ -206,8 +206,6 @@ export const onboarding = {
     apps: (apps: string) => `적용할 앱: ${apps}`,
     checking: "확인 중",
     hotkey: (keys: string) => ` · 전용 단축키: ${keys}`,
-    on: "켜짐",
-    off: "꺼짐",
     footBefore: "앱, 모델, 정리 방식은 설정의 ",
     footLink: "프로필",
     footAfter: "에서 수정하세요.",

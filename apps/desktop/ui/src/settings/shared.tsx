@@ -1,9 +1,11 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { Link } from "@develma/ui";
+import { useCallback, useEffect, useState } from "react";
 import { commands, events, type Readiness } from "../bindings";
-import { todoText, type Tone } from "../format";
+import { todoText } from "../format";
 import { t } from "../i18n/index.ts";
 import { listenForAttentionRefresh } from "./historyLogic";
 import { hrefOf, onboardingRoute } from "./logic";
+import { Callout, Loading } from "./uikit";
 
 /** 설정 창 안에서 경로를 옮긴다. 경로 모양은 src-tauri `events::route` 와 같다. */
 export function go(route: string) {
@@ -39,61 +41,15 @@ export function useReadiness(): Readiness | null {
 /** 준비 상태의 할 일 목록. 누르면 그 안내 단계(동기화 할 일은 「동기화」 화면)로 간다. */
 export function ReadinessList({ readiness }: { readiness: Readiness | null }) {
   if (!readiness) return <Loading label={t().common.readinessChecking} />;
-  if (readiness.ready) return <p className="callout tone-ok">{t().common.readyToDictate}</p>;
+  if (readiness.ready) return <Callout tone="ok">{t().common.readyToDictate}</Callout>;
   return (
     <ul className="todos">
       {readiness.todos.map((todo, i) => (
         <li key={i}>
-          <a href={hrefOf(todo.route ?? onboardingRoute(todo.step))}>{todoText(todo.item)}</a>
+          <Link href={hrefOf(todo.route ?? onboardingRoute(todo.step))}>{todoText(todo.item)}</Link>
         </li>
       ))}
     </ul>
-  );
-}
-
-export function Loading({ label = t().common.loading }: { label?: string }) {
-  return (
-    <p className="loading" role="status">
-      <span className="spinner" aria-hidden />
-      {label}
-    </p>
-  );
-}
-
-/** 읽기·저장이 실패했을 때. 다시 해 볼 수 있으면 버튼을 둔다. */
-export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
-  return (
-    <div className="callout tone-error" role="alert">
-      <p className="error-text">{message}</p>
-      {onRetry && (
-        <button type="button" className="secondary" onClick={onRetry}>
-          {t().common.retry}
-        </button>
-      )}
-    </div>
-  );
-}
-
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="empty">
-      <p className="empty-title">{title}</p>
-      {children}
-    </div>
-  );
-}
-
-export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`badge tone-${tone}`}>{children}</span>;
-}
-
-/** 절 머리. 제목 하나와, 있으면 그 절이 하는 일 한 줄. */
-export function Header({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <header className="section-header">
-      <h1>{title}</h1>
-      {children && <p className="lede">{children}</p>}
-    </header>
   );
 }
 

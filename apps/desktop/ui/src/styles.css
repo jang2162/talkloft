@@ -5044,3 +5044,38 @@ body.settings-window {
 .chart-body {
   padding: 12px 16px;
 }
+
+/* 이름 없는 묶음(설정 도우미의 고르기와 결과). */
+.kit-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.kit-section > :not(button) {
+  justify-self: stretch;
+}
+
+.wizard-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.wizard-body .kit-group,
+.wizard-body .kit-section {
+  margin-top: 4px;
+}
+
+.wizard-progress > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 560px) {
+  .wizard-actions > :first-child {
+    margin-inline-end: auto;
+  }
+}

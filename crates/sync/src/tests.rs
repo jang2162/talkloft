@@ -868,3 +868,125 @@ fn stored_hold_reasons_round_trip_between_the_old_and_new_shapes() {
         }
     );
 }
+
+// ---- 저장 한도를 넘은 계정 ----
+
+fn stored(server: &MemoryServer) -> usize {
+    let sizes = server
+        .rows()
+        .into_values()
+        .map(|(_, e)| e.row_id.len() + e.nonce.len() + e.ciphertext.len());
+    sizes.sum()
+}
+
+fn profile_body(n: usize) -> String {
+    format!(r#"{{"note":"{}"}}"#, "x".repeat(n))
+}
+
+fn try_sync(r: &mut Rig) -> Result<SyncReport, SyncError> {
+    block_on(
+        r.client
+            .sync_now(&mut r.store, &mut r.transport, &mut AcceptAll),
+    )
+}
+
+fn storage_full(result: Result<SyncReport, SyncError>) -> bool {
+    matches!(
+        result,
+        Err(SyncError::Transport(TransportError::LimitExceeded(
+            AccountLimit::Storage
+        )))
+    )
+}
+
+/// 지운 항목의 본문이 자리를 차지한 계정은 다음 푸시가 그 자리를 비우고 올라간다. 지운 기기도 다른 기기도 값이 바뀌지 않는다.
+#[test]
+fn a_full_account_makes_room_from_what_was_deleted() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.edit(10, |w| {
+        w.put_profile("old", "V", &profile_body(3_000))?;
+        w.put_profile("kept", "W", &profile_body(100))
+    });
+    a.sync();
+    b.sync();
+    a.edit(20, |w| w.delete_profile("old"));
+    a.sync();
+    b.sync();
+    // 한도가 없으면 지운 항목은 앞처럼 본문째 남고, 푸시는 한 요청이다.
+    let before = stored(&server);
+    assert!(before > 3_000, "{before}");
+
+    server.set_storage_limit(Some(before));
+    b.edit(30, |w| w.put_profile("new", "X", &profile_body(2_000)));
+    assert!(b.sync().pushes.iter().map(|p| p.accepted).sum::<usize>() >= 1);
+    assert!(stored(&server) < before, "{}", stored(&server));
+    a.sync();
+    b.sync();
+    for r in [&a, &b] {
+        assert!(r.has(SettingsTable::Profile, "new") && r.has(SettingsTable::Profile, "kept"));
+        assert!(!r.has(SettingsTable::Profile, "old"));
+        let rows = r.store.rows(SettingsTable::Profile).unwrap();
+        let old = rows.iter().find(|r| r.key == "old").unwrap();
+        // 이미 지운 기기는 제 행을 그대로 둔다(판이 같다).
+        assert_eq!(old.body.as_ref().unwrap().expose(), profile_body(3_000));
+    }
+    // 비운 것을 되풀이해 올리지 않는다.
+    let seq = server.last_seq();
+    a.sync();
+    b.sync();
+    assert_eq!(server.last_seq(), seq);
+}
+
+/// 늘어나는 변경과 함께 있어도 지우기는 올라가고, 늘어나는 쪽만 한도 오류로 남아 자리가 나면 올라간다.
+#[test]
+fn deletions_go_up_even_when_growth_is_refused() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.edit(10, |w| w.put_profile("old", "V", &profile_body(500)));
+    a.sync();
+    b.sync();
+    server.set_storage_limit(Some(stored(&server)));
+    a.edit(20, |w| {
+        w.delete_profile("old")?;
+        w.put_profile("huge", "W", &profile_body(5_000))
+    });
+    assert!(storage_full(try_sync(&mut a)));
+    b.sync();
+    assert!(!b.has(SettingsTable::Profile, "old"));
+    assert!(
+        a.has(SettingsTable::Profile, "huge"),
+        "nothing is lost here"
+    );
+    // 되풀이해도 서버의 것을 다시 쓰지 않는다.
+    let seq = server.last_seq();
+    assert!(storage_full(try_sync(&mut a)));
+    assert_eq!(server.last_seq(), seq);
+    server.set_storage_limit(None);
+    a.sync();
+    b.sync();
+    assert!(b.has(SettingsTable::Profile, "huge"));
+}
+
+/// 지운 항목을 다시 만들면, 그 사이 다른 기기가 내용을 비웠어도 새 값이 이긴다.
+#[test]
+fn an_item_added_again_survives_the_emptied_deletion() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.edit(10, |w| w.put_profile("p", "V", &profile_body(2_000)));
+    a.edit(20, |w| w.delete_profile("p"));
+    a.sync();
+    b.sync();
+    server.set_storage_limit(Some(stored(&server)));
+    b.edit(30, |w| w.put_profile("q", "W", &profile_body(500)));
+    b.sync();
+    a.edit(40, |w| w.put_profile("p", "V", &profile_body(300)));
+    a.sync();
+    b.sync();
+    for r in [&a, &b] {
+        let rows = r.store.rows(SettingsTable::Profile).unwrap();
+        let p = rows.iter().find(|r| r.key == "p").unwrap();
+        assert!(p.deleted_at.is_none());
+        assert_eq!(p.body.as_ref().unwrap().expose(), profile_body(300));
+    }
+}

@@ -214,7 +214,7 @@ There are no limits until you set one:
 If you lower a limit below what the account already uses, the dialog says what will happen. A dictation that has started always finishes, and stored data is never deleted.
 
 > [!WARNING]
-> Do not set limits on accounts in use yet. Talkloft 0.4.0 and earlier do not say when a limit is reached. They process the dictation on the device, or fail if speech recognition is set to remote only.
+> Before you set a limit, update Talkloft on every device of the account. Talkloft 0.4.0 and earlier do not say when a limit is reached. They process the dictation on the device, or fail if speech recognition is set to remote only.
 
 You can do the same with the `usage` and `account limit` [commands](#commands).
 
@@ -462,7 +462,7 @@ Run them with `docker compose exec server talkloft-server <command>`. `--help` l
 | --- | --- |
 | `invite create`, `invite list`, `invite delete <id>` | Manage invites. `--recover <account id>` creates a recovery invite. |
 | `account list`, `account create`, `account rename`, `account relay <id> on\|off`, `account delete <id> --yes` | Manage accounts. |
-| `account limit <id>` | Show the limits of an account, or set them: `--audio-hours 30` and `--tokens 500000` for each month (UTC), `--concurrent 2` for dictations at once, `--storage-mb 200` for sync, `--devices 5`, and `--requests-per-minute 300` for sync. `none` removes a limit, and `0` stops the use. There are no limits until you set one. A dictation that has started always finishes. Lowering a limit never deletes data. Deleting items in the app does not free storage. With `--devices`, connected devices stay connected. **Do not set limits on accounts in use yet:** Talkloft 0.4.0 and earlier do not say that a limit was reached. They process the dictation on the Mac, or fail if speech recognition is set to remote only. |
+| `account limit <id>` | Show the limits of an account, or set them: `--audio-hours 30` and `--tokens 500000` for each month (UTC), `--concurrent 2` for dictations at once, `--storage-mb 200` for sync, `--devices 5`, and `--requests-per-minute 300` for sync. `none` removes a limit, and `0` stops the use. There are no limits until you set one. A dictation that has started always finishes. Lowering a limit never deletes data. When new changes do not fit the storage limit, Talkloft newer than 0.4.0 frees the space of deleted items. In 0.4.0 and earlier, deleting does not free storage. With `--devices`, connected devices stay connected. **Before you set a limit, update Talkloft on every device of the account.** Talkloft 0.4.0 and earlier do not say that a limit was reached. They process the dictation on the Mac, or fail if speech recognition is set to remote only. |
 | `usage` | Show this month's totals for each account: speaking time, tokens, and requests. Add `--by-device`, `--account <id>`, `--month 2026-12`, or `--json`. `--upstream` shows the calls to your inference servers instead, including failed ones. Days and months are in UTC. See [what these totals hold](../data-and-privacy.md#what-the-server-operator-can-see). |
 | `device list`, `device create`, `device move`, `device revoke` | Manage devices. |
 | `admin-key create` | Create the console key. |

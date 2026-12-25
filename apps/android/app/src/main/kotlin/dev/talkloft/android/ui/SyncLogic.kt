@@ -124,6 +124,9 @@ fun syncProblemMessage(code: String): Message = Message(
         "unreachable" -> R.string.sync_problem_unreachable
         "protocol" -> R.string.sync_problem_protocol
         "invalid_code" -> R.string.sync_problem_invalid_code
+        "limit_exceeded" -> R.string.sync_problem_limit_exceeded
+        "device_limit_exceeded" -> R.string.sync_problem_device_limit_exceeded
+        "rate_limited" -> R.string.sync_problem_rate_limited
         "server" -> R.string.sync_problem_server
         "recovery" -> R.string.sync_problem_recovery
         "store" -> R.string.sync_problem_store

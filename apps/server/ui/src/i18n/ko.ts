@@ -222,7 +222,7 @@ export const ko = {
   "usage.exceeded.devices": "기기 한도를 넘었습니다.",
   "usage.result.audio_ms": "{when}까지 릴레이가 이 계정의 받아쓰기를 처리하지 않습니다. 기기에서 처리하며, 음성 인식을 원격으로만 사용하는 기기는 받아쓸 수 없습니다.",
   "usage.result.tokens": "{when}까지 릴레이가 정리가 필요한 받아쓰기를 처리하지 않습니다. 기기에서 처리하며, 음성 인식을 원격으로만 사용하는 기기는 받아쓸 수 없습니다.",
-  "usage.result.storage_bytes": "저장된 데이터는 유지되지만 새 항목이 동기화되지 않습니다. 앱에서 항목을 삭제해도 저장량은 줄지 않습니다. 다시 동기화하려면 한도를 올리세요.",
+  "usage.result.storage_bytes": "저장된 데이터는 유지되지만 새 항목이 동기화되지 않습니다. 앱에서 사용하지 않는 항목을 삭제하거나 한도를 올리세요. 0.4.0 이하 앱에서는 삭제해도 저장량이 줄지 않습니다.",
   "usage.result.devices": "연결된 기기는 계속 사용할 수 있지만 새 기기는 연결할 수 없습니다.",
   "usage.goneDevices": "해제하거나 이동한 기기: {used}",
   "usage.calls": "호출 {count}회",

@@ -14,7 +14,7 @@ use talkloft_sync_proto::{
     Seq, WrappedKey,
 };
 
-use crate::transport::{Transport, TransportError};
+use crate::transport::{AccountLimit, Transport, TransportError};
 
 #[derive(Clone, Debug, Default)]
 pub struct MemoryServer {
@@ -61,7 +61,7 @@ impl State {
         if grown > 0
             && (self.rows.len() > before.rows.len() || self.storage_grace + grown > allowed)
         {
-            return Err(TransportError::Server("storage limit".to_owned()));
+            return Err(TransportError::LimitExceeded(AccountLimit::Storage));
         }
         self.storage_grace += grown;
         Ok(())

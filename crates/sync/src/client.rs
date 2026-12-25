@@ -14,13 +14,14 @@ use talkloft_sync_proto::{
 };
 
 use crate::envelope::{
-    OpenError, Opened, ResealError, key_check, open, peek_stamp, reseal, seal, seal_history,
+    OpenError, Opened, ResealError, history_without_content, key_check, open, peek_stamp, reseal,
+    seal, seal_history, without_content,
 };
 use crate::key::SubKeys;
 use crate::merge::{Merge, merge, merge_stamps, same_content};
 use crate::platform::{Clock, RandomSource, RandomUnavailable};
 use crate::scope::Scope;
-use crate::transport::{Transport, TransportError};
+use crate::transport::{AccountLimit, Transport, TransportError};
 
 /// 한 번의 동기화에서 푸시 거절이 이만큼 이어지면 멈추고 다음 때를 기다린다.
 pub const MAX_REJECTED_PUSHES: u32 = 3;
@@ -229,6 +230,8 @@ pub struct SyncClient<R, C> {
     /// 키 교체 뒤 아직 다시 봉하지 못한 봉투를 여는 옛 키(교체한 기기만, D-79).
     previous: Option<SubKeys>,
     device_id: DeviceId,
+    /// 서버의 이 순번까지는 지운 행의 내용을 이미 뺐다([`Self::drop_deleted_content`]).
+    swept: Seq,
     rng: R,
     clock: C,
 }
@@ -239,9 +242,21 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
             keys,
             previous: None,
             device_id,
+            swept: 0,
             rng,
             clock,
         }
+    }
+
+    /// 저장 한도를 넘었을 때 지운 행을 다시 훑지 않아도 되는 순번. 부르는 쪽이 [`Self::swept`] 로 받아 두었다가 다음
+    /// 동기화에 넘긴다. 넘기지 않으면 처음부터 훑을 뿐이다.
+    pub fn with_swept(mut self, swept: Seq) -> Self {
+        self.swept = swept;
+        self
+    }
+
+    pub fn swept(&self) -> Seq {
+        self.swept
     }
 
     /// 키를 바꾼 기기: 옛 키 판의 봉투를 이 키로 열어 지금 키로 다시 봉한다(한 번의 동기화 맨 앞).
@@ -886,30 +901,119 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
     async fn push_with<T: Transport>(
         &mut self,
         store: &mut SettingsStore,
-        history: Option<&mut Store>,
+        mut history: Option<&mut Store>,
         transport: &mut T,
     ) -> Result<PushReport, SyncError> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
-        let mut dirty: Vec<Outgoing> = pending(store)?
-            .into_iter()
-            .map(|(row, state)| Outgoing::Settings(row, state))
-            .collect();
-        match history {
-            Some(history) => {
-                for (table, id, state) in pending_history(store, history)? {
-                    // 목록을 만든 뒤 사라진 행은 올릴 것이 없다.
-                    if let Some(row) = history.history_row(table, &id)? {
-                        dirty.push(Outgoing::History(row, state));
-                    }
-                }
-            }
-            None if scope_states(store)?.enabled(Scope::History) => {
-                return Err(SyncError::HistoryUnavailable);
-            }
-            None => {}
-        }
+        let account_id = connection.account_id;
+        let rows = outgoing(store, history.as_deref_mut())?;
         let mut report = PushReport::default();
-        for chunk in dirty.chunks(MAX_ROWS_PER_REQUEST as usize) {
+        let pushed = self
+            .push_rows(store, &rows, &account_id, transport, &mut report)
+            .await;
+        match pushed {
+            Err(error) if is_storage_limit(&error) => {
+                self.push_over_limit(store, history, &account_id, transport)
+                    .await
+            }
+            other => other.map(|()| report),
+        }
+    }
+
+    /// 저장 한도에 막힌 푸시를 나눠서 다시 한다. 서버는 늘어나는 행이 하나라도 있으면 그 푸시를 통째로 거절하므로, 지우기를
+    /// 먼저 올리고, 지운 행의 내용을 빼 자리를 비운 뒤, 설정과 기록을 따로 올린다. 한쪽이 막혀도 다른 쪽은 올린다.
+    /// 한도가 없는 계정은 여기에 오지 않는다.
+    async fn push_over_limit<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        history: Option<&mut Store>,
+        account_id: &str,
+        transport: &mut T,
+    ) -> Result<PushReport, SyncError> {
+        let mut report = PushReport::default();
+        // 앞의 푸시가 여러 요청이었으면 일부는 이미 받아들여졌다. 남은 것을 다시 읽는다.
+        let (deletions, rest): (Vec<_>, Vec<_>) = outgoing(store, history)?
+            .into_iter()
+            .partition(Outgoing::deletes_a_stored_row);
+        let deletions: Vec<_> = deletions.into_iter().map(Outgoing::bare).collect();
+        self.push_rows(store, &deletions, account_id, transport, &mut report)
+            .await?;
+        self.drop_deleted_content(account_id, transport).await?;
+        let (settings, history): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|row| matches!(row, Outgoing::Settings(..)));
+        let mut full = None;
+        for rows in [settings, history] {
+            if report.rewound {
+                break;
+            }
+            match self
+                .push_rows(store, &rows, account_id, transport, &mut report)
+                .await
+            {
+                Err(error) if is_storage_limit(&error) => full = Some(error),
+                other => other?,
+            }
+        }
+        full.map_or(Ok(report), Err)
+    }
+
+    /// 서버에 내용을 품은 채 남은 지운 행을 내용 없이 다시 올린다. 앱은 지운 항목도 본문째 올려 두므로 이것 없이는 지워도
+    /// 저장량이 줄지 않는다. 판은 그대로라 어느 기기의 값도 바뀌지 않는다. 열지 못하는 행은 그대로 둔다.
+    async fn drop_deleted_content<T: Transport>(
+        &mut self,
+        account_id: &str,
+        transport: &mut T,
+    ) -> Result<(), SyncError> {
+        let (mut pulled, last_seq, _) = fetch_since(transport, self.swept).await?;
+        let mut seen = last_seq;
+        if last_seq < self.swept {
+            // 되감긴 서버다. 처음부터 훑는다.
+            (pulled, seen, _) = fetch_since(transport, 0).await?;
+        }
+        let mut rows = Vec::new();
+        for PulledRow { seq, envelope } in pulled {
+            let bare = match open(&self.keys, account_id, &envelope) {
+                Ok(Opened::Row(row)) => match without_content(&row) {
+                    Some(row) => seal(&self.keys, account_id, &row, &mut self.rng)?,
+                    None => continue,
+                },
+                Ok(Opened::History(row)) => match history_without_content(&row) {
+                    Some(row) => seal_history(&self.keys, account_id, &row, &mut self.rng)?,
+                    None => continue,
+                },
+                _ => continue,
+            };
+            rows.push(PushRow {
+                base_seq: Some(seq),
+                envelope: bare,
+                replaces: None,
+            });
+        }
+        for chunk in rows.chunks(MAX_ROWS_PER_REQUEST as usize) {
+            // 그 사이 바뀐 행은 거절된다. 그 행은 새 순번이라 다음에 다시 본다.
+            let response = transport
+                .push(PushRequest {
+                    protocol: PROTOCOL_VERSION,
+                    rows: chunk.to_vec(),
+                })
+                .await?;
+            check_protocol(response.protocol)?;
+        }
+        self.swept = seen;
+        Ok(())
+    }
+
+    /// 행들을 요청 크기로 나눠 올리고 받아들여진 것을 적는다. 되감긴 서버를 알아보면 멈춘다.
+    async fn push_rows<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        rows: &[Outgoing],
+        account_id: &str,
+        transport: &mut T,
+        report: &mut PushReport,
+    ) -> Result<(), SyncError> {
+        for chunk in rows.chunks(MAX_ROWS_PER_REQUEST as usize) {
             // 행 이름 → (보낸 행, 보낼 때의 `base_seq`).
             let mut sent: HashMap<String, (&Outgoing, Option<Seq>)> = HashMap::new();
             let mut request = PushRequest {
@@ -917,7 +1021,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 rows: Vec::with_capacity(chunk.len()),
             };
             for row in chunk {
-                let envelope = row.seal(&self.keys, &connection.account_id, &mut self.rng)?;
+                let envelope = row.seal(&self.keys, account_id, &mut self.rng)?;
                 let base_seq = row.base_seq();
                 sent.insert(envelope.row_id.clone(), (row, base_seq));
                 request.rows.push(PushRow {
@@ -978,7 +1082,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 break;
             }
         }
-        Ok(report)
+        Ok(())
     }
 }
 
@@ -1054,6 +1158,39 @@ async fn fetch_since<T: Transport>(
     Ok((pulled, last_seq.unwrap_or(0), key_version))
 }
 
+fn is_storage_limit(error: &SyncError) -> bool {
+    matches!(
+        error,
+        SyncError::Transport(TransportError::LimitExceeded(AccountLimit::Storage))
+    )
+}
+
+/// 켜져 있고 보류가 아닌 몫의 올리지 못한 행.
+fn outgoing(
+    store: &mut SettingsStore,
+    history: Option<&mut Store>,
+) -> Result<Vec<Outgoing>, SyncError> {
+    let mut rows: Vec<Outgoing> = pending(store)?
+        .into_iter()
+        .map(|(row, state)| Outgoing::Settings(row, state))
+        .collect();
+    match history {
+        Some(history) => {
+            for (table, id, state) in pending_history(store, history)? {
+                // 목록을 만든 뒤 사라진 행은 올릴 것이 없다.
+                if let Some(row) = history.history_row(table, &id)? {
+                    rows.push(Outgoing::History(row, state));
+                }
+            }
+        }
+        None if scope_states(store)?.enabled(Scope::History) => {
+            return Err(SyncError::HistoryUnavailable);
+        }
+        None => {}
+    }
+    Ok(rows)
+}
+
 /// 올릴 행 하나.
 enum Outgoing {
     Settings(SettingsRow, Option<SyncRowState>),
@@ -1061,6 +1198,27 @@ enum Outgoing {
 }
 
 impl Outgoing {
+    /// 서버에 있는 행을 지우는 것인가. 서버에 없던 행이면 지운 것이라도 행이 하나 늘어난다.
+    fn deletes_a_stored_row(&self) -> bool {
+        let deleted = match self {
+            Self::Settings(row, _) => row.deleted_at.is_some(),
+            Self::History(row, _) => row.deleted_at.is_some(),
+        };
+        deleted && self.base_seq().is_some()
+    }
+
+    /// 지운 행이면 내용을 뺀다.
+    fn bare(self) -> Self {
+        match self {
+            Self::Settings(row, state) => {
+                Self::Settings(without_content(&row).unwrap_or(row), state)
+            }
+            Self::History(row, state) => {
+                Self::History(history_without_content(&row).unwrap_or(row), state)
+            }
+        }
+    }
+
     fn base_seq(&self) -> Option<Seq> {
         match self {
             Self::Settings(_, state) => state.as_ref().map(|s| s.server_seq),

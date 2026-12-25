@@ -225,7 +225,7 @@ export const en: Record<Key, string> = {
   "usage.exceeded.devices": "Over the device limit.",
   "usage.result.audio_ms": "The relay doesn’t process this account’s dictations until {when}. Devices process them instead, and devices set to remote-only speech recognition can’t dictate.",
   "usage.result.tokens": "The relay doesn’t process dictations that need cleanup until {when}. Devices process them instead, and devices set to remote-only speech recognition can’t dictate.",
-  "usage.result.storage_bytes": "Stored data stays, but new items don’t sync. Deleting items in the app doesn’t free storage. Raise the limit to sync again.",
+  "usage.result.storage_bytes": "Stored data stays, but new items don’t sync. Delete items you don’t use in the app, or raise the limit. In app version 0.4.0 or earlier, deleting doesn’t free storage.",
   "usage.result.devices": "Connected devices keep working, but new devices can’t connect.",
   "usage.goneDevices": "Revoked or moved devices: {used}",
   "usage.calls": "{count} calls",

@@ -11,8 +11,8 @@ use base64::engine::general_purpose::STANDARD;
 use support::sync::*;
 use talkloft_store::SettingsTable;
 use talkloft_sync::{
-    Clock, HttpTransport, MemoryServer, OsRandom, SyncClient, SyncError, SyncKey, Transport,
-    TransportError, reset_for_new_key,
+    AccountLimit, Clock, HttpTransport, MemoryServer, OsRandom, SyncClient, SyncError, SyncKey,
+    Transport, TransportError, reset_for_new_key,
 };
 use talkloft_sync_proto::{
     Envelope, MAX_CIPHERTEXT_CHARS, MAX_PUSH_BODY_BYTES, PROTOCOL_VERSION, PullRequest,
@@ -113,7 +113,10 @@ fn a_full_account_can_still_pull_delete_and_change_its_key() {
     b.edit(|t| t.put_vocabulary_term("Late", "V"));
     let error = b.try_sync().unwrap_err();
     assert!(
-        matches!(&error, SyncError::Transport(TransportError::Server(m)) if m.starts_with("HTTP 402")),
+        matches!(
+            error,
+            SyncError::Transport(TransportError::LimitExceeded(AccountLimit::Storage))
+        ),
         "{error:?}"
     );
     assert!(b.row(SettingsTable::VocabularyTerm, "React").is_some());
@@ -149,6 +152,38 @@ fn a_full_account_can_still_pull_delete_and_change_its_key() {
     a.edit(|t| t.put_vocabulary_term("After", "V"));
     a.sync();
     assert_eq!(server.rows(&a.account_id).len(), 4);
+}
+
+/// 넘친 계정이 지운 항목의 내용을 비워 스스로 자리를 낸다. 실제 서버의 저장량이 줄고 새 변경이 올라간다.
+#[test]
+fn a_full_account_frees_the_space_of_deleted_items() {
+    let server = TestServer::start();
+    let key = shared_key();
+    let mut a = device(&server, &key, "A", 1, Join::Invite(&server.invite()));
+    let link = a.link_token();
+    let mut b = device(&server, &key, "B", 2, Join::Link(&link));
+    let body = |n: usize| format!(r#"{{"note":"{}"}}"#, "x".repeat(n));
+    a.edit(|t| t.put_profile("old", "V", &body(3_000)));
+    a.sync();
+    a.clock.advance(1_000);
+    a.edit(|t| t.delete_profile("old"));
+    a.sync();
+    b.sync();
+    let (full, _) = stored(&server, &a.account_id);
+    assert!(full > 3_000);
+    set(
+        &server,
+        &a.account_id,
+        LimitKind::StorageBytes,
+        Some(full as u64),
+    );
+    b.edit(|t| t.put_profile("new", "W", &body(2_000)));
+    b.sync();
+    let (now, counted) = stored(&server, &a.account_id);
+    assert_eq!(now, counted);
+    assert!(now < full, "{now} {full}");
+    a.sync();
+    assert!(a.row(SettingsTable::Profile, "new").is_some());
 }
 
 /// 한도 둘레의 푸시에 메모리 서버와 실제 서버가 같은 답을 내고, 세어 둔 저장량이 실제 합과 같다.
@@ -264,6 +299,12 @@ fn a_new_device_is_refused_at_the_limit_and_its_code_still_works_later() {
     assert_eq!((status, which.as_deref()), (402, Some(limit::DEVICES)));
     assert_eq!(body["error"], "limit_exceeded");
 
+    let refused = rt.block_on(anonymous.connect_link(&link, "D2", "Mac"));
+    assert!(matches!(
+        refused,
+        Err(TransportError::LimitExceeded(AccountLimit::Devices))
+    ));
+
     // 이미 붙은 기기가 다시 붙는 것은 새 기기가 아니다.
     let again = a.link_token();
     rt.block_on(anonymous.connect_link(&again, &device_id(1).to_string(), "A"))
@@ -289,6 +330,8 @@ fn too_many_requests_are_told_when_to_come_back() {
     assert_eq!((status, which.as_deref()), (429, Some(limit::REQUESTS)));
     assert!((1..=60).contains(&wait.unwrap()));
     assert_eq!(body["error"], "rate_limited");
+    let refused = rt.block_on(http.devices());
+    assert!(matches!(refused, Err(TransportError::RateLimited)));
     set(&server, &account, LimitKind::RequestsPerMinute, None);
     rt.block_on(push(&mut http, vec![row("a", None, 16)]))
         .unwrap();

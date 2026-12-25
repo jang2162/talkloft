@@ -215,7 +215,7 @@ Talkloft 0.2.0 이하에는 이 단추가 없습니다. 그 앱은 [링크로](#
 이미 쓴 양보다 낮은 값을 넣으면 무엇이 멈추는지 창에서 알려 줍니다. 이미 시작한 받아쓰기는 끝까지 처리하고, 저장된 데이터는 지우지 않습니다.
 
 > [!WARNING]
-> 쓰고 있는 계정에는 아직 한도를 걸지 마세요. Talkloft 0.4.0 이하의 앱은 한도를 넘었다고 알리지 않습니다. 그 받아쓰기를 기기에서 처리하고, 음성 인식이 원격만이면 실패합니다.
+> 한도를 걸기 전에 그 계정의 모든 기기에서 Talkloft 를 업데이트하세요. Talkloft 0.4.0 이하의 앱은 한도를 넘었다고 알리지 않습니다. 그 받아쓰기를 기기에서 처리하고, 음성 인식이 원격만이면 실패합니다.
 
 [명령](#명령) `usage` 와 `account limit` 으로도 같은 일을 할 수 있습니다.
 
@@ -463,7 +463,7 @@ docker compose up -d
 | --- | --- |
 | `invite create`, `invite list`, `invite delete <id>` | 초대 관리. `--recover <account id>` 는 복구 초대를 만듭니다. |
 | `account list`, `account create`, `account rename`, `account relay <id> on\|off`, `account delete <id> --yes` | 계정 관리 |
-| `account limit <id>` | 계정의 한도를 보거나 정합니다. 한 달(UTC)마다 `--audio-hours 30`, `--tokens 500000`, 동시에 처리하는 받아쓰기 `--concurrent 2`, 동기화 저장량 `--storage-mb 200`, 기기 수 `--devices 5`, 1분 동기화 요청 `--requests-per-minute 300`. `none` 은 한도를 없애고 `0` 은 쓰지 못하게 합니다. 정하기 전에는 한도가 없습니다. 이미 시작한 받아쓰기는 끝까지 처리합니다. 한도를 낮춰도 데이터는 지워지지 않습니다. 앱에서 항목을 지워도 저장량은 줄지 않습니다. `--devices` 를 정해도 이미 연결한 기기는 그대로입니다. **쓰고 있는 계정에는 아직 한도를 걸지 마세요.** Talkloft 0.4.0 이하는 한도에 닿았다고 알리지 않습니다. 그 받아쓰기를 Mac 에서 처리하고, 음성 인식이 원격만이면 실패합니다. |
+| `account limit <id>` | 계정의 한도를 보거나 정합니다. 한 달(UTC)마다 `--audio-hours 30`, `--tokens 500000`, 동시에 처리하는 받아쓰기 `--concurrent 2`, 동기화 저장량 `--storage-mb 200`, 기기 수 `--devices 5`, 1분 동기화 요청 `--requests-per-minute 300`. `none` 은 한도를 없애고 `0` 은 쓰지 못하게 합니다. 정하기 전에는 한도가 없습니다. 이미 시작한 받아쓰기는 끝까지 처리합니다. 한도를 낮춰도 데이터는 지워지지 않습니다. 새 변경이 저장 한도에 들어가지 않으면 Talkloft 0.4.0 보다 새 버전은 삭제한 항목의 자리를 비웁니다. 0.4.0 이하에서는 삭제해도 저장량이 줄지 않습니다. `--devices` 를 정해도 이미 연결한 기기는 그대로입니다. **한도를 걸기 전에 그 계정의 모든 기기에서 Talkloft 를 업데이트하세요.** Talkloft 0.4.0 이하는 한도에 닿았다고 알리지 않습니다. 그 받아쓰기를 Mac 에서 처리하고, 음성 인식이 원격만이면 실패합니다. |
 | `usage` | 이번 달의 계정별 합계(말한 시간, 토큰, 요청 수). `--by-device`, `--account <id>`, `--month 2026-12`, `--json` 을 붙일 수 있습니다. `--upstream` 은 대신 추론 서버를 부른 횟수를 실패까지 보입니다. 날과 달은 UTC 입니다. [이 합계에 든 것](../data-and-privacy.md#서버-운영자가-보는-것)을 보세요. |
 | `device list`, `device create`, `device move`, `device revoke` | 기기 관리 |
 | `admin-key create` | 콘솔 키 만들기 |

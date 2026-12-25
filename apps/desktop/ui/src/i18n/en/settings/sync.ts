@@ -141,6 +141,10 @@ export const sync = {
     unreachable: "Could not reach the server. Check the network and the server",
     protocol: "The server and the app speak different versions. Update the app or the server",
     invalid_code: "The invite or link code is unknown, already used or expired (link codes last 10 minutes)",
+    limit_exceeded:
+      "The storage limit is used up. Delete dictionary entries or profiles you don't use, or ask the server admin to raise the limit",
+    device_limit_exceeded: "The device limit is used up. On a connected device, remove one you don't use, then connect again",
+    rate_limited: "Too many requests in a minute. Try again in a minute",
     server: "The server returned an error",
     recovery: "Could not set the recovery passphrase (12+ characters)",
     store: "Could not read or write the settings database",

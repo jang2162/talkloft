@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Three shortcuts for the preview panel in **General > Input**: **Edit all**, **Edit selection**, and **Say again**. You can change or remove them. They work only inside the panel.
 - `llm.edit_timeout_ms` and `llm.edit_budget_ms` set how long a voice edit may take. The defaults are 15 and 30 seconds. If you use a relay, its own time limit can end a long edit sooner. See [If an edit takes too long](docs/manual/en/how-to/review-before-typing.md#if-an-edit-takes-too-long).
 - The server admin console shows this month's usage. **Accounts** shows speech, tokens, and storage for each account, and speech and tokens for each device. **Relay** shows the calls, failures, and tokens for each inference server. You can also set the limits of an account there with **Set limits**. See [See usage and set limits](docs/manual/en/how-to/self-host-server.md#see-usage-and-set-limits).
+- Talkloft now tells you when your account on a Talkloft server reaches a limit. For a monthly relay limit, it says once that the dictation was processed without the relay and when you can use the relay again. If the dictation failed, it always says why. For the storage and device limits, **Sync** says what to do. See [Talkloft says a limit is used up](docs/manual/en/troubleshooting.md#talkloft-says-a-limit-is-used-up).
 
 ### Changed
 
@@ -26,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- If your account reaches its storage limit, deleting items now frees space on the server. Deletions are uploaded even when other changes do not fit, and settings are uploaded even when history does not fit.
+- If only uploads keep failing for a day, sync now appears in the to-do list. Before, received changes hid the failure.
 - Cleanup with Claude Haiku 5.5, the default API model, no longer fails on some short dictations. The model's thinking used up the output limit, so the cleaned text was cut off and Talkloft fell back to your next provider or to the text without cleanup. Talkloft now turns thinking off for this model, unless `effort` is `xhigh` or `max`.
 - Other Claude models that may think before they answer get a higher output limit.
 - In the preview panel, **right ⌘** and **right Option** now work in key combinations such as **⌘Enter** even when that key alone is a record shortcut. Before, the key started a recording, so **right ⌘** and Enter did not insert the text with the default settings. Pressing the key alone still records.

@@ -54,6 +54,28 @@ pub enum TransportError {
     /// 복구 초대의 계정에 복구본이 없다.
     #[error("the account has no recovery key")]
     NoRecoveryKey,
+    /// 계정의 한도를 넘는다(D-99). 푸시면 통째로, 연결이면 코드를 쓰지 않은 채 거절됐다.
+    #[error("the account has reached its {0} limit")]
+    LimitExceeded(AccountLimit),
+    /// 계정의 1분 요청 한도를 넘었다. 기다리면 풀린다.
+    #[error("too many requests to the sync server")]
+    RateLimited,
     #[error("sync server error: {0}")]
     Server(String),
+}
+
+/// 앱이 할 일을 말해 줄 수 있는 한도. 서버가 새로 둔, 이 앱이 모르는 한도는 [`TransportError::Server`] 다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountLimit {
+    Storage,
+    Devices,
+}
+
+impl std::fmt::Display for AccountLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Storage => "storage",
+            Self::Devices => "device",
+        })
+    }
 }

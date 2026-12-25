@@ -75,6 +75,7 @@ class SyncLogicTest {
         assertEquals(listOf(R.string.sync_line_from_server, R.string.sync_line_removed_local), parts)
         assertEquals(listOf(R.string.sync_line_nothing), firstSyncParts(FirstSyncScopeView(SyncScope.PROFILES, 0u, 0u, 0u)).map { it.resId })
         assertEquals(R.string.sync_problem_unknown, syncProblemMessage("something_new").resId)
+        assertEquals(R.string.sync_problem_limit_exceeded, syncProblemMessage("limit_exceeded").resId)
         assertEquals(R.string.sync_problem_unreachable, syncProblemMessage("unreachable").resId)
     }
 

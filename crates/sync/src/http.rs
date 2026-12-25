@@ -11,10 +11,10 @@ use serde::de::DeserializeOwned;
 use talkloft_sync_proto::{
     ConnectRequest, ConnectResponse, DeviceList, Empty, ErrorCode, ErrorResponse,
     LinkTokenResponse, PROTOCOL_VERSION, PullRequest, PullResponse, PushRequest, PushResponse,
-    PutRecoveryKey, RecoveryKeyResponse, RevokeDevice, RotateKey, WrappedKey, path,
+    PutRecoveryKey, RecoveryKeyResponse, RevokeDevice, RotateKey, WrappedKey, limit, path,
 };
 
-use crate::transport::{Transport, TransportError};
+use crate::transport::{AccountLimit, Transport, TransportError};
 
 /// 요청 하나가 끝나기를 기다리는 시간. 동기화를 언제 돌릴지 정하는 타이머가 아니라, 닿지 않는 서버에 한 번의
 /// 동기화가 매달리지 않게 하는 끊개다.
@@ -182,6 +182,8 @@ impl HttpTransport {
             .await
             .map_err(|e| TransportError::Unreachable(without_url(e)))?;
         let status = response.status();
+        let over = (response.headers().get(limit::HEADER))
+            .and_then(|v| v.to_str().ok().map(str::to_owned));
         let bytes = response
             .bytes()
             .await
@@ -197,16 +199,24 @@ impl HttpTransport {
             // 서버 앞단(리버스 프록시)의 오류 쪽이거나 다른 서버다.
             return Err(TransportError::Server(format!("HTTP {status}")));
         };
-        Err(match error.error {
-            ErrorCode::Unauthorized => TransportError::Unauthorized,
-            ErrorCode::Protocol => TransportError::ProtocolMismatch {
+        Err(match (error.error, over.as_deref()) {
+            (ErrorCode::Unauthorized, _) => TransportError::Unauthorized,
+            (ErrorCode::Protocol, _) => TransportError::ProtocolMismatch {
                 server: error.protocol,
                 client: PROTOCOL_VERSION,
             },
-            ErrorCode::InvalidCode => TransportError::InvalidCode,
-            ErrorCode::StaleKey => TransportError::StaleKey,
-            ErrorCode::KeyConflict => TransportError::KeyConflict,
-            ErrorCode::NoRecoveryKey => TransportError::NoRecoveryKey,
+            (ErrorCode::InvalidCode, _) => TransportError::InvalidCode,
+            (ErrorCode::StaleKey, _) => TransportError::StaleKey,
+            (ErrorCode::KeyConflict, _) => TransportError::KeyConflict,
+            (ErrorCode::NoRecoveryKey, _) => TransportError::NoRecoveryKey,
+            (ErrorCode::LimitExceeded, Some(limit::STORAGE)) => {
+                TransportError::LimitExceeded(AccountLimit::Storage)
+            }
+            (ErrorCode::LimitExceeded, Some(limit::DEVICES)) => {
+                TransportError::LimitExceeded(AccountLimit::Devices)
+            }
+            // 머리말이 없는 429 는 계정의 한도가 아니라 바쁜 서버다.
+            (ErrorCode::RateLimited, Some(limit::REQUESTS)) => TransportError::RateLimited,
             _ => TransportError::Server(format!("HTTP {status}: {}", error.message)),
         })
     }

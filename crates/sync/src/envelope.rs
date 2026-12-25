@@ -211,6 +211,39 @@ pub fn reseal(
     })
 }
 
+/// 지운 설정 행의 본문 자리에 두는 값. 본문이 있는 컬렉션은 봉투에 본문 칸이 있어야 옛 앱이 연다.
+const NO_CONTENT: &str = "{}";
+
+/// 지운 행에서 내용을 뺀 것. 내용이 이미 없거나 살아 있는 행이면 `None` 이다. 판(시각과 기기)은 그대로라, 이미 그 행을 지운
+/// 기기는 받아도 제 것을 그대로 둔다. 저장 한도를 넘은 계정이 자리를 비울 때만 쓴다.
+pub(crate) fn without_content(row: &SettingsRow) -> Option<SettingsRow> {
+    let body = row.body.as_ref()?.expose();
+    (row.deleted_at.is_some() && body.len() > NO_CONTENT.len()).then(|| SettingsRow {
+        body: Some(SensitiveText::new(NO_CONTENT)),
+        ..row.clone()
+    })
+}
+
+/// [`without_content`] 와 같고 기록 몫이다. 받아쓴 글, 수정한 글, 앱과 프로필 이름을 뺀다.
+pub(crate) fn history_without_content(row: &HistoryRow) -> Option<HistoryRow> {
+    let mut bare = row.clone();
+    match &mut bare.values {
+        HistoryValues::Device { .. } => return None,
+        HistoryValues::Utterance(u) => {
+            u.app_id = None;
+            u.profile_id = None;
+            u.raw_text = None;
+            u.replaced_text = None;
+            u.final_text = None;
+        }
+        HistoryValues::Correction(c) => {
+            c.corrected_text = SensitiveText::new("");
+            c.edit_ops_json = None;
+        }
+    }
+    (row.deleted_at.is_some() && bare != *row).then_some(bare)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ResealError {
     #[error(transparent)]

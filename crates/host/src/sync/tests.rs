@@ -1600,3 +1600,78 @@ fn an_upper_case_sync_scheme_is_given_to_the_relay_in_lower_case() {
     assert_eq!(url, "https://Sync.ts.net");
     crate::relay::connect_token(&d.host, "home", &url, token).unwrap();
 }
+
+/// 받기는 되고 올리기만 실패하는 서버.
+struct NoPush(talkloft_sync::MemoryTransport);
+
+impl Transport for NoPush {
+    async fn push(&mut self, _: PushRequest) -> Result<PushResponse, TransportError> {
+        Err(TransportError::Server("HTTP 500".into()))
+    }
+    async fn pull(&mut self, request: PullRequest) -> Result<PullResponse, TransportError> {
+        self.0.pull(request).await
+    }
+    async fn rotate_key(
+        &mut self,
+        request: talkloft_sync::proto::RotateKey,
+    ) -> Result<(), TransportError> {
+        self.0.rotate_key(request).await
+    }
+    async fn recovery_key(
+        &mut self,
+    ) -> Result<talkloft_sync::proto::RecoveryKeyResponse, TransportError> {
+        self.0.recovery_key().await
+    }
+}
+
+/// 저장 한도는 저절로 풀리지 않으므로 바로 할 일이다. 자리가 나면 풀린다.
+#[tokio::test]
+async fn a_used_up_storage_limit_is_a_todo_at_once() {
+    let (server, a, _b) = two_devices();
+    sync(&a, &server).await;
+    server.set_storage_limit(Some(1));
+    a.host
+        .write_settings(Edit::Screen(Change::AddTerm("Rust".into())))
+        .unwrap();
+    let driver = a.host.sync().unwrap();
+    let error = driver
+        .sync_now_with(&mut server.transport())
+        .await
+        .unwrap_err();
+    assert_eq!(error, SyncProblem::LimitExceeded);
+    let status = driver.status().unwrap();
+    assert!(status.needs_attention && status.pending > 0);
+    assert_eq!(status.last_error.unwrap().kind, "limit_exceeded");
+    server.set_storage_limit(None);
+    sync(&a, &server).await;
+    assert!(!driver.status().unwrap().needs_attention);
+}
+
+/// 올리기만 계속 실패하면 받기가 되어도 하루 뒤 할 일이 된다. 앱을 다시 켜도 처음 실패한 때부터 센다.
+#[tokio::test]
+async fn failing_uploads_become_a_todo_after_a_day_even_across_restarts() {
+    let (server, a, _b) = two_devices();
+    sync(&a, &server).await;
+    let driver = a.host.sync().unwrap();
+    let since = a.host.data_dir().join(super::failing::FILE);
+    assert!(!since.exists(), "a healthy device writes nothing");
+    a.host
+        .write_settings(Edit::Screen(Change::AddTerm("Rust".into())))
+        .unwrap();
+    let mut no_push = NoPush(server.transport());
+    driver.sync_now_with(&mut no_push).await.unwrap_err();
+    assert!(!driver.status().unwrap().needs_attention);
+    assert!(since.exists());
+
+    let yesterday = UnixMillis::now().0 - SYNC_TROUBLE_AFTER_MS - 1;
+    std::fs::write(&since, yesterday.to_string()).unwrap();
+    *driver.sync_memory() = SyncMemory::default();
+    driver.sync_now_with(&mut no_push).await.unwrap_err();
+    let status = driver.status().unwrap();
+    assert!(status.last_synced_at.unwrap() > yesterday);
+    assert!(status.needs_attention);
+
+    sync(&a, &server).await;
+    assert!(!driver.status().unwrap().needs_attention);
+    assert!(!since.exists());
+}

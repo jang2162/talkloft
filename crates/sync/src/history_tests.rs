@@ -7,8 +7,9 @@ use std::task::{Context, Poll, Waker};
 
 use talkloft_store::{
     CorrectionSource, DeviceId, HISTORY_SYNC_SCHEMA_VERSION, HistoryRow, HistoryTable,
-    NewCorrection, NewUtterance, OutputMode, SensitiveText, SettingsStore, SettingsTable,
-    StatsQuery, Store, UnixMillis, UtteranceFields, UtteranceId, UtteranceMode, UtteranceStatus,
+    HistoryValues, NewCorrection, NewUtterance, OutputMode, SensitiveText, SettingsStore,
+    SettingsTable, StatsQuery, Store, UnixMillis, UtteranceFields, UtteranceId, UtteranceMode,
+    UtteranceStatus,
 };
 
 use super::*;
@@ -847,4 +848,60 @@ fn only_the_d71_columns_of_an_utterance_ever_reach_an_envelope() {
         !plain.contains("copy_fallback"),
         "selection source never syncs"
     );
+}
+
+/// 기록이 자리를 다 써도 작은 설정은 따로 올라간다. 지운 기록은 받아쓴 글이 서버에서도 비워지고, 그 자리에 새 기록이 올라간다.
+#[test]
+fn a_full_account_sends_settings_apart_from_history_and_empties_deleted_history() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.set_history(true);
+    b.set_history(true);
+    let old = a.say(&"옛말 ".repeat(400));
+    a.sync();
+    b.sync();
+    let stored = |server: &MemoryServer| -> usize {
+        let rows = server.rows().into_values();
+        rows.map(|(_, e)| e.row_id.len() + e.nonce.len() + e.ciphertext.len())
+            .sum()
+    };
+    server.set_storage_limit(Some(stored(&server) + 600));
+    let new = a.say(&"새말 ".repeat(300));
+    a.store
+        .write_at(a.device, UnixMillis(5), |w| {
+            w.put_vocabulary_term("React", "V")
+        })
+        .unwrap();
+    let full = block_on(a.client.sync_now_with_history(
+        &mut a.store,
+        &mut a.history,
+        &mut a.transport,
+        &mut AcceptAll,
+    ));
+    assert!(matches!(
+        full,
+        Err(SyncError::Transport(TransportError::LimitExceeded(
+            AccountLimit::Storage
+        )))
+    ));
+    b.sync();
+    let terms = b.store.rows(SettingsTable::VocabularyTerm).unwrap();
+    assert!(terms.iter().any(|t| t.key == "React"));
+    assert!(b.history.get_utterance(&new).unwrap().is_none());
+
+    a.history.delete_utterance(&old).unwrap();
+    a.sync();
+    b.sync();
+    assert!(b.history.get_utterance(&old).unwrap().is_none());
+    assert!(b.history.get_utterance(&new).unwrap().is_some());
+    let deleted = b
+        .history
+        .history_row(HistoryTable::Utterance, &old.to_string())
+        .unwrap()
+        .unwrap();
+    assert!(deleted.deleted_at.is_some());
+    let HistoryValues::Utterance(values) = &deleted.values else {
+        panic!("not an utterance")
+    };
+    assert!(values.final_text.is_none() && values.raw_text.is_none());
 }

@@ -26,10 +26,10 @@ use talkloft_store::{
     SettingsWrite, Store, UnixMillis,
 };
 use talkloft_sync::{
-    ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom, RecoveryError,
-    Refusal, ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey, SyncReport, SystemClock,
-    Transport, TransportError, check_server_url, parse_invite_link, parse_recovery_link,
-    pending_count,
+    AccountLimit, ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom,
+    RecoveryError, Refusal, ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey,
+    SyncReport, SystemClock, Transport, TransportError, check_server_url, parse_invite_link,
+    parse_recovery_link, pending_count,
 };
 use zeroize::Zeroizing;
 
@@ -420,6 +420,17 @@ pub enum SyncProblem {
     Protocol { server: u32, client: u32 },
     #[error("초대 코드나 연결 코드가 없거나, 이미 사용했거나, 만료되었습니다")]
     InvalidCode,
+    /// 계정의 저장 한도를 넘어 올리지 못했다(D-99). 받기와 지우기는 된다.
+    #[error(
+        "저장 용량 한도를 초과했습니다. 사용하지 않는 항목을 삭제하거나 서버 관리자에게 한도를 늘려 달라고 요청하세요"
+    )]
+    LimitExceeded,
+    /// 계정의 기기 수 한도를 넘어 붙지 못했다. 초대나 연결 코드는 그대로 남는다.
+    #[error("기기 수 한도를 초과했습니다. 사용하지 않는 기기를 해제한 뒤 다시 연결하세요")]
+    DeviceLimitExceeded,
+    /// 계정의 1분 요청 한도를 넘었다.
+    #[error("1분 요청 한도를 초과했습니다. 1분 뒤에 다시 시도하세요")]
+    RateLimited,
     #[error("서버 오류: {0}")]
     Server(String),
     #[error("복구 암호문구: {0}")]
@@ -474,6 +485,9 @@ impl SyncProblem {
             Self::Unreachable(_) => "unreachable",
             Self::Protocol { .. } => "protocol",
             Self::InvalidCode => "invalid_code",
+            Self::LimitExceeded => "limit_exceeded",
+            Self::DeviceLimitExceeded => "device_limit_exceeded",
+            Self::RateLimited => "rate_limited",
             Self::Server(_) => "server",
             Self::Recovery(_) => "recovery",
             Self::WrongPassphrase => "wrong_passphrase",
@@ -487,7 +501,7 @@ impl SyncProblem {
         }
     }
 
-    /// 저절로 풀리지 않아 바로 할 일로 보일 오류(해제된 기기, 판이 다름, 키가 없음, 다른 기기가 키를 바꿈).
+    /// 저절로 풀리지 않아 바로 할 일로 보일 오류(해제된 기기, 판이 다름, 키가 없음, 다른 기기가 키를 바꿈, 저장 한도를 넘음).
     pub fn needs_attention_now(&self) -> bool {
         matches!(
             self,
@@ -496,6 +510,7 @@ impl SyncProblem {
                 | Self::MissingSecret
                 | Self::StaleKey
                 | Self::KeyConflict
+                | Self::LimitExceeded
         )
     }
 }
@@ -512,6 +527,9 @@ impl From<TransportError> for SyncProblem {
             TransportError::StaleKey => Self::StaleKey,
             TransportError::KeyConflict => Self::KeyConflict,
             TransportError::NoRecoveryKey => Self::NoRecoveryKey,
+            TransportError::LimitExceeded(AccountLimit::Storage) => Self::LimitExceeded,
+            TransportError::LimitExceeded(AccountLimit::Devices) => Self::DeviceLimitExceeded,
+            TransportError::RateLimited => Self::RateLimited,
             TransportError::Server(reason) => Self::Server(reason),
         }
     }
@@ -769,6 +787,8 @@ pub(crate) struct SyncMemory {
     last_error: Option<(SyncProblem, i64)>,
     overwritten: BTreeMap<String, usize>,
     keys: KeyMemory,
+    /// 저장 한도를 넘은 계정에서 지운 행의 내용을 뺀 순번([`SyncClient::with_swept`]). 잃어도 다시 훑을 뿐이다.
+    swept: u64,
 }
 
 /// 마지막으로 보안 저장소의 키를 본 때의 것(상태가 키체인을 읽지 않게).
@@ -1089,11 +1109,14 @@ impl SyncDriver {
     fn remember<T>(&self, result: &Result<T, SyncProblem>) {
         let mut memory = self.sync_memory();
         match result {
-            Ok(_) => memory.last_error = None,
+            Ok(_) => {
+                memory.last_error = None;
+                failing::clear(&self.data_dir);
+            }
             Err(problem) => {
                 let since = match &memory.last_error {
                     Some((_, since)) => *since,
-                    None => UnixMillis::now().0,
+                    None => failing::since(&self.data_dir, UnixMillis::now().0),
                 };
                 memory.last_error = Some((problem.clone(), since));
             }
@@ -1175,7 +1198,7 @@ impl SyncDriver {
         key: &SyncKey,
         first: Option<FirstSync>,
     ) -> Result<SyncOutcome, SyncProblem> {
-        let mut client = self.client(key);
+        let mut client = self.client(key).with_swept(self.sync_memory().swept);
         let previous = self
             .read_key(SYNC_PREVIOUS_KEY_SECRET)?
             .filter(|p| p.version() < key.version());
@@ -1184,19 +1207,21 @@ impl SyncDriver {
         }
         let mut gate = SettingsGate::new(self.platform());
         let mode = first.unwrap_or_default();
-        let report = match self.history_store() {
+        let result = match self.history_store() {
             Some(mut history) => {
                 client
                     .sync_first_with_history(&mut store, &mut history, transport, &mut gate, mode)
-                    .await?
+                    .await
             }
             // 기록 몫이 꺼져 있으면 설정만 돈다. 켜져 있으면 `HistoryUnavailable` 로 끝난다.
             None => {
                 client
                     .sync_first(&mut store, transport, &mut gate, mode)
-                    .await?
+                    .await
             }
         };
+        self.sync_memory().swept = client.swept();
+        let report = result?;
         if report.resealed.is_some_and(|r| r.left == 0) {
             // 옛 키 판의 봉투를 모두 새 키로 다시 봉했다. 옛 키는 더 필요 없다.
             self.delete_secret(SYNC_PREVIOUS_KEY_SECRET)?;
@@ -1398,6 +1423,7 @@ impl SyncDriver {
         }
         talkloft_sync::reset_for_new_key(store, self.device_id(), UnixMillis::now())?;
         self.sync_memory().last_error = None;
+        failing::clear(&self.data_dir);
         tracing::info!(key_version = key.version(), "sync key recovered");
         Ok(())
     }
@@ -1452,7 +1478,8 @@ impl SyncDriver {
         status.needs_attention = status.needs_key == Some(true)
             || key_changed
             || memory.last_error.as_ref().is_some_and(|(problem, since)| {
-                let reference = status.last_synced_at.unwrap_or(*since);
+                // 받기는 되고 올리기만 실패하면 마지막으로 받은 때는 계속 새로워진다. 실패가 시작한 때보다 뒤로 보지 않는다.
+                let reference = status.last_synced_at.unwrap_or(*since).min(*since);
                 problem.needs_attention_now()
                     || UnixMillis::now().0 - reference >= SYNC_TROUBLE_AFTER_MS
             });
@@ -1585,6 +1612,7 @@ impl SyncDriver {
             return Err(error.into());
         }
         self.sync_memory().last_error = None;
+        failing::clear(&self.data_dir);
         self.note_keys();
         tracing::info!("sync connected");
         Ok(SyncConnectionInfo {
@@ -1702,8 +1730,35 @@ impl SyncDriver {
             self.delete_secret(name)?;
         }
         *self.sync_memory() = SyncMemory::default();
+        failing::clear(&self.data_dir);
         tracing::info!(revoked, "sync disconnected");
         Ok(revoked)
+    }
+}
+
+/// 이어지는 동기화 실패가 언제 시작했는지. 앱을 다시 켜도 하루를 세도록 데이터 폴더에 둔다. 실패하는 동안에만 있는 파일이고
+/// 시각 하나뿐이다. 읽거나 쓰지 못하면 이번 실행의 기억만으로 센다.
+mod failing {
+    use std::path::Path;
+
+    pub(super) const FILE: &str = "sync_failing_since";
+
+    /// 적어 둔 시작 시각. 없거나 읽을 수 없거나 미래(시계가 뒤로 감)면 `now` 를 적고 돌려준다.
+    pub(super) fn since(data_dir: &Path, now: i64) -> i64 {
+        let path = data_dir.join(FILE);
+        let stored = (std::fs::read_to_string(&path).ok())
+            .and_then(|text| text.trim().parse::<i64>().ok())
+            .filter(|at| *at <= now);
+        stored.unwrap_or_else(|| {
+            if let Err(error) = std::fs::write(&path, now.to_string()) {
+                tracing::debug!(%error, "sync failure start not written");
+            }
+            now
+        })
+    }
+
+    pub(super) fn clear(data_dir: &Path) {
+        let _ = std::fs::remove_file(data_dir.join(FILE));
     }
 }
 

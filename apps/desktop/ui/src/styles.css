@@ -4992,3 +4992,55 @@ body.settings-window {
   max-height: 240px;
   overflow: auto;
 }
+
+/* 통계: 카드와 표는 부품이 그리고, 놓는 자리와 차트만 여기서 정한다. */
+.stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.stats > .kit-header,
+.stats > .kit-filters,
+.stats .stats-charts,
+.stats > .kit-group {
+  margin: 0;
+}
+
+.stats .kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  font-size: inherit;
+}
+
+/* 버튼이 이름 줄의 높이를 늘리면 옆 카드와 값의 줄이 어긋난다. */
+.stats .kpi-label button {
+  margin-block: -8px;
+}
+
+.stats .kpi-label.quality-warn {
+  color: var(--ui-warn-text);
+}
+
+.kpi-action {
+  margin-inline-start: -12px;
+}
+
+.kpi-pop {
+  display: grid;
+  gap: 8px;
+  width: min(380px, 88vw);
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.chart-body {
+  padding: 12px 16px;
+}

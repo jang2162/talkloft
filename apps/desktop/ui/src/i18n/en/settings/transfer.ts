@@ -49,7 +49,7 @@ export const transfer = {
     title: "Export",
     hint: "Only stored values are written. Device settings keys you haven't set are written as comments with their defaults.",
     pick: "Choose Folder and Export",
-    conflict: " already has files with the same names. Overwrite them?",
+    overwriteConfirm: "Overwrite files with the same names?",
     overwrite: "Overwrite",
     cancel: "Cancel",
     wrote: (files: string) => `: wrote ${files}`,

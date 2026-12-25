@@ -1,3 +1,25 @@
+import {
+  Button,
+  Card,
+  CardBody,
+  Cell,
+  Code,
+  Column,
+  Heading,
+  IconButton as UiIconButton,
+  Link,
+  NativeSelect,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Row as TableRow,
+  Stat,
+  Table,
+  TableBody,
+  TableHeader,
+  Text,
+  TextInput,
+} from "@develma/ui";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commands, events, ROUTES, type StatsRange } from "../bindings";
 import { appLabel, appNameMap, commandErrorText } from "../format";
@@ -5,7 +27,6 @@ import { formatNumber, t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import { historyRowRoute, statsToHistoryRoute } from "./historyLogic";
 import { hrefOf } from "./logic";
-import { Badge, Empty, ErrorState, Loading } from "./shared";
 import {
   afterTypingSave,
   barsDescription,
@@ -43,7 +64,8 @@ import {
   unmeasuredNote,
   weekdays,
 } from "./statsLogic";
-import { CommitInput, Group, Icon, IconButton, Row, Split } from "./ui";
+import { Icon } from "../Icon";
+import { Badge, Callout, CommitInput, Empty, ErrorState, Group, Header, Hint, IconButton, Loading, Row, Rows, Split } from "./uikit";
 import { useRowResults, useScreen } from "./useScreen";
 
 const tx = () => t().stats;
@@ -110,41 +132,39 @@ export function Stats() {
 
   return (
     <section className="stats">
-      <div className="page-head">
-        <h1>{tx().title}</h1>
-        <div className="page-head-tools" role="group" aria-label={tx().tools}>
-          <Split label={tx().period} value={choice} onChange={setChoice} options={rangeChoices()} />
-          <select aria-label={tx().profile} value={profile} onChange={(e) => setProfile(e.target.value)}>
-            <option value="">{tx().anyProfile}</option>
-            {options.profiles
-              .filter((p): p is string => p != null)
-              .map((p) => (
-                <option key={p} value={p}>
-                  {names.profile(p)}
-                </option>
-              ))}
-          </select>
-          <select aria-label={tx().app} value={app} onChange={(e) => setApp(e.target.value)}>
-            <option value="">{tx().anyApp}</option>
-            {options.apps
-              .filter((a): a is string => a != null)
-              .map((a) => (
-                <option key={a} value={a}>
-                  {names.app(a)}
-                </option>
-              ))}
-          </select>
-        </div>
+      <Header title={tx().title} />
+      <div className="kit-filters" role="group" aria-label={tx().tools}>
+        <Split label={tx().period} value={choice} onChange={setChoice} options={rangeChoices()} />
+        <NativeSelect aria-label={tx().profile} value={profile} onChange={(e) => setProfile(e.target.value)}>
+          <option value="">{tx().anyProfile}</option>
+          {options.profiles
+            .filter((p): p is string => p != null)
+            .map((p) => (
+              <option key={p} value={p}>
+                {names.profile(p)}
+              </option>
+            ))}
+        </NativeSelect>
+        <NativeSelect aria-label={tx().app} value={app} onChange={(e) => setApp(e.target.value)}>
+          <option value="">{tx().anyApp}</option>
+          {options.apps
+            .filter((a): a is string => a != null)
+            .map((a) => (
+              <option key={a} value={a}>
+                {names.app(a)}
+              </option>
+            ))}
+        </NativeSelect>
       </div>
       {choice === "custom" && (
-        <p className="date-range">
-          <input type="date" aria-label={tx().from} value={from} onChange={(e) => setFrom(e.target.value)} />
+        <div className="kit-filters date-range">
+          <TextInput type="date" aria-label={tx().from} value={from} onChange={(e) => setFrom(e.target.value)} />
           ~
-          <input type="date" aria-label={tx().to} value={to} onChange={(e) => setTo(e.target.value)} />
-        </p>
+          <TextInput type="date" aria-label={tx().to} value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
       )}
 
-      {!range && <p className="callout tone-info">{tx().pickRange}</p>}
+      {!range && <Callout tone="info">{tx().pickRange}</Callout>}
       {range && load.state === "loading" && <Loading label={tx().loading} />}
       {range && load.state === "error" && <ErrorState message={load.message} onRetry={read} />}
       {range && load.state === "ready" && (
@@ -177,9 +197,7 @@ function Report({
   const p = report.previous?.summary;
   if (report.stability.utterances === 0) {
     return (
-      <Empty title={tx().emptyTitle}>
-        <p>{tx().emptyBody}</p>
-      </Empty>
+<Empty title={tx().emptyTitle}>{tx().emptyBody}</Empty>
     );
   }
   const profiles = Array.from(new Set(report.daily.flatMap((d) => d.by_profile.map((x) => x.profile_id))));
@@ -210,7 +228,7 @@ function Report({
           })()}
         />
       </div>
-      {p && previousLabel(choice) && <p className="hint">{previousLabel(choice)}</p>}
+      {p && previousLabel(choice) && <Hint>{previousLabel(choice)}</Hint>}
 
       <div className="stats-charts">
         <ChartCard title={tx().charts.daily} hint={tx().charts.dailyHint}>
@@ -222,7 +240,7 @@ function Report({
       </div>
 
       <Group title={tx().charts.hours}>
-        <div className="chart-card">
+        <div className="chart-body">
           <Heatmap cells={report.pattern.heatmap} />
         </div>
       </Group>
@@ -231,26 +249,35 @@ function Report({
         title={tx().quality.title}
         bare
         action={
-          <a href={hrefOf(historyLink)}>
-            {tx().quality.seeHistory} <Icon name="chev" className="inline-icon" />
-          </a>
+          <Link href={hrefOf(historyLink)}>
+            {tx().quality.seeHistory}
+          </Link>
         }
       >
         <div className="quality-tiles">
-          {qualityTiles(report).map((t) => (
-            <div key={t.key} className={t.warn ? "quality-tile warn" : "quality-tile"} title={t.title}>
-              <small>
-                {t.warn && <Icon name="alert" />}
-                {t.label}
-              </small>
-              <span className="quality-value">{t.value}</span>
-              {t.detail && <small className="quality-detail">{t.detail}</small>}
-            </div>
+          {qualityTiles(report).map((tile) => (
+            <Card key={tile.key} title={tile.title}>
+              <CardBody>
+                <Stat
+                  size="sm"
+                  label={
+                    <span className={tile.warn ? "kpi-label quality-warn" : "kpi-label"}>
+                      {tile.warn && <Icon name="alert" />}
+                      {tile.label}
+                    </span>
+                  }
+                  value={tile.value}
+                >
+                  {tile.detail}
+                </Stat>
+              </CardBody>
+            </Card>
           ))}
         </div>
-        <div className="chart-card">
-          <Lines
-            title={tx().quality.rates}
+        <Card>
+          <CardBody>
+            <Lines
+              title={tx().quality.rates}
             days={report.daily}
             series={[
               { label: tx().quality.rateCorrected, values: report.daily.map((d) => d.correction_rate), color: "var(--chart-1)" },
@@ -261,83 +288,80 @@ function Report({
             format={(v) => percentText(v)}
             tick={(v) => `${Math.round(v * 100)}%`}
           />
-        </div>
+          </CardBody>
+        </Card>
         <ToneHints report={report} names={names} />
       </Group>
 
-      <Group title={tx().table.title} hint={tx().table.hint}>
-        <table className="stats-table">
-          <thead>
-            <tr>
-              <th>{tx().table.app}</th>
-              <th>{tx().table.profile}</th>
-              <th className="num">{tx().table.count}</th>
-              <th className="num">{tx().table.chars}</th>
-              <th className="num">{tx().table.corrected}</th>
-              <th className="num">{tx().table.latency}</th>
-            </tr>
-          </thead>
-          <tbody>
+      <Group title={tx().table.title} hint={tx().table.hint} bare>
+        <Table aria-label={tx().table.title}>
+          <TableHeader>
+            <Column isRowHeader>{tx().table.app}</Column>
+            <Column>{tx().table.profile}</Column>
+            <Column align="end">{tx().table.count}</Column>
+            <Column align="end">{tx().table.chars}</Column>
+            <Column align="end">{tx().table.corrected}</Column>
+            <Column align="end">{tx().table.latency}</Column>
+          </TableHeader>
+          <TableBody>
             {report.by_app_profile.map((row) => (
-              <tr key={`${row.app_id}/${row.profile_id}`} className="linked">
-                <td>
-                  <a href={hrefOf(historyRowRoute(row.app_id, row.profile_id))}>{names.app(row.app_id)}</a>
-                </td>
-                <td>{names.profile(row.profile_id)}</td>
-                <td className="num">{formatNumber(row.dictations)}</td>
-                <td className="num">{formatNumber(row.chars)}</td>
-                <td className="num">{percentText(row.correction_rate)}</td>
-                <td className="num">{msText(row.latency_avg_ms)}</td>
-              </tr>
+              <TableRow key={`${row.app_id}/${row.profile_id}`} id={`${row.app_id}/${row.profile_id}`}>
+                <Cell nowrap>
+                  <Link href={hrefOf(historyRowRoute(row.app_id, row.profile_id))}>{names.app(row.app_id)}</Link>
+                </Cell>
+                <Cell nowrap>{names.profile(row.profile_id)}</Cell>
+                <Cell align="end">{formatNumber(row.dictations)}</Cell>
+                <Cell align="end">{formatNumber(row.chars)}</Cell>
+                <Cell align="end">{percentText(row.correction_rate)}</Cell>
+                <Cell align="end">{msText(row.latency_avg_ms)}</Cell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </Group>
 
-      <Group title={tx().cost.title}>
+      <Group title={tx().cost.title} bare>
         {report.cost.providers.length === 0 ? (
-          <p className="group-empty">{tx().cost.none}</p>
+          <Hint>{tx().cost.none}</Hint>
         ) : (
-          <table className="stats-table">
-            <thead>
-              <tr>
-                <th>{tx().cost.provider}</th>
-                <th>{tx().cost.model}</th>
-                <th className="num">{tx().cost.input}</th>
-                <th className="num">{tx().cost.output}</th>
-                <th className="num">{tx().cost.cost}</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table aria-label={tx().cost.title}>
+            <TableHeader>
+              <Column isRowHeader>{tx().cost.provider}</Column>
+              <Column>{tx().cost.model}</Column>
+              <Column align="end">{tx().cost.input}</Column>
+              <Column align="end">{tx().cost.output}</Column>
+              <Column align="end">{tx().cost.cost}</Column>
+            </TableHeader>
+            <TableBody>
               {report.cost.providers.map((c) => (
-                <tr key={`${c.provider}/${c.model}`}>
-                  <td>{c.provider}</td>
-                  <td>{c.model ?? "–"}</td>
-                  <td className="num">{formatNumber(c.input_tokens)}</td>
-                  <td className="num">{formatNumber(c.output_tokens)}</td>
-                  <td className="num">
+                <TableRow key={`${c.provider}/${c.model}`} id={`${c.provider}/${c.model}`}>
+                  <Cell nowrap>{c.provider}</Cell>
+                  <Cell nowrap>{c.model ?? "–"}</Cell>
+                  <Cell align="end">{formatNumber(c.input_tokens)}</Cell>
+                  <Cell align="end">{formatNumber(c.output_tokens)}</Cell>
+                  <Cell align="end" nowrap>
                     {c.cost == null ? <Badge tone="info">{tx().cost.noPrice}</Badge> : moneyText([{ currency: c.currency, amount: c.cost }])}
-                    {c.missing_tokens > 0 && <span className="hint">{tx().cost.missingTokens(c.missing_tokens)}</span>}
-                  </td>
-                </tr>
+                    {c.missing_tokens > 0 && <Hint>{tx().cost.missingTokens(c.missing_tokens).trim()}</Hint>}
+                  </Cell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
       </Group>
-      <p className="hint">
+      <Hint>
         {tx().cost.pricesBefore}
-        <a href={hrefOf(ROUTES.transfer)}>{tx().cost.pricesLink}</a>
+        <Link href={hrefOf(ROUTES.transfer)}>{tx().cost.pricesLink}</Link>
         {tx().cost.pricesMiddle}
-        <code>stats.prices</code>
+        <Code size="sm">stats.prices</Code>
         {tx().cost.pricesKeysBefore}
-        <code>input_per_mtok</code>
+        <Code size="sm">input_per_mtok</Code>
         {tx().cost.pricesKeysJoin}
-        <code>output_per_mtok</code>
+        <Code size="sm">output_per_mtok</Code>
         {tx().cost.pricesKeysAfter}
-      </p>
+      </Hint>
 
-      <p className="hint">{tx().timezone(report.period.timezone)}</p>
+      <Hint>{tx().timezone(report.period.timezone)}</Hint>
     </>
   );
 }
@@ -358,18 +382,31 @@ function Kpi({
   below?: ReactNode;
 }) {
   return (
-    <div className="kpi">
-      <span className="kpi-label">
-        {label}
-        {info}
-      </span>
-      <span className="kpi-value">
-        {value}
-        {unit && <span className="kpi-unit">{unit}</span>}
-      </span>
-      {delta && <span className={`kpi-delta tone-text tone-${delta.tone}`}>{delta.text}</span>}
-      {below}
-    </div>
+    <Card className="kpi">
+      <CardBody>
+        <Stat
+          label={
+            <span className="kpi-label">
+              {label}
+              {info}
+            </span>
+          }
+          value={
+            <>
+              {value}
+              {unit && (
+                <Text size="sm" color="muted" weight="regular">
+                  {unit}
+                </Text>
+              )}
+            </>
+          }
+          change={delta?.text}
+          trendColor={delta?.tone === "ok" ? "success" : delta?.tone === "warn" ? "warn" : "default"}
+        />
+        {below}
+      </CardBody>
+    </Card>
   );
 }
 
@@ -380,18 +417,8 @@ function Kpi({
 function SavedKpi({ report, previous, onSaved }: { report: StatsReport; previous: number | undefined; onSaved: () => void }) {
   const screen = useScreen();
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
   const s = report.saved;
   const typing = screen.load.state === "ready" ? screen.load.data.typing_cpm : null;
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
 
   const openTyping = () => {
     setOpen(true);
@@ -399,52 +426,35 @@ function SavedKpi({ report, previous, onSaved }: { report: StatsReport; previous
   };
 
   return (
-    <div
-      className="kpi-wrap"
-      ref={root}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && open) {
-          e.stopPropagation();
-          setOpen(false);
-        }
-      }}
-    >
-      <Kpi
-        label={tx().kpi.saved}
-        value={durationText(report.summary.saved_ms)}
-        delta={deltaText(report.summary.saved_ms, previous, durationText)}
-        info={
-          <button
-            type="button"
-            className="icon-button kpi-info"
-            aria-label={tx().kpi.savedInfo}
-            title={tx().kpi.savedInfo}
-            aria-expanded={open}
-            aria-controls="saved-detail"
-            onClick={() => setOpen((v) => !v)}
-          >
-            <Icon name="info" />
-          </button>
-        }
-        below={
-          typing && typingHint(typing.origin) ? (
-            <button type="button" className="link-button" onClick={openTyping}>
-              {tx().kpi.measureTyping} <Icon name="chev" className="inline-icon" />
-            </button>
-          ) : null
-        }
-      />
-      {open && (
-        <div className="kpi-pop" id="saved-detail" role="dialog" aria-label={tx().kpi.saved}>
-          <div className="kpi-pop-head">
-            <b>{tx().kpi.savedTitle}</b>
-            <IconButton icon="x" label={tx().kpi.close} onClick={() => setOpen(false)} />
-          </div>
-          <SavedBreakdown saved={s} />
-          {typing && <TypingSpeedRow typing={typing} save={screen.save} onSaved={onSaved} />}
-        </div>
-      )}
-    </div>
+    <Kpi
+      label={tx().kpi.saved}
+      value={durationText(report.summary.saved_ms)}
+      delta={deltaText(report.summary.saved_ms, previous, durationText)}
+      info={
+        <Popover isOpen={open} onOpenChange={setOpen}>
+          <PopoverTrigger>
+            <UiIconButton size="sm" icon={<Icon name="info" />} label={tx().kpi.savedInfo} />
+          </PopoverTrigger>
+          <PopoverContent aria-label={tx().kpi.saved} className="kpi-pop">
+            <div className="kit-group-head">
+              <Heading level={2} size="title">
+                {tx().kpi.savedTitle}
+              </Heading>
+              <IconButton icon="x" label={tx().kpi.close} onClick={() => setOpen(false)} />
+            </div>
+            <SavedBreakdown saved={s} />
+            {typing && <TypingSpeedRow typing={typing} save={screen.save} onSaved={onSaved} />}
+          </PopoverContent>
+        </Popover>
+      }
+      below={
+        typing && typingHint(typing.origin) ? (
+          <Button size="sm" buttonStyle="plain" className="kpi-action" onClick={openTyping}>
+            {tx().kpi.measureTyping}
+          </Button>
+        ) : null
+      }
+    />
   );
 }
 
@@ -453,8 +463,8 @@ export function SavedBreakdown({ saved: s }: { saved: StatsReport["saved"] }) {
   const note = unmeasuredNote(s.unmeasured);
   return (
     <>
-      <p className="formula">{tx().kpi.formula(s.formula)}</p>
-      {note && <p className="formula">{note}</p>}
+      <Hint>{tx().kpi.formula(s.formula)}</Hint>
+      {note && <Hint>{note}</Hint>}
       <dl className="saved-items">
         <dt>{tx().kpi.typed}</dt>
         <dd>{durationText(s.typing_ms)}</dd>
@@ -509,7 +519,7 @@ function TypingSpeedRow({
     });
   };
   return (
-    <div className="group">
+    <Rows>
       <Row
         label={<label htmlFor="typing-cpm">{tx().typing.label}</label>}
         hint={typingHint(typing.origin) ? tx().typing.hint(typing.value) : undefined}
@@ -527,18 +537,23 @@ function TypingSpeedRow({
         />
         <span className="unit">{tx().typing.unit}</span>
       </Row>
-    </div>
+    </Rows>
   );
 }
 
 function ChartCard({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
-    <section className="chart-card">
-      <h2>
-        {title} <small>{hint}</small>
-      </h2>
-      {children}
-    </section>
+    <Card>
+      <CardBody>
+        <div className="chart-head">
+          <Heading level={2} size="title">
+            {title}
+          </Heading>
+          <Hint>{hint}</Hint>
+        </div>
+        {children}
+      </CardBody>
+    </Card>
   );
 }
 
@@ -651,9 +666,9 @@ function SpeedLines({ report }: { report: StatsReport }) {
         tick={(v) => (v === 0 ? "0" : v >= 1000 ? tx().charts.tickSeconds(v / 1000) : `${v}ms`)}
         legendValues={[report.speed.latency_ms.p50, report.speed.latency_ms.p90]}
       />
-      <p className="hint" title={tx().charts.speedTail}>
-        {tx().charts.speedSummary(msText(report.speed.stt_tail_ms.p50), msText(report.speed.llm_ms.p50))}
-      </p>
+      <div title={tx().charts.speedTail}>
+        <Hint>{tx().charts.speedSummary(msText(report.speed.stt_tail_ms.p50), msText(report.speed.llm_ms.p50))}</Hint>
+      </div>
     </>
   );
 }
@@ -805,22 +820,22 @@ function ToneHints({ report, names }: { report: StatsReport; names: Names }) {
   const hints = toneHints(report.quality.profiles);
   if (hints.length === 0) return null;
   return (
-    <div className="callout tone-warn" role="status">
-      <p>{tx().tone.intro}</p>
-      <ul>
+    <Callout tone="warn" live>
+      <p className="kit-line">{tx().tone.intro}</p>
+      <ul className="kit-bullets">
         {hints.map((h) => (
           <li key={h.profile_id}>
-            <strong>{names.profile(h.profile_id)}</strong>: {tx().tone.count(h.tone_changed, h.tone_checked, percentText(h.tone_change_rate))} —{" "}
-            <code>{toneCommand(h.profile_id)}</code>
+            <strong>{names.profile(h.profile_id)}</strong>: {tx().tone.count(h.tone_changed, h.tone_checked, percentText(h.tone_change_rate))}.{" "}
+            <Code size="sm">{toneCommand(h.profile_id)}</Code>
           </li>
         ))}
       </ul>
-      <p>
+      <p className="kit-line">
         {tx().tone.mcpBefore}
-        <code>list_traces</code>
+        <Code size="sm">list_traces</Code>
         {tx().tone.mcpAfter}
       </p>
-    </div>
+    </Callout>
   );
 }
 

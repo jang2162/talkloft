@@ -53,7 +53,7 @@ export const transfer = {
     title: "내보내기",
     hint: "저장된 값만 내보냅니다. 설정하지 않은 값은 기본값을 주석으로 적습니다.",
     pick: "폴더 선택 후 내보내기",
-    conflict: "에 이름이 같은 파일이 있습니다. 덮어쓸까요?",
+    overwriteConfirm: "이름이 같은 파일을 덮어쓸까요?",
     overwrite: "덮어쓰기",
     cancel: "취소",
     wrote: (files: string) => `에 저장했습니다: ${files}`,

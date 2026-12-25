@@ -1,11 +1,11 @@
+import { Button, CodeBlock, Text } from "@develma/ui";
 import { useEffect, useState } from "react";
 import { type AboutView, commands, events, type NoticeId, type UpdateView } from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
 import { loadNotices } from "./aboutLogic";
 import { savedMessage } from "./screen";
-import { ErrorState, Header, Loading } from "./shared";
-import { Group, Row, Switch } from "./ui";
+import { ErrorState, Group, Header, Hint, Loading, Row, Switch, ToneText } from "./uikit";
 import { checkDisabled, lastCheckedText, restartPrompt, updateStatus } from "./updateLogic";
 
 /**
@@ -83,38 +83,34 @@ export function UpdatesBody({ view, onChanged }: { view: UpdateView; onChanged: 
   };
   return (
     <Group title={text.title}>
-      <Row label={text.current}>
-        <strong>{view.current_version}</strong>
-      </Row>
+      <Row label={text.current}>{view.current_version}</Row>
       <Row
         label={text.lastChecked}
         hint={lastCheckedText(view.last_checked_ms)}
         below={
-          <>
-            <p className={`tone-text tone-${status.tone}`} role={status.tone === "error" ? "alert" : "status"}>
+          <div className="kit-below">
+            <ToneText tone={status.tone} live>
               {status.text}
-            </p>
-            {prompt === "waiting" && <p className="hint">{text.restartWaiting}</p>}
+            </ToneText>
+            {prompt === "waiting" && <Hint>{text.restartWaiting}</Hint>}
             {error && (
-              <p className="tone-text tone-error" role="alert">
+              <ToneText tone="error" live>
                 {error}
-              </p>
+              </ToneText>
             )}
-          </>
+          </div>
         }
       >
         {prompt === "offer" ? (
-          <button type="button" onClick={restart}>
-            {text.restart}
-          </button>
+          <Button onClick={restart}>{text.restart}</Button>
         ) : (
-          <button type="button" className="secondary" disabled={checkDisabled(view.phase)} onClick={check}>
+          <Button color="neutral" disabled={checkDisabled(view.phase)} onClick={check}>
             {view.phase.kind === "checking" ? text.checking : text.check}
-          </button>
+          </Button>
         )}
       </Row>
       <Row label={text.auto} hint={text.autoHint}>
-        <Switch label={text.auto} checked={view.auto_check} onChange={toggle} />
+        <Switch hideLabel label={text.auto} checked={view.auto_check} onChange={toggle} />
       </Row>
     </Group>
   );
@@ -125,9 +121,9 @@ export function AboutBody({ view }: { view: AboutView }) {
   const text = t().about;
   return (
     <>
-      <p>
-        <strong>{text.version(view.version)}</strong>
-      </p>
+      <Text as="p" weight="semibold" className="kit-top">
+        {text.version(view.version)}
+      </Text>
       <Group>
         <NoticesRow ids={view.notices} />
       </Group>
@@ -136,10 +132,7 @@ export function AboutBody({ view }: { view: AboutView }) {
 }
 
 export type NoticesBody =
-  | { state: "closed" }
-  | { state: "loading" }
-  | { state: "open"; text: string }
-  | { state: "error"; message: string };
+  { state: "closed" } | { state: "loading" } | { state: "open"; text: string } | { state: "error"; message: string };
 
 /** 「보기」를 누르면 고지 다섯 개를 한 번에 읽어 차례대로 한 칸에 펼친다(`loadNotices`). */
 function NoticesRow({ ids }: { ids: NoticeId[] }) {
@@ -162,19 +155,23 @@ export function NoticesRowView({ body, onOpen, onClose }: { body: NoticesBody; o
       label={text.licenses}
       below={
         body.state === "loading" ? (
-          <Loading label={text.loading} />
+          <div className="kit-below">
+            <Loading label={text.loading} />
+          </div>
         ) : body.state === "error" ? (
-          <ErrorState message={body.message} onRetry={onOpen} />
+          <div className="kit-below">
+            <ErrorState message={body.message} onRetry={onOpen} />
+          </div>
         ) : body.state === "open" ? (
-          <pre className="notice-text" tabIndex={0}>
+          <CodeBlock className="notice-text" tabIndex={0}>
             {body.text}
-          </pre>
+          </CodeBlock>
         ) : null
       }
     >
-      <button type="button" className="secondary" aria-expanded={shown} onClick={shown ? onClose : onOpen}>
+      <Button color="neutral" aria-expanded={shown} onClick={shown ? onClose : onOpen}>
         {shown ? text.hide : text.show}
-      </button>
+      </Button>
     </Row>
   );
 }

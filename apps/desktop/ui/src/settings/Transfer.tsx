@@ -1,17 +1,11 @@
+import { Button, Checkbox, Code, CodeBlock, List, ListItem, Radio, RadioGroup } from "@develma/ui";
 import { useCallback, useEffect, useState } from "react";
-import {
-  type ChangeView,
-  commands,
-  events,
-  type ExportPlan,
-  type PartView,
-  type UndoPreview,
-} from "../bindings";
+import { type ChangeView, commands, events, type ExportPlan, type PartView, type UndoPreview } from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { changeSourceLabel, exportConflicts, fieldErrorMessage, partLabel, previewSummary } from "./screen";
-import { Empty, ErrorState, Header, Loading } from "./shared";
+import { Actions, Ask, Callout, Empty, ErrorState, Group, Header, Loading } from "./uikit";
 import { importCleared, importModeChanged, importPrepared, importStart, type ImportState, importToken } from "./transferLogic";
 import { SaveNote, type SaveResult } from "./useScreen";
 
@@ -49,12 +43,12 @@ function PreviewList({ parts }: { parts: PartView[] }) {
         return (
           <li key={part.part}>
             <p className="preview-title">
-              {summary.title} <span className="hint">{summary.counts}</span>
+              {summary.title} <span className="kit-hint">{summary.counts}</span>
             </p>
             {summary.lines.map((line) => (
               <p key={line.label} className="preview-line">
                 <span className="preview-label">{line.label}</span>
-                {line.items.length > 0 && <code>{line.items.join(", ")}</code>}
+                {line.items.length > 0 && <Code>{line.items.join(", ")}</Code>}
               </p>
             ))}
           </li>
@@ -106,59 +100,54 @@ function ImportPanel({ onWritten }: { onWritten: () => void }) {
   const preview = state.preview;
   const token = importToken(state);
   return (
-    <>
-      <h2>{text.title}</h2>
-      <div className="segmented" role="radiogroup" aria-label={text.mode}>
-        <label className="check">
-          <input type="radio" name="import-mode" checked={!state.merge} onChange={() => setMode(false)} />
-          {text.replace}
-        </label>
-        <label className="check">
-          <input type="radio" name="import-mode" checked={state.merge} onChange={() => setMode(true)} />
-          {text.merge}
-        </label>
-      </div>
-      <div className="actions">
-        <button type="button" disabled={busy} onClick={() => pick(false)}>
+    <Group bare title={text.title}>
+      <RadioGroup aria-label={text.mode} value={state.merge ? "merge" : "replace"} onChange={(mode) => setMode(mode === "merge")}>
+        <Radio value="replace">{text.replace}</Radio>
+        <Radio value="merge">{text.merge}</Radio>
+      </RadioGroup>
+      <Actions>
+        <Button disabled={busy} onClick={() => pick(false)}>
           {text.pickFile}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => pick(true)}>
+        </Button>
+        <Button color="neutral" disabled={busy} onClick={() => pick(true)}>
           {text.pickFolder}
-        </button>
-      </div>
+        </Button>
+      </Actions>
       {problem && (
-        <div className="callout tone-error" role="alert">
-          <p>{text.rejected}</p>
-          <pre>{problem.join("\n")}</pre>
-        </div>
+        <Callout tone="error" live details={problem}>
+          {text.rejected}
+        </Callout>
       )}
       {state.repick && (
-        <div className="callout tone-warn" role="status">
-          <p>{text.modeChanged}</p>
-          <div className="actions">
-            <button type="button" disabled={busy} onClick={() => pick(state.repick?.folder ?? false)}>
+        <Callout
+          tone="warn"
+          live
+          action={
+            <Button disabled={busy} onClick={() => pick(state.repick?.folder ?? false)}>
               {state.repick.folder ? text.repickFolder : text.repickFile}
-            </button>
-          </div>
-        </div>
+            </Button>
+          }
+        >
+          {text.modeChanged}
+        </Callout>
       )}
       {preview && token != null && (
-        <div className="callout tone-info">
-          <p>{text.preview}</p>
+        <div className="kit-panel">
+          <p className="kit-line">{text.preview}</p>
           <PreviewList parts={preview.data.parts} />
-          {preview.data.warnings.length > 0 && <pre className="tone-text tone-warn">{preview.data.warnings.join("\n")}</pre>}
-          <div className="actions">
-            <button type="button" disabled={busy} onClick={() => confirm(token)}>
+          {preview.data.warnings.length > 0 && <Callout tone="warn" details={preview.data.warnings} />}
+          <Actions>
+            <Button disabled={busy} onClick={() => confirm(token)}>
               {text.confirm}
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setState(importCleared)}>
+            </Button>
+            <Button color="neutral" disabled={busy} onClick={() => setState(importCleared)}>
               {text.cancel}
-            </button>
-          </div>
+            </Button>
+          </Actions>
         </div>
       )}
       <SaveNote result={result} />
-    </>
+    </Group>
   );
 }
 
@@ -196,53 +185,48 @@ function ExportPanel() {
 
   const text = t().transfer.export;
   return (
-    <>
-      <h2>{text.title}</h2>
-      <p className="hint">{text.hint}</p>
+    <Group bare title={text.title} hint={text.hint}>
       <div className="part-checks">
         {PART_NAMES.map((name) => (
-          <label key={name} className="check">
-            <input type="checkbox" checked={parts.includes(name)} onChange={(e) => toggle(name, e.target.checked)} />
+          <Checkbox key={name} isSelected={parts.includes(name)} onChange={(on) => toggle(name, on)}>
             {partLabel(name)}
-          </label>
+          </Checkbox>
         ))}
       </div>
-      <div className="actions">
-        <button type="button" disabled={busy || parts.length === 0} onClick={pick}>
+      <Actions>
+        <Button disabled={busy || parts.length === 0} onClick={pick}>
           {text.pick}
-        </button>
-      </div>
-      {plan && (
-        <div className="callout tone-warn" role="alert">
-          <p>
-            <code>{plan.folder}</code>
-            {text.conflict}
-          </p>
-          <pre>{exportConflicts(plan).join("\n")}</pre>
-          <div className="actions">
-            <button type="button" disabled={busy} onClick={() => write(plan, exportConflicts(plan))}>
-              {text.overwrite}
-            </button>
-            <button type="button" className="secondary" disabled={busy} onClick={() => setPlan(null)}>
-              {text.cancel}
-            </button>
-          </div>
-        </div>
-      )}
+        </Button>
+      </Actions>
+      <Ask
+        isOpen={plan != null}
+        message={text.overwriteConfirm}
+        confirm={text.overwrite}
+        busy={busy}
+        onConfirm={() => plan && write(plan, exportConflicts(plan))}
+        onClose={() => setPlan(null)}
+      >
+        {plan && (
+          <>
+            <Code>{plan.folder}</Code>
+            <CodeBlock>{exportConflicts(plan).join("\n")}</CodeBlock>
+          </>
+        )}
+      </Ask>
       {done && (
-        <p className="callout tone-ok" role="status">
+        <Callout tone="ok" live>
           {done.files.length ? (
             <>
-              <code>{done.folder}</code>
+              <Code>{done.folder}</Code>
               {text.wrote(done.files.join(", "))}
             </>
           ) : (
             text.nothing
           )}
-        </p>
+        </Callout>
       )}
       {error && <ErrorState message={error} />}
-    </>
+    </Group>
   );
 }
 
@@ -280,55 +264,59 @@ export function HistoryPanel({
 
   const text = t().transfer.changes;
   return (
-    <>
-      <h2>{text.title}</h2>
-      <p className="hint">{text.hint}</p>
+    <Group bare title={text.title} hint={text.hint}>
       {history.state === "loading" && <Loading label={text.loading} />}
       {history.state === "error" && <ErrorState message={history.message} onRetry={onRetry} />}
       {history.state === "ready" &&
         (history.data.length === 0 ? (
           <Empty title={text.empty} />
         ) : (
-          <ul className="changes">
+          <List divider className="kit-box">
             {history.data.map((change) => (
-              <li key={change.id}>
-                <span className="change-when">{change.at_local}</span>
-                <span>{changeSourceLabel(change.source)}</span>
-                <span className="hint">{change.kinds.map(partLabel).join(", ")}</span>
-                <button type="button" className="secondary" onClick={() => show(change.id)}>
-                  {text.undo}
-                </button>
-              </li>
+              <ListItem
+                key={change.id}
+                title={changeSourceLabel(change.source)}
+                action={
+                  <Button
+                    size="sm"
+                    color="neutral"
+                    aria-label={`${text.undo}: ${change.at_local}`}
+                    onClick={() => show(change.id)}
+                  >
+                    {text.undo}
+                  </Button>
+                }
+              >
+                {change.at_local} · {change.kinds.map(partLabel).join(", ")}
+              </ListItem>
             ))}
-          </ul>
+          </List>
         ))}
       {undo && (
-        <div className={`callout ${undo.errors.length ? "tone-error" : "tone-info"}`} role="alert">
-          <p>{text.undoPreview(undo.change.at_local, changeSourceLabel(undo.change.source))}</p>
+        <div className="kit-panel" role="alert">
+          <p className="kit-line">{text.undoPreview(undo.change.at_local, changeSourceLabel(undo.change.source))}</p>
           <PreviewList parts={undo.parts} />
           {undo.errors.length > 0 ? (
-            <>
-              <p>{text.undoBlocked}</p>
-              <pre>{undo.errors.join("\n")}</pre>
-            </>
+            <Callout tone="error" details={undo.errors}>
+              {text.undoBlocked}
+            </Callout>
           ) : (
-            undo.warnings.length > 0 && <pre className="tone-text tone-warn">{undo.warnings.join("\n")}</pre>
+            undo.warnings.length > 0 && <Callout tone="warn" details={undo.warnings} />
           )}
-          <div className="actions">
+          <Actions>
             {undo.errors.length === 0 && (
-              <button type="button" disabled={busy} onClick={() => confirm(undo.token)}>
+              <Button disabled={busy} onClick={() => confirm(undo.token)}>
                 {text.undo}
-              </button>
+              </Button>
             )}
-            <button type="button" className="secondary" disabled={busy} onClick={() => setUndo(null)}>
+            <Button color="neutral" disabled={busy} onClick={() => setUndo(null)}>
               {text.close}
-
-            </button>
-          </div>
+            </Button>
+          </Actions>
         </div>
       )}
       <SaveNote result={result} />
       {error && <ErrorState message={error} />}
-    </>
+    </Group>
   );
 }

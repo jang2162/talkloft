@@ -286,7 +286,7 @@ pub fn write_agent_apply(
                 .collect();
             if !outside.is_empty() {
                 return Err(WriteError::Rejected(format!(
-                    "에이전트 제안은 사용자 층만 바꿉니다. 사용자 층 밖 항목({})은 저장하지 않습니다",
+                    "에이전트 제안은 사용자 층만 변경합니다. 사용자 층 밖 항목({})은 저장하지 않습니다",
                     outside.join(", ")
                 )));
             }
@@ -326,7 +326,7 @@ pub fn write_playground(
                 .collect();
             if !outside.is_empty() {
                 return Err(WriteError::Rejected(format!(
-                    "플레이그라운드 저장은 프로필·공통 지침·사전만 바꿉니다. 그 밖의 항목({})은 저장하지 않습니다",
+                    "플레이그라운드 저장은 프로필·공통 지침·사전만 변경합니다. 그 밖의 항목({})은 저장하지 않습니다",
                     outside.join(", ")
                 )));
             }
@@ -900,9 +900,9 @@ pub struct Recovered {
 #[derive(Debug, thiserror::Error)]
 pub enum RecoverError {
     /// 가져올 파일이 검증에 실패했다. 아무것도 옮기지 않았다.
-    #[error("가져올 설정이 검증에 실패해 아무것도 옮기지 않았습니다:\n{0}")]
+    #[error("가져올 설정이 검증에 실패해 아무것도 변경하지 않았습니다:\n{0}")]
     Import(Diagnostics),
-    #[error("읽지 못한 설정 DB를 옆으로 옮기지 못했습니다: {0}")]
+    #[error("읽지 못한 설정 DB 파일의 이름을 바꾸지 못했습니다: {0}")]
     Move(talkloft_store::Error),
     #[error(transparent)]
     Open(Unreadable),

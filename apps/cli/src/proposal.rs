@@ -47,14 +47,14 @@ const ANSWER_TRAP_CATEGORY: &str = "ai_coding_question";
 /// 제안을 만드는 명령의 공통 인자.
 #[derive(Args, Clone)]
 pub struct ProposeOptions {
-    /// 회귀 확인에 다시 돌릴 트레이스: `compare --traces` 와 같은 문법. 빈 문자열(기본)은 최근 20개
+    /// 회귀 확인에 다시 실행할 트레이스: `compare --traces`와 같은 문법. 빈 문자열(기본)은 최근 20개
     #[arg(long, default_value = "")]
     traces: String,
-    /// 평가 세트 매니페스트(답변 함정 범주의 dev 항목을 함께 돌린다). 없으면 작업 폴더의 eval/manifest.yaml(저장소 밖 개인 파일), 그것도
-    /// 없으면 건너뛴다
+    /// 평가 세트 매니페스트(답변 함정 범주의 dev 항목을 함께 실행). 생략하면 현재 폴더의 eval/manifest.yaml(저장소에 없는 개인 파일)을 사용하고, 그 파일도 없으면
+    /// 건너뜁니다
     #[arg(long)]
     eval_manifest: Option<PathBuf>,
-    /// 예상 호출 수가 한 번에 100회를 넘어도 돌린다
+    /// 예상 호출 수가 한 번에 100회를 넘어도 실행합니다
     #[arg(long)]
     yes: bool,
 }
@@ -75,32 +75,32 @@ impl ProposeOptions {
 pub struct ExamplesArgs {
     #[command(subcommand)]
     command: ExamplesCommand,
-    /// 데이터 폴더(설정 DB·기록 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB·기록 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long, global = true)]
     json: bool,
 }
 
 #[derive(clap::Subcommand)]
 enum ExamplesCommand {
-    /// 트레이스로 예시를 더하는 제안을 만든다(적용은 `talkloft prompt apply`)
+    /// 트레이스로 예시를 추가하는 제안을 만듭니다(적용은 `talkloft prompt apply`)
     Add(ExampleAddArgs),
 }
 
 #[derive(Args)]
 struct ExampleAddArgs {
-    /// 예시 입력으로 쓸 발화 ID(그 발화의 LLM 입력)
+    /// 예시 입력으로 사용할 발화 ID(그 발화의 LLM 입력)
     #[arg(long)]
     from_trace: String,
     /// 원하는 출력
     #[arg(long)]
     output: String,
-    /// 예시를 쓸 범위: style=<스타일> 또는 profile=<프로필>. 없으면 모든 스타일·프로필
+    /// 예시를 사용할 범위: style=<스타일> 또는 profile=<프로필>. 생략하면 모든 스타일·프로필
     #[arg(long)]
     scope: Option<String>,
-    /// 예시 ID. 없으면 ex-<ULID>
+    /// 예시 ID. 생략하면 ex-<ULID>
     #[arg(long)]
     id: Option<String>,
     #[command(flatten)]
@@ -112,32 +112,32 @@ struct ExampleAddArgs {
 pub struct DictArgs {
     #[command(subcommand)]
     command: DictCommand,
-    /// 데이터 폴더(설정 DB·기록 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB·기록 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long, global = true)]
     json: bool,
 }
 
 #[derive(clap::Subcommand)]
 enum DictCommand {
-    /// 사전 치환 규칙을 더하는 제안을 만든다(같은 match 면 바꾼다. 적용은 `talkloft prompt apply`)
+    /// 사전 치환 규칙을 추가하는 제안을 만듭니다(match가 같으면 덮어씁니다. 적용은 `talkloft prompt apply`)
     Add(DictAddArgs),
 }
 
 #[derive(Args)]
 struct DictAddArgs {
-    /// 찾을 문자열(STT 원문)
+    /// 찾을 말(STT 원문)
     #[arg(long = "match")]
     pattern: String,
-    /// 바꿀 문자열
+    /// 바꿀 말
     #[arg(long)]
     to: String,
-    /// match 를 정규식으로 읽는다
+    /// match를 정규식으로 해석합니다
     #[arg(long)]
     regex: bool,
-    /// 뒤에 붙은 조사를 살리지 않고 단어 경계에서만 바꾼다
+    /// 뒤에 붙은 조사를 유지하지 않고 단어 경계에서만 치환합니다
     #[arg(long)]
     no_particles: bool,
     #[command(flatten)]
@@ -323,7 +323,7 @@ fn propose(
         settings_preview,
     } = &proposed;
     let mut text = String::new();
-    w!(text, "제안 {} (열림)", proposal);
+    w!(text, "제안 {} (미처리)", proposal);
     text.push_str(&crate::settings::render_preview(settings_preview));
     render_outcome(&mut text, outcome);
     if outcome.warnings.is_empty() {
@@ -360,7 +360,7 @@ pub(crate) fn make_proposal(
     too_many: crate::playground::TooManyCalls,
 ) -> Result<Proposed> {
     if patch.is_empty() {
-        bail!("변경안에 바꿀 것이 없습니다");
+        bail!("변경안에 변경할 것이 없습니다");
     }
     let platform = Platform::current();
     let data_dir = crate::settings::data_dir(data_dir)?;

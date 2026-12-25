@@ -43,19 +43,19 @@ const DEFAULT_TARGET: &str = ".claude/skills/talkloft-tuning";
 
 #[derive(Subcommand)]
 pub enum SkillCommand {
-    /// 스킬 패키지(SKILL.md + 예시)를 설치한다. 기본 대상은 ~/.claude/skills/talkloft-tuning/
+    /// 스킬 패키지(SKILL.md + 예시)를 설치합니다. 기본 위치는 ~/.claude/skills/talkloft-tuning/입니다
     Install(InstallArgs),
 }
 
 #[derive(Args)]
 pub struct InstallArgs {
-    /// 설치할 폴더(다른 에이전트의 스킬·지침 폴더). 없으면 ~/.claude/skills/talkloft-tuning/
+    /// 설치할 폴더(다른 에이전트의 스킬·지침 폴더). 생략하면 ~/.claude/skills/talkloft-tuning/
     #[arg(long)]
     target: Option<PathBuf>,
-    /// 다른 내용으로 이미 있는 패키지 파일을 바꾼다
+    /// 내용이 다른 기존 패키지 파일을 덮어씁니다
     #[arg(long)]
     force: bool,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
 }
@@ -150,9 +150,9 @@ fn install(args: InstallArgs) -> Result<()> {
     );
     for (path, status) in &files {
         let label = match *status {
-            "written" => "씀",
-            "replaced" => "바꿈",
-            _ => "그대로",
+            "written" => "생성",
+            "replaced" => "교체",
+            _ => "변경 없음",
         };
         text.push_str(&format!("  {path}: {label}\n"));
     }

@@ -70,7 +70,7 @@ export const preview = {
     original: "원래 앱에 입력",
     current: "현재 앱에 입력",
   },
-  waiting: (n: number) => `대기 중인 받아쓰기 ${n}개. 이 미리보기를 끝내면 이어서 입력합니다`,
+  waiting: (n: number) => `대기 중인 받아쓰기 ${n}개. 이 미리보기를 종료하면 이어서 입력합니다`,
   /** 패널 안의 작업 표시(D-61). `profile` 은 보일 프로필 이름. */
   busy: {
     loadingModel: (profile: string) => `모델 불러오는 중 · ${profile}`,

@@ -128,7 +128,7 @@ impl VariantStt for AssemblyStt {
         let route = self
             .assembly
             .stt_route(name)
-            .ok_or_else(|| format!("STT 경로 `{name}`를 `stt.providers`로 풀 수 없습니다"))?;
+            .ok_or_else(|| format!("STT 경로 `{name}`를 `stt.providers`에서 찾을 수 없습니다"))?;
         let mut slots: Vec<Arc<dyn SttProvider>> = Vec::with_capacity(2);
         if let Some(remote) = route.remote() {
             slots.push(

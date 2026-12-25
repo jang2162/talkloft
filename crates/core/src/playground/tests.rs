@@ -1200,7 +1200,7 @@ fn a_patch_changes_only_the_user_layer_parts() {
         .unwrap();
     assert_eq!(
         again,
-        vec!["바뀌는 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned()]
+        vec!["변경할 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned()]
     );
 }
 
@@ -1285,7 +1285,7 @@ fn an_example_with_the_same_id_but_another_scope_is_a_clash() {
     .unwrap();
     assert_eq!(
         same,
-        vec!["바뀌는 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned()]
+        vec!["변경할 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned()]
     );
     // 범위 없음과 빈 범위는 같다.
     let bare = resolved(json!({ "examples": { "add": [
@@ -1298,7 +1298,7 @@ fn an_example_with_the_same_id_but_another_scope_is_a_clash() {
             { "id": "ex-2", "input": "a", "output": "b", "scope": {} }
         ] } }))
         .apply(&bare.after, MissingProfile::Error)
-        .is_err_and(|p| p[0].starts_with("바뀌는 것이 없습니다"))
+        .is_err_and(|p| p[0].starts_with("변경할 것이 없습니다"))
     );
 }
 
@@ -1327,7 +1327,7 @@ fn rules_append_matches_whole_lines() {
         .apply(&first.after, MissingProfile::Error)
         .err()
         .unwrap();
-    assert!(again[0].starts_with("바뀌는 것이 없습니다"), "{again:?}");
+    assert!(again[0].starts_with("변경할 것이 없습니다"), "{again:?}");
 }
 
 #[test]

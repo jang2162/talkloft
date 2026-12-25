@@ -26,36 +26,35 @@ use crate::settings::{data_dir, device_id};
 pub struct SyncArgs {
     #[command(subcommand)]
     command: SyncCommand,
-    /// 데이터 폴더(설정 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum SyncCommand {
-    /// 연결·마지막 동기화·올리지 못한 변경·몫별 켜짐과 보류. 서버에 묻지 않는다
+    /// 연결·마지막 동기화·업로드하지 못한 변경·항목별 켜짐과 보류. 서버에 요청하지 않습니다
     Status(OutputArgs),
-    /// 지금 한 번 동기화한다(연결했을 때만 서버에 보낸다)
+    /// 지금 한 번 동기화합니다(연결된 경우에만 서버에 보냅니다)
     Now(OutputArgs),
-    /// 동기화 키를 바꾼다(해제한 기기가 옛 키를 안다, D-79). 다른 기기는 새 연결 코드로 다시 연결하거나 복구
-    /// 암호문구로 새 키를 되찾는다
+    /// 동기화 키를 변경합니다(해제한 기기가 이전 키를 알고 있을 때). 다른 기기는 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 복구합니다
     RotateKey(RotateArgs),
-    /// 복구 초대 링크(`<서버 주소>/recover/<코드>`)로 기존 계정에 붙고 복구 암호문구(표준 입력 첫 줄)로 키를 되찾는다
+    /// 복구 초대 링크(`<서버 주소>/recover/<코드>`)로 기존 계정에 연결하고 복구 암호문구(표준 입력 첫 줄)로 키를 복구합니다
     Recover(RecoverArgs),
-    /// 복구 암호문구(표준 입력 첫 줄)로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨을 때)
+    /// 복구 암호문구(표준 입력 첫 줄)로 서버의 복구본을 열어 동기화 키를 복구합니다(다른 기기가 키를 변경했을 때)
     Unlock(OutputArgs),
 }
 
 #[derive(Args)]
 struct RotateArgs {
-    /// 새 키를 감싼 복구본을 둘 복구 암호문구를 표준 입력 첫 줄로 받는다
+    /// 새 키의 복구본을 잠글 복구 암호문구를 표준 입력 첫 줄에서 읽습니다
     #[arg(
         long,
         conflicts_with = "no_recovery",
         required_unless_present = "no_recovery"
     )]
     passphrase_stdin: bool,
-    /// 복구본 없이 바꾼다. 서버의 옛 복구본은 지워진다(모든 기기를 잃으면 서버의 데이터를 열 수 없다)
+    /// 복구본 없이 변경합니다. 서버의 이전 복구본은 삭제됩니다(모든 기기를 잃으면 서버의 데이터를 열 수 없습니다)
     #[arg(long)]
     no_recovery: bool,
     #[command(flatten)]
@@ -251,7 +250,7 @@ fn status_text(status: &SyncStatus) -> String {
         connection.device_id,
         status
             .last_synced_at
-            .map_or_else(|| "없음".to_owned(), local_time),
+            .map_or_else(|| "기록 없음".to_owned(), local_time),
         status.pending,
     );
     for scope in &status.scopes {
@@ -271,11 +270,11 @@ fn status_text(status: &SyncStatus) -> String {
         (Some(needs_key), Some(rotating)) => text.push_str(&format!(
             "동기화 키    {}{}\n",
             if needs_key {
-                "없음(복구 암호문구로 복구합니다)".to_owned()
+                "설정 안 됨(복구 암호문구로 복구합니다)".to_owned()
             } else {
                 status
                     .key_version
-                    .map_or_else(|| "있음".to_owned(), |v| format!("버전 {v}"))
+                    .map_or_else(|| "설정됨".to_owned(), |v| format!("버전 {v}"))
             },
             if rotating {
                 ", 교체가 끝나지 않음"

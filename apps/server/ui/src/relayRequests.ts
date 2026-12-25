@@ -14,6 +14,8 @@ const FIELD_LABELS: Record<string, Key> = {
   api_key: "relayScreen.field.api_key",
   vocabulary: "relayScreen.field.vocabulary",
   language: "relayScreen.field.language",
+  reasoning_effort: "relayScreen.field.effort",
+  effort: "relayScreen.field.effort",
   allow_cloud: "relayScreen.field.allow_cloud",
 };
 

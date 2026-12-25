@@ -39,7 +39,7 @@ test("다섯 고지를 한 번씩 읽어 지금 차례대로, 머리 줄을 붙�
     "===== 화면 라이브러리 (npm) =====",
   ];
   // 머리 줄 바로 뒤에 그 고지의 원문이 온다.
-  const expected = ["Talkloft — MIT 라이선스", ...headings.map((h, i) => `${h}\n\nBODY:${ALL[i]}`)].join("\n\n");
+  const expected = ["Talkloft(MIT 라이선스)", ...headings.map((h, i) => `${h}\n\nBODY:${ALL[i]}`)].join("\n\n");
   assert.equal(text, expected);
 });
 
@@ -47,7 +47,7 @@ test("머리 줄은 화면 언어를 따른다", async () => {
   setLang("en");
   const r = await loadNotices(ALL, reader().read);
   const text = r.status === "ok" ? r.text : "";
-  assert.ok(text.startsWith("Talkloft — MIT License\n\n===== Bundled code and models"), text);
+  assert.ok(text.startsWith("Talkloft (MIT License)\n\n===== Bundled code and models"), text);
   assert.match(text, /===== Window libraries \(npm\) =====\n\nBODY:npm_licenses$/);
 });
 

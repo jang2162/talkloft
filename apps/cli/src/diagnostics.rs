@@ -27,25 +27,25 @@ pub struct DiagnosticsArgs {
 
 #[derive(Subcommand)]
 enum DiagnosticsCommand {
-    /// 로그·충돌 기록·설정 사본·시스템 정보를 zip 하나로 만든다 (기록 DB·설정 DB 파일·오디오·키체인은 넣지 않는다)
+    /// 로그·충돌 기록·설정 사본·시스템 정보를 zip 파일 하나로 만듭니다(기록 DB·설정 DB 파일·오디오·키체인은 제외)
     Export(ExportArgs),
 }
 
 #[derive(Args)]
 struct ExportArgs {
-    /// 만들 zip 파일. 없으면 현재 폴더의 talkloft-diagnostics-<시각>.zip. 있는 파일은 덮어쓰지 않는다
+    /// 만들 zip 파일. 생략하면 현재 폴더의 talkloft-diagnostics-<시각>.zip. 같은 이름의 파일은 덮어쓰지 않습니다
     #[arg(long, short)]
     output: Option<PathBuf>,
-    /// 내용 디버그 로그(받아쓴 내용이 들어 있다)도 넣는다
+    /// 내용 디버그 로그(받아쓴 내용 포함)도 추가합니다
     #[arg(long)]
     include_content_logs: bool,
-    /// 넣을 목록만 보여 주고 만들지 않는다
+    /// 추가할 목록만 표시하고 파일은 만들지 않습니다
     #[arg(long)]
     dry_run: bool,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
-    /// 데이터 폴더(로그·설정 DB). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(로그·설정 DB). 생략하면 이 OS의 기본 위치
     #[arg(long)]
     data_dir: Option<PathBuf>,
 }

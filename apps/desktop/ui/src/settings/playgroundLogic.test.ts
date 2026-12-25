@@ -342,7 +342,7 @@ test("① 받은 것: 녹음", () => {
 
 test("녹음 단추와 녹음이 먼저 끝난 까닭", () => {
   assert.equal(recordButtonText(false), "녹음 후 실행");
-  assert.equal(recordButtonText(true), "녹음 끝내고 실행");
+  assert.equal(recordButtonText(true), "녹음 종료 후 실행");
   assert.equal(recordElapsedText(0), "0:00");
   assert.equal(recordElapsedText(72.6), "1:12");
   assert.equal(recordingEndText("taken_over"), "받아쓰기를 시작해 녹음을 중지하고 삭제했습니다");
@@ -360,7 +360,7 @@ test("녹음 중에는 ① 분할 단추의 다른 칸을 막고, 끝내면 다�
       ["text", true],
     ],
   );
-  assert.equal(during[1]?.disabled, "녹음을 끝낸 뒤 변경할 수 있습니다");
+  assert.equal(during[1]?.disabled, "녹음을 종료한 뒤 변경할 수 있습니다");
   assert.ok(sourceOptions(false).every((o) => o.disabled == null));
 });
 

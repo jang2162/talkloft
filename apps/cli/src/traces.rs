@@ -33,23 +33,23 @@ macro_rules! w {
 pub struct TracesArgs {
     #[command(subcommand)]
     command: TracesCommand,
-    /// 기록 DB 파일. 없으면 데이터 폴더의 talkloft.db
+    /// 기록 DB 파일. 생략하면 데이터 폴더의 talkloft.db
     #[arg(long, global = true)]
     db: Option<PathBuf>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long, global = true)]
     json: bool,
 }
 
 #[derive(Subcommand)]
 enum TracesCommand {
-    /// 최근 발화 목록 (새것부터)
+    /// 최근 발화 목록(최신순)
     List(ListArgs),
     /// 발화 하나의 단계별 상세
     Show(ShowArgs),
     /// 단계별 텍스트 변화: STT 원문 → 사전 치환 → 최종 → 수정
     Diff(DiffArgs),
-    /// 보관된 최근 오디오(`history.keep_recent_audio`)를 지금 모두 지운다. 기록 DB 가 있는 폴더의 audio/recent/ 를 비운다
+    /// 보관된 최근 오디오(`history.keep_recent_audio`)를 모두 삭제합니다. 기록 DB가 있는 폴더의 audio/recent/를 비웁니다
     PurgeAudio,
 }
 
@@ -61,7 +61,7 @@ struct ListArgs {
     /// 이 프로필의 발화만
     #[arg(long)]
     profile: Option<String>,
-    /// 말투 등급이나 종결 어미가 바뀐 발화만
+    /// 말투 등급이나 종결 어미가 변경된 발화만
     #[arg(long)]
     tone_changed: bool,
     /// STT·LLM 제공자가 실패해 폴백한 발화만
@@ -70,7 +70,7 @@ struct ListArgs {
     /// 사용자가 수정한 발화만
     #[arg(long)]
     corrected: bool,
-    /// 최대 개수 (거른 뒤에 자른다)
+    /// 최대 개수(필터를 적용한 뒤)
     #[arg(long, default_value_t = 20)]
     limit: usize,
 }
@@ -79,7 +79,7 @@ struct ListArgs {
 struct ShowArgs {
     /// 발화 ID (ULID)
     id: String,
-    /// LLM 에 보낸 프롬프트(프롬프트 버전의 system 텍스트와 층)를 함께 싣는다
+    /// LLM에 보낸 프롬프트(프롬프트 버전의 system 텍스트와 층)를 함께 표시합니다
     #[arg(long)]
     prompt: bool,
 }
@@ -522,7 +522,7 @@ fn render_diff(v: &Value) -> String {
         let line = if step["changed"] == true {
             render_ops(&step["ops"])
         } else {
-            "(변화 없음)".to_owned()
+            "(변경 없음)".to_owned()
         };
         w!(
             out,

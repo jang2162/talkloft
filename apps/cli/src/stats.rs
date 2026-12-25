@@ -18,13 +18,13 @@ use crate::output;
 
 #[derive(Args)]
 pub struct StatsArgs {
-    /// 시작: 기간(30m, 12h, 7d, 2w — 지금부터 거슬러) 또는 날짜 YYYY-MM-DD(그날 로컬 0시). 없으면 처음부터
+    /// 시작: 기간(30m, 12h, 7d, 2w. 현재부터 거꾸로 계산) 또는 날짜 YYYY-MM-DD(그날 로컬 0시). 생략하면 처음부터
     #[arg(long)]
     since: Option<String>,
-    /// 끝: 기간(지금부터 거슬러) 또는 날짜 YYYY-MM-DD(그날을 포함). 없으면 지금
+    /// 끝: 기간(현재부터 거꾸로 계산) 또는 날짜 YYYY-MM-DD(그날 포함). 생략하면 현재
     #[arg(long)]
     until: Option<String>,
-    /// 이렇게 묶은 표를 더한다: day, profile, app, provider
+    /// 이 기준으로 묶은 표를 추가합니다: day, profile, app, provider
     #[arg(long, value_parser = ["day", "profile", "app", "provider"])]
     by: Option<String>,
     /// 이 프로필의 발화만
@@ -33,10 +33,10 @@ pub struct StatsArgs {
     /// 이 앱(macOS 번들 ID, Windows 실행 파일 이름)의 발화만
     #[arg(long)]
     app: Option<String>,
-    /// 데이터 폴더(기록 DB·설정 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(기록 DB·설정 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
 }

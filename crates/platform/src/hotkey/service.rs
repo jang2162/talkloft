@@ -31,7 +31,7 @@ pub enum HotkeyError {
     AccessibilityNotGranted,
     #[error("단축키 감시를 시작하지 못했습니다: {0}")]
     Start(String),
-    #[error("단축키 감시 스레드가 멈췄습니다")]
+    #[error("단축키 감시 스레드가 중지되었습니다")]
     Stopped,
 }
 

@@ -38,58 +38,57 @@ macro_rules! w {
 pub struct PromptArgs {
     #[command(subcommand)]
     command: PromptCommand,
-    /// 데이터 폴더(설정 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long, global = true)]
     json: bool,
 }
 
 #[derive(Subcommand)]
 enum PromptCommand {
-    /// 지금 적용되는 정리 프롬프트(system)와 층별 출처
+    /// 현재 적용되는 정리 프롬프트(system)와 층별 출처
     Show(ShowArgs),
-    /// 사용자 층 변경안(patch.yaml)을 검증하고 최근 트레이스·평가 세트 답변 함정으로 변경 전·후를 다시 돌려 견준 제안을
-    /// 만든다. 설정은 바꾸지 않는다(적용은 `prompt apply`)
+    /// 사용자 층 변경안(patch.yaml)을 검증하고, 최근 트레이스와 평가 세트의 답변 함정을 변경 전후로 다시 실행해 비교한 제안을 만듭니다. 설정은 변경하지 않습니다(적용은
+    /// `prompt apply`)
     Propose {
         /// 변경안 YAML(rules·styles·profiles·examples·dictionary)
         file: PathBuf,
         #[command(flatten)]
         options: crate::proposal::ProposeOptions,
     },
-    /// 제안을 적용한다(설정 DB 의 쓰기 경로, 변경 기록 `agent_apply`). 회귀 확인 경고가 있으면 --force 없이 거부한다
+    /// 제안을 설정 DB에 적용합니다(변경 기록은 `agent_apply`). 회귀 확인 경고가 있으면 --force 없이는 거부합니다
     Apply {
-        /// 제안 ID(`prompt propose` 가 낸 것)
+        /// 제안 ID(`prompt propose`의 출력)
         id: String,
-        /// 회귀 확인 경고가 있어도 적용한다
+        /// 회귀 확인 경고가 있어도 적용합니다
         #[arg(long)]
         force: bool,
     },
-    /// 사용자 층 변경 기록(제안·프롬프트 버전과 함께)과 프롬프트 버전 이력
+    /// 사용자 층 변경 기록(제안·프롬프트 버전 포함)과 프롬프트 버전 기록
     History {
-        /// 보일 프롬프트 버전 수
+        /// 표시할 프롬프트 버전 수
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
-    /// 에이전트 적용(`agent_apply`) 기록 하나를 되돌린다(`settings undo` 와 같은 되돌리기). --yes 없이는 무엇이
-    /// 바뀌는지만 보인다
+    /// 에이전트 적용(`agent_apply`) 기록 하나를 되돌립니다(`settings undo`와 같은 되돌리기). --yes가 없으면 변경될 내용만 표시합니다
     Rollback {
         /// 변경 기록 ID(`prompt history`)
         id: String,
-        /// 미리보기 뒤 실제로 되돌린다
+        /// 미리보기 뒤 실제로 되돌립니다
         #[arg(long)]
         yes: bool,
     },
-    /// 사용자 층 전체를 프롬프트 팩(변경안 파일 하나)으로 쓴다. 같은 이름 파일이 있으면 쓰지 않는다
+    /// 사용자 층 전체를 프롬프트 팩(변경안 파일 하나)으로 저장합니다. 같은 이름의 파일이 있으면 저장하지 않습니다
     Export {
-        /// 쓸 파일
+        /// 저장할 파일
         #[arg(long, short)]
         output: PathBuf,
     },
-    /// 프롬프트 팩을 가져오는 제안을 만든다(`propose` 와 같은 회귀 확인. 이 설정에 없는 프로필의 지시문은 건너뛴다)
+    /// 프롬프트 팩을 가져오는 제안을 만듭니다(`propose`와 같은 회귀 확인. 이 설정에 없는 프로필의 지시문은 건너뜁니다)
     Import {
-        /// 팩 파일(`prompt export` 가 쓴 것)
+        /// 팩 파일(`prompt export`로 만든 파일)
         file: PathBuf,
         #[command(flatten)]
         options: crate::proposal::ProposeOptions,
@@ -98,17 +97,16 @@ enum PromptCommand {
 
 #[derive(Args)]
 struct ShowArgs {
-    /// 이 프로필의 프롬프트. 없으면 맞는 앱이 없을 때 쓰는 프로필(`default`, 없으면 프로필 없음)
+    /// 이 프로필의 프롬프트. 생략하면 맞는 앱이 없을 때 사용하는 프로필(`default`, 없으면 프로필 없음)
     #[arg(long)]
     profile: Option<String>,
-    /// 층(기본 템플릿·언어 층·스타일·사용자 지침·용어·프로필 지시문·예시)과 출처를 함께 보인다
+    /// 층(기본 템플릿·언어 층·스타일·사용자 지침·용어·프로필 지시문·예시)과 출처를 함께 표시합니다
     #[arg(long)]
     layers: bool,
-    /// 이 언어 팩(내장 팩 id 나 `pack.yaml`·팩 디렉터리)을 가져오지 않고 이 조립에만 주 언어 팩으로 쓴다(D-76). 팩을
-    /// 고치는 사람이 조립될 프롬프트를 보는 데 쓴다
+    /// 이 언어 팩(내장 팩 ID나 `pack.yaml`·팩 폴더)을 가져오지 않고 이 프롬프트에만 주 언어 팩으로 사용합니다. 팩을 수정하면서 완성될 프롬프트를 확인할 때 사용합니다
     #[arg(long)]
     pack: Option<String>,
-    /// `--pack` 과 함께: 겹칠 혼용 언어(쉼표로). 생략하면 설정의 혼용 언어 중 그 팩에 있는 것
+    /// `--pack`과 함께: 섞어 쓰는 언어(쉼표로 구분). 생략하면 설정의 섞어 쓰는 언어 중 그 팩에 있는 것
     #[arg(long, value_delimiter = ',', requires = "pack")]
     mixed: Option<Vec<String>>,
 }
@@ -116,39 +114,39 @@ struct ShowArgs {
 /// `replay`·`compare` 공통.
 #[derive(Args)]
 struct RunOptions {
-    /// 어느 단계부터 다시 돌리나: llm(치환 후 텍스트로 LLM 만), replace(STT 원문에 사전 치환부터), stt(보관된 오디오로
-    /// STT 부터 — `history.keep_recent_audio` 를 켠 뒤의 최근 발화만. `replay` 만)
+    /// 다시 실행을 시작할 단계: llm(치환한 텍스트로 LLM만), replace(STT 원문에 사전 치환부터), stt(보관된 오디오로 STT부터.
+    /// `history.keep_recent_audio`를 켠 뒤의 최근 발화와 `replay`에서만)
     #[arg(long, default_value = "llm", value_parser = parse_from)]
     from: ReplayFrom,
-    /// 예상 호출 수가 한 번에 100회를 넘어도 돌린다
+    /// 예상 호출 수가 한 번에 100회를 넘어도 실행합니다
     #[arg(long)]
     yes: bool,
-    /// 데이터 폴더(설정 DB·기록 DB가 있는 곳). 결과도 그 아래 playground/runs/ 에 남는다. 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB·기록 DB의 위치). 결과도 그 아래 playground/runs/에 저장합니다. 생략하면 이 OS의 기본 위치
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
 }
 
 #[derive(Args)]
 pub struct ReplayArgs {
-    /// 다시 돌릴 발화 ID(ULID). 여럿 줄 수 있다
+    /// 다시 실행할 발화 ID(ULID). 여러 개를 지정할 수 있습니다
     #[arg(required = true)]
     ids: Vec<String>,
-    /// 정리 체인을 이 제공자 하나로(`llm.providers` 의 ID)
+    /// 정리에 사용할 제공자 하나(`llm.providers`의 ID)
     #[arg(long)]
     llm: Option<String>,
-    /// 모델 이름(`--llm` 과 함께)
+    /// 모델 이름(`--llm`과 함께)
     #[arg(long, requires = "llm")]
     model: Option<String>,
     /// 스타일(minimal·casual·polished 또는 사용자 스타일)
     #[arg(long)]
     style: Option<String>,
-    /// 사용자 공통 지침을 이 파일 내용으로 바꿔서
+    /// 사용자 공통 지침 대신 사용할 파일
     #[arg(long)]
     rules_file: Option<PathBuf>,
-    /// 프로필 지시문을 이것으로 바꿔서
+    /// 프로필 지시문 대신 사용할 내용
     #[arg(long)]
     instructions: Option<String>,
     #[command(flatten)]
@@ -157,11 +155,11 @@ pub struct ReplayArgs {
 
 #[derive(Args)]
 pub struct CompareArgs {
-    /// 비교할 트레이스: 쉼표로 나눈 발화 ID, 또는 거르기(since=1d, profile=<id>, limit=N, tone-changed, fallback,
-    /// corrected). 빈 문자열은 최근 20개
+    /// 비교할 트레이스: 쉼표로 구분한 발화 ID 또는 필터(since=1d, profile=<id>, limit=N, tone-changed, fallback, corrected). 빈
+    /// 문자열은 최근 20개
     #[arg(long)]
     traces: String,
-    /// 변형 YAML(name, llm, model, style, rules, rules_add, instructions). 빈 파일은 지금 설정 그대로. 여러 번 준다
+    /// 변형 YAML(name, llm, model, style, rules, rules_add, instructions). 빈 파일은 현재 설정과 같습니다. 여러 번 지정할 수 있습니다
     #[arg(long = "variant", required = true)]
     variants: Vec<PathBuf>,
     #[command(flatten)]
@@ -675,7 +673,7 @@ fn tone(shift: Option<&str>, endings: Option<i64>) -> String {
         (Some(shift), Some(n)) if n > 0 => format!("{shift}, 어미 {n}"),
         (Some(shift), _) => shift.to_owned(),
         (None, Some(n)) if n > 0 => format!("어미 {n}"),
-        (None, Some(_)) => "그대로".to_owned(),
+        (None, Some(_)) => "변경 없음".to_owned(),
         (None, None) => "재지 않음".to_owned(),
     }
 }

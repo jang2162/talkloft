@@ -339,7 +339,7 @@ async fn bad_patches_fail_before_any_call_and_leave_no_proposal() {
             "profiles:\n  ghost:\n    instructions: x\n",
             "profiles.ghost",
         ),
-        ("rules:\n  add: []\n", "바꿀 것이 없습니다"),
+        ("rules:\n  add: []\n", "변경할 것이 없습니다"),
     ] {
         let err = failed(&home.propose(patch, &[]));
         assert!(err.contains(needle), "{patch}: {err}");
@@ -556,7 +556,7 @@ async fn prompt_packs_round_trip_through_import() {
 
     // 이미 같은 사용자 층이면 바뀌는 것이 없다.
     let err = failed(&b.run(&["prompt", "import", again.to_str().unwrap(), "--json"]));
-    assert!(err.contains("바뀌는 것이 없습니다"), "{err}");
+    assert!(err.contains("변경할 것이 없습니다"), "{err}");
 }
 
 /// 카나리아: 변경안의 지시문·다시 돌린 결과는 표준 출력·결과 파일·DB 에만 있고 로그(파일·`-v`)에는 없다(D-24).

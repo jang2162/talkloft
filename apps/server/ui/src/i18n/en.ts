@@ -163,6 +163,7 @@ export const en: Record<Key, string> = {
   "relayScreen.field.api_key": "API key",
   "relayScreen.field.vocabulary": "Send vocabulary",
   "relayScreen.field.language": "Language",
+  "relayScreen.field.effort": "Reasoning effort",
   "relayScreen.field.allow_cloud": "Cloud confirmation",
   "relayScreen.idHint": "Letters, digits, - _ . only.",
   "relayScreen.kindHint": "Changing the type clears the address, model and fields specific to that type.",

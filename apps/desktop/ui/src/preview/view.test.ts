@@ -365,7 +365,7 @@ test("알림: 알약으로만 보이던 것도 패널 안의 문구와 색이 �
   assert.match(noteView({ kind: "llm_off" })?.text ?? "", /LLM 정리가 꺼져 있어/);
   assert.equal(noteView({ kind: "nothing_to_edit" })?.tone, "warn");
   assert.deepEqual(noteView({ kind: "notice", notice: { kind: "preview_open" } }), {
-    text: "미리보기를 먼저 끝내세요",
+    text: "미리보기를 먼저 종료하세요",
     tone: "info",
   });
   // 뒤에서 끝난 받아쓰기의 실패는 이 패널의 글 이야기가 아니라고 밝힌다.

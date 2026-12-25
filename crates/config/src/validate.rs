@@ -1022,7 +1022,7 @@ pub(crate) fn cross(
                         sink.error(
                             language.key("primary"),
                             format!(
-                                "{message} — 사전의 `language.mixed`를 물려받았습니다. 이 프로필에 `language.mixed`를 지정하세요"
+                                "{message}. 사전의 `language.mixed`를 물려받았습니다. 이 프로필에 `language.mixed`를 지정하세요"
                             ),
                         );
                         continue;

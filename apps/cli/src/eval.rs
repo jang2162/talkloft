@@ -39,11 +39,11 @@ pub struct EvalArgs {
 
 #[derive(Subcommand)]
 enum EvalCommand {
-    /// 단계별 출력(JSONL)을 정답과 맞대어 채점한다. 이전 실행의 items.jsonl 도 그대로 받는다
+    /// 단계별 출력(JSONL)을 정답과 비교해 채점합니다. 이전 실행의 items.jsonl도 사용할 수 있습니다
     Score(ScoreArgs),
-    /// 두 실행의 지표 차이와 결과가 바뀐 발화를 보여 준다
+    /// 두 실행의 지표 차이와 결과가 변경된 발화를 표시합니다
     Compare(CompareArgs),
-    /// 녹음 파일 길이로 매니페스트의 duration_ms 를 채운다. 기본은 미리보기, --write 로 쓴다
+    /// 녹음 파일 길이로 매니페스트의 duration_ms를 채웁니다. 기본은 미리보기이고, --write를 지정하면 저장합니다
     Durations(durations::DurationsArgs),
 }
 
@@ -53,10 +53,10 @@ struct SelectArgs {
     /// 매니페스트 파일
     #[arg(long, default_value = "eval/manifest.yaml")]
     manifest: PathBuf,
-    /// 채점할 split. holdout 은 최종 확인에만 쓴다
+    /// 채점할 split. holdout은 최종 확인에만 사용합니다
     #[arg(long, value_enum, default_value_t = SplitArg::Dev)]
     split: SplitArg,
-    /// 채점할 녹음 마이크. 판단 기준은 builtin 이다
+    /// 채점할 녹음 마이크. 판단 기준은 builtin입니다
     #[arg(long, value_enum, default_value_t = MicArg::Builtin)]
     mic: MicArg,
     /// 실행 결과 폴더들의 상위 폴더 [기본: 매니페스트 폴더의 results]
@@ -65,7 +65,7 @@ struct SelectArgs {
     /// 실행 결과 폴더 이름
     #[arg(long)]
     run_id: Option<String>,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
 }
@@ -77,8 +77,8 @@ struct RunArgs {
     /// 평가 오디오(WAV) 폴더
     #[arg(long, env = "TALKLOFT_EVAL_AUDIO")]
     audio_dir: Option<PathBuf>,
-    /// 내보낸 몫 파일 폴더(config.yaml 등). 가져오기와 같은 읽기·검증으로 읽고 설정 DB에는 넣지 않는다(없는 몫은 그 OS
-    /// 기본 설정). 없으면 설정 DB를 읽기 전용으로 읽는다
+    /// 내보낸 설정 파일 폴더(config.yaml 등). 가져오기와 같은 방식으로 읽고 검증하며, 설정 DB에는 저장하지 않습니다(없는 파일은 이 OS의 기본 설정). 생략하면 설정 DB를
+    /// 읽기 전용으로 읽습니다
     #[arg(long)]
     config_dir: Option<PathBuf>,
     /// STT 제공자 덮어쓰기 (예: local-whisper)
@@ -90,30 +90,29 @@ struct RunArgs {
     /// VAD 쉼 길이(ms) 덮어쓰기
     #[arg(long)]
     vad_pause_ms: Option<u32>,
-    /// 오디오를 실제 속도로 흘려 조각 전사와 지연을 재현한다. 없으면 한 번에 넣는다(fast)
+    /// 오디오를 실제 속도로 재생해 조각 전사와 지연을 재현합니다. 생략하면 한 번에 처리합니다(fast)
     #[arg(long)]
     realtime: bool,
-    /// STT 결과 캐시 폴더. fast 는 여기서 읽고, 두 모드 모두 새 결과를 넣는다 [기본: 매니페스트 폴더의 cache]
+    /// STT 결과 캐시 폴더. fast는 여기서 읽고, 두 모드 모두 새 결과를 저장합니다 [기본: 매니페스트 폴더의 cache]
     #[arg(long)]
     cache_dir: Option<PathBuf>,
-    /// STT 캐시를 읽지도 쓰지도 않는다
+    /// STT 캐시를 사용하지 않습니다
     #[arg(long)]
     no_cache: bool,
-    /// STT 앞에서 오디오를 거치게 할 코덱: `pcm`(그대로) 또는 `opus:<kbps>`(릴레이 업로드와 같은 Opus 틀로 메모리
-    /// 안에서 인코드 → 디코드, D-74). 코덱이 다르면 STT 캐시도 갈린다
+    /// STT 앞에서 오디오에 적용할 코덱: `pcm`(변환 안 함) 또는 `opus:<kbps>`(릴레이 업로드와 같은 Opus로 메모리에서 인코드 → 디코드). 코덱마다 STT 캐시를
+    /// 따로 저장합니다
     #[arg(long, value_name = "pcm|opus:KBPS", default_value_t = AudioCodec::Pcm)]
     audio_codec: AudioCodec,
-    /// 통합 처리로 돌린다(D-74): 발화마다 설정의 릴레이(`pipeline.relays.<ID>`)에 앱과 같은 설정 묶음과 Opus 조각을 보내고,
-    /// 릴레이가 실패하면 앱처럼 그 발화를 기기 단계별로 처음부터 한다. STT 캐시를 쓰지 않는다. `--llm`·출력 검사 기준
-    /// 덮어쓰기·`--audio-codec opus:…` 와 함께 쓰지 않는다(릴레이가 자기 체인·앱 기본 기준·자기 Opus 업로드로 처리한다)
+    /// 통합 처리로 실행합니다. 발화마다 설정의 릴레이(`pipeline.relays.<ID>`)에 앱과 같은 설정 묶음과 Opus 조각을 보내고, 릴레이가 실패하면 앱처럼 그 발화를
+    /// 기기에서 단계별로 처음부터 처리합니다. STT 캐시를 사용하지 않습니다. `--llm`, 출력 검사 기준 덮어쓰기, `--audio-codec opus:…`와 함께 사용할 수
+    /// 없습니다(릴레이가 자체 체인, 앱 기본 기준, 자체 Opus 업로드로 처리합니다)
     #[arg(long, value_name = "RELAY", conflicts_with = "llm")]
     pipeline: Option<String>,
-    /// 이 언어 팩(내장 팩 id 나 `pack.yaml`·팩 디렉터리)을 가져오지 않고 이 실행에만 주 언어 팩으로 쓴다(D-76). 모든
-    /// 프로필이 이 팩으로 돌고(프로필의 `language` 고르기는 보지 않는다), 사용자 사전은 그 위에 얹힌다. STT 언어는 앱처럼
-    /// 사용자의 `stt.language` 가 앞선다. `--pipeline` 과 함께 쓰지 않는다
+    /// 이 언어 팩(내장 팩 ID나 `pack.yaml`·팩 폴더)을 가져오지 않고 이 실행에만 주 언어 팩으로 사용합니다. 모든 프로필이 이 팩을 사용하고(프로필의 `language`는
+    /// 무시), 사용자 사전도 함께 적용합니다. STT 언어는 앱처럼 사용자의 `stt.language`가 우선합니다. `--pipeline`과 함께 사용할 수 없습니다
     #[arg(long, value_name = "PACK", conflicts_with = "pipeline")]
     pack: Option<String>,
-    /// `--pack` 과 함께: 겹칠 혼용 언어(쉼표로, `""` 는 혼용 없음). 생략하면 설정의 혼용 언어 중 그 팩에 있는 것
+    /// `--pack`과 함께: 섞어 쓰는 언어(쉼표로 구분, `""`는 섞어 쓰는 언어 없음). 생략하면 설정의 섞어 쓰는 언어 중 그 팩에 있는 것
     #[arg(long, value_delimiter = ',', requires = "pack")]
     mixed: Option<Vec<String>>,
     #[command(flatten)]
@@ -124,8 +123,8 @@ struct RunArgs {
 struct ScoreArgs {
     /// 단계별 출력 JSONL. 한 줄: {"id", "mic"?, "texts": {"stt"?, "replaced"?, "final"?}, "fallback"?, "tail_latency_ms"?}
     input: PathBuf,
-    /// 채점할 출력이 이 언어 팩(내장 팩 id 나 파일)으로 받아쓴 것이다. 지표 범위(말투 방식 `none` 이면 말투 지표 해당
-    /// 없음, 붙는 꼴 `none` 이면 WER)와 `summary.md` 머리의 팩 판만 정한다
+    /// 채점할 출력을 받아쓴 언어 팩(내장 팩 ID나 파일). 지표 범위(말투 방식이 `none`이면 말투 지표 해당 없음, 붙는 꼴이 `none`이면 WER)와 `summary.md`
+    /// 머리말의 팩 버전만 정합니다
     #[arg(long, value_name = "PACK")]
     pack: Option<String>,
     #[command(flatten)]
@@ -138,10 +137,10 @@ struct CompareArgs {
     run_a: PathBuf,
     /// 비교할 실행
     run_b: PathBuf,
-    /// 실행 이름을 찾는 폴더. 읽기만 하므로 작업 폴더 기준이다
+    /// 실행 이름을 찾는 폴더. 현재 폴더 기준입니다
     #[arg(long, default_value = "eval/results")]
     results_dir: PathBuf,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
 }

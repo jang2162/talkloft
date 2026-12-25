@@ -30,35 +30,35 @@ use crate::output;
 pub struct SettingsArgs {
     #[command(subcommand)]
     command: SettingsCommand,
-    /// 데이터 폴더(설정 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum SettingsCommand {
-    /// 저장된 설정을 몫 파일(config.yaml 등)로 쓴다. 앱 기본값으로 채우지 않는다
+    /// 저장된 설정을 항목별 파일(config.yaml 등)로 내보냅니다. 앱 기본값은 채우지 않습니다
     Export(ExportArgs),
-    /// 에디터 자동 완성·검사용 JSON Schema 파일을 내보내기와 같은 자리(config.schema.json, prompts/styles.schema.json 등)에
-    /// 쓴다. 내보낸 YAML 맨 위의 `# yaml-language-server: $schema=…` 줄이 이 파일을 가리킨다. 설정 DB는 열지 않는다
+    /// 편집기의 자동 완성과 검사에 사용할 JSON Schema 파일을 내보내기와 같은 위치(config.schema.json, prompts/styles.schema.json 등)에
+    /// 저장합니다. 내보낸 YAML 맨 위의 `# yaml-language-server: $schema=…` 줄이 이 파일을 가리킵니다. 설정 DB는 열지 않습니다
     Schema(SchemaArgs),
-    /// 몫 파일을 가져온다. --yes 없이는 무엇이 바뀌는지만 보인다
+    /// 설정 파일을 가져옵니다. --yes가 없으면 변경될 내용만 표시합니다
     Import(ImportArgs),
     /// 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기의 변경 기록(최근 50개)
     History(HistoryArgs),
-    /// 변경 기록 하나를 되돌린다. --yes 없이는 무엇이 바뀌는지만 보인다
+    /// 변경 기록 하나를 되돌립니다. --yes가 없으면 변경될 내용만 표시합니다
     Undo(UndoArgs),
 }
 
 #[derive(Args)]
 struct ExportArgs {
-    /// 쓸 폴더. 같은 이름 파일이 하나라도 있으면 아무것도 쓰지 않는다
+    /// 저장할 폴더. 같은 이름의 파일이 하나라도 있으면 아무것도 저장하지 않습니다
     #[arg(long, short)]
     output: PathBuf,
-    /// 내보낼 몫(쉼표로): config, profiles, dictionary, prompt_rules, prompt_styles, prompt_examples. 없으면 전부
+    /// 내보낼 항목(쉼표로 구분): config, profiles, dictionary, prompt_rules, prompt_styles, prompt_examples. 생략하면 모두
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
-    /// 이 설정 DB 파일에서 내보낸다(초기화가 옮겨 둔 settings.db.unreadable-… 등)
+    /// 이 설정 DB 파일에서 내보냅니다(초기화할 때 남긴 settings.db.unreadable-… 등)
     #[arg(long)]
     db: Option<PathBuf>,
     #[arg(long)]
@@ -67,7 +67,7 @@ struct ExportArgs {
 
 #[derive(Args)]
 struct SchemaArgs {
-    /// 쓸 폴더(보통 `settings export --output` 의 폴더). 같은 이름 파일이 하나라도 있으면 아무것도 쓰지 않는다
+    /// 저장할 폴더(보통 `settings export --output`의 폴더). 같은 이름의 파일이 하나라도 있으면 아무것도 저장하지 않습니다
     #[arg(long, short)]
     output: PathBuf,
     #[arg(long)]
@@ -76,13 +76,13 @@ struct SchemaArgs {
 
 #[derive(Args)]
 struct ImportArgs {
-    /// 몫 파일(config.yaml, profiles.yaml, dictionary.yaml, prompts/…) 또는 그 파일들이 든 폴더
+    /// 설정 파일(config.yaml, profiles.yaml, dictionary.yaml, prompts/…) 또는 그 파일이 있는 폴더
     #[arg(required = true)]
     paths: Vec<PathBuf>,
-    /// 프로필·사전을 자연 키로 합친다(파일에 없는 항목을 지우지 않는다). 없으면 그 몫을 통째로 바꾼다
+    /// 프로필과 사전을 병합합니다(파일에 없는 항목은 삭제하지 않습니다). 생략하면 항목 전체를 덮어씁니다
     #[arg(long)]
     merge: bool,
-    /// 미리보기 뒤 실제로 쓴다
+    /// 미리보기 뒤 실제로 저장합니다
     #[arg(long)]
     yes: bool,
     #[arg(long)]
@@ -99,7 +99,7 @@ struct HistoryArgs {
 struct UndoArgs {
     /// 변경 기록 ID(`talkloft settings history`)
     id: String,
-    /// 미리보기 뒤 실제로 되돌린다
+    /// 미리보기 뒤 실제로 되돌립니다
     #[arg(long)]
     yes: bool,
     #[arg(long)]
@@ -470,7 +470,7 @@ fn run_undo(data_dir_arg: Option<PathBuf>, args: UndoArgs) -> Result<()> {
         Ok(loaded) => loaded.warnings.clone(),
         Err(errors) => {
             return Err(diagnostics_error(errors.clone()).context(
-                "되돌리면 설정 검증에 실패해 되돌리지 않습니다(그 뒤 다른 항목이 바뀌었습니다)",
+                "되돌리면 설정 검증에 실패해 되돌리지 않습니다(그 뒤 다른 항목이 변경되었습니다)",
             ));
         }
     };
@@ -556,7 +556,7 @@ pub fn render_preview(preview: &Preview) -> String {
             text.push_str(", 순서 변경됨");
         }
         if part.is_empty() {
-            text.push_str(" (바뀌는 것 없음)");
+            text.push_str(" (변경 없음)");
         }
         text.push('\n');
         let keys = |changes: &Changes<talkloft_config::KeyPath>| Changes {

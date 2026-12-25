@@ -459,7 +459,7 @@ impl ResolvedPatch {
             let Some(entry) = after.profiles.items.iter_mut().find(|e| &e.key == id) else {
                 match missing {
                     MissingProfile::Error => problems.push(format!(
-                        "profiles.{id}: 그 프로필이 없습니다(지시문은 있는 프로필에만 바꿉니다)"
+                        "profiles.{id}: 그 프로필이 없습니다(지시문은 있는 프로필에서만 변경합니다)"
                     )),
                     MissingProfile::Skip => notes.push(format!(
                         "profiles.{id}: 이 설정에 없는 프로필이라 지시문을 건너뜁니다"
@@ -554,7 +554,7 @@ impl ResolvedPatch {
             .collect();
         if parts.is_empty() {
             return Err(vec![
-                "바뀌는 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned(),
+                "변경할 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned(),
             ]);
         }
         Ok(Applied {

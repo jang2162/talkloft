@@ -4,7 +4,7 @@ export const about = {
   title: "About",
   version: (v: string) => `Talkloft ${v}`,
   licenses: "Open Source Licenses",
-  appLicenseHeading: "Talkloft — MIT License",
+  appLicenseHeading: "Talkloft (MIT License)",
   update: {
     title: "Updates",
     current: "Current version",

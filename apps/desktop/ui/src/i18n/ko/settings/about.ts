@@ -5,7 +5,7 @@ export const about = {
   version: (v: string) => `Talkloft ${v}`,
   licenses: "오픈소스 라이선스",
   /** 합친 원문의 맨 앞 줄(`aboutLogic.ts`). */
-  appLicenseHeading: "Talkloft — MIT 라이선스",
+  appLicenseHeading: "Talkloft(MIT 라이선스)",
   /** 업데이트 묶음(distribution.md 「자동 업데이트」, `updateLogic.ts`). */
   update: {
     title: "업데이트",
@@ -33,7 +33,7 @@ export const about = {
       no_release: "자동 업데이트 정보가 없습니다. 새 버전은 GitHub Releases에서 다운로드하세요",
       no_build_for_this_device: "새 버전에 이 Mac용 파일이 없습니다",
       not_installable: "설치한 앱이 아니라서 업데이트를 확인할 수 없습니다",
-      read_only_location: "앱이 업데이트할 수 없는 위치에 있습니다. ‘응용 프로그램’ 폴더로 옮긴 뒤 다시 열고 업데이트를 확인하세요",
+      read_only_location: "앱이 업데이트할 수 없는 위치에 있습니다. ‘응용 프로그램’ 폴더로 이동한 뒤 다시 열고 업데이트를 확인하세요",
       other: "업데이트하지 못했습니다. ‘문제 해결’에서 진단 정보를 내보내 알려 주세요",
     },
     restart: "지금 다시 시작",

@@ -261,7 +261,7 @@ export function UpstreamForm({ role, item, saved, onChange }: FormProps) {
     </Field>
   );
   const choice = (field: "reasoning_effort" | "effort", values: string[]) => (
-    <Field label={field}>
+    <Field label={t("relayScreen.field.effort")}>
       <NativeSelect value={value(field)} onChange={(e) => onChange(setField(item, field, e.target.value))}>
         <option value="">{t("relayScreen.unset")}</option>
         {values.map((v) => (

@@ -101,7 +101,7 @@ fn preview_shows_the_changes_and_leaves_the_manifest_alone() {
     assert!(o.contains("--write"), "{o}");
     assert!(!o.contains("msg-001"), "{o}");
     assert!(
-        e.contains("바꿀 값 2개, 그대로 0개, 녹음 파일이 없어 건너뛴 발화 1개"),
+        e.contains("변경할 값 2개, 변경 없음 0개, 녹음 파일이 없어 건너뛴 발화 1개"),
         "{e}"
     );
     assert!(!o.contains("카나리아") && !e.contains("카나리아"), "{o}{e}");

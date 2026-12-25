@@ -16,13 +16,13 @@ pub struct DurationsArgs {
     /// 매니페스트 파일
     #[arg(long, default_value = "eval/manifest.yaml")]
     manifest: PathBuf,
-    /// 평가 오디오(WAV) 폴더. 발화마다 `audio.builtin` 파일의 길이를 읽는다
+    /// 평가 오디오(WAV) 폴더. 발화마다 `audio.builtin` 파일의 길이를 읽습니다
     #[arg(long, env = "TALKLOFT_EVAL_AUDIO")]
     audio_dir: Option<PathBuf>,
-    /// 매니페스트에 쓴다. 없으면 바뀔 값만 보여 준다
+    /// 매니페스트에 저장합니다. 생략하면 변경될 값만 표시합니다
     #[arg(long)]
     write: bool,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long)]
     json: bool,
 }
@@ -41,7 +41,7 @@ pub fn run(args: DurationsArgs) -> Result<()> {
         write_replacing(&args.manifest, &edited)?;
     }
     eprintln!(
-        "talkloft eval durations: 바꿀 값 {}개, 그대로 {}개, 녹음 파일이 없어 건너뛴 발화 {}개",
+        "talkloft eval durations: 변경할 값 {}개, 변경 없음 {}개, 녹음 파일이 없어 건너뛴 발화 {}개",
         plan.changes.len(),
         plan.unchanged,
         plan.absent.len()
@@ -69,7 +69,7 @@ fn render(plan: &DurationPlan, manifest: &Path, write: bool, written: bool) -> S
         out.push_str(&format!("{}: duration_ms {from} → {}\n", c.id, c.to));
     }
     if plan.changes.is_empty() {
-        out.push_str("바꿀 duration_ms가 없습니다.\n");
+        out.push_str("변경할 duration_ms가 없습니다.\n");
     } else if written {
         out.push_str(&format!("{}에 저장했습니다.\n", manifest.display()));
     } else if !write {

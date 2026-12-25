@@ -370,7 +370,7 @@ async fn load_slot(
         .await
         .map_err(|e| {
             EvalError::Pipeline(format!(
-                "STT 제공자 `{provider}`를 불러오다 멈췄습니다: {e}"
+                "STT 제공자 `{provider}`를 불러오는 중에 중지되었습니다: {e}"
             ))
         })?
 }

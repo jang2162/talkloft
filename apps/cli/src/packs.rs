@@ -24,10 +24,10 @@ use crate::output;
 pub struct PacksArgs {
     #[command(subcommand)]
     command: PacksCommand,
-    /// 결과를 JSON 으로 표준 출력에 쓴다
+    /// 결과를 JSON으로 표준 출력에 출력합니다
     #[arg(long, global = true)]
     json: bool,
-    /// 데이터 폴더(설정 DB가 있는 곳). `list`·`import`·`remove` 가 본다. 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB의 위치). `list`·`import`·`remove`에서 사용합니다. 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 }
@@ -40,50 +40,50 @@ impl PacksArgs {
 
 #[derive(Subcommand)]
 enum PacksCommand {
-    /// 이 기기의 언어 팩 목록: 앱 내장 팩과 가져온 팩(id·판·상태·이름·혼용 언어·출처)
+    /// 이 기기의 언어 팩 목록: 앱 내장 팩과 가져온 팩(ID·버전·상태·이름·섞어 쓰는 언어·출처)
     List,
-    /// 팩 파일을 이 기기의 설정 DB 에 가져온다. 미리보기에 메타데이터·항목 수·언어 층 전문을 보인다. --yes 없이는 쓰지 않는다
+    /// 팩 파일을 이 기기의 설정 DB에 가져옵니다. 미리보기에 메타데이터·항목 수·언어 층 전문을 표시합니다. --yes가 없으면 저장하지 않습니다
     Import {
-        /// `pack.yaml` 또는 팩 디렉터리
+        /// `pack.yaml` 또는 팩 폴더
         path: PathBuf,
-        /// 미리보기 뒤 실제로 쓴다
+        /// 미리보기 뒤 실제로 저장합니다
         #[arg(long)]
         yes: bool,
     },
-    /// 가져온 팩을 지운다. 같은 id 의 내장 팩이 있으면 그 뒤로 그것을 쓴다. --yes 없이는 쓰지 않는다
+    /// 가져온 팩을 삭제합니다. ID가 같은 내장 팩이 있으면 이후 그 팩을 사용합니다. --yes가 없으면 삭제하지 않습니다
     Remove {
-        /// 팩 id
+        /// 팩 ID
         id: String,
-        /// 미리보기 뒤 실제로 지운다
+        /// 미리보기 뒤 실제로 삭제합니다
         #[arg(long)]
         yes: bool,
     },
-    /// 팩 하나의 메타데이터·항목 수·언어 층. 내장 팩 id 나 팩 파일(디렉터리면 그 안의 pack.yaml)
+    /// 팩 하나의 메타데이터·항목 수·언어 층. 내장 팩 ID나 팩 파일(폴더면 그 안의 pack.yaml)
     Show {
-        /// 내장 팩 id(`ko`) 또는 `pack.yaml`·팩 디렉터리 경로
+        /// 내장 팩 ID(`ko`) 또는 `pack.yaml`·팩 폴더 경로
         pack: String,
-        /// 언어 층에 겹칠 혼용 언어(쉼표로). 생략하거나 `""` 면 바탕 칸만
+        /// 언어 층에 함께 넣을 섞어 쓰는 언어(쉼표로 구분). 생략하거나 `""`이면 바탕만
         #[arg(long, value_delimiter = ',')]
         mixed: Vec<String>,
     },
-    /// 팩 파일을 앱과 같은 로더로 읽는다: 스키마·모르는 키·한도·팩 안 중복 키·정규식. 오류가 있으면 실패한다
+    /// 팩 파일을 앱과 같은 방식으로 읽어 검사합니다: 스키마·알 수 없는 키·한도·팩 안의 중복 키·정규식. 오류가 있으면 실패합니다
     Check {
-        /// `pack.yaml` 또는 팩 디렉터리. 여럿을 줄 수 있다
+        /// `pack.yaml` 또는 팩 폴더. 여러 개를 지정할 수 있습니다
         #[arg(required = true)]
         paths: Vec<PathBuf>,
-        /// 팩의 `license` 가 이 SPDX 와 다르면 실패한다(저장소 팩은 `MIT`). 생략하면 보이기만 한다
+        /// 팩의 `license`가 이 SPDX와 다르면 실패합니다(저장소 팩은 `MIT`). 생략하면 표시만 합니다
         #[arg(long)]
         license: Option<String>,
     },
-    /// 팩의 `tests.replacements` 를 core 치환기로 돌린다(LLM 없이). 하나라도 다르면 실패한다
+    /// 팩의 `tests.replacements`를 실제 치환으로 시험합니다(LLM 없이). 하나라도 다르면 실패합니다
     Test {
-        /// `pack.yaml` 또는 팩 디렉터리. 여럿을 줄 수 있다
+        /// `pack.yaml` 또는 팩 폴더. 여러 개를 지정할 수 있습니다
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
-    /// 팩 파일의 JSON Schema(저장소 `packs/pack.schema.json` 과 같은 글)
+    /// 팩 파일의 JSON Schema(저장소의 `packs/pack.schema.json`과 같은 내용)
     Schema {
-        /// 쓸 파일. 생략하면 표준 출력
+        /// 저장할 파일. 생략하면 표준 출력
         #[arg(long, short)]
         output: Option<PathBuf>,
     },

@@ -246,7 +246,7 @@ pub fn apply_proposal(
     let written = write_agent_apply(settings, device_id, platform, |before| {
         if base_digest(before, &record.parts) != record.base_digest {
             return Err(format!(
-                "제안 뒤에 바꾸는 항목({})의 설정이 바뀌었습니다. 현재 설정으로 다시 `propose`하세요",
+                "제안한 뒤 이 제안이 변경하는 항목({})의 설정이 변경되었습니다. 현재 설정으로 다시 `propose`하세요",
                 names(&record.parts)
             ));
         }
@@ -258,7 +258,7 @@ pub fn apply_proposal(
         // 이번에 바뀌게 됐다면, 미리보기·회귀 확인이 본 적 없는 몫을 쓰게 된다 — 거부한다.
         if applied.parts != record.parts {
             return Err(format!(
-                "적용하면 바뀌는 항목({})이 제안 때({})와 다릅니다(그사이 설정이 바뀌었습니다). 현재 설정으로 다시 `propose`하세요",
+                "적용하면 변경되는 항목({})이 제안할 때({})와 다릅니다(다른 곳에서 설정을 변경했습니다). 현재 설정으로 다시 `propose`하세요",
                 names(&applied.parts),
                 names(&record.parts)
             ));
@@ -339,7 +339,9 @@ pub enum RollbackError {
         id: SettingsChangeId,
         origin: String,
     },
-    #[error("되돌리면 설정 검증에 실패해 되돌리지 않습니다(그 뒤 다른 항목이 바뀌었습니다):\n{0}")]
+    #[error(
+        "되돌리면 설정 검증에 실패해 되돌리지 않습니다(그 뒤 다른 항목이 변경되었습니다):\n{0}"
+    )]
     Invalid(talkloft_config::Diagnostics),
     #[error("{0}")]
     Unreadable(String),

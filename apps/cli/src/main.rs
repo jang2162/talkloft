@@ -26,47 +26,47 @@ mod traces;
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// 로그를 표준 오류에도 쓴다 (파일 로그는 늘 데이터 폴더의 logs/ 에. --data-dir 을 받으면 그 폴더)
+    /// 로그를 표준 오류에도 출력합니다(로그 파일은 항상 데이터 폴더의 logs/에 저장. --data-dir을 지정하면 그 폴더)
     #[arg(long, short, global = true)]
     verbose: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// 평가 세트 실행·채점·비교 (D-14)
+    /// 평가 세트 실행·채점·비교
     Eval(Box<eval::EvalArgs>),
-    /// 받아쓰기 트레이스 보기 (읽기 전용, D-17)
+    /// 받아쓰기 트레이스 보기(읽기 전용)
     Traces(traces::TracesArgs),
-    /// 사용 통계: 사용량·절약한 시간·품질·속도·안정성·비용·사전 (읽기 전용, D-18)
+    /// 사용 통계: 사용량·절약한 시간·품질·속도·안정성·비용·사전(읽기 전용)
     Stats(stats::StatsArgs),
-    /// STT 모델 목록·받기·검증 (D-22)
+    /// STT 모델 목록·다운로드·검증
     Models {
         #[command(subcommand)]
         command: models::ModelsCommand,
     },
-    /// 진단 정보 내보내기 (D-24)
+    /// 진단 정보 내보내기
     Diagnostics(diagnostics::DiagnosticsArgs),
-    /// 설정 내보내기·가져오기·변경 기록·되돌리기 (D-27)
+    /// 설정 내보내기·가져오기·변경 기록·되돌리기
     Settings(settings::SettingsArgs),
-    /// 동기화 상태 보기·지금 동기화 (D-71, 연결은 앱의 「동기화」 화면)
+    /// 동기화 상태 보기·지금 동기화(연결은 앱의 ‘동기화’ 화면)
     Sync(sync::SyncArgs),
-    /// 통합 처리 릴레이(D-74): 연결 확인
+    /// 통합 처리 릴레이: 연결 확인
     Relay(relay::RelayArgs),
-    /// 정리 프롬프트 보기·변경 제안·적용·이력·되돌리기·팩 (D-17)
+    /// 정리 프롬프트 보기·변경 제안·적용·변경 기록·되돌리기·팩
     Prompt(playground::PromptArgs),
-    /// 받아쓰기 언어 팩 목록·보기·검사·치환 시험·스키마 (D-76, 읽기 전용)
+    /// 받아쓰기 언어 팩 목록·보기·검사·치환 시험·스키마
     Packs(packs::PacksArgs),
-    /// 사용자 예시 추가 제안 (D-17, 적용은 `prompt apply`)
+    /// 사용자 예시 추가 제안(적용은 `prompt apply`)
     Examples(proposal::ExamplesArgs),
-    /// 사전 치환 규칙 추가 제안 (D-17, 적용은 `prompt apply`)
+    /// 사전 치환 규칙 추가 제안(적용은 `prompt apply`)
     Dict(proposal::DictArgs),
-    /// 트레이스를 바꾼 설정으로 다시 돌려 원래 결과와 비교 (기록 DB 에 쓰지 않는다, D-17)
+    /// 변경한 설정으로 트레이스를 다시 실행해 원래 결과와 비교(기록 DB에 저장하지 않음)
     Replay(playground::ReplayArgs),
-    /// 여러 트레이스 × 여러 변형 비교표 (기록 DB 에 쓰지 않는다, D-17)
+    /// 여러 트레이스 × 여러 변형 비교표(기록 DB에 저장하지 않음)
     Compare(playground::CompareArgs),
-    /// stdio MCP 서버: 에이전트가 트레이스·프롬프트를 도구로 다룬다 (네트워크 포트를 열지 않는다, D-17)
+    /// stdio MCP 서버: 에이전트가 트레이스와 프롬프트를 도구로 사용합니다(네트워크 포트를 열지 않음)
     Mcp(mcp::McpArgs),
-    /// 에이전트용 스킬 패키지 설치 (D-17)
+    /// 에이전트용 스킬 패키지 설치
     Skill {
         #[command(subcommand)]
         command: skill::SkillCommand,

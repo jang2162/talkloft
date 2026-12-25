@@ -149,7 +149,7 @@ impl MicFilter {
 pub enum ManifestError {
     /// 파일이 없다. 개인 평가 매니페스트는 저장소에 들어 있지 않으므로(D-83) 새 체크아웃에서 흔히 만난다.
     #[error(
-        "매니페스트 `{path}`가 없습니다. 평가 매니페스트는 저장소에 들어 있지 않습니다. `eval/manifest.example.yaml`을 복사해 녹음한 발화의 정답으로 채워 이 자리에 두거나, 다른 자리의 파일을 `--manifest`로 지정하세요(eval/README.md ‘매니페스트’)",
+        "매니페스트 `{path}`가 없습니다. 평가 매니페스트는 저장소에 들어 있지 않습니다. `eval/manifest.example.yaml`을 복사해 녹음한 발화의 정답으로 채워 이 위치에 두거나, 다른 위치의 파일을 `--manifest`로 지정하세요(eval/README.md ‘매니페스트’)",
         path = path.display()
     )]
     NotFound { path: PathBuf },

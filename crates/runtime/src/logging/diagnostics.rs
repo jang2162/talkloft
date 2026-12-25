@@ -149,7 +149,7 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
         SettingsCopy::Missing => entries.push(file_entry(
             SETTINGS_WITHHELD.to_owned(),
             EntrySource::Withheld {
-                reason: "설정 DB가 없습니다(앱을 아직 띄우지 않았습니다)".to_owned(),
+                reason: "설정 DB가 없습니다(앱을 실행한 적이 없습니다)".to_owned(),
             },
         )),
         SettingsCopy::Unreadable(kind) => entries.push(file_entry(
@@ -205,7 +205,7 @@ fn config_entry(archive_path: String, text: &str) -> PlanEntry {
             format!("{archive_path}.withheld.txt"),
             EntrySource::Withheld {
                 reason: format!(
-                    "{reason}. 평문 API 키가 있으면 보안 저장소로 옮기고 `keychain:<이름>`으로 지정하세요"
+                    "{reason}. 평문 API 키가 있으면 보안 저장소로 이동하고 `keychain:<이름>`으로 지정하세요"
                 ),
             },
         ),

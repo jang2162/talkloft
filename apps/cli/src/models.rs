@@ -15,12 +15,12 @@ use talkloft_engine::models::{
 
 #[derive(Subcommand)]
 pub enum ModelsCommand {
-    /// 카탈로그와 받은 상태, 크기
+    /// 카탈로그와 다운로드 상태, 크기
     List {
         #[arg(long)]
         json: bool,
     },
-    /// 받기와 검증. 끊긴 받기는 이어받는다
+    /// 다운로드와 검증. 끊긴 다운로드는 이어받습니다
     Download {
         /// 카탈로그 모델 ID (예: whisper-small)
         id: String,
@@ -30,9 +30,9 @@ pub enum ModelsCommand {
         #[arg(long)]
         json: bool,
     },
-    /// 받은 파일의 sha256 다시 확인
+    /// 다운로드한 파일의 sha256을 다시 확인
     Verify {
-        /// 생략하면 받은 모델 전부
+        /// 생략하면 다운로드한 모델 모두
         id: Option<String>,
         #[arg(long)]
         json: bool,

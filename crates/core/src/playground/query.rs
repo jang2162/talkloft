@@ -98,7 +98,7 @@ impl TraceQuery {
         }
         match (ids.is_empty(), filters) {
             (false, 0) => Ok(Self::Ids(ids)),
-            (false, _) => Err(bad("쿼리에 발화 ID와 거르기를 섞을 수 없습니다".to_owned())),
+            (false, _) => Err(bad("쿼리에 발화 ID와 필터를 섞을 수 없습니다".to_owned())),
             (true, _) => Ok(Self::Filter(filter)),
         }
     }

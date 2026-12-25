@@ -861,7 +861,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("dictionary").key("vocabulary"),
             format!(
-                "용어는 팩 전체(바탕 + 혼용 칸)에서 {}개까지입니다(지금 {vocabulary}개). 용어는 STT 요청과 정리 프롬프트에 매번 실립니다",
+                "용어는 팩 전체(바탕 + 혼용 칸)에서 {}개까지입니다(현재 {vocabulary}개). 용어는 STT 요청과 정리 프롬프트에 매번 실립니다",
                 limits::VOCABULARY
             ),
         );
@@ -870,7 +870,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("dictionary").key("replacements"),
             format!(
-                "치환은 팩 전체에서 {}개까지입니다(지금 {replacements}개)",
+                "치환은 팩 전체에서 {}개까지입니다(현재 {replacements}개)",
                 limits::REPLACEMENTS
             ),
         );
@@ -879,7 +879,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("prompt").key("rules"),
             format!(
-                "프롬프트 규칙 줄은 팩 전체에서 {}개까지입니다(지금 {rules}개)",
+                "프롬프트 규칙 줄은 팩 전체에서 {}개까지입니다(현재 {rules}개)",
                 limits::RULES
             ),
         );
@@ -889,7 +889,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
             c.error(
                 root.key("prompt").key("style_rules").key(style),
                 format!(
-                    "스타일 뒤 줄은 스타일마다 팩 전체에서 {}개까지입니다(지금 {n}개)",
+                    "스타일 뒤 줄은 스타일마다 팩 전체에서 {}개까지입니다(현재 {n}개)",
                     limits::RULES
                 ),
             );
@@ -899,7 +899,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("prompt").key("examples").key("common"),
             format!(
-                "고정 예시는 팩 전체에서 {}개까지입니다(지금 {common}개)",
+                "고정 예시는 팩 전체에서 {}개까지입니다(현재 {common}개)",
                 limits::COMMON_EXAMPLES
             ),
         );
@@ -909,7 +909,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
             c.error(
                 root.key("prompt").key("examples").key(style),
                 format!(
-                    "스타일 예시는 스타일마다 팩 전체에서 {}개까지입니다(지금 {n}개)",
+                    "스타일 예시는 스타일마다 팩 전체에서 {}개까지입니다(현재 {n}개)",
                     limits::STYLE_EXAMPLES
                 ),
             );

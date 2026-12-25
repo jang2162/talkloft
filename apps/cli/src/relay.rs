@@ -21,16 +21,16 @@ use crate::settings::data_dir;
 pub struct RelayArgs {
     #[command(subcommand)]
     command: RelayCommand,
-    /// 데이터 폴더(설정 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB의 위치). 생략하면 이 OS의 기본 위치
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum RelayCommand {
-    /// 릴레이에 한 번 물어 연결·토큰·판과 업스트림 상태를 본다
+    /// 릴레이에 한 번 요청해 연결·토큰·버전과 업스트림 상태를 확인합니다
     Check {
-        /// `pipeline.relays` 의 릴레이 ID
+        /// `pipeline.relays`의 릴레이 ID
         id: String,
         #[arg(long)]
         json: bool,

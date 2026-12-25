@@ -89,7 +89,7 @@ test("change against the previous period", () => {
 
 test("the previous period is named under the summary", () => {
   assert.match(previousLabel("today") ?? "", /어제 0시부터 같은 시각까지/);
-  assert.match(previousLabel("7d") ?? "", /그 앞 7일/);
+  assert.match(previousLabel("7d") ?? "", /이전 7일/);
   assert.match(previousLabel("custom") ?? "", /바로 앞의 같은 일수/);
   assert.equal(previousLabel("all"), null, "전체는 비교하지 않는다");
 });

@@ -675,7 +675,7 @@ pub enum RelayLinkError {
     /// 이 토큰을 필수 `api_key` 로 쓰는 `deepgram`·`elevenlabs` 제공자의 주소가 새 서버가 아니다. 키를 지우면 설정이
     /// 검증에 걸리므로 아무것도 바꾸지 않는다(코드 `relay_key_required`).
     #[error(
-        "STT 제공자 {}가 이 릴레이 토큰을 다른 주소의 필수 키로 사용합니다. 그 제공자의 `api_key`를 바꾼 뒤 다시 연결하세요",
+        "STT 제공자 {}가 이 릴레이 토큰을 다른 주소의 필수 키로 사용합니다. 그 제공자의 `api_key`를 변경한 뒤 다시 연결하세요",
         .providers.join(", ")
     )]
     KeyRequired { providers: Vec<String> },
@@ -695,7 +695,7 @@ pub enum RelayLinkError {
         keys_removed: Vec<(&'static str, String)>,
     },
     /// 설정을 쓰지 못했는데 앞 토큰으로 되돌리지도 못했다. 그 릴레이는 다시 연결해야 한다.
-    #[error("설정을 쓰지 못했고 앞 릴레이 토큰으로 되돌리지 못했습니다: {0}")]
+    #[error("설정을 쓰지 못했고 이전 릴레이 토큰을 복원하지 못했습니다: {0}")]
     Restore(SecretError),
 }
 

@@ -514,7 +514,7 @@ impl PipelineEnv for CliEnv {
     fn stt_slots(&self, name: &str) -> Result<Vec<String>, EvalError> {
         let route = self.assembly.stt_route(name).ok_or_else(|| {
             EvalError::Pipeline(format!(
-                "STT 경로 `{name}`를 `stt.providers`로 풀 수 없습니다"
+                "STT 경로 `{name}`를 `stt.providers`에서 찾을 수 없습니다"
             ))
         })?;
         Ok(match route {
@@ -528,7 +528,7 @@ impl PipelineEnv for CliEnv {
                     vec![remote, local]
                 } else {
                     eprintln!(
-                        "talkloft eval: 이 기기 모델 `{local}`을 쓸 수 없어 원격만으로 돕니다"
+                        "talkloft eval: 이 기기 모델 `{local}`을 사용할 수 없어 원격만 사용합니다"
                     );
                     vec![remote]
                 }

@@ -457,7 +457,7 @@ pub enum SyncProblem {
     )]
     KeyConflict,
     /// 지난 키 교체의 다시 봉하기가 아직 끝나지 않았다. 동기화가 끝나면 다시 바꿀 수 있다.
-    #[error("지난 키 교체가 아직 끝나지 않았습니다. 지금 동기화를 한 번 마친 뒤 다시 시도하세요")]
+    #[error("이전 키 변경이 아직 끝나지 않았습니다. 지금 동기화를 한 번 마친 뒤 다시 시도하세요")]
     RotationInProgress,
     #[error("설정 DB: {0}")]
     Store(String),

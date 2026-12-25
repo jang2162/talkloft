@@ -22,10 +22,10 @@ use crate::proposal::ProposeOptions;
 
 #[derive(Args)]
 pub struct McpArgs {
-    /// 데이터 폴더(설정 DB·기록 DB가 있는 곳). 로그도 그 아래 logs/ 에. 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(설정 DB·기록 DB의 위치). 로그도 그 아래 logs/에 저장합니다. 생략하면 이 OS의 기본 위치
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// 받아쓴 본문·프롬프트 본문 대신 길이와 차이 위치만 보낸다(에이전트의 모델 제공자에게 본문이 가지 않게)
+    /// 받아쓴 본문과 프롬프트 본문 대신 길이와 차이 위치만 보냅니다(에이전트의 모델 제공자에게 본문을 보내지 않음)
     #[arg(long)]
     redact: bool,
 }

@@ -44,7 +44,7 @@ export const notice = {
     not_ready: (reason: string) => `녹음할 수 없습니다: ${reason}`,
     no_history: "기록이 없습니다",
     no_retry_audio: "다시 처리할 녹음이 없습니다",
-    preview_open: "미리보기를 먼저 끝내세요",
+    preview_open: "미리보기를 먼저 종료하세요",
   },
   /** `CommandReason` 마다(선택 텍스트 명령 방식을 하지 않은 까닭, D-20·D-66). */
   command: {

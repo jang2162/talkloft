@@ -170,10 +170,10 @@ test("추가한 항목의 폼: 종류별 칸", () => {
   const s = loaded(v);
   const html = render(s, s.draft!.stt[0].uid);
   for (const text of ["사전 용어 전송", "언어", "시간 제한", "https://api.deepgram.com/v1"]) assert.ok(html.includes(text), text);
-  assert.ok(!html.includes("reasoning_effort"));
+  assert.ok(!html.includes("추론 강도"));
   const llm = loaded();
-  assert.ok(render(llm, llm.draft!.llm[0].uid).includes("reasoning_effort"));
-  assert.ok(render(llm, llm.draft!.llm[1].uid).includes(">effort"));
+  assert.ok(render(llm, llm.draft!.llm[0].uid).includes(">추론 강도"));
+  assert.ok(render(llm, llm.draft!.llm[1].uid).includes(">추론 강도"));
 });
 
 test("영어에서도 문구가 나온다", () => {

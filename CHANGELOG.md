@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Korean text in the Mac app, the server admin console, the Android app, the command line, and server messages now uses one polite style and one word for each action. Some labels changed, such as **수정** for editing and **삭제** for deleting. English screens lost the same redundant sentences.
 - The settings window of the Mac app has a new look, shared with the server admin console. Actions that cannot be undone, such as deleting a key or disconnecting a device, now all ask in the same dialog. Fields that differ from the default show a reset button.
 - While the preview panel is open, the **Edit selected text** shortcut changes the part you selected in the panel.
+- `talkloft --help` now uses the same Korean words and polite style as the app. A few more labels follow, such as **녹음 종료 후 실행** in the playground and **추론 강도** (**Reasoning effort**) on the Relay screen of the admin console.
 
 ### Fixed
 
@@ -32,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Cleanup with Claude Haiku 5.5, the default API model, no longer fails on some short dictations. The model's thinking used up the output limit, so the cleaned text was cut off and Talkloft fell back to your next provider or to the text without cleanup. Talkloft now turns thinking off for this model, unless `effort` is `xhigh` or `max`.
 - Other Claude models that may think before they answer get a higher output limit.
 - In the preview panel, **right ⌘** and **right Option** now work in key combinations such as **⌘Enter** even when that key alone is a record shortcut. Before, the key started a recording, so **right ⌘** and Enter did not insert the text with the default settings. Pressing the key alone still records.
+- On an iPhone, choosing the language in the server admin console no longer zooms the page.
 
 ## [0.4.0] - 2026-12-25
 

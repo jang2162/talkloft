@@ -1,3 +1,17 @@
+import {
+  Button,
+  Code,
+  CodeBlock,
+  Kbd,
+  Sidebar as UiSidebar,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarItem,
+  SidebarNav,
+  SidebarSection,
+  toast,
+  UIScope,
+} from "@develma/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, type Readiness, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
@@ -8,7 +22,7 @@ import { Sync } from "./Sync";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
 import { useT } from "../i18n/react";
-import { contentWidth, frameOf, navGroups, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
+import { contentWidth, frameOf, navGroups, RELOAD_TOAST_MS, recordHotkey, reloadToast } from "./frame";
 import { History } from "./History";
 import { holdLeave, setLeaveGuard, undoStep } from "./leave";
 import { Home } from "./Home";
@@ -18,10 +32,27 @@ import { Playground } from "./Playground";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
 import { Stats } from "./Stats";
-import { Header, isMac, useAttentionCount, useReadiness } from "./shared";
+import { isMac, useAttentionCount, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
-import { Icon, NavCount, StatusDot, Toast } from "./ui";
+import { Actions, Callout, Group, Header, NavCount, StatusDot, TOAST_COLOR } from "./uikit";
+import { Icon } from "../Icon";
+
+/** 옆 메뉴만 「좁게」다. 기본 크기의 창(820×620)에 메뉴와 준비 상태가 다 들어온다. */
+const NAV_DENSITY = "compact";
+
+/** 창이 좁으면(최소 560px) 옆 메뉴를 아이콘만 남긴다. */
+function useNarrow(): boolean {
+  const query = "(max-width: 640px)";
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const onChange = () => setNarrow(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
 
 type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
 
@@ -91,23 +122,25 @@ function useRecordHotkey(route: Route): string | null {
   return keys;
 }
 
-/** 창 밖에서 온 `config-reloaded` 를 창 아래 토스트로(`reloadToast`). 진단 줄이 없는 것만 `RELOAD_TOAST_MS` 뒤 닫힌다. */
-function useReloadToast(): [ReloadToast | null, () => void] {
-  const [toast, setToast] = useState<ReloadToast | null>(null);
+/** 창 밖에서 온 `config-reloaded` 를 토스트로(`reloadToast`). 진단 줄이 없는 것만 `RELOAD_TOAST_MS` 뒤 닫힌다. */
+function useReloadToast() {
   useEffect(() => {
-    // 창 안의 쓰기는 지금 떠 있는 토스트를 건드리지 않는다(`null` 로 덮어 닫지 않게).
     const off = events.configReloaded.listen((e) => {
       const next = reloadToast(e.payload);
-      if (next) setToast(next);
+      // 창 안의 쓰기는 지금 떠 있는 토스트를 건드리지 않는다.
+      if (!next) return;
+      toast(
+        {
+          id: "config-reloaded",
+          title: next.text,
+          description: next.details.length > 0 ? <span className="kit-details">{next.details.join("\n")}</span> : undefined,
+          color: TOAST_COLOR[next.tone],
+        },
+        { timeout: next.sticky ? undefined : RELOAD_TOAST_MS },
+      );
     });
     return () => void off.then((f) => f());
   }, []);
-  useEffect(() => {
-    if (!toast || toast.sticky) return;
-    const timer = window.setTimeout(() => setToast(null), RELOAD_TOAST_MS);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-  return [toast, () => setToast(null)];
 }
 
 export function Settings() {
@@ -116,7 +149,7 @@ export function Settings() {
   const route = useRoute();
   const readiness = useReadiness();
   const recordKeys = useRecordHotkey(route);
-  const [toast, closeToast] = useReloadToast();
+  useReloadToast();
   const attention = useAttentionCount(route.section);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [unreadable, setUnreadable] = useState<Unreadable | null>(null);
@@ -134,29 +167,24 @@ export function Settings() {
     return (
       <main className="startup-error">
         <Header title={text.frame.startupError.title}>{text.frame.startupError.lede}</Header>
-        <pre className="error-text">{startupError}</pre>
-        <div className="actions">
-          <button type="button" onClick={() => void commands.restartApp()}>
-            {text.frame.startupError.restart}
-          </button>
-        </div>
+        <CodeBlock>{startupError}</CodeBlock>
+        <Actions>
+          <Button onClick={() => void commands.restartApp()}>{text.frame.startupError.restart}</Button>
+        </Actions>
       </main>
     );
   }
 
   // 설정 도우미는 내비를 숨긴 전용 틀이다(`frameOf`). 창 밖 변경 토스트는 여기서도 보인다.
   if (frameOf(route) === "wizard" && route.section === "onboarding") {
-    return (
-      <>
-        <Onboarding step={route.step} readiness={readiness} />
-        <Toast toast={toast} onClose={closeToast} />
-      </>
-    );
+    return <Onboarding step={route.step} readiness={readiness} />;
   }
 
   return (
     <div className="shell">
-      <Sidebar section={sectionOf(route)} readiness={readiness} attention={attention} recordKeys={recordKeys} />
+      <UIScope density={NAV_DENSITY}>
+        <Sidebar section={sectionOf(route)} readiness={readiness} attention={attention} recordKeys={recordKeys} />
+      </UIScope>
       <main className={`content content-${contentWidth(route)}`}>
         {route.section === "history" ? (
           // 통계에서 다른 앱·프로필로 넘어오면 머리의 거르기를 새로 잡는다.
@@ -189,7 +217,6 @@ export function Settings() {
           <Home readiness={readiness} recordKeys={recordKeys} />
         )}
       </main>
-      <Toast toast={toast} onClose={closeToast} />
     </div>
   );
 }
@@ -207,45 +234,50 @@ export function Sidebar({
   recordKeys: string | null;
 }) {
   const text = useT().frame;
+  const narrow = useNarrow();
   const summary = readinessSummary(readiness);
   return (
-    <nav className="sidebar" aria-label={text.navLabel}>
-      <p className="brand">
-        <img className="brand-mark" src="/favicon.svg" alt="" />
-        talkloft
-      </p>
-      {navGroups().map((group, i) => (
-        <div className="nav-group" key={i}>
-          {group.title && (
-            <p className="nav-group-title" id={`nav-group-${i}`}>
-              {group.title}
-            </p>
-          )}
-          <ul aria-labelledby={group.title ? `nav-group-${i}` : undefined}>
-            {group.items.map((item) => (
-              <li key={item.section}>
-                <a href={item.href} aria-current={item.section === section ? "page" : undefined}>
-                  <Icon name={item.icon} />
-                  <span className="nav-label">{item.label}</span>
-                  {item.section === "history" && <NavCount count={attention} label={text.attention} />}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      <a className="sidebar-foot" href={hrefOf(ROUTES.home)}>
-        <span className="sidebar-status">
-          <StatusDot tone={summary.tone} />
-          {summary.text}
+    <UiSidebar className="kit-sidebar" isCollapsed={narrow}>
+      <SidebarHeader>
+        <span className="brand">
+          <img className="brand-mark" src="/favicon.svg" alt={narrow ? "talkloft" : ""} />
+          {!narrow && "talkloft"}
         </span>
-        {recordKeys && (
-          <small>
-            {text.record} <kbd>{keyLabel(recordKeys, isMac)}</kbd>
-          </small>
-        )}
-      </a>
-    </nav>
+      </SidebarHeader>
+      <SidebarNav aria-label={text.navLabel}>
+        {navGroups().map((group, i) => {
+          const items = group.items.map((item) => (
+            <SidebarItem key={item.section} href={item.href} icon={<Icon name={item.icon} />} isActive={item.section === section}>
+              <span className="kit-nav-label">
+                {item.label}
+                {item.section === "history" && <NavCount count={attention} label={text.attention} />}
+              </span>
+            </SidebarItem>
+          ));
+          return group.title ? (
+            <SidebarSection key={i} title={group.title}>
+              {items}
+            </SidebarSection>
+          ) : (
+            items
+          );
+        })}
+      </SidebarNav>
+      <SidebarFooter>
+        <a className="kit-foot" href={hrefOf(ROUTES.home)}>
+          <span className="kit-foot-state">
+            <StatusDot tone={summary.tone} />
+            <span className={narrow ? "visually-hidden" : undefined}>{summary.text}</span>
+          </span>
+          {recordKeys && !narrow && (
+            <>
+              <span className="visually-hidden">{text.record}</span>
+              <Kbd>{keyLabel(recordKeys, isMac)}</Kbd>
+            </>
+          )}
+        </a>
+      </SidebarFooter>
+    </UiSidebar>
   );
 }
 
@@ -265,49 +297,51 @@ function SettingsUnreadable({ info }: { info: Unreadable }) {
       setError(messages);
     });
   };
-  const reset = () =>
-    run(() => commands.resetSettings().then((r) => (r.status === "ok" ? null : [commandErrorText(r.error)])));
+  const reset = () => run(() => commands.resetSettings().then((r) => (r.status === "ok" ? null : [commandErrorText(r.error)])));
   const importFrom = (folder: boolean) =>
     run(() =>
-      commands.importSettings(folder).then((r) => (r.status === "error" ? [commandErrorText(r.error)] : (r.data?.messages ?? null))),
+      commands
+        .importSettings(folder)
+        .then((r) => (r.status === "error" ? [commandErrorText(r.error)] : (r.data?.messages ?? null))),
     );
   return (
     <main className="startup-error">
       <Header title={text.title}>{text.lede(info.label)}</Header>
-      {info.messages.length > 0 && <pre className="error-text">{info.messages.join("\n")}</pre>}
-      <h2>{text.resetTitle}</h2>
-      <p>
-        {text.resetBefore}
-        <code>{text.resetFileName}</code>
-        {text.resetMiddle}
-        <code>{text.resetCommand}</code>
-        {text.resetAfter}
-      </p>
-      <div className="actions">
-        <button type="button" disabled={busy} onClick={reset}>
-          {text.reset}
-        </button>
-      </div>
-      <h2>{text.importTitle}</h2>
-      <p>
-        {text.importBefore}
-        <code>config.yaml</code>
-        {text.importAfter}
-      </p>
-      <div className="actions">
-        <button type="button" disabled={busy} onClick={() => importFrom(false)}>
-          {text.pickFile}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => importFrom(true)}>
-          {text.pickFolder}
-        </button>
-      </div>
-      {error && (
-        <div className="callout tone-error" role="alert">
-          <p>{text.unchanged}</p>
-          <pre>{error.join("\n")}</pre>
-        </div>
-      )}
+      {info.messages.length > 0 && <CodeBlock>{info.messages.join("\n")}</CodeBlock>}
+      <Group bare title={text.resetTitle}>
+        <p className="kit-line">
+          {text.resetBefore}
+          <Code>{text.resetFileName}</Code>
+          {text.resetMiddle}
+          <Code>{text.resetCommand}</Code>
+          {text.resetAfter}
+        </p>
+        <Actions>
+          <Button disabled={busy} onClick={reset}>
+            {text.reset}
+          </Button>
+        </Actions>
+      </Group>
+      <Group bare title={text.importTitle}>
+        <p className="kit-line">
+          {text.importBefore}
+          <Code>config.yaml</Code>
+          {text.importAfter}
+        </p>
+        <Actions>
+          <Button disabled={busy} onClick={() => importFrom(false)}>
+            {text.pickFile}
+          </Button>
+          <Button color="neutral" disabled={busy} onClick={() => importFrom(true)}>
+            {text.pickFolder}
+          </Button>
+        </Actions>
+        {error && (
+          <Callout tone="error" live details={error}>
+            {text.unchanged}
+          </Callout>
+        )}
+      </Group>
       <Diagnostics />
     </main>
   );

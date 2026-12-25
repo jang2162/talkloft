@@ -1,7 +1,9 @@
+import { UIProvider } from "@develma/ui";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { startLanguageSync } from "./i18n/react";
+import { startLanguageSync, useLang } from "./i18n/react";
+import { uiLabels } from "./i18n/uiLabels";
 import { Pill } from "./pill/Pill";
 import { Preview } from "./preview/Preview";
 import { Settings } from "./settings/Settings";
@@ -17,7 +19,17 @@ if (!root) {
 const label = getCurrentWebviewWindow().label;
 const kind = label === "pill" ? "pill" : label === "preview" ? "preview" : "settings";
 document.body.classList.add(`${kind}-window`);
+if (kind === "settings") document.body.classList.add("ui-root");
 
-const screen = kind === "pill" ? <Pill /> : kind === "preview" ? <Preview /> : <Settings />;
+/** 설정 창만 `@develma/ui` 의 부품을 쓴다. 부품의 글은 화면 언어를 따른다. */
+function SettingsWindow() {
+  return (
+    <UIProvider labels={uiLabels(useLang())}>
+      <Settings />
+    </UIProvider>
+  );
+}
+
+const screen = kind === "pill" ? <Pill /> : kind === "preview" ? <Preview /> : <SettingsWindow />;
 // 셸이 정한 화면 언어를 받은 뒤 처음 그린다(D-70) — 한국어로 그렸다가 영어로 바뀌는 깜박임을 피한다.
 void startLanguageSync().then(() => createRoot(root).render(<StrictMode>{screen}</StrictMode>));

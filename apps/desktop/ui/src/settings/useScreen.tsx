@@ -3,9 +3,8 @@ import { commands, events, type CommandError, type Saved, type ScreenEdit, type 
 import { fromResult, type Load } from "./logic";
 import { rowFeedback } from "./prefsLogic";
 import { savedMessage } from "./screen";
-import { t } from "../i18n/index.ts";
 import type { NamedProfile } from "../i18n/profileName.ts";
-import { Badge } from "./shared";
+import { Callout } from "./uikit";
 
 export type SaveResult = Saved | { status: "error"; error: CommandError };
 
@@ -30,8 +29,7 @@ export function useScreen() {
   }, []);
 
   const save = useCallback(
-    (edit: ScreenEdit): Promise<SaveResult> =>
-      commands.saveSetting(edit).then((r) => apply(r.status === "ok" ? r.data : r)),
+    (edit: ScreenEdit): Promise<SaveResult> => commands.saveSetting(edit).then((r) => apply(r.status === "ok" ? r.data : r)),
     [apply],
   );
 
@@ -43,10 +41,9 @@ export function SaveNote({ result }: { result: SaveResult | null }) {
   if (!result) return null;
   const message = savedMessage(result);
   return (
-    <div className={`save-note tone-text tone-${message.tone}`} role={message.tone === "error" ? "alert" : "status"}>
-      <span>{message.text}</span>
-      {message.details.length > 0 && <pre>{message.details.join("\n")}</pre>}
-    </div>
+    <Callout tone={message.tone} live details={message.details}>
+      {message.text}
+    </Callout>
   );
 }
 
@@ -82,8 +79,3 @@ export function useRowResults() {
 }
 
 export type RowResults = ReturnType<typeof useRowResults>;
-
-/** 앱 기본값을 쓰는 칸의 표시. 저장된 값이면 아무것도 없다. */
-export function DefaultBadge({ origin }: { origin: "default" | "stored" }) {
-  return origin === "default" ? <Badge tone="info">{t().common.defaultBadge}</Badge> : null;
-}

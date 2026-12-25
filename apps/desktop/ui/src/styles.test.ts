@@ -45,3 +45,15 @@ for (const [theme, t] of Object.entries(THEMES)) {
 test("기본 프로필 색은 밝은 모양의 차트 첫 색(로고 기본색)이다", () => {
   assert.equal(DEFAULT_COLOR, light["chart-1"]);
 });
+
+// `@layer legacy` 의 태그 규칙은 `@develma/ui` 의 부품(`ui:` 클래스)을 비켜 간다. 레이어만으로는 부품이 정하지 않은 속성이 샌다.
+test("태그만 고르는 규칙은 @develma/ui 의 부품을 뺀다", () => {
+  const TAGS = /^(h[1-6]|p|a|code|kbd|pre|button|textarea|input|select|table|th|td|ul|ol|li|label|svg|details|summary)\b(?![.#])/;
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]+)\{/g);
+  const leaks = [...plain]
+    .flatMap((m) => m[1].split(/,(?![^(]*\))/))
+    .map((selector) => selector.trim())
+    .filter((selector) => TAGS.test(selector) && !/[\s>+~]/.test(selector.replace(/\([^)]*\)/g, "")))
+    .filter((selector) => !selector.includes(':where(:not([class*="ui:"]))'));
+  assert.deepEqual(leaks, []);
+});

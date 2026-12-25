@@ -10,14 +10,18 @@
     "tauri": "cd .. && tauri",
     "bundle": "cd .. && tauri build --config src-tauri/tauri.bundle.conf.json",
     "test": "node --test 'src/**/*.test.ts'",
-    "webkit-check": "node webkit-check/run.mjs"
+    "webkit-check": "node webkit-check/run.mjs",
+    "brand": "develma-ui theme --accent '#00708c' --accent-dark '#2dc2e0' > src/brand.css"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.3",
+    "@develma/ui": "0.11.0",
     "@tauri-apps/api": "2.12.1",
     "react": "19.3.0",
+    "react-aria": "3.54.0",
+    "react-aria-components": "1.23.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-ui-density="regular" data-ui-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,6 +9,8 @@
     -->
     <style id="style-nonce"></style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- react-aria 가 끼우는 <style> 을 끈다(CSP). 같은 규칙이 styles.css 에 있다. -->
+    <meta id="react-aria-pressable-style" />
     <title>talkloft</title>
   </head>
   <body>

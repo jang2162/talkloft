@@ -12,10 +12,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Undo and redo (**⌘Z**, **⌘⇧Z**) in the preview cover typing, voice edits, and cleaning up again with another profile.
 - Three shortcuts for the preview panel in **General > Input**: **Edit all**, **Edit selection**, and **Say again**. You can change or remove them. They work only inside the panel.
 - `llm.edit_timeout_ms` and `llm.edit_budget_ms` set how long a voice edit may take. The defaults are 15 and 30 seconds. If you use a relay, its own time limit can end a long edit sooner. See [If an edit takes too long](docs/manual/en/how-to/review-before-typing.md#if-an-edit-takes-too-long).
-- The server keeps daily totals for each account and device: speaking time, tokens, and requests, and the calls to each inference server. `talkloft-server usage` shows them by month. They hold no text, audio, or times of day, and the server deletes them after 13 months. See [What the server operator can see](docs/manual/en/data-and-privacy.md#what-the-server-operator-can-see).
-- `talkloft-server account limit` sets limits for an account: monthly speaking hours, monthly cleanup tokens, dictations at once, sync storage, devices, and sync requests per minute. There are no limits until you set one. A dictation that has started always finishes, and an account over its storage limit can still download, delete, and change its sync key.
-- `TALKLOFT_RELAY_MAX_SESSIONS` sets how many dictations the relay processes at once for all accounts. The default is still 32.
-- `TRUST_PROXY` names the reverse proxy in front of the server. With it, the server limits connection attempts from each address.
 
 ### Changed
 
@@ -25,16 +21,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - If you start another dictation before the preview opens, the preview waits until that recording ends. Pressing Esc during that recording no longer discards the text that is waiting.
 - Korean text in the Mac app, the server admin console, the Android app, the command line, and server messages now uses one polite style and one word for each action. Some labels changed, such as **수정** for editing and **삭제** for deleting. English screens lost the same redundant sentences.
 - While the preview panel is open, the **Edit selected text** shortcut changes the part you selected in the panel.
-- Updating the server upgrades its database. You can still go back to 0.3.0 afterwards.
-- The server takes very large sync uploads one at a time and splits very large downloads into more pages. Ordinary sync is not affected.
-- An account keeps its 10 newest codes for connecting another device. Older ones stop working.
-- `docker compose stop` now waits up to 40 seconds, so the server can finish the dictations it is processing.
 
 ### Fixed
 
 - Cleanup with Claude Haiku 5.5, the default API model, no longer fails on some short dictations. The model's thinking used up the output limit, so the cleaned text was cut off and Talkloft fell back to your next provider or to the text without cleanup. Talkloft now turns thinking off for this model, unless `effort` is `xhigh` or `max`.
 - Other Claude models that may think before they answer get a higher output limit.
 - In the preview panel, **right ⌘** and **right Option** now work in key combinations such as **⌘Enter** even when that key alone is a record shortcut. Before, the key started a recording, so **right ⌘** and Enter did not insert the text with the default settings. Pressing the key alone still records.
+
+## [0.4.0] - 2026-12-25
+
+This release is mostly about the self-hosted server. If you run one, we recommend updating it. The app works with the 0.3.0 server, and the 0.2.0 and 0.3.0 apps work with this server.
+
+### Added
+
+- The server keeps daily totals for each account and device: speaking time, tokens, and requests, and the calls to each inference server. `talkloft-server usage` shows them by month. They hold no text, audio, or times of day, and the server deletes them after 13 months. See [What the server operator can see](docs/manual/en/data-and-privacy.md#what-the-server-operator-can-see).
+- `talkloft-server account limit` sets limits for an account: monthly speaking hours, monthly cleanup tokens, dictations at once, sync storage, devices, and sync requests per minute. There are no limits until you set one. **We recommend that you do not set limits on accounts in use yet.** The app does not say when a limit is reached: it processes the dictation on the Mac, or fails if speech recognition is set to remote only. A later version of the app will tell you. A dictation that has started always finishes, and an account over its storage limit can still download, delete, and change its sync key.
+- `TALKLOFT_RELAY_MAX_SESSIONS` sets how many dictations the relay processes at once for all accounts. The default is still 32.
+- `TRUST_PROXY` names the reverse proxy in front of the server. With it, the server limits connection attempts from each address.
+
+### Changed
+
+- Updating the server upgrades its database. To update from 0.3.0, back up the server, update your clone, and run `docker compose up -d --build` in `apps/server`. You can still go back to 0.3.0 afterwards. See [Back up the server](docs/manual/en/how-to/self-host-server.md#back-up-the-server).
+- The server takes very large sync uploads one at a time and splits very large downloads into more pages. Ordinary sync is not affected.
+- An account keeps its 10 newest codes for connecting another device. Older ones stop working.
+- `docker compose stop` now waits up to 40 seconds, so the server can finish the dictations it is processing.
+
+### Fixed
+
 - Dictation through the relay no longer waits while another device uploads a large sync.
 
 ## [0.3.0] - 2026-12-25
@@ -140,6 +153,7 @@ Built as a release draft on 2026-12-04 and not published. Everything here ships 
 - Opt-in update checks through GitHub Releases. Updates are signature-checked and applied when Talkloft restarts.
 - The `talkloft` command-line tool for settings, history, the dictionary, prompts, stats, and evaluation, and an MCP server for agents.
 
+[0.4.0]: https://github.com/jang2162/talkloft/releases/tag/v0.4.0
 [0.3.0]: https://github.com/jang2162/talkloft/releases/tag/v0.3.0
 [0.2.0]: https://github.com/jang2162/talkloft/releases/tag/v0.2.0
 [0.1.1]: https://github.com/jang2162/talkloft/releases/tag/v0.1.1

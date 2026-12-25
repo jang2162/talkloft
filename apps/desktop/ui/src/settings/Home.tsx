@@ -1,15 +1,16 @@
+import { Alert, Button, Card, CardBody, Kbd, Link, List, ListItem, Stack, Text } from "@develma/ui";
 import { useCallback, useEffect, useState } from "react";
 import { commands, events, type HistoryItem, type Readiness, ROUTES, type ScreenView } from "../bindings";
 import { t } from "../i18n/index.ts";
 import { appNameMap, commandErrorText, keyLabel } from "../format";
 import { homeSummaryLine, recentChip, recentMeta, relativeWhen, statusCard, todayCards, uiLanguageOptions } from "./homeLogic";
 import { editRoute, fromResult, hrefOf, type Load, onboardingRoute } from "./logic";
-import { Empty, ErrorState, go, Header, isMac, Loading, ReadinessList } from "./shared";
+import { go, isMac, ReadinessList } from "./shared";
 import { listenForStatsRefresh, type Summary } from "./statsLogic";
-import { Group, Icon, Row, Split, StatusDot } from "./ui";
 import { type SaveResult, useRowResults } from "./useScreen";
 import { useUpdateView } from "./About";
 import { homeUpdateNotice } from "./updateLogic";
+import { Badge, Callout, Empty, ErrorState, Group, Header, Loading, Row, Split } from "./uikit";
 
 /** 홈에 보이는 최근 기록 수(D-68 「홈」). */
 const RECENT_COUNT = 3;
@@ -36,14 +37,14 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
         {today.state === "loading" && <Loading label={text.countingToday} />}
         {today.state === "error" && <ErrorState message={today.message} />}
         {today.state === "ready" && (
-          <div className="home-today">
+          <div className="kit-figures">
             {todayCards(today.data).map((card) => (
-              <div className="home-stat" key={card.label}>
-                <small>{card.label}</small>
-                <span className="home-stat-value">
-                  {card.value}
-                  <span className="home-stat-unit">{card.unit}</span>
-                </span>
+              <div key={card.label}>
+                <Text as="p" size="sm" color="muted">
+                  {card.label}
+                </Text>
+                <strong>{card.value}</strong>
+                {card.unit}
               </div>
             ))}
           </div>
@@ -59,31 +60,24 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
           </Empty>
         )}
         {recent.state === "ready" && recent.data.length > 0 && (
-          <ul className="home-recent">
+          <List divider className="kit-list">
             {recent.data.map((item) => (
               <RecentRow key={item.id} item={item} screen={view} appNames={appNames} now={now} />
             ))}
-          </ul>
+          </List>
         )}
       </Group>
 
       <Group title={text.shortcuts} bare>
-        <div className="home-shortcuts">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void commands.restartOnboarding().then(() => go(onboardingRoute("intro")))}
-          >
-            <Icon name="spark" />
+        <Stack direction="row" gap="sm" wrap>
+          <Button color="neutral" onClick={() => void commands.restartOnboarding().then(() => go(onboardingRoute("intro")))}>
             {text.rerunWizard}
-          </button>
-          {/* 내보내기는 몫 고르기와 덮어쓰기 확인이 있는 「가져오기·내보내기」 화면에서 한다(작성자 판단). 줄임표는 다음
-              화면이 있다는 표시다. */}
-          <a className="button-link" href={hrefOf(ROUTES.transfer)}>
-            <Icon name="swap" />
+          </Button>
+          {/* 줄임표는 다음 화면이 있다는 표시다. */}
+          <Button color="neutral" href={hrefOf(ROUTES.transfer)}>
             {text.exportSettings}
-          </a>
-        </div>
+          </Button>
+        </Stack>
       </Group>
 
       {view && (
@@ -127,12 +121,7 @@ export function UiLanguageGroup({
 }
 
 function MoreLink({ href, children }: { href: string; children: string }) {
-  return (
-    <a className="home-more" href={href}>
-      {children}
-      <Icon name="chev" />
-    </a>
-  );
+  return <Link href={href}>{children}</Link>;
 }
 
 /** 맨 위 상태 카드. 준비됐으면 녹음 단축키를 크게와 요약 줄, 아니면 남은 할 일 단추(누르면 첫 할 일의 안내 단계). */
@@ -148,51 +137,45 @@ function StatusCardView({
   const card = statusCard(readiness);
   if (card.kind === "checking") {
     return (
-      <div className="group home-status">
+      <div className="kit-pad">
         <Loading label={t().common.readinessChecking} />
       </div>
     );
   }
   if (card.kind === "todos") {
     return (
-      <div className="group home-status">
-        <p className="home-status-chip tone-warn">
-          <StatusDot tone="warn" />
-          {t().home.notReady}
-        </p>
-        <div className="actions">
-          <button type="button" onClick={() => go(card.route ?? onboardingRoute(card.step))}>
-            {card.text}
-            <Icon name="chev" />
-          </button>
-        </div>
+      <Alert color="warn" title={t().home.notReady}>
         {/* 단추는 짧은 이름만 싣는다. 받는 중 진행률·실패 까닭 같은 원문은 할 일마다 여기 있다. */}
         <ReadinessList readiness={readiness} />
-      </div>
+      </Alert>
     );
   }
   // 녹음 키는 내비 아래와 같은 값을 `Settings` 에서 받는다(같은 화면 값 읽기를 둘로 두지 않는다).
   const text = t().home;
   return (
-    <div className="group home-status">
-      <p className="home-status-chip tone-ok">
-        <StatusDot tone="ok" />
-        {text.ready}
-      </p>
-      {recordKeys && (
-        <p className="home-status-line">
-          {text.pressBefore}
-          <kbd className="big">{keyLabel(recordKeys, isMac)}</kbd>
-          {text.pressAfter}
-        </p>
-      )}
-      {screen.state === "ready" && <p className="home-status-summary">{homeSummaryLine(screen.data)}</p>}
-      {screen.state === "error" && (
-        <p className="home-status-summary tone-text tone-error" role="alert">
-          {text.summaryUnreadable(screen.message)}
-        </p>
-      )}
-    </div>
+    <Card>
+      <CardBody>
+        <Stack gap="xs">
+          {recordKeys && (
+            <Text as="p" weight="bold">
+              {text.pressBefore}
+              <Kbd>{keyLabel(recordKeys, isMac)}</Kbd>
+              {text.pressAfter}
+            </Text>
+          )}
+          {screen.state === "ready" && (
+            <Text as="p" size="sm" color="muted">
+              {homeSummaryLine(screen.data)}
+            </Text>
+          )}
+          {screen.state === "error" && (
+            <p className="home-status-summary tone-text tone-error" role="alert">
+              {text.summaryUnreadable(screen.message)}
+            </p>
+          )}
+        </Stack>
+      </CardBody>
+    </Card>
   );
 }
 
@@ -211,30 +194,18 @@ function RecentRow({
   const chip = recentChip(item.status);
   const meta = recentMeta(item, screen?.profiles.profiles ?? [], appNames);
   return (
-    <li>
-      <a href={hrefOf(editRoute(item.id, "history_edit"))}>
-        <time
-          className="home-recent-when"
-          dateTime={item.created_at_ms == null ? undefined : new Date(item.created_at_ms).toISOString()}
-        >
+    <ListItem
+      href={hrefOf(editRoute(item.id, "history_edit"))}
+      title={<Text color={item.text ? undefined : "muted"}>{item.text ?? t().home.noText}</Text>}
+      action={chip && <Badge tone={chip.tone}>{chip.label}</Badge>}
+    >
+      <span className="kit-meta">
+        <time dateTime={item.created_at_ms == null ? undefined : new Date(item.created_at_ms).toISOString()}>
           {relativeWhen(item.created_at_ms, now)}
         </time>
-        <span className="home-recent-main">
-          <span className={item.text ? "home-recent-text" : "home-recent-text none"}>
-            {item.text ?? t().home.noText}
-          </span>
-          {meta && <small>{meta}</small>}
-        </span>
-        {chip ? (
-          <span className={`home-chip tone-${chip.tone}`}>
-            <Icon name={chip.icon} />
-            {chip.label}
-          </span>
-        ) : (
-          <Icon name="chev" className="home-recent-chev" />
-        )}
-      </a>
-    </li>
+        {meta && <span>{meta}</span>}
+      </span>
+    </ListItem>
   );
 }
 
@@ -308,9 +279,8 @@ function UpdateNotice() {
   const notice = homeUpdateNotice(view);
   if (!notice) return null;
   return (
-    <p className={`callout tone-${notice.tone}`} role="status">
-      {notice.text}{" "}
-      <a href={hrefOf(ROUTES.about)}>{t().home.updateOpen}</a>
-    </p>
+    <Callout tone={notice.tone} live action={<Link href={hrefOf(ROUTES.about)}>{t().home.updateOpen}</Link>}>
+      {notice.text}
+    </Callout>
   );
 }

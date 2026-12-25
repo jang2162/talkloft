@@ -1,3 +1,4 @@
+import { Button, Code, Text, TextInput } from "@develma/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiKeyView, commands, events } from "../bindings";
 import { commandErrorText } from "../format";
@@ -5,8 +6,18 @@ import { t } from "../i18n/index.ts";
 import { commandGate, fromResult, type Load } from "./logic";
 import { keysChangedNote, type RowNote } from "./prefsLogic";
 import { apiKeyLabels, apiKeyText } from "./screen";
-import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
-import { ConfirmButton, RowNoteView, SavedCheck, useSavedCheck } from "./ui";
+import {
+  Badge,
+  ConfirmButton,
+  Empty,
+  ErrorState,
+  Header,
+  Loading,
+  RowNoteView,
+  SavedCheck,
+  ToneText,
+  useSavedCheck,
+} from "./uikit";
 
 /**
  * 「API 키」(config.md 「1단계 설정 화면」): LLM 제공자가 참조하는 `keychain:<이름>` 키를 OS 보안 저장소에 넣고 지운다.
@@ -35,14 +46,12 @@ export function ApiKeys() {
       <Header title={text.title}>{text.intro}</Header>
       {keys.length === 0 ? (
         <Empty title={text.emptyTitle}>
-          <p className="hint">
-            {text.emptyBefore}
-            <code>{text.emptyCode}</code>
-            {text.emptyAfter}
-          </p>
+          {text.emptyBefore}
+          <Code>{text.emptyCode}</Code>
+          {text.emptyAfter}
         </Empty>
       ) : (
-        <ul className="key-list">
+        <ul className="kit-keys">
           {keys.map((key) => (
             <KeyRow key={`${key.source}:${key.name}`} apiKey={key} gate={gate} onChanged={setKeys} />
           ))}
@@ -94,28 +103,30 @@ export function KeyRow({
   };
   return (
     <li>
-      <p className="key-name">
-        {labels.title} <Badge tone={status.tone}>{status.label}</Badge> <SavedCheck at={saved} />
+      <p className="kit-key-name">
+        <strong>{labels.title}</strong>{" "}
+        {status.tone === "ok" ? <Text color="muted">{status.label}</Text> : <Badge tone={status.tone}>{status.label}</Badge>}{" "}
+        <SavedCheck at={saved} />
       </p>
       {status.reason && (
-        <p className="tone-text tone-error" role="alert">
+        <ToneText tone="error" live>
           {text.reason(status.reason)}
-        </p>
+        </ToneText>
       )}
-      <details className="hint">
+      <details className="kit-hint">
         <summary>{text.details}</summary>
         {text.reference}
-        <code>{labels.reference}</code>
+        <Code>{labels.reference}</Code>
       </details>
       {apiKey.source === "keychain" && apiKey.state.kind !== "reserved" && (
         <form
-          className="inline-form"
+          className="kit-form"
           onSubmit={(e) => {
             e.preventDefault();
             run(() => commands.setApiKey(apiKey.name, value));
           }}
         >
-          <input
+          <TextInput
             type="password"
             autoComplete="off"
             spellCheck={false}
@@ -124,9 +135,9 @@ export function KeyRow({
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
-          <button type="submit" disabled={busy || !value.trim()}>
+          <Button type="submit" disabled={busy || !value.trim()}>
             {text.save}
-          </button>
+          </Button>
           {present && (
             <ConfirmButton
               label={text.delete}

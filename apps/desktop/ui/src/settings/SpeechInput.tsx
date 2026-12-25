@@ -1,3 +1,4 @@
+import { Badge as UiBadge, Button, Checkbox, Code, Link, Text, TextInput } from "@develma/ui";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   type ApiKeyView,
@@ -35,10 +36,9 @@ import {
   sttDisclosureText,
   vendorName,
 } from "./screen";
-import { Loading } from "./shared";
-import { CommitInput, Group, Icon, Row, Split } from "./ui";
 import type { RowResults } from "./useScreen";
 import { GatewayButton } from "./Relay";
+import { Below, Callout, CommitInput, Group, Hint, Loading, OwnMethodProfiles, ProgressBar, Row, Split, ToneText } from "./uikit";
 
 /**
  * 「음성 인식」 탭(config.md 「설정 화면: 음성 인식(STT) 방식」·「1단계 설정 화면」의 STT 모델, D-55·D-68·D-73). 기본 방식
@@ -82,10 +82,10 @@ export function SpeechTab({
             field: msg.defaultMode,
           }}
           below={
-            <>
-              {transmission && <p className="hint">{transmission}</p>}
+            <Below>
+              {transmission && <Hint>{transmission}</Hint>}
               {remoteFirstWithoutModel(mode, speech.default_model_ready) && <DefaultModelMissing />}
-            </>
+            </Below>
           }
         >
           <Split
@@ -97,18 +97,14 @@ export function SpeechTab({
         </Row>
       </Group>
       {speech.profiles.length > 0 && (
-        <div className="group-note">
-          <p className="hint">
-            {msg.profilesBefore}
-            <a href={hrefOf(ROUTES.profiles)}>{msg.profilesLink}</a>
-            {msg.profilesAfter}
-          </p>
-          <ul className="choices" aria-label={msg.profilesLabel}>
-            {speech.profiles.map((p) => (
-              <li key={p.id}>{profileSpeechText(p)}</li>
-            ))}
-          </ul>
-        </div>
+        <OwnMethodProfiles
+          label={msg.profilesLabel}
+          lines={speech.profiles.map((p) => ({ id: p.id, text: profileSpeechText(p) }))}
+        >
+          {msg.profilesBefore}
+          <Link href={hrefOf(ROUTES.profiles)}>{msg.profilesLink}</Link>
+          {msg.profilesAfter}
+        </OwnMethodProfiles>
       )}
 
       <ModelCards view={view} store={store} results={results} reread={reread} applyPicked={applyPicked} />
@@ -118,7 +114,9 @@ export function SpeechTab({
           <RemoteRows speech={speech} save={saveSpeech} results={results} />
         </Group>
       </div>
-      <p className="hint">{msg.footer}</p>
+      <Text as="p" size="sm" color="muted" className="kit-foot-note">
+        {msg.footer}
+      </Text>
     </>
   );
 }
@@ -212,30 +210,27 @@ function ModelCards({
             hint={modelCardLine(choice)}
             below={mine && <DownloadProgress event={mine.event} error={mine.error} switching={mine.switching} />}
           >
-            <span className={`chip tone-${card.language.tone}`}>{card.language.label}</span>
-            {card.inUse && (
-              <span className="chip tone-accent">
-                <Icon name="check" />
-                {inUse}
-              </span>
-            )}
+            <UiBadge>{card.language.label}</UiBadge>
+            {card.inUse && <UiBadge color="success">{inUse}</UiBadge>}
             {card.action === "use" && (
               <>
-                <span className="chip tone-muted">{msg.downloaded}</span>
-                <button type="button" className="secondary" onClick={() => void use(choice)}>
+                <Text size="sm" color="muted">
+                  {msg.downloaded}
+                </Text>
+                <Button color="neutral" onClick={() => void use(choice)}>
                   {msg.use}
-                </button>
+                </Button>
               </>
             )}
             {card.action === "download" &&
               (mine && busy ? (
-                <button type="button" className="secondary" onClick={() => void commands.cancelModelDownload()}>
+                <Button color="neutral" onClick={() => void commands.cancelModelDownload()}>
                   {msg.stop}
-                </button>
+                </Button>
               ) : (
-                <button type="button" onClick={() => void get(choice)} disabled={busy}>
+                <Button color="neutral" onClick={() => void get(choice)} disabled={busy}>
                   {msg.download}
-                </button>
+                </Button>
               ))}
           </Row>
         );
@@ -244,21 +239,16 @@ function ModelCards({
         label={msg.pickFileLabel}
         hint={
           stt.model_path ? (
-            <code title={stt.model_path}>{stt.model_path}</code>
+            <Code title={stt.model_path}>{stt.model_path}</Code>
           ) : (
             <span title={msg.ggufTitle}>{msg.pickFileHint}</span>
           )
         }
       >
-        {fileChosen && (
-          <span className="chip tone-accent">
-            <Icon name="check" />
-            {inUse}
-          </span>
-        )}
-        <button type="button" className="secondary" onClick={pickFile}>
+        {fileChosen && <UiBadge color="success">{inUse}</UiBadge>}
+        <Button color="neutral" onClick={pickFile}>
           {fileChosen ? msg.pickAnother : msg.pickFile}
-        </button>
+        </Button>
       </Row>
       <ModelGroupNote view={view} results={results} />
     </Group>
@@ -290,23 +280,26 @@ function DownloadProgress({
   error: string | null;
   switching: boolean;
 }) {
-  if (error) return <p className="row-error tone-text tone-error" role="alert">{error}</p>;
+  if (error)
+    return (
+      <Below>
+        <ToneText tone="error" live>
+          {error}
+        </ToneText>
+      </Below>
+    );
   const msg = t().prefs.speech;
   const shown = event ? downloadView(event) : { text: msg.starting, percent: null, tone: "info" as Tone };
   // 받는 동안만 순서를 알린다(D-86). 끝나면(성공·실패·멈춤) 그 결과 문구만 남는다.
   const running = event == null || ["progress", "retrying", "verifying"].includes(event.phase);
   return (
-    <div className="model-progress">
-      {shown.percent != null && (
-        <div className="meter" role="progressbar" aria-label={msg.progressLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown.percent}>
-          <i style={{ width: `${shown.percent}%` }} />
-        </div>
-      )}
-      <p className={`tone-text tone-${shown.tone}`} role="status">
+    <Below>
+      {shown.percent != null && <ProgressBar percent={shown.percent} label={msg.progressLabel} />}
+      <ToneText tone={shown.tone} live>
         {shown.text}
-      </p>
-      {switching && running && <p className="hint">{msg.switchAfterDownload}</p>}
-    </div>
+      </ToneText>
+      {switching && running && <Hint>{msg.switchAfterDownload}</Hint>}
+    </Below>
   );
 }
 
@@ -373,16 +366,20 @@ function CloudRows({ cloud, save, results }: { cloud: CloudSttView; save: Store<
           hint={msg.zeroRetentionHint}
           saved={results.saved("zero_retention")}
           note={results.note("zero_retention")}
-          below={!cloud.zero_retention && <p className="hint">{msg.retentionKept(vendorName(cloud.kind))}</p>}
+          below={
+            !cloud.zero_retention && (
+              <Below>
+                <Hint>{msg.retentionKept(vendorName(cloud.kind))}</Hint>
+              </Below>
+            )
+          }
         >
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={cloud.zero_retention}
-              onChange={(e) => void save("zero_retention", { kind: "set_zero_retention", on: e.target.checked })}
-            />
-            <span>{msg.zeroRetentionOn}</span>
-          </label>
+          <Checkbox
+            isSelected={cloud.zero_retention}
+            onChange={(on) => void save("zero_retention", { kind: "set_zero_retention", on })}
+          >
+            {msg.zeroRetentionOn}
+          </Checkbox>
         </Row>
       )}
       <ConnectionCheck remote={null} keyName={cloud.key} cloud />
@@ -438,12 +435,7 @@ function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store
           }}
         />
       </Row>
-      <Row
-        label={msg.model}
-        hint={msg.remoteModelHint}
-        saved={results.saved("remote_model")}
-        note={results.note("remote_model")}
-      >
+      <Row label={msg.model} hint={msg.remoteModelHint} saved={results.saved("remote_model")} note={results.note("remote_model")}>
         <CommitInput
           aria-label={msg.remoteModelLabel}
           value={remote.model}
@@ -459,15 +451,13 @@ function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store
         note={results.note("remote_key")}
         below={remote.key != null && <RemoteKeyRow name={remote.key} env={remote.key_env} />}
       >
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={remote.key != null}
-            disabled={remote.key_env}
-            onChange={(e) => void save("remote_key", { kind: "set_use_key", on: e.target.checked })}
-          />
-          <span>{msg.useKey}</span>
-        </label>
+        <Checkbox
+          isSelected={remote.key != null}
+          isDisabled={remote.key_env}
+          onChange={(on) => void save("remote_key", { kind: "set_use_key", on })}
+        >
+          {msg.useKey}
+        </Checkbox>
       </Row>
       <ConnectionCheck remote={null} keyName={remote.key} cloud={false} />
     </>
@@ -497,8 +487,7 @@ function NewServerRow({ save, results }: { save: Store<SpeechEdit>; results: Row
       saved={results.saved("remote_server")}
       note={results.note("remote_server")}
     >
-      <input
-        type="text"
+      <TextInput
         aria-label={msg.remoteUrlLabel}
         spellCheck={false}
         placeholder="http://100.64.0.10:8080/v1"
@@ -507,8 +496,7 @@ function NewServerRow({ save, results }: { save: Store<SpeechEdit>; results: Row
         onBlur={commit}
         onKeyDown={onKeyDown}
       />
-      <input
-        type="text"
+      <TextInput
         aria-label={msg.remoteModelLabel}
         spellCheck={false}
         placeholder="whisper-large-v3-turbo"
@@ -536,11 +524,11 @@ function RemoteKeyRow({ name, env }: { name: string; env: boolean }) {
   const key = keys?.find((k) => k.name === name && (k.source === "env") === env);
   if (keys == null) return <Loading label={t().common.keysChecking} />;
   return key ? (
-    <ul className="key-list">
+    <ul className="kit-keys">
       <KeyRow apiKey={key} gate={gate} onChanged={setKeys} />
     </ul>
   ) : (
-    <p className="hint">{t().common.keyStateMissing}</p>
+    <Hint>{t().common.keyStateMissing}</Hint>
   );
 }
 
@@ -568,9 +556,9 @@ export function ConnectionCheck({ remote, keyName, cloud }: { remote: string | n
       hint={msg.checkHint}
       note={error ? { text: error, tone: "error", details: [] } : shown ? { ...shown, details: [] } : null}
     >
-      <button type="button" className="secondary" disabled={running} onClick={() => void run()}>
+      <Button color="neutral" disabled={running} onClick={() => void run()}>
         {running ? msg.checking : msg.check}
-      </button>
+      </Button>
     </Row>
   );
 }
@@ -579,20 +567,23 @@ export function ConnectionCheck({ remote, keyName, cloud }: { remote: string | n
 function DefaultModelMissing() {
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="callout tone-warn" role="status">
-      <p>
-        {remoteFirstNoModelText()}{" "}
-        <button
-          type="button"
-          className="secondary"
+    <Callout
+      tone="warn"
+      live
+      action={
+        <Button
+          size="sm"
+          color="neutral"
           onClick={() =>
             void commands.startModelDownload(false).then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null))
           }
         >
           {t().prefs.speech.download}
-        </button>
-      </p>
+        </Button>
+      }
+    >
+      {remoteFirstNoModelText()}
       {error && <p className="error-text">{error}</p>}
-    </div>
+    </Callout>
   );
 }

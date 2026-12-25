@@ -1,10 +1,10 @@
+import { Button, NativeSelect } from "@develma/ui";
 import { useEffect, useState } from "react";
 import { commands, type PackNoticeView, type ScreenEdit, type ScreenView } from "../bindings";
 import { t } from "../i18n/index.ts";
 import { importedLines, languageName, noticeLines, packOptions, primaryPack, toggleMixed } from "./languageLogic";
-import { Badge } from "./shared";
-import { Group, Row, RowNoteView, Switch } from "./ui";
 import type { RowResults, SaveResult } from "./useScreen";
+import { Badge, Below, Group, Hint, Row, RowNoteView, Switch } from "./uikit";
 
 type Store = (field: string, edit: ScreenEdit) => Promise<SaveResult>;
 
@@ -34,27 +34,25 @@ export function DictationLanguage({ view, store, results }: { view: ScreenView; 
         }}
         below={
           pack && pack.origin === "imported" ? (
-            <div className="row-below">
+            <Below>
               {importedLines(pack).map((line) => (
-                <small key={line} className="hint">
-                  {line}
-                </small>
+                <Hint key={line}>{line}</Hint>
               ))}
-              <button
-                type="button"
-               
+              <Button
+                size="sm"
+                color="danger"
                 onClick={() => run("dictation_language", { kind: "remove_language_pack", id: pack.id })}
               >
                 {d.removeImported}
-              </button>
-              <small className="hint">{d.removedHint}</small>
-            </div>
+              </Button>
+              <Hint>{d.removedHint}</Hint>
+            </Below>
           ) : undefined
         }
       >
         {pack?.experimental && <Badge tone="warn">{d.experimental}</Badge>}
         {pack?.origin === "imported" && <Badge tone="info">{d.imported}</Badge>}
-        <select
+        <NativeSelect
           aria-label={text.input.dictationLanguage}
           value={language.primary}
           onChange={(e) => run("dictation_language", { kind: "set_primary_pack", id: e.target.value })}
@@ -64,16 +62,14 @@ export function DictationLanguage({ view, store, results }: { view: ScreenView; 
               {o.label}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </Row>
       <Row
         label={d.mixed}
         hint={pack && pack.mixed.length > 0 ? d.mixedHint(language.max_mixed) : d.mixedNone}
         saved={results.saved("mixed_languages")}
         note={
-          tooMany
-            ? { text: d.mixedTooMany(language.max_mixed), tone: "error", details: [] }
-            : results.note("mixed_languages")
+          tooMany ? { text: d.mixedTooMany(language.max_mixed), tone: "error", details: [] } : results.note("mixed_languages")
         }
       >
         <div className="check-list" role="group" aria-label={d.mixed}>
@@ -110,6 +106,7 @@ export function DictationLanguage({ view, store, results }: { view: ScreenView; 
         }}
       >
         <Switch
+          hideLabel
           label={d.autoDetect}
           checked={language.auto_detect}
           onChange={(on) => run("auto_detect", { kind: "set_auto_detect", on })}
@@ -134,11 +131,11 @@ function PackNotices() {
       {notices.map((notice) => {
         const { title, lines } = noticeLines(notice);
         return (
-          <div key={notice.pack_id} className="row">
+          <div key={notice.pack_id} className="kit-pad">
             <RowNoteView note={{ text: title, tone: "info", details: lines }} />
-            <button
-              type="button"
-             
+            <Button
+              size="sm"
+              color="neutral"
               onClick={() =>
                 void commands
                   .dismissLanguagePackNotice(notice.pack_id)
@@ -146,7 +143,7 @@ function PackNotices() {
               }
             >
               {d.noticeDismiss}
-            </button>
+            </Button>
           </div>
         );
       })}

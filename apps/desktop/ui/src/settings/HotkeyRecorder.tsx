@@ -1,10 +1,11 @@
+import { Button } from "@develma/ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { commands } from "../bindings";
 import type { Tone } from "../format";
 import { t } from "../i18n/index.ts";
 import { capturedHotkey, captureSession, keycapKeyBlocked, removeHotkey } from "./logic";
 import type { RowNote } from "./prefsLogic";
-import { IconButton, Row } from "./ui";
+import { Actions, IconButton, Row, ToneText } from "./uikit";
 
 /**
  * 「누른 키를 그대로 기록」(onboarding.md 「단축키 연습」). 기록한 표기를 `onKeys` 로 넘기고, 저장은 부른 화면이 자기 쓰기 경로
@@ -55,26 +56,26 @@ export function HotkeyRecorder({
   const recorder = useHotkeyRecording(onKeys);
   return (
     <div className="hotkey-recorder">
-      <div className="actions">
+      <Actions>
         {recorder.recording ? (
-          <button type="button" className="secondary" onClick={recorder.stop}>
+          <Button color="neutral" onClick={recorder.stop}>
             {t().common.hotkey.stop}
-          </button>
+          </Button>
         ) : (
-          <button type="button" className="secondary" onClick={recorder.start}>
+          <Button color="neutral" onClick={recorder.start}>
             {label}
-          </button>
+          </Button>
         )}
-      </div>
+      </Actions>
       {recorder.recording && (
-        <p className="tone-text tone-info" role="status">
+        <ToneText tone="info" live>
           {recorder.recordingText}
-        </p>
+        </ToneText>
       )}
       {recorder.note && (
-        <p className={`tone-text tone-${recorder.note.tone}`} role="status">
+        <ToneText tone={recorder.note.tone} live>
           {recorder.note.text}
-        </p>
+        </ToneText>
       )}
     </div>
   );
@@ -117,7 +118,7 @@ export function KeycapRow({
   const recorder = useHotkeyRecording(onKeys);
   const keycap = useRef<HTMLButtonElement>(null);
   // 기록 중 문구는 늘 그려 두는 자리(아래 `live`)가 읽게 하고, 보이는 줄은 live region 으로 두지 않는다 — 새로 붙은 live
-  // region 은 읽지 않는 보조기술이 있어 기록하는 법을 놓친다(ui.tsx 「Toast」와 같은 까닭).
+  // region 은 읽지 않는 보조기술이 있어 기록하는 법을 놓친다.
   const live = useId();
   const shownNote = recorder.note ? { ...recorder.note, details: [] } : note;
   return (
@@ -129,7 +130,7 @@ export function KeycapRow({
       below={
         <>
           {recorder.recording && (
-            <div className="row-error tone-text tone-info" aria-hidden="true">
+            <div className="kit-note" aria-hidden="true">
               {recorder.recordingText}
             </div>
           )}

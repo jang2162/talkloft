@@ -1,3 +1,4 @@
+import { Button, Code, Link, List, ListItem, NativeSelect, Text } from "@develma/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ApiKeyView,
@@ -34,10 +35,9 @@ import {
   lowMemoryWarning,
   profileLlmText,
 } from "./screen";
-import { Loading } from "./shared";
-import { CommitInput, Group, Row } from "./ui";
 import type { RowResults } from "./useScreen";
 import { GatewayButton } from "./Relay";
+import { Actions, Below, Callout, CommitInput, Group, Hint, Loading, OwnMethodProfiles, Row } from "./uikit";
 
 /** 「기본 모델로」가 쓰는 값(D-07). 백엔드 `settings_screen::llm::DEFAULT_API_MODEL` 과 같다. */
 const DEFAULT_API_MODEL = "claude-haiku-5-5";
@@ -68,14 +68,14 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
           saved={results.saved("llm_method")}
           note={results.note("llm_method")}
           below={
-            <>
-              {lowMemoryWarning(method, below, localOnThisDevice(llm)) && <p className="callout tone-warn">{lowMemoryText()}</p>}
-              {apiTransmissionNotice(method) && <p className="hint">{apiTransmissionText()}</p>}
-              {localTransmission && <p className="hint">{localTransmission}</p>}
-            </>
+            <Below>
+              {lowMemoryWarning(method, below, localOnThisDevice(llm)) && <Callout tone="warn">{lowMemoryText()}</Callout>}
+              {apiTransmissionNotice(method) && <Hint>{apiTransmissionText()}</Hint>}
+              {localTransmission && <Hint>{localTransmission}</Hint>}
+            </Below>
           }
         >
-          <select
+          <NativeSelect
             aria-label={msg.cleanupMethod}
             value={method ?? CUSTOM}
             onChange={(e) => {
@@ -89,7 +89,7 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
               </option>
             ))}
             {method == null && <option value={CUSTOM}>{llmMethodLabel(null, llm.chain)}</option>}
-          </select>
+          </NativeSelect>
         </Row>
       </Group>
 
@@ -107,24 +107,19 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
       </div>
 
       {llm.profiles.length > 0 && (
-        <div className="group-note">
-          <p className="hint">
-            {msg.profilesBefore}
-            <a href={hrefOf(ROUTES.profiles)}>{msg.profilesLink}</a>
-            {msg.profilesAfter}
-          </p>
-          <ul className="choices" aria-label={msg.profilesLabel}>
-            {llm.profiles.map((p) => (
-              <li key={p.id}>{profileLlmText(p)}</li>
-            ))}
-          </ul>
-        </div>
+        <OwnMethodProfiles label={msg.profilesLabel} lines={llm.profiles.map((p) => ({ id: p.id, text: profileLlmText(p) }))}>
+          {msg.profilesBefore}
+          <Link href={hrefOf(ROUTES.profiles)}>{msg.profilesLink}</Link>
+          {msg.profilesAfter}
+        </OwnMethodProfiles>
       )}
-      <p className="hint">{msg.footer}</p>
-      <details className="hint">
+      <Text as="p" size="sm" color="muted" className="kit-foot-note">
+        {msg.footer}
+      </Text>
+      <details className="kit-hint">
         <summary>{msg.details}</summary>
         {msg.currentChain}
-        <code>{chainText(llm.chain)}</code>
+        <Code>{chainText(llm.chain)}</Code>
       </details>
     </>
   );
@@ -147,9 +142,9 @@ function ApiModelRow({ llm, store, results }: { llm: LlmView; store: Store<Scree
         }}
       />
       {llm.api_model !== DEFAULT_API_MODEL && (
-        <button type="button" className="secondary" onClick={() => void store("api_model", { kind: "reset", field: "api_model" })}>
+        <Button color="neutral" onClick={() => void store("api_model", { kind: "reset", field: "api_model" })}>
           {msg.defaultModel}
-        </button>
+        </Button>
       )}
     </Row>
   );
@@ -175,18 +170,18 @@ function ApiKeyRow({ llm }: { llm: LlmView }) {
         llm.api_key &&
         keys != null &&
         key && (
-          <ul className="key-list">
+          <ul className="kit-keys">
             <KeyRow apiKey={key} gate={gate} onChanged={setKeys} />
           </ul>
         )
       }
     >
       {!llm.api_key ? (
-        <span className="hint">{t().prefs.cleanup.noKeyRef}</span>
+        <Text color="muted">{t().prefs.cleanup.noKeyRef}</Text>
       ) : keys == null ? (
         <Loading label={t().common.keysChecking} />
       ) : (
-        !key && <span className="hint">{t().common.keyStateMissing}</span>
+        !key && <Text color="muted">{t().common.keyStateMissing}</Text>
       )}
     </Row>
   );
@@ -245,24 +240,31 @@ function LocalRows({
         below={
           <>
             {found && !found.none && (
-              <ul className="server-list" aria-label={msg.foundLabel}>
+              <List divider aria-label={msg.foundLabel}>
                 {found.found.map((s) => (
-                  <li key={s.baseUrl}>
-                    <span>
-                      {s.name} <code>{s.baseUrl}</code> <span className="hint">{msg.modelCount(s.models.length)}</span>
-                    </span>
-                    {s.baseUrl === llm.local_base_url ? (
-                      <span className="hint">{t().common.inUse}</span>
-                    ) : (
-                      <button type="button" className="secondary" onClick={() => saveUrl(s.baseUrl)}>
-                        {msg.useServer}
-                      </button>
-                    )}
-                  </li>
+                  <ListItem
+                    key={s.baseUrl}
+                    title={s.name}
+                    action={
+                      s.baseUrl === llm.local_base_url ? (
+                        <Text color="muted">{t().common.inUse}</Text>
+                      ) : (
+                        <Button size="sm" color="neutral" onClick={() => saveUrl(s.baseUrl)}>
+                          {msg.useServer}
+                        </Button>
+                      )
+                    }
+                  >
+                    <Code>{s.baseUrl}</Code> · {msg.modelCount(s.models.length)}
+                  </ListItem>
                 ))}
-              </ul>
+              </List>
             )}
-            {found?.none && <NotFound />}
+            {found?.none && (
+              <Below>
+                <NotFound />
+              </Below>
+            )}
           </>
         }
       >
@@ -275,9 +277,9 @@ function LocalRows({
             if (base_url) saveUrl(base_url);
           }}
         />
-        <button type="button" className="secondary" disabled={finding} onClick={() => void find()}>
+        <Button color="neutral" disabled={finding} onClick={() => void find()}>
           {finding ? msg.finding : msg.find}
-        </button>
+        </Button>
         {/* 「릴레이 주소 쓰기」(D-74 「게이트웨이로 쓰기」): 쓰는 릴레이가 있을 때만. 주소·키를 한 쓰기에 바꾼다(셸). */}
         {llm.gateway && llm.local_base_url !== llm.gateway.base_url && (
           <GatewayButton
@@ -288,7 +290,11 @@ function LocalRows({
           />
         )}
       </Row>
-      {llm.gateway && llm.local_base_url === llm.gateway.base_url && <p className="hint">{msg.relayNoWarmUp}</p>}
+      {llm.gateway && llm.local_base_url === llm.gateway.base_url && (
+        <Below>
+          <Hint>{msg.relayNoWarmUp}</Hint>
+        </Below>
+      )}
       <Row
         label={msg.model}
         hint={choices.kind === "list" ? undefined : choices.reason ? msg.listFailed(choices.reason) : undefined}
@@ -296,7 +302,7 @@ function LocalRows({
         note={results.note("local_model")}
       >
         {choices.kind === "list" ? (
-          <select
+          <NativeSelect
             aria-label={msg.localModelLabel}
             value={llm.local_model ?? ""}
             onChange={(e) => void store("local_model", { kind: "set_local_model", model: e.target.value })}
@@ -307,7 +313,7 @@ function LocalRows({
                 {m}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         ) : (
           <CommitInput
             aria-label={msg.localModelLabel}
@@ -329,24 +335,16 @@ export function NotFound() {
   const open = (server: LocalServerInstall) =>
     void commands.openLocalServerInstall(server).then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null));
   return (
-    <div className="callout tone-warn" role="status">
-      <p>{t().prefs.cleanup.notFound}</p>
-      <ul>
+    <Callout tone="warn" live>
+      <p className="kit-line">{t().prefs.cleanup.notFound}</p>
+      <Actions>
         {localServerInstall().map((i) => (
-          <li key={i.server}>
-            <a
-              href="#"
-              onClick={(e) => {
-                e.preventDefault();
-                open(i.server);
-              }}
-            >
-              {i.name}
-            </a>
-          </li>
+          <Button key={i.server} size="sm" color="neutral" onClick={() => open(i.server)}>
+            {i.name}
+          </Button>
         ))}
-      </ul>
+      </Actions>
       {error && <p className="error-text">{error}</p>}
-    </div>
+    </Callout>
   );
 }

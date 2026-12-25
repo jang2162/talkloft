@@ -1,3 +1,4 @@
+import { NativeSelect, Text } from "@develma/ui";
 import { useEffect, useRef, useState } from "react";
 import {
   commands,
@@ -27,10 +28,11 @@ import {
   LEVEL_PREVIEW_QUEUE,
 } from "./prefsLogic";
 import { deviceOptions, hotkeyText, hotkeyTitles, yieldsToText } from "./screen";
-import { ErrorState, Header, isMac, Loading } from "./shared";
+import { isMac } from "./shared";
 import { SpeechTab } from "./SpeechInput";
-import { Group, Icon, Row, Split, TabPanel, Tabs } from "./ui";
+import { Icon } from "./ui";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
+import { ErrorState, Group, Header, Loading, Row, Split, TabPanel, Tabs } from "./uikit";
 
 type PrefsTab = "input" | "speech" | "cleanup";
 
@@ -77,21 +79,22 @@ export function Preferences() {
   return (
     <section className="prefs">
       <Header title={text.title}>{text.lede}</Header>
-      <Tabs tabs={tabs()} current={tab} onChange={setTab} label={text.title} idPrefix="prefs" />
-      <TabPanel idPrefix="prefs" id={tab}>
-        {tab === "input" && <InputTab view={view} store={store} results={results} />}
-        {tab === "speech" && (
-          <SpeechTab
-            view={view}
-            store={store}
-            saveSpeech={saveSpeech}
-            results={results}
-            reread={read}
-            applyPicked={(r) => results.set("stt", apply(r))}
-          />
-        )}
-        {tab === "cleanup" && <CleanupTab llm={view.llm} store={store} results={results} />}
-      </TabPanel>
+      <Tabs tabs={tabs()} current={tab} onChange={setTab} label={text.title}>
+        <TabPanel id={tab}>
+          {tab === "input" && <InputTab view={view} store={store} results={results} />}
+          {tab === "speech" && (
+            <SpeechTab
+              view={view}
+              store={store}
+              saveSpeech={saveSpeech}
+              results={results}
+              reread={read}
+              applyPicked={(r) => results.set("stt", apply(r))}
+            />
+          )}
+          {tab === "cleanup" && <CleanupTab llm={view.llm} store={store} results={results} />}
+        </TabPanel>
+      </Tabs>
     </section>
   );
 }
@@ -107,7 +110,9 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
 
       <DictationLanguage view={view} store={store} results={results} />
 
-      <p className="hint">{t().prefs.input.footer}</p>
+      <Text as="p" size="sm" color="muted" className="kit-foot-note">
+        {t().prefs.input.footer}
+      </Text>
     </>
   );
 }
@@ -137,7 +142,11 @@ export function HotkeyGroups({
           hint={modeLabel(mode.value)}
           saved={results.saved("record_mode")}
           note={results.note("record_mode")}
-          changed={{ origin: mode.origin, onReset: () => run("record_mode", { kind: "reset", field: "record_mode" }), field: text.recordMode }}
+          changed={{
+            origin: mode.origin,
+            onReset: () => run("record_mode", { kind: "reset", field: "record_mode" }),
+            field: text.recordMode,
+          }}
         >
           <Split
             label={text.recordMode}
@@ -191,10 +200,12 @@ export function HotkeyRow({
       }
       saved={results.saved(action)}
       note={results.note(action, profiles)}
-      below={
-        field.yields_to && <div className="row-error tone-text tone-warn">{yieldsToText(field.yields_to, profiles)}</div>
-      }
-      changed={{ origin: field.origin, onReset: () => void store(action, { kind: "reset", field: { hotkey: action } }), field: title }}
+      below={field.yields_to && <div className="kit-note tone-warn">{yieldsToText(field.yields_to, profiles)}</div>}
+      changed={{
+        origin: field.origin,
+        onReset: () => void store(action, { kind: "reset", field: { hotkey: action } }),
+        field: title,
+      }}
       onKeys={(keys) => store(action, { kind: "set_hotkey", action, keys }).then(() => undefined)}
       onRemove={hotkeyRemovable(action) ? () => store(action, { kind: "no_hotkey", action }).then(() => undefined) : undefined}
     />
@@ -231,13 +242,13 @@ function MicGroup({ view, store, results }: { view: ScreenView; store: Store<Scr
         {devices.state === "loading" && <Loading label={text.findingDevices} />}
         {devices.state === "error" && <ErrorState message={devices.message} onRetry={readDevices} />}
         {devices.state === "ready" && (
-          <select aria-label={text.device} value={configured} onChange={(e) => pick(e.target.value)}>
+          <NativeSelect aria-label={text.device} value={configured} onChange={(e) => pick(e.target.value)}>
             {deviceOptions(devices.data.devices, configured).map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         )}
       </Row>
       <Row
@@ -281,7 +292,6 @@ export function MediaGroup({ media, store, results }: { media: MediaSetting; sto
 
 const BAR_COUNT = 16;
 
-
 /**
  * 「입력」 탭의 음량 확인(D-68). 이 탭이 그려져 있는 동안(보이는 동안), 설정 창에 포커스가 있고 받아쓰기 녹음 중이 아닐 때만
  * 마이크를 연다. 녹음이 시작되면 백엔드가 먼저 닫고(`SystemRecorder`), 끝나면 여기서 다시 연다. 오디오는 메모리에서 음량만
@@ -294,20 +304,23 @@ function useLevelMeter() {
   const [recording, setRecording] = useState(false);
   const controller = useRef<ReturnType<typeof levelPreviewController> | null>(null);
   useEffect(() => {
-    const current = levelPreviewController({
-      open: () =>
-        commands.startLevelPreview().then((r) => {
-          // 녹음 중이라 막힌 것은 오류가 아니다. 녹음 중으로 두면(`onBusy`) 녹음이 끝난 뒤 다시 연다.
-          const busy = r.status === "error" && r.error.kind === "dictation_busy";
-          setError(r.status === "error" && !busy ? commandErrorText(r.error) : null);
-          return busy ? "busy" : undefined;
-        }),
-      onBusy: () => setRecording(true),
-      close: () =>
-        commands.stopLevelPreview().then(() => {
-          setLevels([]);
-        }),
-    }, LEVEL_PREVIEW_QUEUE);
+    const current = levelPreviewController(
+      {
+        open: () =>
+          commands.startLevelPreview().then((r) => {
+            // 녹음 중이라 막힌 것은 오류가 아니다. 녹음 중으로 두면(`onBusy`) 녹음이 끝난 뒤 다시 연다.
+            const busy = r.status === "error" && r.error.kind === "dictation_busy";
+            setError(r.status === "error" && !busy ? commandErrorText(r.error) : null);
+            return busy ? "busy" : undefined;
+          }),
+        onBusy: () => setRecording(true),
+        close: () =>
+          commands.stopLevelPreview().then(() => {
+            setLevels([]);
+          }),
+      },
+      LEVEL_PREVIEW_QUEUE,
+    );
     controller.current = current;
     const onFocus = () => setFocused(document.visibilityState === "visible");
     const onBlur = () => setFocused(false);

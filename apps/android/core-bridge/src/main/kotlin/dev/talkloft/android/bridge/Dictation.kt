@@ -79,12 +79,17 @@ class DictationResult(
      * `cancelled`. 단계별 발화는 `null`. `FAILED` 이고 `fallback_*` 면 「릴레이에 닿지 않았다」를 보인다.
      */
     val relayOutcome: String? = null,
+    /** 릴레이 계정의 이번 달 한도에 닿았고 지금 알릴 것이면 그 한도(D-99). 되풀이하지 않을지는 Rust 가 정했다. */
+    val relayLimit: RelayLimit? = null,
 ) {
     override fun toString(): String =
         "DictationResult(utteranceId=$utteranceId, status=$status, textChars=${text?.charLen()}, profileId=$profileId, " +
             "insertMode=$insertMode, pressEnter=$pressEnter, sttFailure=$sttFailure, recorded=$recorded, " +
-            "preview=${preview != null}, relayOutcome=$relayOutcome)"
+            "preview=${preview != null}, relayOutcome=$relayOutcome, relayLimit=$relayLimit)"
 }
+
+/** 넘은 릴레이 한도. [tokens] 면 정리 토큰, 아니면 음성 시간이다. [resetsAtMs] 는 다시 쓸 수 있는 때. */
+data class RelayLimit(val tokens: Boolean, val resetsAtMs: Long?)
 
 /**
  * 미리보기 띠에서 다루는 결과 하나(ffi `PreviewDraft`). 조각을 누르면 정리본과 원문(사전 치환까지)을 오간다 — 데스크톱

@@ -52,7 +52,7 @@ pub use pipeline::{
     PipelineTimeouts, PipelineTrace,
 };
 pub use profile::{ProfileChoice, ProfileMatcher, ProfileSource};
-pub use provider::{ErrorKind, ProviderError};
+pub use provider::{ErrorKind, LimitHit, ProviderError, RelayLimit};
 pub use replace::{DictionaryHit, PackTestFailure, Replaced, Replacer, run_pack_tests};
 pub use sensitive::Sensitive;
 pub use session::{RecordingSession, SessionOutput};

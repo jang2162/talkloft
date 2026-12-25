@@ -11,6 +11,7 @@ mod preview;
 mod selection;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -23,11 +24,11 @@ use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::selection::SelectionContext;
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, ErrorKind,
-    IntegratedPipeline, LlmCapabilities, LlmChain, LlmProvider, LlmRequest, LlmResult, Outcome,
-    OutputMode, PipelineProvider, PipelineResult, PipelineSession, PipelineStart, PreviewRecord,
-    ProfileChoice, ProfileMatcher, ProfileSource, ProviderError, RecordingSession, Sensitive,
-    SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, Trace,
-    TraceContext, TraceRecorder, async_trait,
+    IntegratedPipeline, LimitHit, LlmCapabilities, LlmChain, LlmProvider, LlmRequest, LlmResult,
+    Outcome, OutputMode, PipelineProvider, PipelineResult, PipelineSession, PipelineStart,
+    PreviewRecord, ProfileChoice, ProfileMatcher, ProfileSource, ProviderError, RecordingSession,
+    RelayLimit, Sensitive, SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest,
+    SttResult, Trace, TraceContext, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HeldHotkey, HotkeyBusy,
@@ -45,9 +46,10 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::events::{
-    ClipboardReason, CommandReason, DictationFinished, EditSource, NotReadyReason, Notice,
-    PROCESSING_STAGES, PillKeys, PillLlm, PillOutput, PillProfile, PillSelection, PillStage,
-    PillState, PillTranscriptChanged, ProfilePick, RecordStyle, RelayFallbackReason,
+    ClipboardReason, CommandReason, DictationFinished, EditSource, LimitName, LimitOutcome,
+    NotReadyReason, Notice, PROCESSING_STAGES, PillKeys, PillLlm, PillOutput, PillProfile,
+    PillSelection, PillStage, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+    RelayFallbackReason,
 };
 use crate::history;
 use preview::{
@@ -333,6 +335,8 @@ pub struct Context {
     pub content: Option<ContentLog>,
     /// 최근 오디오 보관(D-17). `history.keep_recent_audio` 가 켜져 있을 때만 녹음을 쓴다(구현 안내 규칙 4).
     pub recent_audio: RecentAudio,
+    /// 데이터 폴더. 한도 알림을 언제 보였는지 여기에 둔다(host `limit_notice`).
+    pub data_dir: PathBuf,
 }
 
 /// 발화 하나를 끝낸 결과(시험과 로그용).
@@ -2261,7 +2265,19 @@ impl Dictation {
                 }
             }
         };
-        let notice = relay_fallback_notice(notice, status, relay_fallback);
+        let limited_relay =
+            (trace.session.pipeline.as_ref()).is_some_and(|run| run.limit.is_some());
+        let notice = match trace.limit_hit() {
+            Some(hit) => self.limit_notice(notice, status, hit, |notice| {
+                // 통합 처리를 한도가 막은 것이 아니면 릴레이가 실패한 까닭은 따로 있다.
+                if limited_relay {
+                    notice
+                } else {
+                    relay_fallback_notice(notice, status, relay_fallback)
+                }
+            }),
+            None => relay_fallback_notice(notice, status, relay_fallback),
+        };
         let id = trace.id();
         if let Some(content) = &self.ctx.content {
             record_content(content, &trace, status);
@@ -2294,6 +2310,43 @@ impl Dictation {
         });
         self.settle(id, notice);
         Processed { id, status }
+    }
+
+    /// 릴레이 계정의 한도에 닿은 받아쓰기의 알림(D-99). 하지 못했으면 늘 그 까닭을 말하고, 글이 들어갔으면 한도가 풀릴 때까지
+    /// 한 번만 말한다. 그 밖(이미 말했음, 클립보드에만 남김 등)은 `otherwise` 다.
+    fn limit_notice(
+        &self,
+        notice: Option<Notice>,
+        status: UtteranceStatus,
+        hit: LimitHit,
+        otherwise: impl FnOnce(Option<Notice>) -> Option<Notice>,
+    ) -> Option<Notice> {
+        let outcome = match &notice {
+            Some(Notice::TranscriptionFailed) => LimitOutcome::NotTranscribed,
+            Some(Notice::Command {
+                reason: CommandReason::RewriteFailed,
+            }) => LimitOutcome::NotRewritten,
+            None if matches!(
+                status,
+                UtteranceStatus::Inserted | UtteranceStatus::InsertUnconfirmed
+            ) && talkloft_runtime::limit_notice::take(
+                &self.ctx.data_dir,
+                hit,
+                UnixMillis::now(),
+            ) =>
+            {
+                LimitOutcome::Inserted
+            }
+            _ => return otherwise(notice),
+        };
+        Some(Notice::LimitExceeded {
+            limit: match hit.limit {
+                RelayLimit::Audio => LimitName::Audio,
+                RelayLimit::Tokens => LimitName::Tokens,
+            },
+            outcome,
+            resets_at: (hit.resets_at_ms).and_then(|at| u32::try_from(at / 1000).ok()),
+        })
     }
 
     /// 미리보기 패널을 띄우고 사용자의 결정을 기다린다(floating-ui.md 「미리보기 패널」). 지연(`latency_ms`)은 키를 뗀 뒤

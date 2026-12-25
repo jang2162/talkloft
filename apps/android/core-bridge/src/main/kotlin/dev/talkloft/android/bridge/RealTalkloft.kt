@@ -274,6 +274,7 @@ private class RealDictation(private val session: DictationSession) : Dictation {
             recorded = o.recorded,
             preview = o.preview?.let(::RealPreviewDraft),
             relayOutcome = o.relayOutcome,
+            relayLimit = o.relayLimit?.let { RelayLimit(tokens = it.limit == "tokens", resetsAtMs = it.resetsAtMs) },
         )
     }
 

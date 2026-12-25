@@ -125,6 +125,9 @@ async fn send<T: DeserializeOwned>(
             .map_err(|e| http::classify_transport(e).into_provider_error())?;
         let status = response.status();
         if !status.is_success() {
+            if let Some(hit) = http::limit_hit(&response) {
+                return Err(ProviderError::LimitExceeded(hit));
+            }
             let body = http::read_capped(response, MAX_ERROR_BODY_BYTES)
                 .await
                 .unwrap_or_default();
@@ -450,6 +453,11 @@ pub async fn relay_info(
             return Err(RelayCheckError::Unauthorized);
         }
         Ok(Err(CallError::Status(status))) => return Err(RelayCheckError::Status(status.as_u16())),
+        Ok(Err(CallError::Limit(_))) => {
+            return Err(RelayCheckError::Status(
+                StatusCode::PAYMENT_REQUIRED.as_u16(),
+            ));
+        }
         Ok(Err(CallError::Connect | CallError::Request)) => return Err(RelayCheckError::Connect),
         Ok(Err(CallError::Timeout)) => return Err(RelayCheckError::Timeout),
         Ok(Err(CallError::Malformed | CallError::TooLarge | CallError::Cancelled)) => {

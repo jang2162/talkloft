@@ -265,6 +265,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
             recent_audio: talkloft_runtime::recent_audio::RecentAudio::in_data_dir(
                 &runtime.paths().data_dir,
             ),
+            data_dir: runtime.paths().data_dir.clone(),
         },
         Ports {
             recorder: Arc::new(SystemRecorder {

@@ -727,6 +727,7 @@ class FakeTalkloft(
                 recorded = request.recordHistory,
                 preview = scripted.preview?.let(::FakePreviewDraft)?.also { lastPreview = it },
                 relayOutcome = scripted.relayOutcome,
+                relayLimit = scripted.relayLimit,
             ).also { record(if (scripted.status == DictationStatus.INSERT) "insert_unconfirmed" else "failed") }
         }
 
@@ -932,6 +933,8 @@ class FakeResult(
     val preview: List<Pair<String, String>>? = null,
     /** 통합 처리 발화의 결과 대본(`ok`·`fallback_<분류>`). 단계별이면 `null`. */
     val relayOutcome: String? = null,
+    /** 릴레이 한도 알림의 대본. */
+    val relayLimit: RelayLimit? = null,
 )
 
 /** 가짜 파사드가 `reportPreview` 로 받은 것. `correctedText` 는 되돌린 조각이 있을 때만. */

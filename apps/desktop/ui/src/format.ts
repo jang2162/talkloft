@@ -120,6 +120,8 @@ export function noticeText(notice: Notice): string {
       const reason = relay.reason[notice.reason];
       return notice.inserted ? relay.inserted(reason) : relay.failed(reason);
     }
+    case "limit_exceeded":
+      return text.limit.outcome[notice.outcome](text.limit.name[notice.limit]);
     default:
       return text.kinds[notice.kind];
   }
@@ -155,6 +157,8 @@ export function noticeTone(notice: Notice): Tone {
     case "relay_fallback":
       // 글은 들어갔어도 처리한 곳(이 기기의 STT·정리 체인)이 사람이 고른 릴레이와 달라 알린다.
       return notice.inserted ? "warn" : "error";
+    case "limit_exceeded":
+      return notice.outcome === "inserted" ? "warn" : "error";
   }
 }
 

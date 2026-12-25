@@ -922,6 +922,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
             traces: TraceRecorder::new(Arc::clone(&store), device.id),
             content: None,
             recent_audio: RecentAudio::in_data_dir(&dir.path().join("data")),
+            data_dir: dir.path().to_owned(),
         },
         Ports {
             recorder: recorder.clone(),
@@ -9257,6 +9258,63 @@ async fn without_a_device_stt_an_integrated_dictation_still_records_and_fails_wi
             reason: RelayFallbackReason::Timeout,
             inserted: false,
         }]
+    );
+}
+
+fn limited_relay() -> FakeRelay {
+    FakeRelay {
+        open_error: Some(ProviderError::LimitExceeded(talkloft_core::LimitHit {
+            limit: talkloft_core::RelayLimit::Audio,
+            resets_at_ms: Some(UnixMillis::now().0 + 60_000),
+        })),
+        ..FakeRelay::default()
+    }
+}
+
+fn limit_outcomes(rig: &Rig) -> Vec<(LimitName, LimitOutcome, bool)> {
+    let notices = relay_notices(rig).into_iter().map(|notice| match notice {
+        Notice::LimitExceeded {
+            limit,
+            outcome,
+            resets_at,
+        } => (limit, outcome, resets_at.is_some()),
+        other => panic!("unexpected notice: {other:?}"),
+    });
+    notices.collect()
+}
+
+/// 한도를 넘은 받아쓰기는 기기에서 처리하고, 까닭은 풀릴 때까지 한 번만 말한다. 기록은 다른 폴백과 같다.
+#[tokio::test]
+async fn a_used_up_relay_limit_is_told_once_while_dictation_goes_on() {
+    let slacks = (0..4).map(|_| slack()).collect();
+    let (rig, relay) = relay_rig(limited_relay(), FakeOutput::new(slacks));
+    for _ in 0..2 {
+        let done = within(rig.dictate()).await;
+        assert_eq!(done.status, UtteranceStatus::Inserted);
+        let params = stt_params(&rig.row(&done.id));
+        assert_eq!(params["pipeline"]["outcome"], "fallback_unavailable");
+    }
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED, CLEANED]);
+    assert_eq!(relay.opens(), 2);
+    assert_eq!(
+        limit_outcomes(&rig),
+        vec![(LimitName::Audio, LimitOutcome::Inserted, true)]
+    );
+}
+
+/// 받아쓰지 못했으면 이미 말했어도 까닭을 말한다.
+#[tokio::test]
+async fn a_dictation_lost_to_the_limit_always_says_why() {
+    let slacks = (0..4).map(|_| slack()).collect();
+    let (rig, _relay) = relay_rig(limited_relay(), FakeOutput::new(slacks));
+    rig.stt.ready.store(false, Ordering::SeqCst);
+    for _ in 0..2 {
+        let done = within(rig.dictate()).await;
+        assert_eq!(done.status, UtteranceStatus::Failed);
+    }
+    assert_eq!(
+        limit_outcomes(&rig),
+        vec![(LimitName::Audio, LimitOutcome::NotTranscribed, true); 2]
     );
 }
 

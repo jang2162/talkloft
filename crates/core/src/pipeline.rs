@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use crate::audio::AudioChunk;
 use crate::cancel::CancelToken;
 use crate::chain::FallbackReason;
-use crate::provider::{ErrorKind, ProviderError};
+use crate::provider::{ErrorKind, LimitHit, ProviderError};
 use crate::sensitive::Sensitive;
 
 /// 발화 하나를 한 번에 처리하는 곳(모델 릴레이).
@@ -187,6 +187,8 @@ pub struct PipelineRun {
     /// 릴레이 ID.
     pub relay: String,
     pub result: PipelineResult,
+    /// 폴백한 까닭이 릴레이 계정의 한도면 그 한도. 기록에는 남기지 않는다(`outcome_name` 은 `fallback_unavailable`).
+    pub limit: Option<LimitHit>,
 }
 
 #[derive(Clone, Debug)]

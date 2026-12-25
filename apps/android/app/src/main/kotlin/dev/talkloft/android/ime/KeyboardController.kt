@@ -8,6 +8,7 @@ import dev.talkloft.android.bridge.DictationRequest
 import dev.talkloft.android.bridge.DictationResult
 import dev.talkloft.android.bridge.PreviewDraft
 import dev.talkloft.android.bridge.PreviewSegment
+import dev.talkloft.android.bridge.RelayLimit
 import dev.talkloft.android.bridge.Talkloft
 import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.InsertResult
@@ -60,6 +61,9 @@ class KeyboardController(
 
     /** 열린 미리보기 띠(D-75 사용자 결정 3). 열린 동안 마이크 자리를 띠가 쓴다. */
     private var strip: Strip? = null
+
+    /** 마지막으로 알린 릴레이 한도. 화면은 알림이 한도 알림일 때만 쓴다. */
+    private var limit: RelayLimit? = null
 
     // --- 입력 칸 ---
 
@@ -336,7 +340,7 @@ class KeyboardController(
                 }
                 if (same && insert(t, text, result.pressEnter, f.enterAction)) {
                     report(result.utteranceId, InsertResult.INSERTED)
-                    end(r, null)
+                    end(r, limited(result, Notice.RELAY_LIMIT))
                 } else {
                     report(result.utteranceId, InsertResult.FAILED)
                     pending = PendingInsert(result.utteranceId, text, r.field, result.pressEnter, shown = f != null)
@@ -344,14 +348,21 @@ class KeyboardController(
                 }
             }
             DictationStatus.EMPTY -> end(r, Notice.EMPTY)
-            DictationStatus.FAILED -> end(r, Notice.failed(result.sttFailure, result.relayOutcome))
+            DictationStatus.FAILED ->
+                end(r, limited(result, Notice.RELAY_LIMIT_FAILED) ?: Notice.failed(result.sttFailure, result.relayOutcome))
             DictationStatus.CANCELLED -> end(r, null)
         }
     }
 
     private fun openStrip(r: Run, result: DictationResult, draft: PreviewDraft, t: InputTarget) {
         strip = Strip(result.utteranceId, draft, r.field, t, result.pressEnter, openedAt = now())
-        end(r, null)
+        end(r, limited(result, Notice.RELAY_LIMIT))
+    }
+
+    /** 이 결과가 릴레이 한도를 알릴 것이면 [notice]. */
+    private fun limited(result: DictationResult, notice: Notice): Notice? {
+        limit = result.relayLimit ?: return null
+        return notice
     }
 
     /** 띠를 연 채 넣지 못하게 됐다(키보드가 내려감, 다른 칸·연결). 띠에서 오간 결과를 「입력하지 못한 받아쓰기」로 든다. */
@@ -465,6 +476,7 @@ class KeyboardController(
             level = r?.level ?: 0f,
             handsFree = r?.handsFree ?: false,
             notice = notice,
+            limit = limit,
             passwordField = f?.isPassword == true,
             incognito = f?.isIncognito == true,
             profile = choice?.let { c ->
@@ -628,6 +640,12 @@ enum class Notice(val openApp: Boolean = false, val openNetwork: Boolean = false
     STT_AUTH(openApp = true),
     STT_FAILED,
     RELAY_UNREACHABLE,
+
+    /** 릴레이 계정의 이번 달 한도를 넘어 릴레이 없이 처리했다. 무엇인지와 풀리는 날은 [KeyboardUi.limit] 다. */
+    RELAY_LIMIT,
+
+    /** 같은 까닭으로 받아쓰지 못했다. */
+    RELAY_LIMIT_FAILED,
     FAILED,
     INSERT_FAILED,
     ;
@@ -675,6 +693,8 @@ data class KeyboardUi(
     val level: Float = 0f,
     val handsFree: Boolean = false,
     val notice: Notice? = null,
+    /** [Notice.RELAY_LIMIT] 과 [Notice.RELAY_LIMIT_FAILED] 가 보일 한도. */
+    val limit: RelayLimit? = null,
     val passwordField: Boolean = false,
     /** 시크릿 칸: 위 줄에 「기록하지 않음」. */
     val incognito: Boolean = false,

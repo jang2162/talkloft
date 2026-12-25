@@ -1,6 +1,6 @@
 import type { Notice, PillLlm, PillOutput, PillProfile, PillSelection, PillStage, PillState, ProfilePick } from "../bindings";
 import { keyLabel, noticeTone, pillNoticeText, type Tone } from "../format.ts";
-import { t } from "../i18n/index.ts";
+import { formatDateTime, t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import type { IconName } from "../iconPaths.ts";
 
@@ -208,6 +208,11 @@ function noticeHint(notice: Notice, mac: boolean): PillNoticeView["hint"] {
     case "not_ready":
       // 준비 상태의 할 일은 트레이 메뉴 맨 위에 있다(onboarding.md 「준비 상태와 다시 실행」).
       return { keys: null, text: text.todos(mac) };
+    case "limit_exceeded": {
+      if (notice.resets_at === null) return null;
+      const date = formatDateTime(notice.resets_at * 1000, { month: "long", day: "numeric" });
+      return { keys: null, text: t().notice.limit.resets(date) };
+    }
     default:
       return null;
   }

@@ -4,11 +4,14 @@
 //! 만드는 `detail` 은 고정된 짧은 분류 문자열과 HTTP 상태 코드뿐이다. 응답 본문, `reqwest`·`serde_json`
 //! 의 오류 문구(URL·입력 일부가 들어간다)는 옮기지 않는다(D-24).
 
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, RETRY_AFTER};
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
-use talkloft_core::{CancelToken, ProviderError};
+use talkloft_core::{CancelToken, LimitHit, ProviderError, RelayLimit};
+use talkloft_relay_proto::limit;
 
 use crate::BuildError;
 
@@ -164,6 +167,8 @@ pub(crate) fn with_bytes_body(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CallError {
     Status(StatusCode),
+    /// 릴레이가 계정의 한도로 거절했다(402 와 한도 머리말).
+    Limit(LimitHit),
     Connect,
     Request,
     Timeout,
@@ -176,6 +181,7 @@ impl CallError {
     pub(crate) fn into_provider_error(self) -> ProviderError {
         match self {
             Self::Status(status) => classify_status(status),
+            Self::Limit(hit) => ProviderError::LimitExceeded(hit),
             Self::Connect => ProviderError::unavailable(CONNECT_FAILED),
             Self::Request => ProviderError::unavailable(REQUEST_FAILED),
             Self::Timeout => ProviderError::Timeout,
@@ -239,7 +245,7 @@ pub(crate) async fn send_json_detailed<T: DeserializeOwned>(
         let status = response.status();
         if !status.is_success() {
             // 오류 본문은 읽지 않는다. 요청 내용이나 키를 되돌려 주는 서버가 있다.
-            return Err(CallError::Status(status));
+            return Err(limit_hit(&response).map_or(CallError::Status(status), CallError::Limit));
         }
         let body = read_capped(response, MAX_RESPONSE_BYTES).await?;
         serde_json::from_slice(&body).map_err(|_| CallError::Malformed)
@@ -249,6 +255,35 @@ pub(crate) async fn send_json_detailed<T: DeserializeOwned>(
         () = cancel.cancelled() => Err(CallError::Cancelled),
         result = call => result,
     }
+}
+
+/// 릴레이 계정의 한도로 거절한 응답이면 그 한도. 머리말이 없거나 모르는 값이면 `None` 이라 다른 402 와 같다 — 402 를 쓰는
+/// 다른 서비스와, 이 앱이 모르는 한도를 새로 둔 서버가 그렇다.
+pub(crate) fn limit_hit(response: &Response) -> Option<LimitHit> {
+    if response.status() != StatusCode::PAYMENT_REQUIRED {
+        return None;
+    }
+    let limit = match response.headers().get(limit::HEADER)?.to_str().ok()? {
+        limit::AUDIO => RelayLimit::Audio,
+        limit::TOKENS => RelayLimit::Tokens,
+        _ => return None,
+    };
+    let wait = response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok()?.parse::<u32>().ok());
+    Some(LimitHit {
+        limit,
+        resets_at_ms: wait.and_then(resets_at_ms),
+    })
+}
+
+/// `Retry-After` 초 뒤. 서버가 초 단위로 버림하고 오는 데도 시간이 걸리므로 분에 맞춘다. 그대로 두면 1일 0시가 앞 날로 보인다.
+fn resets_at_ms(wait: u32) -> Option<i64> {
+    const MINUTE: i64 = 60_000;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let at = i64::try_from(now.as_millis()).ok()? + i64::from(wait) * 1000;
+    Some((at + MINUTE / 2) / MINUTE * MINUTE)
 }
 
 /// 본문을 조각으로 읽다가 `limit` 을 넘으면 그 자리에서 멈춘다(`Content-Length` 를 믿지 않는다).

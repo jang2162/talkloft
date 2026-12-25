@@ -1,5 +1,6 @@
 package dev.talkloft.android.ime
 
+import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,6 +69,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
 import dev.talkloft.android.R
 import dev.talkloft.android.bridge.PreviewSegment
+import dev.talkloft.android.bridge.RelayLimit
 import dev.talkloft.android.ui.TalkloftTheme
 import dev.talkloft.ffi.ProfileChoiceSource
 import kotlinx.coroutines.delay
@@ -163,7 +166,7 @@ private fun NoticeLine(
     when {
         notice != null -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag(NOTICE_LINE)) {
             Text(
-                stringResource(noticeText(notice)),
+                noticeLine(notice, ui.limit),
                 style = MaterialTheme.typography.bodyMedium,
                 // 알림(넣지 못함·권한 등)은 화면을 보지 않는 사람에게도 나타날 때 읽힌다.
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
@@ -509,6 +512,19 @@ private fun Key(
     ) { Text(label) }
 }
 
+/** 알림 한 줄. 한도 알림만 무엇의 한도인지와 풀리는 날(이 기기의 날짜)을 넣는다. */
+@Composable
+private fun noticeLine(notice: Notice, limit: RelayLimit?): String {
+    if (limit == null || (notice != Notice.RELAY_LIMIT && notice != Notice.RELAY_LIMIT_FAILED)) {
+        return stringResource(noticeText(notice))
+    }
+    val name = stringResource(if (limit.tokens) R.string.kb_limit_tokens else R.string.kb_limit_audio)
+    val text = stringResource(noticeText(notice), name)
+    val resets = limit.resetsAtMs ?: return text
+    val flags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR
+    return text + " " + stringResource(R.string.kb_limit_resets, DateUtils.formatDateTime(LocalContext.current, resets, flags))
+}
+
 @StringRes
 fun noticeText(notice: Notice): Int = when (notice) {
     Notice.PASSWORD -> R.string.kb_notice_password
@@ -526,6 +542,8 @@ fun noticeText(notice: Notice): Int = when (notice) {
     Notice.STT_AUTH -> R.string.kb_notice_stt_auth
     Notice.STT_FAILED -> R.string.kb_notice_stt_failed
     Notice.RELAY_UNREACHABLE -> R.string.kb_notice_relay_unreachable
+    Notice.RELAY_LIMIT -> R.string.kb_notice_relay_limit
+    Notice.RELAY_LIMIT_FAILED -> R.string.kb_notice_relay_limit_failed
     Notice.FAILED -> R.string.kb_notice_failed
     Notice.INSERT_FAILED -> R.string.kb_notice_insert_failed
 }

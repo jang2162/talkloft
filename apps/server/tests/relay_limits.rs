@@ -230,3 +230,77 @@ async fn a_limit_lowered_in_the_console_holds_from_the_next_dictation() {
     limit(None).await;
     assert_eq!(home.dictate().await.status, 200);
 }
+
+/// 앱의 제공자 셋(통합 처리, 게이트웨이의 음성 인식과 정리)이 실제 서버의 거절에서 무엇이 언제 풀리는지 읽는다. 분류는
+/// 앞과 같아 폴백이 달라지지 않는다.
+#[tokio::test]
+async fn the_app_reads_which_limit_was_reached_and_when_it_resets() {
+    use talkloft_core::{
+        CancelToken, ChatMessage, ChatRole, ErrorKind, LlmRequest, PipelineBundle,
+        PipelineProvider, PipelineStart, ProviderError, RelayLimit, Sensitive, SttRequest,
+    };
+    let home = home();
+    home.limit(LimitKind::AudioMs, Some(0));
+    home.limit(LimitKind::Tokens, Some(0));
+    let key = || Some(talkloft_llm::SecretString::from(home.client.token.clone()));
+    let base = format!("{}/v1", home.relay.url);
+    let mut errors: Vec<(RelayLimit, ProviderError)> = Vec::new();
+
+    let pipeline = talkloft_llm::RelayPipeline::new("home", &home.relay.url, key(), None).unwrap();
+    let wire = wire(&bundle());
+    let start = PipelineStart {
+        bundle: PipelineBundle {
+            schema: wire.schema,
+            value: Sensitive::new(wire.value),
+        },
+        profile_id: None,
+        app_id: None,
+        language: None,
+        started_at_ms: 0,
+    };
+    let opened = pipeline.open(start, CancelToken::new()).await;
+    errors.push((RelayLimit::Audio, opened.err().unwrap()));
+
+    let config = talkloft_config::config_file::SttProviderConfig::openai_compatible(&base, "relay");
+    let stt = talkloft_llm::remote_stt_from_config("relay-home", &config, key()).unwrap();
+    let request = SttRequest {
+        pcm: std::sync::Arc::from(vec![0.0f32; 8000]),
+        language: None,
+        vocabulary: Vec::new(),
+        context_terms: 0,
+        context_prompt: None,
+    };
+    let heard = stt.transcribe(request, CancelToken::new()).await;
+    errors.push((RelayLimit::Audio, heard.err().unwrap()));
+
+    let config: talkloft_config::config_file::LlmProviderConfig = serde_json::from_value(json!({
+        "type": "openai_compatible", "base_url": base, "model": "relay"
+    }))
+    .unwrap();
+    let llm = talkloft_llm::provider_from_config("relay-home", &config, key()).unwrap();
+    let request = LlmRequest {
+        system: Sensitive::new("system".to_owned()),
+        messages: vec![ChatMessage {
+            role: ChatRole::User,
+            content: Sensitive::new("글".to_owned()),
+        }],
+        temperature: 0.0,
+        max_output_tokens: 32,
+    };
+    let cleaned = llm.complete(request, CancelToken::new()).await;
+    errors.push((RelayLimit::Tokens, cleaned.err().unwrap()));
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    for (limit, error) in errors {
+        assert_eq!(error.kind(), ErrorKind::Unavailable);
+        let hit = error.limit_hit().unwrap_or_else(|| panic!("{error:?}"));
+        assert_eq!(hit.limit, limit);
+        // 다음 달 1일 0시(UTC)다.
+        let resets = hit.resets_at_ms.unwrap();
+        assert_eq!(resets % 86_400_000, 0, "{resets}");
+        assert!(resets > now && resets - now <= 31 * 86_400_000);
+    }
+}

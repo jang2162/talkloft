@@ -239,6 +239,35 @@ pub enum Notice {
         reason: RelayFallbackReason,
         inserted: bool,
     },
+    /// 릴레이 계정의 이번 달 한도를 넘었다(D-99). 글이 들어갔으면 한도가 풀릴 때까지 한 번만 보이고, 하지 못했으면 늘 보인다.
+    LimitExceeded {
+        limit: LimitName,
+        outcome: LimitOutcome,
+        /// 다시 쓸 수 있는 때(유닉스 초). 서버가 알려 주지 않았으면 없다.
+        resets_at: Option<u32>,
+    },
+}
+
+/// 넘은 한도.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitName {
+    /// 음성 시간.
+    Audio,
+    /// 정리 토큰.
+    Tokens,
+}
+
+/// 한도를 넘은 그 받아쓰기가 어떻게 됐는가.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitOutcome {
+    /// 릴레이 없이 처리해 글이 들어갔다.
+    Inserted,
+    /// 받아쓰지 못했다.
+    NotTranscribed,
+    /// 선택 텍스트를 다시 쓰지 못했다.
+    NotRewritten,
 }
 
 /// [`Notice::RelayFallback`] 의 까닭(`stt_params_json.pipeline.outcome` 의 `fallback_<분류>`).

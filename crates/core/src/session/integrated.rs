@@ -17,7 +17,7 @@ use crate::chain::SttChain;
 use crate::pipeline::{
     IntegratedPipeline, PipelineOutcome, PipelineResult, PipelineRun, PipelineSession, bounded,
 };
-use crate::provider::{ErrorKind, ProviderError};
+use crate::provider::{ErrorKind, LimitHit, ProviderError};
 use crate::sensitive::Sensitive;
 use crate::transcriber::{
     ChunkTrace, StreamingTranscriber, SttSettings, Transcript, TranscriptStatus, WeakChunkTrace,
@@ -92,6 +92,7 @@ impl IntegratedRun {
                 PipelineRun {
                     relay: self.relay,
                     result: PipelineResult::Fallback(ErrorKind::Unavailable),
+                    limit: None,
                 },
             ),
         }
@@ -122,8 +123,14 @@ enum Route {
 /// 단계별로 넘어간 까닭.
 #[derive(Clone, Copy)]
 enum Reason {
-    Failed(ErrorKind),
+    Failed(ErrorKind, Option<LimitHit>),
     ContextRemoved,
+}
+
+impl Reason {
+    fn of(error: &ProviderError) -> Self {
+        Self::Failed(error.kind(), error.limit_hit())
+    }
 }
 
 impl Worker {
@@ -149,7 +156,7 @@ impl Worker {
                 Route::Relay(session)
             }
             Err(ProviderError::Cancelled) => return self.cancelled(),
-            Err(e) => self.fall_back(Reason::Failed(e.kind()), &e, "open"),
+            Err(e) => self.fall_back(Reason::of(&e), &e, "open"),
         };
         let mut sent = 0_u32;
         loop {
@@ -196,7 +203,7 @@ impl Worker {
                         }
                         Err(e) => {
                             session.cancel();
-                            route = self.fall_back(Reason::Failed(e.kind()), &e, "chunk");
+                            route = self.fall_back(Reason::of(&e), &e, "chunk");
                         }
                     }
                 }
@@ -251,7 +258,7 @@ impl Worker {
                     Err(e) => {
                         session.cancel();
                         let Route::Steps(transcriber, reason) =
-                            self.fall_back(Reason::Failed(e.kind()), &e, "finish")
+                            self.fall_back(Reason::of(&e), &e, "finish")
                         else {
                             unreachable!("fall_back always routes to steps")
                         };
@@ -313,12 +320,18 @@ impl Worker {
         reason: Reason,
     ) -> (Transcript, PipelineRun) {
         let transcript = transcriber.finish().await;
-        let result = match reason {
-            _ if transcript.status == TranscriptStatus::Cancelled => PipelineResult::Cancelled,
-            Reason::Failed(kind) => PipelineResult::Fallback(kind),
-            Reason::ContextRemoved => PipelineResult::ContextRemoved,
+        let (result, limit) = match reason {
+            _ if transcript.status == TranscriptStatus::Cancelled => {
+                (PipelineResult::Cancelled, None)
+            }
+            Reason::Failed(kind, limit) => (PipelineResult::Fallback(kind), limit),
+            Reason::ContextRemoved => (PipelineResult::ContextRemoved, None),
         };
-        (transcript, self.run_of(result))
+        let run = PipelineRun {
+            limit,
+            ..self.run_of(result)
+        };
+        (transcript, run)
     }
 
     fn cancelled(&self) -> (Transcript, PipelineRun) {
@@ -384,6 +397,7 @@ impl Worker {
         PipelineRun {
             relay: self.pipeline.provider.id().to_owned(),
             result,
+            limit: None,
         }
     }
 }

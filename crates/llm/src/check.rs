@@ -100,6 +100,10 @@ pub fn llm_check_of(result: Result<(), ProviderError>) -> LlmCheck {
         Ok(()) | Err(ProviderError::InvalidOutput { .. }) => LlmCheck::Connected,
         Err(ProviderError::Auth { .. }) => LlmCheck::AuthFailed,
         Err(ProviderError::Timeout | ProviderError::Cancelled) => LlmCheck::Unreachable,
+        // 연결 확인은 상태만 보인다.
+        Err(ProviderError::LimitExceeded(_)) => LlmCheck::Failed {
+            detail: "http 402".to_owned(),
+        },
         Err(ProviderError::Unavailable { detail }) => match detail.as_str() {
             "http 404" => LlmCheck::ModelNotFound,
             "connect failed" | "request failed" => LlmCheck::Unreachable,

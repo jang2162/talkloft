@@ -136,6 +136,7 @@ pub async fn check_connection_with_relay_token(
                 404 => SttCheck::NotFound,
                 code => SttCheck::ServerError(code),
             },
+            CallError::Limit(_) => SttCheck::ServerError(402),
             CallError::Connect | CallError::Request => SttCheck::ConnectFailed,
             CallError::Timeout | CallError::Cancelled => SttCheck::TimedOut,
             CallError::TooLarge | CallError::Malformed => SttCheck::MalformedResponse,

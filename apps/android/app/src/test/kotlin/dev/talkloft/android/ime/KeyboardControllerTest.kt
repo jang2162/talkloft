@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import dev.talkloft.android.bridge.FakeResult
 import dev.talkloft.android.bridge.FakeTalkloft
+import dev.talkloft.android.bridge.RelayLimit
 import dev.talkloft.ffi.InsertMode
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.SettingValue
@@ -937,6 +938,27 @@ class KeyboardControllerTest {
         tap(r)
         tap(r)
         assertEquals(Notice.STT_TIMEOUT, r.ui.notice)
+    }
+
+    /** 릴레이 한도(D-99): 들어간 받아쓰기는 Rust 가 알리라고 한 것만, 받아쓰지 못한 것은 다른 까닭보다 먼저 보인다. */
+    @Test
+    fun aUsedUpRelayLimitIsShownWithTheLimit() = runTest {
+        val r = rig()
+        r.open()
+        val limit = RelayLimit(tokens = false, resetsAtMs = 1_798_761_600_000)
+        r.talkloft.nextResult = FakeResult("하나", relayOutcome = "fallback_unavailable", relayLimit = limit)
+        tap(r)
+        tap(r)
+        assertEquals(Notice.RELAY_LIMIT to limit, r.ui.notice to r.ui.limit)
+        r.talkloft.nextResult = FakeResult("둘", relayOutcome = "fallback_unavailable")
+        tap(r)
+        tap(r)
+        assertEquals(null, r.ui.notice)
+        r.talkloft.nextResult =
+            FakeResult(null, sttFailure = "fallback_unavailable", relayOutcome = "fallback_unavailable", relayLimit = limit)
+        tap(r)
+        tap(r)
+        assertEquals(Notice.RELAY_LIMIT_FAILED to limit, r.ui.notice to r.ui.limit)
     }
 
     /** 위 줄의 전송 표시(D-75 「네트워크 표시」): 단계별이면 STT 목적지(호스트·클라우드 회사), 통합 처리면 릴레이 호스트. */

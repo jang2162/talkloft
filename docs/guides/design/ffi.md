@@ -144,6 +144,7 @@ sequenceDiagram
     | `llmSkippedReason`·`sttFailure` | storage.md 의 `llm_skipped_reason` 값, STT 실패의 같은 꼴 코드(`fallback_unavailable` 등, 녹음 전에 오디오가 끊겼으면 `audio_failed`) |
     | `recorded` | 기록 DB 에 남겼는가 |
     | `relayOutcome` | 통합 처리로 시작한 발화의 결과(`stt_params_json.pipeline.outcome` 과 같은 값): `ok`·`fallback_<분류>`·`cancelled`. 단계별 발화는 없다 |
+    | `relayLimit` | 릴레이 계정의 이번 달 한도에 닿았고 지금 알릴 것이면 `{ limit: audio·tokens, resetsAtMs }`. 글이 들어간 발화에는 한도가 풀릴 때까지 한 번만 있다 |
     | `preview` | `PreviewDraft?`. 있으면 바로 넣지 않고 미리보기 띠를 연다. `INSERT` 이고 `insertMode` 가 `PREVIEW` 일 때다(데스크톱 `talkloft_core::preview::output_mode` 그대로). 정리가 폴백한 것은 띠를 열지 않는다 |
 
   STT·LLM 의 실패는 오류가 아니라 결과(`FAILED`·`llmSkippedReason`)로 온다 — 그 발화도 기록되고 ID 가 있기 때문이다. 그래서 `Network { kind }` 갈래는 세션이 쓰지 않는다(동기화·연결 확인이 쓴다). 두 번째 `finish` 는 `Internal { code: "session_finished" }`, 녹음 중에 취소한 세션의 `finish` 는 `Cancelled` 다.

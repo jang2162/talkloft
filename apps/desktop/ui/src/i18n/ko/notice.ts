@@ -67,6 +67,17 @@ export const notice = {
     inserted: (reason: string) => `${reason} 이 기기에서 처리했습니다`,
     failed: (reason: string) => `${reason} 이 기기에서 처리했지만 받아쓰지 못했습니다`,
   },
+  /** 릴레이 계정의 이번 달 한도를 넘었을 때(`LimitOutcome` 마다). 풀리는 날은 알약의 힌트 줄이다. */
+  limit: {
+    name: { audio: "음성", tokens: "정리" },
+    outcome: {
+      inserted: (limit: string) => `이번 달 ${limit} 한도를 초과해 릴레이 없이 처리했습니다`,
+      not_transcribed: (limit: string) => `받아쓰지 못했습니다. 이번 달 릴레이의 ${limit} 한도를 초과했습니다`,
+      not_rewritten: (limit: string) =>
+        `선택 텍스트를 다시 쓰지 못했습니다. 이번 달 릴레이의 ${limit} 한도를 초과했습니다`,
+    },
+    resets: (date: string) => `${date}부터 다시 사용할 수 있습니다`,
+  },
   /** 다음 녹음 중에 끝난 앞 발화의 알림(알약). */
   earlier: (text: string) => `이전 받아쓰기: ${text}`,
 };

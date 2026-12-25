@@ -61,5 +61,15 @@ export const notice = {
     inserted: (reason: string) => `${reason}, so this device processed it`,
     failed: (reason: string) => `${reason}, and this device couldn't transcribe it either`,
   },
+  limit: {
+    name: { audio: "speech", tokens: "cleanup" },
+    outcome: {
+      inserted: (limit: string) => `This month's ${limit} limit is used up, so the relay was skipped`,
+      not_transcribed: (limit: string) => `Couldn't transcribe. This month's ${limit} limit on the relay is used up`,
+      not_rewritten: (limit: string) =>
+        `Couldn't rewrite the selection. This month's ${limit} limit on the relay is used up`,
+    },
+    resets: (date: string) => `Available again from ${date}`,
+  },
   earlier: (text: string) => `Previous dictation: ${text}`,
 } satisfies Messages["notice"];

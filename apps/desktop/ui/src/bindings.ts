@@ -1096,6 +1096,22 @@ export type LanguageSetting = {
 	origin: Origin,
 };
 
+/**  넘은 한도. */
+export type LimitName = 
+/**  음성 시간. */
+"audio" | 
+/**  정리 토큰. */
+"tokens";
+
+/**  한도를 넘은 그 받아쓰기가 어떻게 됐는가. */
+export type LimitOutcome = 
+/**  릴레이 없이 처리해 글이 들어갔다. */
+"inserted" | 
+/**  받아쓰지 못했다. */
+"not_transcribed" | 
+/**  선택 텍스트를 다시 쓰지 못했다. */
+"not_rewritten";
+
 /**  「새 기기 연결」: 연결 코드 글자와 같은 내용의 QR. 이 창에만 보이고 로그·설정 DB 에 남지 않는다. */
 export type LinkCodeView = {
 	text: string,
@@ -1294,7 +1310,11 @@ export type Notice =
  *  이 기기의 결과로 들어갔고(이 알림만), 아니면 단계별로도 받아쓰지 못했다. 사람이 맥락을 빼서 넘어간 것(Backspace)과
  *  취소는 알리지 않는다.
  */
-{ kind: "relay_fallback"; reason: RelayFallbackReason; inserted: boolean };
+{ kind: "relay_fallback"; reason: RelayFallbackReason; inserted: boolean } | 
+/**  릴레이 계정의 이번 달 한도를 넘었다(D-99). 글이 들어갔으면 한도가 풀릴 때까지 한 번만 보이고, 하지 못했으면 늘 보인다. */
+{ kind: "limit_exceeded"; limit: LimitName; outcome: LimitOutcome; 
+/**  다시 쓸 수 있는 때(유닉스 초). 서버가 알려 주지 않았으면 없다. */
+resets_at: number | null };
 
 /**  번들에 실린 고지. 차례가 화면에 보이는 차례다. */
 export type NoticeId = 

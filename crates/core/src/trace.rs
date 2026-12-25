@@ -18,6 +18,7 @@ use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, LlmChain, LlmOutput};
 use crate::cleaner::{AssembledPrompt, Checked, Cleaner, GuardReport};
 use crate::pipeline::{PipelineAttempt, PipelineOutcome, PipelineRun, PipelineStatus};
+use crate::provider::LimitHit;
 use crate::replace::{Replaced, Replacer};
 use crate::selection::SelectionRecord;
 use crate::sensitive::Sensitive;
@@ -257,6 +258,25 @@ impl Trace {
             .pipeline
             .as_ref()
             .and_then(PipelineRun::integrated)
+    }
+
+    /// 이 발화가 닿은 릴레이 계정의 한도(D-99). 통합 처리, 음성 인식, 정리 순서로 처음 만난 것이다. 음성 인식과 정리는
+    /// 제공자가 릴레이의 게이트웨이일 때 만난다. 사용자에게 알리는 데만 쓰고 기록하지 않는다.
+    pub fn limit_hit(&self) -> Option<LimitHit> {
+        let of = |attempt: &Attempt| match &attempt.outcome {
+            AttemptOutcome::Failed(error) => error.limit_hit(),
+            _ => None,
+        };
+        let transcript = &self.session.transcript;
+        let llm = self.llm.iter().flat_map(|llm| &llm.attempts);
+        (self.session.pipeline.as_ref().and_then(|run| run.limit))
+            .or_else(|| {
+                transcript
+                    .failed_attempts
+                    .iter()
+                    .find_map(|a| of(&a.attempt))
+            })
+            .or_else(|| llm.map(of).find_map(|hit| hit))
     }
 
     /// 지금 이 발화로 무엇을 할지. `finish` 뒤에 온 취소도 본다 — 입력 직전에 부른다.

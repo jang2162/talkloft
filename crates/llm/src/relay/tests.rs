@@ -427,3 +427,45 @@ fn bad_bitrates_and_addresses_are_build_errors() {
         RelayPipeline::new("home", "http://127.0.0.1:1", Some(TOKEN.into()), Some(24)).unwrap();
     assert!(!format!("{relay:?}").contains("CANARY"));
 }
+
+/// 한도 머리말이 있는 402 는 무엇이 언제 풀리는지까지 옮긴다. 머리말이 없거나 모르는 값이면 앞과 같다. 분류는 어느 쪽이든
+/// `Unavailable` 이라 폴백과 기록이 달라지지 않는다.
+#[tokio::test]
+async fn a_used_up_limit_says_which_and_when_it_resets() {
+    use talkloft_core::{ErrorKind, RelayLimit};
+    let cases = [
+        (Some("audio-month"), Some(RelayLimit::Audio)),
+        (Some("tokens-month"), Some(RelayLimit::Tokens)),
+        (Some("something-new"), None),
+        (None, None),
+    ];
+    for (header, expected) in cases {
+        let server = MockServer::start().await;
+        let mut reply = error(402, "limit_exceeded").insert_header("retry-after", "86400");
+        if let Some(header) = header {
+            reply = reply.insert_header("talkloft-limit", header);
+        }
+        Mock::given(method("POST"))
+            .respond_with(reply)
+            .mount(&server)
+            .await;
+        let error = pipeline(&server, Some(TOKEN))
+            .open(start(), CancelToken::new())
+            .await
+            .err()
+            .expect("열기가 실패해야 한다");
+        assert_eq!(error.kind(), ErrorKind::Unavailable, "{header:?}");
+        assert_eq!(error.detail(), Some("limit_exceeded"), "{header:?}");
+        let hit = error.limit_hit();
+        assert_eq!(hit.map(|h| h.limit), expected, "{header:?}");
+        if let Some(hit) = hit {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
+            let at = hit.resets_at_ms.unwrap();
+            assert_eq!(at % 60_000, 0);
+            assert!((at - now - 86_400_000).abs() <= 31_000, "{at} {now}");
+        }
+    }
+}

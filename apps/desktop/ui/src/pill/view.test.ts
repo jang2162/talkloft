@@ -302,6 +302,23 @@ test("통합 처리(D-74): 녹음 중 warming, 릴레이 단계와 그 준비 �
   assert.equal(loading.kind === "processing" && loading.stage, "모델 불러오는 중");
 });
 
+test("릴레이 한도 알림: 무엇의 한도인지와 풀리는 날(ko/en)", () => {
+  const at = new Date(2027, 0, 1, 9).getTime() / 1000;
+  const inserted = noticeView({ kind: "limit_exceeded", limit: "audio", outcome: "inserted", resets_at: at }, false, true);
+  assert.equal(inserted.text, "이번 달 음성 한도를 초과해 릴레이 없이 처리했습니다");
+  assert.deepEqual(inserted.hint, { keys: null, text: "1월 1일부터 다시 사용할 수 있습니다" });
+  assert.equal(inserted.tone, "warn");
+  const failed = noticeView({ kind: "limit_exceeded", limit: "audio", outcome: "not_transcribed", resets_at: null }, false, true);
+  assert.equal(failed.text, "받아쓰지 못했습니다. 이번 달 릴레이의 음성 한도를 초과했습니다");
+  assert.equal(failed.hint, null);
+  assert.equal(failed.tone, "error");
+  inLang("en", () => {
+    const rewrite = noticeView({ kind: "limit_exceeded", limit: "tokens", outcome: "not_rewritten", resets_at: at }, false, true);
+    assert.equal(rewrite.text, "Couldn't rewrite the selection. This month's cleanup limit on the relay is used up");
+    assert.deepEqual(rewrite.hint, { keys: null, text: "Available again from January 1" });
+  });
+});
+
 test("릴레이 폴백 알림: 들어갔으면 경고, 받아쓰지 못했으면 오류, 사유마다 앞말(ko/en)", () => {
   const inserted = noticeView({ kind: "relay_fallback", reason: "unavailable", inserted: true }, false, true);
   assert.equal(inserted.text, "릴레이에 연결되지 않아 이 기기에서 처리했습니다");

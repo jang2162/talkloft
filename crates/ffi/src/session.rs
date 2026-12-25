@@ -157,6 +157,18 @@ pub struct DictationOutcome {
     /// `fallback_<분류>`(릴레이에 닿지 않거나 실패해 기기 단계별로 다시 함), `cancelled`. 단계별 발화는 없다. `FAILED` 이고
     /// `fallback_*` 면 「릴레이에 닿지 않았다」를 보인다.
     pub relay_outcome: Option<String>,
+    /// 릴레이 계정의 이번 달 한도에 닿았으면 그 한도(D-99). 글이 들어간 받아쓰기에는 한도가 풀릴 때까지 한 번만 있고, 받아쓰지
+    /// 못한 것에는 늘 있다. 있으면 알림 줄에 보인다.
+    pub relay_limit: Option<RelayLimitNotice>,
+}
+
+/// 넘은 릴레이 한도.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RelayLimitNotice {
+    /// `audio`(음성 시간)나 `tokens`(정리 토큰).
+    pub limit: String,
+    /// 다시 쓸 수 있는 때(유닉스 밀리초). 서버가 알려 주지 않았으면 없다.
+    pub resets_at_ms: Option<i64>,
 }
 
 /// 받아쓰기 한 번. `TalkloftCore.start_dictation` 이 만든다.
@@ -671,6 +683,19 @@ async fn process(
             preview = Some(Arc::new(PreviewDraft::build(text.expose_ref(), &input)));
         }
     }
+    let relay_limit = trace.limit_hit().filter(|hit| match status {
+        DictationStatus::Insert => talkloft_host::limit_notice::take(
+            host.data_dir(),
+            *hit,
+            talkloft_store::UnixMillis::now(),
+        ),
+        DictationStatus::Failed => true,
+        _ => false,
+    });
+    let relay_limit = relay_limit.map(|hit| RelayLimitNotice {
+        limit: hit.limit.as_str().to_owned(),
+        resets_at_ms: hit.resets_at_ms,
+    });
     let id = trace.id();
     let row = trace.to_new_utterance(host.device_id(), recorded_status);
     let stt_failure = match &trace.session.transcript.status {
@@ -720,6 +745,7 @@ async fn process(
         recorded,
         preview,
         relay_outcome,
+        relay_limit,
     }
 }
 

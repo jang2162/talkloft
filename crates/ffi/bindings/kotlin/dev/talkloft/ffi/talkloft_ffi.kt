@@ -5411,6 +5411,12 @@ data class DictationOutcome (
      * `fallback_*` 면 「릴레이에 닿지 않았다」를 보인다.
      */
     var `relayOutcome`: kotlin.String?
+    , 
+    /**
+     * 릴레이 계정의 이번 달 한도에 닿았으면 그 한도(D-99). 글이 들어간 받아쓰기에는 한도가 풀릴 때까지 한 번만 있고, 받아쓰지
+     * 못한 것에는 늘 있다. 있으면 알림 줄에 보인다.
+     */
+    var `relayLimit`: RelayLimitNotice?
     
 ): Disposable{
     
@@ -5434,7 +5440,8 @@ data class DictationOutcome (
         this.`sttFailure`,
         this.`recorded`,
         this.`preview`,
-        this.`relayOutcome`
+        this.`relayOutcome`,
+        this.`relayLimit`
     )
     }
     
@@ -5460,6 +5467,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypePreviewDraft.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeRelayLimitNotice.read(buf),
         )
     }
 
@@ -5476,7 +5484,8 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.allocationSize(value.`sttFailure`) +
             FfiConverterBoolean.allocationSize(value.`recorded`) +
             FfiConverterOptionalTypePreviewDraft.allocationSize(value.`preview`) +
-            FfiConverterOptionalString.allocationSize(value.`relayOutcome`)
+            FfiConverterOptionalString.allocationSize(value.`relayOutcome`) +
+            FfiConverterOptionalTypeRelayLimitNotice.allocationSize(value.`relayLimit`)
     )
 
     override fun write(value: DictationOutcome, buf: ByteBuffer) {
@@ -5493,6 +5502,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterBoolean.write(value.`recorded`, buf)
             FfiConverterOptionalTypePreviewDraft.write(value.`preview`, buf)
             FfiConverterOptionalString.write(value.`relayOutcome`, buf)
+            FfiConverterOptionalTypeRelayLimitNotice.write(value.`relayLimit`, buf)
     }
 }
 
@@ -6555,6 +6565,53 @@ public object FfiConverterTypeRelayCheckView: FfiConverterRustBuffer<RelayCheckV
             FfiConverterUInt.write(value.`bundleSchema`, buf)
             FfiConverterBoolean.write(value.`readsBundle`, buf)
             FfiConverterSequenceTypeRelayUpstreamView.write(value.`upstreams`, buf)
+    }
+}
+
+
+
+/**
+ * 넘은 릴레이 한도.
+ */
+data class RelayLimitNotice (
+    /**
+     * `audio`(음성 시간)나 `tokens`(정리 토큰).
+     */
+    var `limit`: kotlin.String
+    , 
+    /**
+     * 다시 쓸 수 있는 때(유닉스 밀리초). 서버가 알려 주지 않았으면 없다.
+     */
+    var `resetsAtMs`: kotlin.Long?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayLimitNotice: FfiConverterRustBuffer<RelayLimitNotice> {
+    override fun read(buf: ByteBuffer): RelayLimitNotice {
+        return RelayLimitNotice(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RelayLimitNotice) = (
+            FfiConverterString.allocationSize(value.`limit`) +
+            FfiConverterOptionalLong.allocationSize(value.`resetsAtMs`)
+    )
+
+    override fun write(value: RelayLimitNotice, buf: ByteBuffer) {
+            FfiConverterString.write(value.`limit`, buf)
+            FfiConverterOptionalLong.write(value.`resetsAtMs`, buf)
     }
 }
 
@@ -10404,6 +10461,38 @@ public object FfiConverterOptionalTypeRelayCheckView: FfiConverterRustBuffer<Rel
         } else {
             buf.put(1)
             FfiConverterTypeRelayCheckView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeRelayLimitNotice: FfiConverterRustBuffer<RelayLimitNotice?> {
+    override fun read(buf: ByteBuffer): RelayLimitNotice? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeRelayLimitNotice.read(buf)
+    }
+
+    override fun allocationSize(value: RelayLimitNotice?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeRelayLimitNotice.allocationSize(value)
+        }
+    }
+
+    override fun write(value: RelayLimitNotice?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeRelayLimitNotice.write(value, buf)
         }
     }
 }

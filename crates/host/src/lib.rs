@@ -22,6 +22,7 @@ mod assembly;
 pub mod device;
 pub mod dictation;
 mod host;
+pub mod limit_notice;
 pub mod relay;
 mod remote_stt;
 pub mod secrets;

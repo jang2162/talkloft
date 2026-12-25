@@ -41,11 +41,11 @@ test("마지막 접속 문구", () => {
   assert.equal(lastSeen(now, now - 10_000), "방금");
   // 서버 시계가 앞서도 「뒤」라고 하지 않는다.
   assert.equal(lastSeen(now, now + 5 * MIN), "방금");
-  assert.equal(lastSeen(now, null), "쓴 적 없음");
+  assert.equal(lastSeen(now, null), "접속 기록 없음");
   inLang("en", () => {
     assert.equal(lastSeen(now, now - 2 * MIN), "2 minutes ago");
     assert.equal(lastSeen(now, now - DAY), "yesterday");
-    assert.equal(lastSeen(now, null), "never used");
+    assert.equal(lastSeen(now, null), "Never connected");
   });
 });
 
@@ -61,12 +61,12 @@ const invite: Invite = {
 };
 
 test("초대 만료 문구", () => {
-  assert.equal(expiryText(now, invite), "7일 뒤 만료");
-  assert.equal(expiryText(now, { ...invite, expires_at: now + 7 * DAY - 3000 }), "7일 뒤 만료");
-  assert.equal(expiryText(now, { ...invite, expires_at: now + 5 * HOUR }), "5시간 뒤 만료");
+  assert.equal(expiryText(now, invite), "7일 후 만료");
+  assert.equal(expiryText(now, { ...invite, expires_at: now + 7 * DAY - 3000 }), "7일 후 만료");
+  assert.equal(expiryText(now, { ...invite, expires_at: now + 5 * HOUR }), "5시간 후 만료");
   assert.equal(expiryText(now, { ...invite, expires_at: now + 10 * MIN }), "1시간 안에 만료");
-  assert.equal(expiryText(now, { ...invite, expired: true }), "만료됨");
-  assert.equal(expiryText(now, { ...invite, expires_at: now }), "만료됨");
+  assert.equal(expiryText(now, { ...invite, expired: true }), "만료");
+  assert.equal(expiryText(now, { ...invite, expires_at: now }), "만료");
   inLang("en", () => assert.equal(expiryText(now, invite), "Expires in 7 day(s)"));
 });
 
@@ -106,7 +106,7 @@ test("full 기기와 갈 곳이 없는 릴레이 기기에는 「옮기기」가
 });
 
 test("해제 뒤 key_rotation_advised 면 키 교체를 안내한다", () => {
-  assert.match(revokeNotice("폰", { key_rotation_advised: true }), /폰.*동기화 키도 바꿉니다/s);
+  assert.match(revokeNotice("폰", { key_rotation_advised: true }), /폰.*동기화 키도 변경하세요/s);
   assert.doesNotMatch(revokeNotice("폰", { key_rotation_advised: false }), /동기화 키/);
 });
 
@@ -225,7 +225,7 @@ test("확인 단추: 삭제는 이름이 맞을 때만, 옮기기는 갈 곳이 
 test("바꾼 뒤 다시 읽기가 실패하면 바꿨다는 것과 함께 앞 알림을 남긴다", () => {
   assert.equal(afterChangeNotice(true), null);
   assert.equal(afterChangeNotice(true, "알림"), "알림");
-  const failed = "바꿨지만 목록을 다시 읽지 못했습니다. 새로 고침을 누릅니다.";
+  const failed = "변경했지만 목록을 불러오지 못했습니다. 새로고침하세요.";
   assert.equal(afterChangeNotice(false), failed);
   const rotate = revokeNotice("폰", { key_rotation_advised: true });
   assert.equal(afterChangeNotice(false, rotate), `${rotate} ${failed}`);
@@ -233,7 +233,7 @@ test("바꾼 뒤 다시 읽기가 실패하면 바꿨다는 것과 함께 앞 �
 });
 
 test("창 안의 「대상이 없습니다」는 창을 닫으라고 한다", () => {
-  assert.match(errorText("not_found"), /창을 닫고 새로 고침/);
+  assert.match(errorText("not_found"), /창을 닫고 새로고침/);
 });
 
 test("링크를 만든 뒤의 늦은 읽기는 그사이 뜬 알림을 지우지 않는다", () => {

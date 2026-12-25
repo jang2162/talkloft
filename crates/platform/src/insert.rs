@@ -94,7 +94,7 @@ pub enum InsertOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InsertError {
     /// 붙여넣지도, 클립보드에 남기지도 못했다. 텍스트는 기록(DB)에만 있다.
-    #[error("텍스트를 클립보드에 남기지 못했다: {error} (붙여넣지 않은 이유: {reason:?})")]
+    #[error("텍스트를 클립보드에 남기지 못했습니다: {error} (붙여넣지 않은 이유: {reason:?})")]
     ClipboardFailed {
         reason: ClipboardOnlyReason,
         error: PasteError,

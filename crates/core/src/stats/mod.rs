@@ -60,7 +60,7 @@ impl GroupBy {
             "app" => Ok(Self::App),
             "provider" => Ok(Self::Provider),
             other => Err(format!(
-                "`{other}` 로는 묶을 수 없다. day, profile, app, provider 중 하나다"
+                "`{other}`로는 묶을 수 없습니다. day, profile, app, provider 중 하나입니다"
             )),
         }
     }

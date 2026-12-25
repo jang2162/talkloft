@@ -74,7 +74,7 @@ const KEY_SECRETS: [&str; 4] = [
 pub const SYNC_TROUBLE_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// 받은 값이 이 기기에서 틀릴 때 보류하는 문구의 앞부분: 이 기기가 모르는 키(더 새 판 앱이 쓴 키)를 담은 받은 값.
-const NEWER_KEY_MESSAGE: &str = "모르는 키";
+const NEWER_KEY_MESSAGE: &str = "알 수 없는 키";
 
 // ---- 받은 값의 검증 ----
 
@@ -139,7 +139,7 @@ impl ApplyGate for SettingsGate {
         if !newer.is_empty() {
             let paths: Vec<String> = newer.iter().map(|d| d.path.to_string()).collect();
             return Err(format!(
-                "다른 기기의 더 새 판 앱이 쓴 키({})가 있다. 이 기기 앱을 올리면 얹힌다",
+                "다른 기기의 새 버전 앱이 쓴 키({})가 있습니다. 이 기기의 앱을 업데이트하면 적용됩니다",
                 paths.join(", ")
             )
             .into());
@@ -392,64 +392,68 @@ fn revert(after: &SettingsSnapshot, rows: &[ChangedRow]) -> SettingsSnapshot {
 /// 동기화·연결의 오류. 값(토큰·키·행 내용)은 싣지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SyncProblem {
-    #[error("동기화 서버에 연결하지 않았다")]
+    #[error("동기화 서버에 연결하지 않았습니다")]
     NotConnected,
-    #[error("이미 동기화 서버에 연결했다. 먼저 연결을 끊는다")]
+    #[error("이미 동기화 서버에 연결했습니다. 먼저 연결을 해제하세요")]
     AlreadyConnected,
     /// 보안 저장소에 동기화 키나 기기 토큰이 없다(키체인을 지웠거나 다른 사용자 계정).
-    #[error("보안 저장소에 동기화 키나 기기 토큰이 없다. 연결을 끊고 다시 연결한다")]
+    #[error("보안 저장소에 동기화 키나 기기 토큰이 없습니다. 연결을 해제하고 다시 연결하세요")]
     MissingSecret,
     #[error("보안 저장소: {0}")]
     Secret(String),
-    #[error("초대 링크의 모양이 틀렸다(`<서버 주소>/invite/<코드>`)")]
+    #[error("초대 링크가 올바르지 않습니다(`<서버 주소>/invite/<코드>`)")]
     BadInvite,
-    #[error("복구 초대 링크의 모양이 틀렸다(`<서버 주소>/recover/<코드>`)")]
+    #[error("복구 초대 링크가 올바르지 않습니다(`<서버 주소>/recover/<코드>`)")]
     BadRecoveryLink,
-    #[error("연결 코드를 읽지 못했다: {0}")]
+    #[error("연결 코드를 읽지 못했습니다: {0}")]
     BadLinkCode(LinkCodeError),
     #[error("서버 주소: {0}")]
     ServerUrl(ServerUrlError),
     /// 기기 토큰이 거절됐다(이 기기가 해제됐다).
-    #[error("서버가 이 기기를 거절했다(해제된 기기)")]
+    #[error("서버가 이 기기를 거절했습니다(해제된 기기)")]
     Unauthorized,
-    #[error("서버에 닿지 못했다: {0}")]
+    #[error("서버에 연결하지 못했습니다: {0}")]
     Unreachable(String),
-    #[error("서버의 프로토콜 판({server})이 이 앱({client})과 다르다. 앱이나 서버를 올린다")]
+    #[error(
+        "서버의 프로토콜 버전({server})이 이 앱({client})과 다릅니다. 앱이나 서버를 업데이트하세요"
+    )]
     Protocol { server: u32, client: u32 },
-    #[error("초대 코드나 연결 코드가 없거나, 이미 썼거나, 지났다")]
+    #[error("초대 코드나 연결 코드가 없거나, 이미 사용했거나, 만료되었습니다")]
     InvalidCode,
     #[error("서버 오류: {0}")]
     Server(String),
     #[error("복구 암호문구: {0}")]
     Recovery(String),
     /// 복구 암호문구가 서버의 복구본을 열지 못했다(틀린 암호문구). 다시 넣을 수 있다.
-    #[error("복구 암호문구가 맞지 않는다")]
+    #[error("복구 암호문구가 맞지 않습니다")]
     WrongPassphrase,
     /// 서버에 이 계정의 복구본이 없다(복구 암호문구를 정한 적이 없거나, 키를 바꿀 때 정하지 않았다).
-    #[error("서버에 이 계정의 복구본이 없다. 다른 기기의 새 연결 코드로 연결한다")]
+    #[error("서버에 이 계정의 복구본이 없습니다. 다른 기기의 새 연결 코드로 연결하세요")]
     NoRecoveryKey,
     /// 서버의 복구본이 옛 키 판을 감쌌다(키를 바꾼 뒤 복구 암호문구를 다시 정하지 않았다).
     #[error(
-        "서버의 복구본이 옛 동기화 키의 것이다. 키를 바꾼 기기에서 복구 암호문구를 다시 정하거나 새 연결 코드로 연결한다"
+        "서버의 복구본이 이전 동기화 키의 것입니다. 키를 변경한 기기에서 복구 암호문구를 다시 설정하거나 새 연결 코드로 연결하세요"
     )]
     RecoveryStale,
     /// 다른 기기가 동기화 키를 바꿔 이 기기의 키가 옛 판이다(D-79).
     #[error(
-        "다른 기기가 동기화 키를 바꿨다. 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다"
+        "다른 기기가 동기화 키를 변경했습니다. 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 복구하세요"
     )]
     StaleKey,
     /// 키를 바꾸려 했는데 다른 기기가 먼저 바꿨다. 이 기기의 키도 옛 판이 됐다.
     #[error(
-        "다른 기기가 먼저 동기화 키를 바꿨다. 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다"
+        "다른 기기가 먼저 동기화 키를 변경했습니다. 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 복구하세요"
     )]
     KeyConflict,
     /// 지난 키 교체의 다시 봉하기가 아직 끝나지 않았다. 동기화가 끝나면 다시 바꿀 수 있다.
-    #[error("지난 키 교체가 아직 끝나지 않았다. 지금 동기화를 한 번 마친 뒤 다시 한다")]
+    #[error("지난 키 교체가 아직 끝나지 않았습니다. 지금 동기화를 한 번 마친 뒤 다시 시도하세요")]
     RotationInProgress,
     #[error("설정 DB: {0}")]
     Store(String),
     /// 기록 몫을 켰는데 기록 DB 를 열지 못했다(없거나 판이 다름).
-    #[error("기록 몫을 켰는데 기록 DB 를 열지 못했다. 앱을 한 번 열거나 기록 몫을 끈다")]
+    #[error(
+        "기록 동기화를 켰지만 기록 DB를 열지 못했습니다. 앱을 한 번 열거나 기록 동기화를 끄세요"
+    )]
     HistoryUnavailable,
 }
 
@@ -683,10 +687,10 @@ impl std::fmt::Debug for RelayOffer {
 /// 제안하지 못한 까닭.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RelayOfferFailure {
-    #[error("동기화 서버에 연결하지 않았다")]
+    #[error("동기화 서버에 연결하지 않았습니다")]
     NotConnected,
     /// 릴레이가 없는 옛 서버(404), 이 기기에 릴레이를 열지 않은 계정(401), 추론 서버가 하나도 없는 서버.
-    #[error("이 서버에는 쓸 릴레이가 없다")]
+    #[error("이 서버에는 사용할 릴레이가 없습니다")]
     NoRelay,
     #[error("{0}")]
     Check(RelayCheckError),

@@ -35,16 +35,16 @@ pub const DEFAULT_REMOTE_STT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssemblyError {
-    #[error("`{0}` 는 `llm.providers` 에 없는 제공자다")]
+    #[error("`{0}`는 `llm.providers`에 없는 제공자입니다")]
     UnknownLlmProvider(String),
-    #[error("LLM 제공자 `{provider}` 를 만들지 못했다: {source}")]
+    #[error("LLM 제공자 `{provider}`를 만들지 못했습니다: {source}")]
     LlmProvider {
         provider: String,
         source: BuildError,
     },
-    #[error("`{0}` 는 `stt.providers` 에 없는 원격 STT 제공자다")]
+    #[error("`{0}`는 `stt.providers`에 없는 원격 STT 제공자입니다")]
     UnknownRemoteStt(String),
-    #[error("원격 STT 제공자 `{provider}` 를 만들지 못했다: {source}")]
+    #[error("원격 STT 제공자 `{provider}`를 만들지 못했습니다: {source}")]
     RemoteStt {
         provider: String,
         source: BuildError,

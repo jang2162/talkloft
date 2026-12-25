@@ -925,10 +925,10 @@ mod tests {
             problem: ModelProblem::UnknownProvider {
                 provider: "x".into(),
             },
-            detail: "`stt.providers` 에 `x` 가 없다".into(),
+            detail: "`stt.providers`에 `x`가 없습니다".into(),
         });
         assert_eq!(failed.reason, NotReadyReason::ModelFailed);
-        assert_eq!(failed.detail, "`stt.providers` 에 `x` 가 없다");
+        assert_eq!(failed.detail, "`stt.providers`에 `x`가 없습니다");
         assert_eq!(
             model_not_started(ModelState::Downloading { percent: 40 }).reason,
             NotReadyReason::ModelDownloading

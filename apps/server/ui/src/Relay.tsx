@@ -203,7 +203,7 @@ export function RelayScreen(props: ScreenProps) {
     <Stack>
       <PageHead
         title={t("nav.relay")}
-        badge={summary && <Badge color={badgeColor[summary.tone]}>{summary.label}</Badge>}
+        badge={summary && summary.tone !== "ok" && <Badge color={badgeColor[summary.tone]}>{summary.label}</Badge>}
       >
         {!off && (
           <>

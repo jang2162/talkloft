@@ -513,30 +513,30 @@ const KEEP_SELECTION_SETTLE: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PasteError {
-    #[error("이 OS에서는 붙여넣기를 지원하지 않는다")]
+    #[error("이 OS에서는 붙여넣기를 지원하지 않습니다")]
     Unsupported,
     #[error(transparent)]
     MainThread(#[from] crate::main_thread::MainThreadError),
     /// The paste never started (e.g. main thread went away before running it, or did not start it
     /// within the limit), or a clipboard copy the main thread did not finish in time.
-    #[error("붙여넣기 작업이 끝나기 전에 사라졌다")]
+    #[error("붙여넣기 작업이 끝나기 전에 사라졌습니다")]
     Abandoned,
-    #[error("키 입력을 준비하지 못했다: {0}")]
+    #[error("키 입력을 준비하지 못했습니다: {0}")]
     Input(String),
     /// Nothing was published; the clipboard is as it was.
-    #[error("클립보드에 올리지 못했다: {0}")]
+    #[error("클립보드에 복사하지 못했습니다: {0}")]
     Clipboard(String),
     /// talkloft: the paste chord could not be sent (e.g. Windows UIPI blocked `SendInput`).
     /// The text was left on the clipboard (concealed) instead of restoring the old contents,
     /// so the user can still paste it (rule 10).
-    #[error("붙여넣기 키를 보내지 못해 텍스트를 클립보드에 남겼다: {0}")]
+    #[error("붙여넣기 키를 보내지 못해 텍스트를 클립보드에 남겼습니다: {0}")]
     ChordFailed(String),
     /// talkloft: cancelled while waiting for the previous paste. Nothing was published.
-    #[error("붙여넣기 전에 취소됐다")]
+    #[error("붙여넣기 전에 취소됐습니다")]
     Cancelled,
     /// talkloft: [`PasteGuard::before_chord`] refused (the starting app is no longer in front).
     /// The chord was not sent and the text was left on the clipboard instead.
-    #[error("붙여넣기 직전에 대상이 바뀌어 텍스트를 클립보드에 남겼다: {0:?}")]
+    #[error("붙여넣기 직전에 대상이 바뀌어 텍스트를 클립보드에 남겼습니다: {0:?}")]
     Withdrawn(Box<ClipboardOnlyReason>),
 }
 

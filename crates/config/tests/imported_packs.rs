@@ -168,7 +168,7 @@ fn an_imported_pack_with_a_bundled_id_replaces_it_on_this_device_until_removed()
     assert_eq!(
         settings.apply(&Change::RemoveLanguagePack("ko".into())),
         Err(EditError::NoLanguagePack("ko".into())),
-        "내장 팩은 지울 수 없다"
+        "내장 팩은 삭제할 수 없습니다"
     );
 }
 

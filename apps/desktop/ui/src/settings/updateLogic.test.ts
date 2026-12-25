@@ -31,7 +31,7 @@ test("서명이 맞지 않으면 설치하지 않았다는 까닭을 오류로 �
   const ko = updateStatus(failed);
   assert.equal(ko.tone, "error");
   assert.match(ko.text, /서명/);
-  assert.match(ko.text, /설치하지 않았어요/);
+  assert.match(ko.text, /설치하지 않았습니다/);
   setLang("en");
   const en = updateStatus(failed);
   assert.equal(en.tone, "error");
@@ -64,7 +64,7 @@ test("홈 알림은 받아 둔 새 판이 있을 때 보인다", () => {
 
 test("지난 실행이 설치하지 못한 새 판은 정보와 홈이 까닭과 함께 보이고, 다시 확인할 수 있다(한·영)", () => {
   const phase = { kind: "install_failed", version: "0.2.0", reason: { kind: "read_only_location" } } as const;
-  assert.match(updateStatus(phase).text, /0\.2\.0.*설치하지 못했어요.*응용 프로그램/);
+  assert.match(updateStatus(phase).text, /0\.2\.0.*설치하지 못했습니다.*응용 프로그램/);
   assert.deepEqual(homeUpdateNotice(view({ phase })), updateStatus(phase));
   assert.equal(updateStatus(phase).tone, "warn");
   assert.equal(checkDisabled(phase), false);
@@ -74,6 +74,6 @@ test("지난 실행이 설치하지 못한 새 판은 정보와 홈이 까닭과
 });
 
 test("한 번도 확인하지 않았으면 그렇다고 보인다", () => {
-  assert.match(lastCheckedText(null), /아직/);
-  assert.doesNotMatch(lastCheckedText(Date.UTC(2026, 11, 3)), /아직/);
+  assert.match(lastCheckedText(null), /확인 기록 없음/);
+  assert.doesNotMatch(lastCheckedText(Date.UTC(2026, 11, 3)), /확인 기록 없음/);
 });

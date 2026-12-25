@@ -47,7 +47,7 @@ export function Dictionary() {
 
   return (
     <section className="dictionary">
-      <Header title={d().title}>{d().intro}</Header>
+      <Header title={d().title} />
       <Terms terms={view.vocabulary} store={store} results={results} />
       <Rules rules={view.replacements} hits={hitsOf(hits)} store={storeRule} results={results} />
       {view.pack_dictionary && (
@@ -198,9 +198,7 @@ export function Rules({
       <AddRule rules={rules} store={store} results={results} />
       {removeNote && <RowNoteView note={removeNote} />}
       {rules.length === 0 ? (
-        <Empty title={d().rules.emptyTitle}>
-          <p className="hint">{d().rules.emptyHint}</p>
-        </Empty>
+        <Empty title={d().rules.emptyTitle} />
       ) : shown.length === 0 ? (
         <Empty title={d().rules.noMatch(query.trim())} />
       ) : (

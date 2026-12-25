@@ -90,7 +90,7 @@ fn importing_and_removing_a_pack_are_recorded_and_undoable() {
     let removed = db
         .write(Edit::Import(Change::RemoveLanguagePack("ko".into())))
         .unwrap();
-    assert_eq!(react_to(&removed.loaded), "React", "내장 팩으로 돌아간다");
+    assert_eq!(react_to(&removed.loaded), "React", "내장 팩으로 돌아갑니다");
     let undone = db.write(Edit::Undo(removed.change.unwrap().id)).unwrap();
     assert_eq!(
         react_to(&undone.loaded),

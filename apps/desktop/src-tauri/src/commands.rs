@@ -45,7 +45,7 @@ pub fn startup_error(shell: State<'_, Shell>) -> Option<String> {
     (shell.services.get().is_none() && shell.recovery.get().is_none()).then(|| {
         lock(&shell.startup_error)
             .clone()
-            .unwrap_or_else(|| "앱이 아직 시작 중이다".to_owned())
+            .unwrap_or_else(|| "앱이 아직 시작 중입니다".to_owned())
     })
 }
 

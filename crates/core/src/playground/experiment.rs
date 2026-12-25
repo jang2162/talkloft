@@ -656,8 +656,8 @@ impl Experiment {
             let variant = &self.variants[job.variant];
             let slot = &mut stt_variants[job.variant];
             if slot.is_none() {
-                let replay =
-                    stt.ok_or_else(|| PlaygroundError::Stt("이 실행에는 STT 가 없다".to_owned()))?;
+                let replay = stt
+                    .ok_or_else(|| PlaygroundError::Stt("이 실행에는 STT가 없습니다".to_owned()))?;
                 *slot = Some(
                     replay
                         .prepare(Arc::clone(&variant.settings), variant.weak_min_dbfs)
@@ -690,7 +690,7 @@ impl Experiment {
             .count();
         if no_audio > 0 {
             warnings.push(format!(
-                "보관된 오디오가 없는 트레이스 {no_audio}개는 건너뛴다(`history.keep_recent_audio` 를 켠 뒤의 최근 발화만 보관된다)"
+                "보관된 오디오가 없는 트레이스 {no_audio}개는 건너뜁니다(`history.keep_recent_audio`를 켠 뒤의 최근 발화만 보관됩니다)"
             ));
         }
         warnings.dedup();

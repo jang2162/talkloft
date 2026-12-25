@@ -363,14 +363,14 @@ test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구�
   assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "keys", keys: "ctrl+alt+space" } }), {
     keys: "ctrl+alt+space",
   });
-  assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "cancelled" } }), { text: "바꾸지 않았어요", tone: "info" });
+  assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "cancelled" } }), { text: "변경하지 않았습니다", tone: "info" });
   assert.equal(capturedHotkey({ status: "ok", data: { kind: "timed_out" } }).tone, "info");
   assert.deepEqual(capturedHotkey({ status: "error", error: { kind: "capture_failed", reason: "accessibility" } }), {
-    text: "접근성 권한이 없어 키를 기록하지 못했어요",
+    text: "접근성 권한이 없어 키를 기록하지 못했습니다",
     tone: "error",
   });
   assert.deepEqual(capturedHotkey({ status: "error", error: { kind: "dictation_busy" } }), {
-    text: "받아쓰기가 끝난 뒤 다시 해 주세요",
+    text: "받아쓰기가 끝난 뒤 다시 시도하세요",
     tone: "error",
   });
 });
@@ -382,7 +382,7 @@ test("단축키 제거: 사라질 단추 대신 키캡에 포커스를 두고 �
 });
 
 test("키캡: 기록 중에 누른 키와 제거 단추에서 넘어온 키 반복은 키캡을 누르지 않는다", () => {
-  assert.equal(keycapKeyBlocked(true, false), true, "기록하는 Enter·Space 가 그만두기를 누르면 안 된다");
+  assert.equal(keycapKeyBlocked(true, false), true, "기록하는 Enter·Space 가 취소를 누르면 안 된다");
   assert.equal(keycapKeyBlocked(false, true), true, "누르고 있는 Enter 가 기록을 시작하면 안 된다");
   assert.equal(keycapKeyBlocked(false, false), false);
 });
@@ -427,7 +427,7 @@ test("자기 명령이 도는 동안 온 설정 바뀜 알림은 다시 읽지 �
 
 test("고른 값 저장 결과 문구", () => {
   assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved", warnings: [] } }), {
-    text: "저장했어요",
+    text: "저장했습니다",
     tone: "ok",
     messages: [],
   });
@@ -435,12 +435,12 @@ test("고른 값 저장 결과 문구", () => {
   // 거부 이유는 설정 화면과 같은 칸 옆 오류(몫·키 경로·이유)로 오고, 같은 문구로 보인다.
   const errors = [{ part: "config", path: "hotkeys.record", message: "cancel 과 같은 단축키다" }];
   assert.deepEqual(pickResultView({ status: "ok", data: { kind: "rejected", errors } }), {
-    text: "저장하지 않았어요",
+    text: "저장하지 않았습니다",
     tone: "error",
     messages: ["hotkeys.record: cancel 과 같은 단축키다"],
   });
   assert.deepEqual(pickResultView({ status: "error", error: { kind: "settings_write" } }), {
-    text: "저장하지 못했어요: 설정을 저장하지 못했어요",
+    text: "저장하지 못했습니다: 설정을 저장하지 못했습니다",
     tone: "error",
     messages: [],
   });
@@ -450,18 +450,18 @@ test("모델 파일 상태와 받기 진행", () => {
   assert.equal(modelFileText({ state: "ready" }).tone, "ok");
   assert.equal(modelFileText({ state: "external", exists: false }).tone, "error");
   assert.deepEqual(modelFileText({ state: "invalid", problem: { kind: "unknown_model", model: "x" } }), {
-    label: "카탈로그에 없는 모델이에요(x). 모델 파일을 직접 골라 주세요",
+    label: "카탈로그에 없는 모델입니다(x). 모델 파일을 직접 선택하세요",
     tone: "error",
   });
   assert.deepEqual(downloadView({ phase: "progress", downloaded: 250, total: 1000 }), {
-    text: "받는 중 25%",
+    text: "다운로드 중 25%",
     percent: 25,
     tone: "info",
   });
   assert.equal(downloadView({ phase: "progress", downloaded: 5, total: null }).percent, null);
   assert.equal(
     downloadView({ phase: "failed", failure: { kind: "verification" } }).text,
-    "받지 못했어요: 받은 파일이 카탈로그와 맞지 않아요. 다시 받아 주세요",
+    "다운로드하지 못했습니다: 다운로드한 파일이 손상되었습니다. 다시 다운로드하세요",
   );
   assert.equal(downloadView({ phase: "retrying", attempt: 2 }).tone, "warn");
 });
@@ -485,7 +485,7 @@ test("명령 결과를 화면 상태로", () => {
   assert.deepEqual(fromResult({ status: "ok", data: 3 }), { state: "ready", data: 3 });
   assert.deepEqual(fromResult({ status: "error", error: { kind: "history_store" } }), {
     state: "error",
-    message: "기록을 읽거나 저장하지 못했어요",
+    message: "기록을 읽거나 저장하지 못했습니다",
   });
 });
 
@@ -599,9 +599,9 @@ test("프로필 화면 경로", () => {
   assert.deepEqual(parseRoute(hrefOf(ROUTES.profiles)), { section: "profiles" });
 });
 
-const ok = { text: "저장했어요", tone: "ok", messages: [] };
-const same = { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
-const refused = { text: "저장하지 않았어요", tone: "error", messages: ["llm.providers.local.base_url: 주소가 비었다"] };
+const ok = { text: "저장했습니다", tone: "ok", messages: [] };
+const same = { text: "현재 값과 같아 변경하지 않았습니다", tone: "info", messages: [] };
+const refused = { text: "저장하지 않았습니다", tone: "error", messages: ["llm.providers.local.base_url: 주소를 입력하세요"] };
 
 test("6단계의 여러 저장 결과: 거부가 이기고, 하나라도 썼으면 저장, 모두 같으면 그대로", () => {
   assert.deepEqual(combinePickResults([same, ok, same]), ok);
@@ -633,7 +633,7 @@ test("6단계 고르기는 차례로 저장하고, 거부되면 뒤의 것(방�
 test("단계 이름은 D-68 의 여덟과 공개 배포의 업데이트(D-25)", () => {
   assert.deepEqual(
     STEP_ORDER.map((s) => stepTitle(s)),
-    ["데이터가 가는 곳", "권한", "마이크", "음성 인식 모델", "단축키 연습", "정리 방식", "프로필", "다른 앱에서 해 보기", "업데이트"],
+    ["데이터 처리 위치", "권한", "마이크", "음성 인식 모델", "단축키 연습", "정리 방식", "프로필", "다른 앱에서 사용하기", "업데이트"],
   );
 });
 
@@ -663,12 +663,12 @@ test("권한 행 카드의 버튼 하나: 허용되면 체크, 아니면 그 권
 test("저장한 뒤의 경고는 고른 자리 옆에 진단 줄로 보인다", () => {
   const warnings = ["dictionary.replacements[0]: 정규식을 컴파일하지 못했다"];
   assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved", warnings } }), {
-    text: "저장했어요. 확인할 것이 있어요",
+    text: "저장했습니다. 확인할 내용이 있습니다",
     tone: "warn",
     messages: warnings,
   });
   // 여러 고르기를 묶어도 경고를 잃지 않는다. 거부는 여전히 이긴다.
-  const warned = { text: "저장했어요. 확인할 것이 있어요", tone: "warn", messages: warnings };
+  const warned = { text: "저장했습니다. 확인할 내용이 있습니다", tone: "warn", messages: warnings };
   assert.deepEqual(combinePickResults([ok, warned, same]), warned);
   assert.deepEqual(combinePickResults([warned, refused]), refused);
   const other = { ...warned, messages: ["llm: 다른 경고"] };

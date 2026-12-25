@@ -105,7 +105,7 @@ test("언어 분할 버튼: 자동 감지(null)는 따로 된 값으로 오가�
 });
 
 test("모델 카드의 한 줄: 크기 · 추천(기본 → 가장 정확해요, 저사양 → 저사양 기기용, 그 밖은 없음)", () => {
-  assert.equal(modelCardLine(choice({ recommended: "default", size_bytes: 2_190_000_000 })), "2.2 GB · 가장 정확해요");
+  assert.equal(modelCardLine(choice({ recommended: "default", size_bytes: 2_190_000_000 })), "2.2 GB · 가장 정확함");
   assert.equal(modelCardLine(choice({ recommended: "low_spec" })), "270.0 MB · 저사양 기기용");
   assert.equal(modelCardLine(choice({ recommended: null })), "270.0 MB");
   assert.equal(modelCardLine(choice({ recommended: "experimental" })), "270.0 MB");
@@ -127,7 +127,7 @@ test("모델 카드의 자리: 쓰는 중, 받은 것은 「쓰기」, 받지 �
   const withFile = modelCard(choice({ current: true, downloaded: true }), true);
   assert.equal(withFile.inUse, false);
   assert.equal(withFile.action, "use");
-  assert.deepEqual(modelCard(choice({ korean_and_english: false }), false).language, { label: "영어만", tone: "warn" });
+  assert.deepEqual(modelCard(choice({ korean_and_english: false }), false).language, { label: "영어 전용", tone: "warn" });
 });
 
 const changed = (over: Partial<KeysChanged> = {}): KeysChanged => ({ keys: [], applied: true, messages: [], ...over });

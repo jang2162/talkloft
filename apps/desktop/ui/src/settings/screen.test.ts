@@ -43,9 +43,9 @@ test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 �
   assert.equal(hotkeyText({ action: "paste_last", keys: null, origin: "default" }, true), "없음");
   assert.equal(hotkeyText({ action: "record", keys: "right_option", origin: "default" }, true), "오른쪽 ⌥ Option");
   assert.equal(hotkeyTitles().record, "녹음");
-  assert.equal(hotkeyTitles().edit_selection, "선택 텍스트 고치기");
+  assert.equal(hotkeyTitles().edit_selection, "선택 텍스트 수정");
   assert.equal(hotkeyTitles().preview_once, "이번만 미리보기");
-  assert.equal(hotkeyTitles().finish_recording, "녹음 끝내고 제출");
+  assert.equal(hotkeyTitles().finish_recording, "녹음 완료");
   assert.equal(Object.keys(hotkeyTitles()).length, 11);
 });
 
@@ -54,29 +54,29 @@ test("겹친 단축키: 진 줄의 까닭과 거부 문구가 상대의 이름�
   const cases: [YieldView, string, string, string, string][] = [
     [
       { kind: "hotkey", name: "cancel" },
-      "녹음·처리 취소와 같은 키라서 지금은 쓰지 않아요",
-      "녹음·처리 취소에서 이미 쓰는 키예요",
+      "녹음·처리 취소와 같은 키라서 지금은 작동하지 않습니다",
+      "녹음·처리 취소에서 이미 사용하는 키입니다",
       "Not used now: same key as Cancel recording or processing",
       "Already used by Cancel recording or processing",
     ],
     [
       { kind: "hotkey", name: "finish_recording" },
-      "녹음 끝내고 제출과 같은 키라서 지금은 쓰지 않아요",
-      "녹음 끝내고 제출에서 이미 쓰는 키예요",
+      "녹음 완료와 같은 키라서 지금은 작동하지 않습니다",
+      "녹음 완료에서 이미 사용하는 키입니다",
       "Not used now: same key as Finish and submit",
       "Already used by Finish and submit",
     ],
     [
       { kind: "profile", id: "work" },
-      "업무 프로필과 같은 키라서 지금은 쓰지 않아요",
-      "업무 프로필에서 이미 쓰는 키예요",
+      "업무 프로필과 같은 키라서 지금은 작동하지 않습니다",
+      "업무 프로필에서 이미 사용하는 키입니다",
       "Not used now: same key as the 업무 profile",
       "Already used by the 업무 profile",
     ],
     [
       { kind: "drop_selection" },
-      "선택 텍스트 빼기와 같은 키라서 지금은 쓰지 않아요",
-      "선택 텍스트 빼기에서 이미 쓰는 키예요",
+      "선택 텍스트 제외와 같은 키라서 지금은 작동하지 않습니다",
+      "선택 텍스트 제외에서 이미 사용하는 키입니다",
       "Not used now: same key as Remove selected text",
       "Already used by Remove selected text",
     ],
@@ -104,7 +104,7 @@ test("겹친 단축키: 진 줄의 까닭과 거부 문구가 상대의 이름�
     setLang("ko");
   }
   // 프로필 목록이 없는 화면에서는 `id` 로 부른다.
-  assert.equal(fieldErrorMessage(refused({ kind: "profile", id: "work" })), "work 프로필에서 이미 쓰는 키예요");
+  assert.equal(fieldErrorMessage(refused({ kind: "profile", id: "work" })), "work 프로필에서 이미 사용하는 키입니다");
 });
 
 test("언어: 한국어, 영어, 자동 감지(null)", () => {
@@ -129,7 +129,7 @@ test("입력 장치 목록: 시스템 기본이 맨 위, 연결되지 않은 저
     { value: "USB", label: "USB" },
   ]);
   const missing = deviceOptions(devices, "빠진 장치");
-  assert.deepEqual(missing.at(-1), { value: "빠진 장치", label: "빠진 장치 (연결 안 됨)" });
+  assert.deepEqual(missing.at(-1), { value: "빠진 장치", label: "빠진 장치 (연결 끊김)" });
 });
 
 test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫이면 몫 이름도", () => {
@@ -153,49 +153,49 @@ test("칸 거절 코드: 한국어 사전은 셸 문장과 같다(줄 이름을 
 
 test("칸 거절 코드: 영어 화면은 영어, 코드가 없으면 셸 문장 그대로", () => {
   const cases: [FieldErrorCode, string, string][] = [
-    [{ kind: "keys_empty" }, "단축키 표기가 비었다", "The shortcut is empty"],
-    [{ kind: "keys_empty_part" }, "`+`로 나눈 단축키 표기에 빈 칸이 있다", "The shortcut has an empty part between `+` signs"],
-    [{ kind: "keys_unknown", notation: "x" }, "handy-keys가 읽지 못하는 단축키 표기다: x", "This shortcut isn't recognized: x"],
-    [{ kind: "unknown_hotkey_mode", value: "x" }, "모르는 방식 `x`", "Unknown mode `x`"],
-    [{ kind: "unknown_model", model: "x" }, "모델 `x` 은 카탈로그에 없다", "Model `x` isn't in the catalog"],
-    [{ kind: "unknown_quant", model: "x", quant: "q8" }, "모델 `x` 에 양자화 `q8` 가 없다", "Model `x` has no quantization `q8`"],
-    [{ kind: "url_invalid" }, "base_url 이 올바른 http(s) 주소가 아니다", "The address must start with http:// or https:// and include a host"],
+    [{ kind: "keys_empty" }, "단축키를 입력하세요", "The shortcut is empty"],
+    [{ kind: "keys_empty_part" }, "단축키의 `+` 사이가 비어 있습니다", "The shortcut has an empty part between `+` signs"],
+    [{ kind: "keys_unknown", notation: "x" }, "읽을 수 없는 단축키입니다: x", "This shortcut isn't recognized: x"],
+    [{ kind: "unknown_hotkey_mode", value: "x" }, "알 수 없는 방식입니다: `x`", "Unknown mode `x`"],
+    [{ kind: "unknown_model", model: "x" }, "카탈로그에 없는 모델입니다: `x`", "Model `x` isn't in the catalog"],
+    [{ kind: "unknown_quant", model: "x", quant: "q8" }, "모델 `x`에 양자화 `q8`가 없습니다", "Model `x` has no quantization `q8`"],
+    [{ kind: "url_invalid" }, "올바른 http(s) 주소를 입력하세요", "The address must start with http:// or https:// and include a host"],
     [
       { kind: "id_taken", id: "x" },
-      "`x` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)",
+      "이미 있거나 이 기기의 단축키 설정에 남아 있는 id입니다: `x` (대소문자 무시)",
       "`x` matches an existing profile or a leftover per-device shortcut override (case-insensitive)",
     ],
-    [{ kind: "no_remote_server" }, "원격 서버 주소와 모델을 먼저 저장한다", "Save the remote server address and model first"],
+    [{ kind: "no_remote_server" }, "원격 서버의 주소와 모델을 먼저 저장하세요", "Save the remote server address and model first"],
     [
       { kind: "profile_no_remote_server" },
-      "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다",
+      "‘기본 설정’의 ‘음성 인식’에서 원격 서버를 먼저 저장하세요",
       "Save a remote server first in General › Speech Recognition",
     ],
     [
       { kind: "typing_key" },
-      "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다",
+      "수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이는 F 키만 단축키로 쓸 수 있습니다. 다른 키는 앱에서 입력할 수 없게 되므로 수정 키와 함께 쓰세요",
       "Without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count), only F keys can be always-on shortcuts, because the key could no longer be typed in any app. Use it with a modifier key",
     ],
     [
       { kind: "mouse_button" },
-      "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다",
+      "마우스 왼쪽과 오른쪽 버튼은 수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이 단축키로 쓸 수 없습니다",
       "The left and right mouse buttons can't be always-on shortcuts without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count)",
     ],
     [
       { kind: "panel_editor_key" },
-      "미리보기 에디터가 쓰는 키(복사·붙여넣기·되돌리기·입력·프로필 번호 등)는 패널 단축키로 쓸 수 없다",
+      "미리보기 편집기에서 사용하는 키(복사, 붙여넣기, 실행 취소, 입력, 프로필 번호 등)는 패널 단축키로 쓸 수 없습니다",
       "Keys the preview editor uses (copy, paste, undo, insert, profile numbers, etc.) can't be panel shortcuts",
     ],
     // 가져오기의 새 꼴 밖 릴레이 ID: 키와 할 일(ID 를 꼴 안으로 바꿔 다시 가져오기)을 두 언어로 말한다.
     [
       { kind: "new_relay_id", id: "My.Relay" },
-      "가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다: `pipeline.relays.My.Relay`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다",
+      "가져온 설정이 없습니다. 파일에서 릴레이 ID `pipeline.relays.My.Relay`를 영문 소문자, 숫자, `-`, `_` 1~32자(예: `home`)로 변경한 뒤 다시 가져오세요",
       "Nothing was imported: the relay ID in `pipeline.relays.My.Relay` is not 1–32 lowercase letters, digits, `-` or `_`. Change that ID in the file you import (for example to `home`) and import again",
     ],
   ];
   const error = (code: FieldErrorCode | null, message = "셸 문장"): FieldError => ({ part: "config", path: "ui.language", message, code });
   for (const [code, ko] of cases) assert.equal(fieldErrorMessage(error(code)), ko, code.kind);
-  assert.equal(fieldErrorText(error({ kind: "unknown_ui_language", value: "fr" })), "ui.language: 모르는 화면 언어 `fr`");
+  assert.equal(fieldErrorText(error({ kind: "unknown_ui_language", value: "fr" })), "ui.language: 알 수 없는 화면 언어입니다: `fr`");
   assert.equal(fieldErrorMessage(error(null, "겹친다")), "겹친다");
   setLang("en");
   try {
@@ -209,7 +209,7 @@ test("칸 거절 코드: 영어 화면은 영어, 코드가 없으면 셸 문장
 
 test("저장 결과 문구: 저장함, 경고와 함께 저장함, 저장하지 않음(진단 줄)", () => {
   assert.deepEqual(savedMessage({ status: "saved", view: {}, warnings: [] }), {
-    text: "저장했어요.",
+    text: "저장했습니다.",
     tone: "ok",
     details: [],
   });
@@ -218,11 +218,11 @@ test("저장 결과 문구: 저장함, 경고와 함께 저장함, 저장하지 
   assert.deepEqual(warn.details, ["dictionary: warning: replacements[0]: x"]);
   const no = savedMessage({ status: "rejected", errors: [{ part: "config", path: "hotkeys.cancel", message: "겹친다" }] });
   assert.equal(no.tone, "error");
-  assert.equal(no.text, "저장하지 않았어요.");
+  assert.equal(no.text, "저장하지 않았습니다.");
   assert.deepEqual(no.details, ["hotkeys.cancel: 겹친다"]);
   assert.equal(
     savedMessage({ status: "error", error: { kind: "settings_write" } }).text,
-    "저장하지 못했어요: 설정을 저장하지 못했어요",
+    "저장하지 못했습니다: 설정을 저장하지 못했습니다",
   );
 });
 
@@ -242,25 +242,25 @@ test("미리보기: 몫별 더함·바뀜·지움 수와 항목, 순서 바뀜�
     part({ vocabulary: changes({ added: ["Vite"], removed: ["React"], reordered: true }), replacements: changes({ changed: ["리액트"] }) }),
   );
   assert.equal(summary.title, "사전 (dictionary.yaml)");
-  assert.equal(summary.counts, "더함 1 · 바뀜 1 · 지움 1 · 순서 바뀜");
+  assert.equal(summary.counts, "추가 1 · 변경됨 1 · 삭제 1 · 순서 변경됨");
   assert.deepEqual(summary.lines, [
-    { label: "용어 더함", items: ["Vite"] },
-    { label: "용어 지움", items: ["React"] },
-    { label: "용어 순서 바뀜", items: [] },
-    { label: "치환 바뀜", items: ["리액트"] },
+    { label: "용어 추가", items: ["Vite"] },
+    { label: "용어 삭제", items: ["React"] },
+    { label: "용어 순서 변경됨", items: [] },
+    { label: "치환 변경됨", items: ["리액트"] },
   ]);
   assert.equal(summary.empty, false);
 
   const config = previewSummary(part({ part: "config", file: "config.yaml", keys: changes({ changed: ["vad.pause_ms"] }) }));
   assert.equal(config.title, "기기 설정 (config.yaml)");
-  assert.deepEqual(config.lines, [{ label: "키 바뀜", items: ["vad.pause_ms"] }]);
+  assert.deepEqual(config.lines, [{ label: "키 변경됨", items: ["vad.pause_ms"] }]);
 
   const rules = previewSummary(part({ part: "prompt_rules", file: "prompts/rules.md", keys: changes({ added: [""] }) }));
-  assert.deepEqual(rules.lines, [{ label: "키 더함", items: ["(본문 전체)"] }]);
+  assert.deepEqual(rules.lines, [{ label: "키 추가", items: ["(본문 전체)"] }]);
 
   const same = previewSummary(part());
   assert.equal(same.empty, true);
-  assert.equal(same.counts, "바뀌는 것 없음");
+  assert.equal(same.counts, "변경 없음");
 });
 
 test("변경 기록의 종류와 몫 이름", () => {
@@ -301,20 +301,20 @@ test("API 키 줄: 주 줄은 쓰는 제공자 이름이고, keychain·env 참�
 
 test("API 키 상태: 있음·없음·읽지 못함을 나눠 보이고, 읽지 못하면 이유를 함께 둔다(값은 보이지 않는다)", () => {
   const key = (source: "keychain" | "env", state: object, name = "anthropic") => ({ name, source, providers: ["a"], state });
-  assert.deepEqual(apiKeyText(key("keychain", { kind: "present" })), { label: "넣어 둠", tone: "ok", reason: null });
-  assert.deepEqual(apiKeyText(key("keychain", { kind: "missing" })), { label: "아직 없음", tone: "warn", reason: null });
+  assert.deepEqual(apiKeyText(key("keychain", { kind: "present" })), { label: "설정됨", tone: "ok", reason: null });
+  assert.deepEqual(apiKeyText(key("keychain", { kind: "missing" })), { label: "설정 안 됨", tone: "warn", reason: null });
   const locked = apiKeyText(key("keychain", { kind: "unreadable", reason: "보안 저장소의 `keychain:anthropic` 를 다루지 못했다: locked" }));
   assert.equal(locked.label, "읽지 못함");
   assert.equal(locked.tone, "error");
   assert.equal(locked.reason, "보안 저장소의 `keychain:anthropic` 를 다루지 못했다: locked");
   assert.deepEqual(apiKeyText(key("env", { kind: "present" }, "MY_KEY")), {
-    label: "환경 변수 MY_KEY 에서 읽어요",
+    label: "환경 변수 MY_KEY에서 읽습니다",
     tone: "ok",
     reason: null,
   });
-  assert.equal(apiKeyText(key("env", { kind: "missing" }, "MY_KEY")).label, "환경 변수 MY_KEY 가 없어요");
+  assert.equal(apiKeyText(key("env", { kind: "missing" }, "MY_KEY")).label, "환경 변수 MY_KEY 누락");
   const env = apiKeyText(key("env", { kind: "unreadable", reason: "UTF-8 이 아니다" }, "MY_KEY"));
-  assert.deepEqual(env, { label: "환경 변수 MY_KEY 를 읽지 못함", tone: "error", reason: "UTF-8 이 아니다" });
+  assert.deepEqual(env, { label: "환경 변수 MY_KEY 읽기 실패", tone: "error", reason: "UTF-8 이 아니다" });
 });
 
 test("API 키 상태: 다른 서버에서 받은 토큰은 「아직 없음」이 아니라 다시 연결하라고 알린다(D-93)", () => {
@@ -322,15 +322,15 @@ test("API 키 상태: 다른 서버에서 받은 토큰은 「아직 없음」�
   assert.deepEqual(apiKeyText(key), {
     label: "다른 서버",
     tone: "error",
-    reason: "이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요. (해당 제공자: gate)",
+    reason: "이 주소는 토큰을 받은 서버가 아닙니다. 릴레이에 다시 연결하세요. (해당 제공자: gate)",
   });
-  assert.equal(remoteCheckText({ kind: "token_other_server" }).text, "이 주소는 토큰을 받은 서버가 아니에요. 릴레이에 다시 연결하세요.");
+  assert.equal(remoteCheckText({ kind: "token_other_server" }).text, "이 주소는 토큰을 받은 서버가 아닙니다. 릴레이에 다시 연결하세요.");
 });
 
 test("API 키 상태: 앱이 쓰는 이름과 읽지 못한 릴레이 토큰은 「아직 없음」이 아니다(D-94)", () => {
   const key = (kind: "reserved" | "token_unreadable") => ({ name: "n", source: "keychain" as const, providers: ["gw"], other_server: [], state: { kind } });
-  const reserved = "이 이름은 앱이 쓰는 자리라 키로 쓸 수 없어요. 다른 이름을 쓰세요.";
-  const unreadable = "토큰을 읽지 못했어요. 릴레이에 다시 연결하세요.";
+  const reserved = "앱에서 사용하는 이름이라 키 이름으로 쓸 수 없습니다. 다른 이름을 입력하세요.";
+  const unreadable = "토큰을 읽지 못했습니다. 릴레이에 다시 연결하세요.";
   assert.equal(apiKeyText(key("reserved")).reason, reserved);
   assert.equal(apiKeyText(key("token_unreadable")).reason, unreadable);
   assert.equal(remoteCheckText({ kind: "secret_name_reserved" }).text, reserved);
@@ -341,7 +341,7 @@ const debug = (over = {}) => ({ active: false, until: null, until_local: null, u
 
 test("내용 디버그: 켜져 있으면 끝 시각과 끄기, 꺼져 있으면 1시간·24시간 켜기", () => {
   assert.deepEqual(contentDebugView(debug()), {
-    text: "꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.",
+    text: "꺼짐. 받아쓴 내용은 로그에 남지 않습니다.",
     tone: "info",
     canTurnOn: true,
     canTurnOff: false,
@@ -366,8 +366,8 @@ test("정리 방식: 네 가지가 설계 표 순서, 저장된 체인이 다르
     llmMethods().map((m) => m.value),
     METHODS,
   );
-  assert.equal(llmMethodLabel("api_then_local", ["anthropic-fast", "local"]), "API 먼저, 실패하면 로컬");
-  assert.equal(llmMethodLabel("no_llm", []), "LLM 없이");
+  assert.equal(llmMethodLabel("api_then_local", ["anthropic-fast", "local"]), "API 우선, 실패하면 로컬");
+  assert.equal(llmMethodLabel("no_llm", []), "LLM 사용 안 함");
   assert.equal(llmMethodLabel(null, ["local", "anthropic-fast"]), "사용자 지정 ([local, anthropic-fast])");
   assert.equal(chainText([]), "[]");
 });
@@ -434,7 +434,7 @@ test("로컬 모델 칸: 목록이면 고르기(지금 모델이 없으면 끝�
   assert.deepEqual(localModelChoices(null, "a"), { kind: "text", reason: null });
   assert.deepEqual(localModelChoices({ kind: "failed", reason: "connect" }, "a"), {
     kind: "text",
-    reason: "서버가 켜져 있지 않아요",
+    reason: "서버가 꺼져 있습니다",
   });
 });
 
@@ -525,7 +525,7 @@ const installed = [
 test("프로필 이름: 없으면 id, 목록 위 한 줄은 매칭 순서를 말한다", () => {
   assert.equal(profileName({ id: "messenger", name: null }), "messenger");
   assert.equal(profileName({ id: "messenger", name: "메신저" }), "메신저");
-  assert.match(profileOrderText(), /위에서부터 처음 맞는/);
+  assert.match(profileOrderText(), /가장 위의 것을/);
 });
 
 test("정리 방식 다섯: 따름·체인 셋·정리 안 함, 넷과 다른 체인은 사용자 지정", () => {
@@ -533,7 +533,7 @@ test("정리 방식 다섯: 따름·체인 셋·정리 안 함, 넷과 다른 �
     profileLlmMethods().map((m) => m.value),
     ["follow", "api_then_local", "local_only", "api_only", "off"],
   );
-  assert.equal(profileLlmMethodLabel("follow", null), "기본 설정 따름");
+  assert.equal(profileLlmMethodLabel("follow", null), "기본 설정 사용");
   assert.equal(profileLlmMethodLabel("off", ["local"]), "정리 안 함");
   assert.equal(profileLlmMethodLabel(null, ["local", "anthropic-fast"]), "사용자 지정 ([local, anthropic-fast])");
   assert.equal(profileLlmMethodLabel(null, []), "사용자 지정 ([])");
@@ -584,18 +584,18 @@ test("7단계: 프로필의 번들 ID 중 설치된 앱 이름, 없으면 「맞
 test("전용 단축키와 이 기기 덮어쓰기 문구", () => {
   assert.equal(profileHotkeyText({ hotkey: null }, true), "없음");
   assert.equal(profileHotkeyText({ hotkey: "right_cmd" }, true), "오른쪽 ⌘ Command");
-  assert.match(hotkeyOverrideText({ keys: null }, true), /꺼 두었어요/);
-  assert.match(hotkeyOverrideText({ keys: "ctrl+alt+j" }, true), /덮어써요/);
+  assert.match(hotkeyOverrideText({ keys: null }, true), /꺼져 있습니다/);
+  assert.match(hotkeyOverrideText({ keys: "ctrl+alt+j" }, true), /이 기기에서는 .*사용합니다/);
 });
 
 test("지우기 확인: 기본 프로필이면 D-49 문장을 넣고, 덮어쓰기가 있으면 남는다고 알린다", () => {
   const base = { id: "messenger", name: "메신저", is_default: false, hotkey_override: null };
-  assert.equal(deleteConfirmText(base), "「메신저」 프로필을 지울까요?");
+  assert.equal(deleteConfirmText(base), "‘메신저’ 프로필을 삭제할까요?");
   assert.match(
     deleteConfirmText({ ...base, is_default: true }),
-    /기본 프로필이 없어지면 맞는 프로필이 없는 앱은 기본 설정으로 받아써요/,
+    /맞는 프로필이 없는 앱은 기본 설정으로 받아쓰게 됩니다/,
   );
-  assert.match(deleteConfirmText({ ...base, hotkey_override: { keys: null } }), /덮어쓰기는 남아요/);
+  assert.match(deleteConfirmText({ ...base, hotkey_override: { keys: null } }), /이 기기에서 따로 정한 단축키는 남습니다/);
 });
 
 test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표기, 그 밖은 사용자 지정. 받지 않았으면 받기", () => {
@@ -607,7 +607,7 @@ test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표
   assert.ok(profileModelNeedsDownload({ ...stt, model_ready: false }));
   assert.ok(!profileModelNeedsDownload({ ...stt, model_ready: true }));
   assert.ok(!profileModelNeedsDownload(stt));
-  assert.match(loadsAnotherModelText(), /첫 결과가 늦어져요/);
+  assert.match(loadsAnotherModelText(), /첫 결과가 늦어집니다/);
 });
 
 // --- 음성 인식(STT) 방식 (D-55) -------------------------------------------------------------------
@@ -640,9 +640,9 @@ test("STT 방식 셋과 프로필의 「기본 방식 따름」", () => {
     speechModes().map((m) => m.value),
     ["local", "remote_first", "remote_only"],
   );
-  assert.equal(speechModeLabel("remote_first"), "원격 먼저, 실패하면 이 기기");
+  assert.equal(speechModeLabel("remote_first"), "원격 우선, 실패하면 이 기기");
   assert.equal(profileSpeechModes()[0].value, null);
-  assert.equal(profileSpeechModes()[0].label, "기본 방식 따름");
+  assert.equal(profileSpeechModes()[0].label, "기본 방식 사용");
   assert.equal(profileSpeechText({ id: "m", name: "메신저", mode: "remote_only" }), "메신저: 원격만");
 });
 
@@ -664,12 +664,12 @@ test("STT 전송 표시는 host SttDisclosure 로 고른다: 없으면 숨기고
     retention: "unknown" as const,
   };
   assert.equal(sttDisclosureText(null), null);
-  assert.equal(sttDisclosureText(own), "말한 오디오와 사전 용어·앞 문장이 100.64.0.10로 전송돼요.");
-  assert.equal(sttDisclosureText({ ...own, vocabulary: false }), "말한 오디오와 앞 문장이 100.64.0.10로 전송돼요.");
+  assert.equal(sttDisclosureText(own), "음성과 사전 용어·앞 문장이 100.64.0.10로 전송됩니다.");
+  assert.equal(sttDisclosureText({ ...own, vocabulary: false }), "음성과 앞 문장이 100.64.0.10로 전송됩니다.");
   // 기기 stt.use_vocabulary 가 꺼져 있으면 host 가 vocabulary 를 거짓으로 준다(E 리뷰 이월). 선택 용어는 따로 보인다.
   assert.equal(
     sttDisclosureText({ ...own, vocabulary: false, selection_terms: true }),
-    "말한 오디오와 선택한 글의 용어·앞 문장이 100.64.0.10로 전송돼요.",
+    "음성과 선택 텍스트의 용어·앞 문장이 100.64.0.10로 전송됩니다.",
   );
   assert.match(sttDisclosureText({ ...own, destination: { kind: "this_device" }, audio: false }) ?? "", /이 기기의 서버/);
 
@@ -683,7 +683,7 @@ test("STT 전송 표시는 host SttDisclosure 로 고른다: 없으면 숨기고
   };
   assert.equal(
     sttDisclosureText(deepgram),
-    "말한 오디오와 사전 용어가 Deepgram(api.deepgram.com, 클라우드)로 전송돼요. 학습에 쓰지 않도록 요청해요.",
+    "음성과 사전 용어가 Deepgram(api.deepgram.com, 클라우드)로 전송됩니다. 학습에 사용하지 않도록 요청합니다.",
   );
   const eleven = {
     ...deepgram,
@@ -695,7 +695,7 @@ test("STT 전송 표시는 host SttDisclosure 로 고른다: 없으면 숨기고
   };
   assert.equal(
     sttDisclosureText(eleven),
-    "말한 오디오가 ElevenLabs(api.elevenlabs.io, 클라우드)로 전송돼요. ElevenLabs 정책대로 기록이 남아요.",
+    "음성이 ElevenLabs(api.elevenlabs.io, 클라우드)로 전송됩니다. ElevenLabs 정책대로 기록이 남습니다.",
   );
   assert.match(sttDisclosureText({ ...eleven, retention: "not_stored" }) ?? "", /기록을 남기지 않도록/);
   setLang("en");
@@ -742,7 +742,7 @@ test("원격 먼저에서 이 기기 모델을 받지 않았으면 안내한다(
 test("연결 확인 결과는 분류마다 문구가 다르다", () => {
   const connected = remoteCheckText({ kind: "connected", elapsed_ms: 1234 });
   assert.equal(connected.tone, "ok");
-  assert.equal(connected.text, "연결됐어요 (1.2초)");
+  assert.equal(connected.text, "연결되었습니다 (1.2초)");
   assert.match(remoteCheckText({ kind: "auth_failed", status: 401 }).text, /인증.*401/);
   assert.match(remoteCheckText({ kind: "not_found" }).text, /\/v1/);
   assert.match(remoteCheckText({ kind: "server_error", status: 503 }).text, /503/);
@@ -798,5 +798,5 @@ test("정리 방식: 메모리 경고는 자체 서버가 이 기기일 때만, 
   assert.equal(lowMemoryWarning("local_only", true, localOnThisDevice(away)), false);
   assert.equal(localTransmissionText("local_only", here), null);
   assert.equal(localTransmissionText("api_only", away), null);
-  assert.match(localTransmissionText("api_then_local", away) ?? "", /100\.64\.0\.10로 전송돼요/);
+  assert.match(localTransmissionText("api_then_local", away) ?? "", /100\.64\.0\.10로 전송됩니다/);
 });

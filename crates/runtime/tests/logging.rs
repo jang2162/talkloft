@@ -848,7 +848,7 @@ fn diagnostics_export_writes_exactly_the_plan_and_masks_plaintext_keys() {
         .find(|(n, _)| n == "config/profiles.yaml.withheld.txt")
         .unwrap()
         .1;
-    assert!(withheld.contains("넣지 않았다"), "{withheld}");
+    assert!(withheld.contains("넣지 않았습니다"), "{withheld}");
     let styles = &entries
         .iter()
         .find(|(n, _)| n == "config/prompts/styles.yaml")
@@ -902,10 +902,10 @@ fn diagnostics_export_writes_exactly_the_plan_and_masks_plaintext_keys() {
 fn a_missing_or_unreadable_settings_db_leaves_only_the_reason_kind() {
     let f = diagnostics_fixture();
     for (copy, expected) in [
-        (SettingsCopy::Missing, "없다"),
+        (SettingsCopy::Missing, "없습니다"),
         (
             SettingsCopy::Unreadable(UnreadableKind::TooNew),
-            "읽지 못했다(더 새 판)",
+            "읽지 못했습니다(새 버전의 설정)",
         ),
     ] {
         let mut input = diagnostics_input(&f, false);

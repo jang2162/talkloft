@@ -13,7 +13,7 @@ export const about = {
     check: "Check for Updates",
     checking: "Checking…",
     auto: "Check for updates automatically",
-    autoHint: "On: once a day, downloading any new version. Off: only when you press Check for Updates.",
+    autoHint: "When on, checks once a day and downloads any new version.",
     status: {
       idle: "Not checked during this run yet",
       checking: "Checking for a new version",

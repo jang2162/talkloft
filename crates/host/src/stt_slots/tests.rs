@@ -63,7 +63,7 @@ fn an_unknown_route_is_an_error_naming_it() {
     let a = build("  remote: remote\n", "  - id: plain\n");
     let error = a.stt_slots("nope").unwrap_err();
     assert!(matches!(&error, SttSlotsError::UnknownRoute(name) if name == "nope"));
-    assert_eq!(error.to_string(), "`stt.providers` 에 `nope` 가 없다");
+    assert_eq!(error.to_string(), "`stt.providers`에 `nope`가 없습니다");
     assert!(a.stt_slots("remote>nope").is_err());
 }
 

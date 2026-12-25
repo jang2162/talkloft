@@ -112,13 +112,13 @@ impl LogOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoggingError {
-    #[error("로그 파일을 열 수 없다: {path}")]
+    #[error("로그 파일을 열 수 없습니다: {path}")]
     Open {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("전역 로그 구독자가 이미 걸려 있다")]
+    #[error("전역 로그 구독자가 이미 걸려 있습니다")]
     AlreadySet(#[from] tracing::subscriber::SetGlobalDefaultError),
 }
 
@@ -260,7 +260,7 @@ fn filter(level: LogLevel, directives: Option<&str>, warnings: &mut Vec<String>)
             Ok(filter) => return filter,
             // 값을 싣지 않는다: 지시문에 무엇을 붙여 넣었는지 모른다.
             Err(_) => warnings.push(format!(
-                "{LOG_ENV} 를 읽을 수 없어 설정의 수준({}) 을 쓴다",
+                "{LOG_ENV}를 읽을 수 없어 설정의 수준({})을 사용합니다",
                 level_name(level)
             )),
         }
@@ -330,7 +330,7 @@ fn parse_until(raw: Option<&str>, warnings: &mut Vec<String>) -> Option<Timestam
         Ok(until) => Some(until),
         Err(_) => {
             warnings.push(
-                "logging.content_debug_until 을 RFC 3339 시각으로 읽을 수 없어 내용 디버그 모드를 끈다"
+                "logging.content_debug_until을 RFC 3339 시각으로 읽을 수 없어 내용 디버그 모드를 끕니다"
                     .to_owned(),
             );
             None

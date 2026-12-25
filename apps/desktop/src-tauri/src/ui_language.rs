@@ -130,7 +130,7 @@ impl Text {
             (Self::PickImport, En) => "Settings to import",
             (Self::SaveDiagnostics, Ko) => "진단 정보 저장",
             (Self::SaveDiagnostics, En) => "Save diagnostics",
-            (Self::PickSttModel, Ko) => "STT 모델 파일 고르기",
+            (Self::PickSttModel, Ko) => "음성 인식 모델 파일 선택",
             (Self::PickSttModel, En) => "Choose an STT model file",
             (Self::PickExportFolder, Ko) => "설정을 내보낼 폴더",
             (Self::PickExportFolder, En) => "Folder to export settings to",

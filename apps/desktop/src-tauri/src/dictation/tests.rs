@@ -9623,7 +9623,7 @@ async fn media_is_restored_when_a_command_is_refused() {
     let rig = command_rig(FakeOutput::new(vec![slack()]));
     let (os, media) = pausing(&rig);
     rig.dictation.handle(&edit_selection(CommandKind::Start));
-    assert!(!rig.dictation.is_recording(), "시작하지 않았다");
+    assert!(!rig.dictation.is_recording(), "시작하지 않았습니다");
     // 버린 녹음의 정지는 블로킹 풀에서 돈다.
     let source = rig.recorder.last();
     while !source.stopped.load(Ordering::SeqCst) {

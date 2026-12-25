@@ -363,7 +363,7 @@ fn read_kind<T: DeserializeOwned + Default>(
                     file: path,
                     location: None,
                     path: KeyPath::root(),
-                    message: "파일이 없어 기본값을 쓴다".to_owned(),
+                    message: "파일이 없어 기본값을 사용합니다".to_owned(),
                 });
             }
             diagnostics.append(&mut file.warnings);

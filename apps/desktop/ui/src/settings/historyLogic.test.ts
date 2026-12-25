@@ -110,7 +110,7 @@ test("rows are grouped by today, yesterday and date", () => {
     dayGroups([{ id: "a", created_at_ms: at(23, 1) }, { id: "b", created_at_ms: null }], now).map((g) => [g.title, g.items.length]),
     [
       ["오늘", 1],
-      ["날짜 모름", 1],
+      ["날짜 없음", 1],
     ],
     "시각이 없는 줄도 빠뜨리지 않는다",
   );
@@ -129,7 +129,7 @@ test("only exceptions get a chip, told by colour, icon and words", () => {
   assert.deepEqual([statusChip("failed", true)?.tone, statusChip("failed", true)?.icon], ["error", "alert"]);
   assert.deepEqual(
     [statusChip("insert_failed", true)?.tone, statusChip("insert_failed", true)?.icon, statusChip("insert_failed", true)?.text],
-    ["error", "alert", "키보드에서 입력하지 못했어요"],
+    ["error", "alert", "키보드에서 입력하지 못함"],
   );
   for (const s of ["cancelled", "empty", "something_new"]) {
     const chip = statusChip(s, true);
@@ -162,7 +162,7 @@ test("the search box is trimmed before it is sent", () => {
 });
 
 test("an empty list says whether filters hid the rows", () => {
-  assert.match(emptyText(historyFilter("", "all", ANY, ANY)).title, /아직/);
+  assert.match(emptyText(historyFilter("", "all", ANY, ANY)).title, /^기록이 없습니다/);
   for (const f of [
     historyFilter("x", "all", ANY, ANY),
     historyFilter("", "corrected", ANY, ANY),
@@ -170,7 +170,7 @@ test("an empty list says whether filters hid the rows", () => {
     historyFilter("", "all", ANY, is("chat")),
   ]) {
     const empty = emptyText(f);
-    assert.doesNotMatch(empty.title, /아직/);
+    assert.doesNotMatch(empty.title, /^기록이 없습니다/);
     assert.equal(empty.canClear, true);
   }
   assert.equal(emptyText(historyFilter("", "attention", ANY, ANY)).canClear, true);

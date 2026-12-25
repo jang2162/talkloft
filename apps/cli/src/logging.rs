@@ -35,7 +35,7 @@ pub fn init(verbose: bool, kind: LogKind, data_dir: Option<&Path>) -> Option<Log
         Ok(logging) => Some(logging),
         Err(error) => {
             if verbose {
-                eprintln!("talkloft: 로그를 걸 수 없다: {error}");
+                eprintln!("talkloft: 로그를 걸 수 없습니다: {error}");
             }
             None
         }

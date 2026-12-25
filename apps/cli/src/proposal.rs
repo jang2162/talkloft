@@ -268,7 +268,7 @@ fn example_patch(args: &ExampleAddArgs) -> Result<Patch> {
                 style: None,
                 profile: Some(value.trim().to_owned()),
             },
-            _ => bail!("`--scope` 는 style=<스타일> 또는 profile=<프로필> 이다"),
+            _ => bail!("`--scope`는 style=<스타일> 또는 profile=<프로필>입니다"),
         },
     };
     Ok(Patch {
@@ -290,11 +290,11 @@ fn example_patch(args: &ExampleAddArgs) -> Result<Patch> {
 /// 오류다(규칙 9).
 fn read_patch(path: &Path) -> Result<Patch> {
     let text = std::fs::read_to_string(path)
-        .with_context(|| format!("변경안 파일 `{}` 를 읽을 수 없다", path.display()))?;
+        .with_context(|| format!("변경안 파일 `{}`를 읽을 수 없습니다", path.display()))?;
     read_yaml_typed::<Patch>(path, &text).map_err(|diagnostics| {
         let lines: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
         anyhow!(
-            "변경안 파일을 읽을 수 없다(바꿀 수 있는 것은 사용자 층: rules·styles·profiles·examples·dictionary):\n{}",
+            "변경안 파일을 읽을 수 없습니다(바꿀 수 있는 것은 사용자 층: rules·styles·profiles·examples·dictionary):\n{}",
             lines.join("\n")
         )
     })
@@ -311,7 +311,7 @@ fn propose(
 ) -> Result<()> {
     let proposed = make_proposal(data_dir, patch, missing, options, |estimated, limit| {
         anyhow!(
-            "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. `--traces` 로 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
+            "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘습니다. `--traces`로 줄이거나, 비용을 확인했으면 `--yes`를 붙여 다시 실행하세요"
         )
     })?;
     if json {
@@ -335,7 +335,7 @@ fn propose(
     } else {
         w!(
             text,
-            "경고가 있어 `talkloft prompt apply {}` 는 `--force` 없이 거부한다. 결과를 확인한 뒤 결정한다",
+            "경고가 있어 `talkloft prompt apply {}`는 `--force` 없이 거부합니다. 결과를 확인한 뒤 결정하세요",
             proposal
         );
     }
@@ -360,7 +360,7 @@ pub(crate) fn make_proposal(
     too_many: crate::playground::TooManyCalls,
 ) -> Result<Proposed> {
     if patch.is_empty() {
-        bail!("변경안에 바꿀 것이 없다");
+        bail!("변경안에 바꿀 것이 없습니다");
     }
     let platform = Platform::current();
     let data_dir = crate::settings::data_dir(data_dir)?;
@@ -375,7 +375,7 @@ pub(crate) fn make_proposal(
     let history = open_history(&data_dir)?;
     let resolved = patch
         .resolve(&history)
-        .map_err(|problems| anyhow!("변경안을 얹을 수 없다:\n{}", problems.join("\n")))?;
+        .map_err(|problems| anyhow!("변경안을 적용할 수 없습니다:\n{}", problems.join("\n")))?;
     let plan = playground::plan_proposal(
         &history,
         &loaded.settings,
@@ -404,7 +404,7 @@ pub(crate) fn make_proposal(
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("비동기 런타임을 만들 수 없다")?;
+        .context("비동기 런타임을 만들 수 없습니다")?;
     // 확인 검사는 core 의 실행 안에 있다.
     let outcome = runtime
         .block_on(plan.run(options.yes, &chains, &sink, &talkloft_eval::EvalScorer))
@@ -417,8 +417,8 @@ pub(crate) fn make_proposal(
     }
 
     // 제안 행 하나만 쓴다. 기록 DB 의 다른 테이블과 설정 DB 에는 쓰지 않는다.
-    let proposal =
-        record_proposal(&store, device_id, &outcome).context("제안을 기록 DB 에 남기지 못했다")?;
+    let proposal = record_proposal(&store, device_id, &outcome)
+        .context("제안을 기록 DB에 남기지 못했습니다")?;
     tracing::info!(
         proposal = %proposal.id,
         run = %outcome.report.id,
@@ -444,7 +444,7 @@ pub(crate) fn proposal_json(proposed: &Proposed) -> Value {
 fn proposal_error(error: ProposalError) -> anyhow::Error {
     match error {
         ProposalError::Patch(problems) => {
-            anyhow!("변경안을 얹을 수 없다:\n{}", problems.join("\n"))
+            anyhow!("변경안을 적용할 수 없습니다:\n{}", problems.join("\n"))
         }
         other => other.into(),
     }
@@ -459,7 +459,7 @@ fn render_outcome(text: &mut String, outcome: &ProposalOutcome) {
     }
     w!(text, "");
     let eval = match &outcome.eval_set {
-        EvalSet::Used { source, items } => format!("평가 세트 {source} 의 답변 함정 {items}개"),
+        EvalSet::Used { source, items } => format!("평가 세트 {source}의 답변 함정 {items}개"),
         EvalSet::Skipped(reason) => format!("평가 세트 없음({reason})"),
     };
     w!(
@@ -512,7 +512,7 @@ fn load_probes(given: Option<&Path>) -> Result<(Vec<Probe>, EvalSet)> {
                 return Ok((
                     Vec::new(),
                     EvalSet::Skipped(format!(
-                        "{DEFAULT_MANIFEST} 가 없다(개인 평가 세트는 저장소에 없다, D-83). `--eval-manifest` 로 준다"
+                        "{DEFAULT_MANIFEST}가 없습니다(개인 평가 세트는 저장소에 없습니다, D-83). `--eval-manifest`로 지정하세요"
                     )),
                 ));
             }
@@ -563,7 +563,7 @@ fn apply(data_dir: Option<PathBuf>, json: bool, id: &str, force: bool) -> Result
     let mut text = String::new();
     w!(
         text,
-        "제안 {} 을 적용했다. 변경 기록 {} (바뀐 몫: {})",
+        "제안 {}을 적용했습니다. 변경 기록 {} (바뀐 항목: {})",
         applied.proposal,
         change.id,
         change.kinds.join(", ")
@@ -576,7 +576,7 @@ fn apply(data_dir: Option<PathBuf>, json: bool, id: &str, force: bool) -> Result
     }
     w!(
         text,
-        "앱이 켜져 있으면 2초 안에 반영한다. 되돌리려면 `talkloft prompt rollback {}`",
+        "앱이 켜져 있으면 2초 안에 반영합니다. 되돌리려면 `talkloft prompt rollback {}`",
         change.id
     );
     output::print(&text)?;
@@ -593,7 +593,7 @@ pub(crate) fn apply_at(
     let data_dir = crate::settings::data_dir(data_dir)?;
     let id: ProposalId = id
         .parse()
-        .map_err(|_| anyhow!("`{id}` 는 제안 ID 가 아니다"))?;
+        .map_err(|_| anyhow!("`{id}`는 제안 ID가 아닙니다"))?;
     let path = SettingsStore::path_in(&data_dir);
     let mut settings =
         SettingsStore::open_existing(&path).map_err(|e| crate::settings::open_error(&path, e))?;
@@ -633,7 +633,7 @@ fn history(data_dir: Option<PathBuf>, json: bool, limit: u32) -> Result<()> {
     let mut text = String::new();
     w!(text, "## 사용자 층 변경 기록 (새것부터)");
     if changes.is_empty() {
-        w!(text, "없다");
+        w!(text, "없습니다");
     }
     for c in &changes {
         let mut line = format!(
@@ -654,7 +654,7 @@ fn history(data_dir: Option<PathBuf>, json: bool, limit: u32) -> Result<()> {
     w!(text, "");
     w!(text, "## 프롬프트 버전 (새것부터, UTC 밀리초)");
     if versions.is_empty() {
-        w!(text, "없다");
+        w!(text, "없습니다");
     }
     for v in &versions {
         w!(
@@ -735,11 +735,11 @@ fn run_rollback(data_dir: Option<PathBuf>, json: bool, id: &str, yes: bool) -> R
             }
             w!(
                 text,
-                "되돌렸다. 변경 기록 {}. 앱이 켜져 있으면 2초 안에 반영한다",
+                "되돌렸습니다. 변경 기록 {}. 앱이 켜져 있으면 2초 안에 반영합니다",
                 change.id
             );
         }
-        None => w!(text, "미리보기만 했다. 되돌리려면 --yes 를 붙인다"),
+        None => w!(text, "미리보기만 했습니다. 되돌리려면 --yes를 붙이세요"),
     }
     output::print(&text)?;
     Ok(())
@@ -760,7 +760,7 @@ pub(crate) fn rollback_at(data_dir: Option<PathBuf>, id: &str, yes: bool) -> Res
     let data_dir = crate::settings::data_dir(data_dir)?;
     let id: SettingsChangeId = id
         .parse()
-        .map_err(|_| anyhow!("`{id}` 는 변경 기록 ID 가 아니다"))?;
+        .map_err(|_| anyhow!("`{id}`는 변경 기록 ID가 아닙니다"))?;
     let path = SettingsStore::path_in(&data_dir);
     if yes {
         let mut settings = SettingsStore::open_existing(&path)
@@ -815,7 +815,9 @@ fn export(data_dir: Option<PathBuf>, json: bool, output_path: &Path) -> Result<(
     let loaded = read_settings(&SettingsStore::path_in(&data_dir), platform)?;
     let pack = playground::export_pack(&loaded.set);
     if pack.is_empty() {
-        bail!("내보낼 사용자 층이 없다(공통 지침·스타일·예시·프로필 지시문·사전이 모두 비었다)");
+        bail!(
+            "내보낼 사용자 층이 없습니다(공통 지침·스타일·예시·프로필 지시문·사전이 모두 비었습니다)"
+        );
     }
     let text = format!("{PACK_HEADER}{}", to_yaml(&pack));
     if let Some(parent) = output_path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -829,7 +831,7 @@ fn export(data_dir: Option<PathBuf>, json: bool, output_path: &Path) -> Result<(
         .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
         .with_context(|| {
             format!(
-                "`{}` 를 쓰지 못했다(같은 이름 파일이 있으면 쓰지 않는다)",
+                "`{}`를 저장하지 못했습니다(같은 이름 파일이 있으면 쓰지 않습니다)",
                 output_path.display()
             )
         })?;
@@ -846,7 +848,7 @@ fn export(data_dir: Option<PathBuf>, json: bool, output_path: &Path) -> Result<(
         return print_json(&json!({ "file": output_path.display().to_string(), "counts": counts }));
     }
     output::print(&format!(
-        "{} 에 썼다: 공통 지침 {}, 스타일 {}, 프로필 지시문 {}, 예시 {}, 용어 {}, 치환 {}\n받는 쪽은 `talkloft prompt import {}`\n",
+        "{}에 저장했습니다: 공통 지침 {}, 스타일 {}, 프로필 지시문 {}, 예시 {}, 용어 {}, 치환 {}\n받는 쪽은 `talkloft prompt import {}`\n",
         output_path.display(),
         if counts["rules"] == true {
             "있음"
@@ -884,7 +886,7 @@ fn open_playground(data_dir: &Path) -> Result<PlaygroundStore> {
     let path = data_dir.join(talkloft_runtime::paths::DB_FILE);
     if !path.exists() {
         bail!(
-            "기록 DB `{}` 가 없다. 앱을 한 번 실행했는지, 다른 데이터 폴더면 `--data-dir` 로 준다",
+            "기록 DB `{}`가 없습니다. 앱을 한 번 실행했는지, 다른 데이터 폴더면 `--data-dir`로 지정하세요",
             path.display()
         );
     }

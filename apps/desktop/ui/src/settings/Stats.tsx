@@ -136,7 +136,6 @@ export function Stats() {
           </select>
         </div>
       </div>
-      <p className="lede">{tx().lede}</p>
       {choice === "custom" && (
         <p className="date-range">
           <input type="date" aria-label={tx().from} value={from} onChange={(e) => setFrom(e.target.value)} />

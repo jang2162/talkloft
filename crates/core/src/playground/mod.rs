@@ -109,31 +109,33 @@ use talkloft_config::Profile;
 pub enum PlaygroundError {
     #[error("{0}")]
     Query(String),
-    #[error("발화 `{0}` 가 없다(지웠거나 다른 DB 의 발화)")]
+    #[error("발화 `{0}`가 없습니다(삭제했거나 다른 DB의 발화)")]
     UnknownTrace(String),
-    #[error("프로필 `{0}` 이 설정에 없다")]
+    #[error("프로필 `{0}`이 설정에 없습니다")]
     UnknownProfile(String),
     #[error("변형 `{name}`: {message}")]
     Variant { name: String, message: String },
     /// 데스크톱 플레이그라운드의 실험 값·입력이 맞지 않는다(D-69).
     #[error("실험 값: {0}")]
     Values(String),
-    #[error("변형 이름 `{0}` 이 두 번 나온다")]
+    #[error("변형 이름 `{0}`이 두 번 나옵니다")]
     DuplicateVariant(String),
     /// `compare --from stt`. 설계의 `compare` 는 `replace`·`llm` 만 받는다(playground.md 「CLI」).
     #[error(
-        "`compare` 는 `--from stt` 를 받지 않는다(`replace`·`llm`). 보관 오디오로 STT 부터 다시 돌리려면 `replay --from stt` 를 쓴다"
+        "`compare`는 `--from stt`를 받지 않습니다(`replace`·`llm`). 보관 오디오로 STT부터 다시 돌리려면 `replay --from stt`를 사용하세요"
     )]
     SttCompare,
     /// `--from stt` 의 STT 를 만들지 못했다(모델 없음 등).
-    #[error("STT 를 만들지 못했다: {0}")]
+    #[error("STT를 만들지 못했습니다: {0}")]
     Stt(String),
     /// 예상 호출 수가 [`CALL_LIMIT`] 를 넘는데 확인을 받지 않았다(playground.md 「안전장치」).
-    #[error("예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. 확인을 받아야 돈다")]
+    #[error(
+        "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘습니다. 확인을 받아야 돕니다"
+    )]
     TooManyCalls { estimated: u64, limit: u64 },
-    #[error("정리 체인을 만들지 못했다: {0}")]
+    #[error("정리 체인을 만들지 못했습니다: {0}")]
     Chain(String),
-    #[error("실행 기록을 남기지 못했다: {0}")]
+    #[error("실행 기록을 남기지 못했습니다: {0}")]
     Save(String),
     #[error("기록 DB: {0}")]
     Store(#[from] talkloft_store::Error),

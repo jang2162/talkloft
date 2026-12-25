@@ -49,7 +49,7 @@ pub fn load_trace(
 ) -> Result<(Utterance, Option<Correction>), PlaygroundError> {
     let parsed: UtteranceId = id
         .parse()
-        .map_err(|e| PlaygroundError::Query(format!("발화 ID `{id}` 가 ULID 가 아니다: {e}")))?;
+        .map_err(|e| PlaygroundError::Query(format!("발화 ID `{id}`가 ULID가 아닙니다: {e}")))?;
     let utterance = store
         .get_utterance(&parsed)?
         .ok_or_else(|| PlaygroundError::UnknownTrace(id.to_owned()))?;

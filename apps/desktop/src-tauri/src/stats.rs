@@ -33,7 +33,7 @@ pub enum StatsRange {
 #[derive(Debug, thiserror::Error)]
 pub enum StatsError {
     /// 직접 지정한 날짜를 읽지 못했거나 끝일이 시작일보다 앞이다.
-    #[error("기간이 올바르지 않다: {0}")]
+    #[error("기간이 올바르지 않습니다: {0}")]
     BadPeriod(String),
     #[error("기록 DB 오류: {0}")]
     Store(#[from] talkloft_store::Error),
@@ -42,9 +42,9 @@ pub enum StatsError {
 impl StatsRange {
     fn to_core(&self) -> Result<Range, StatsError> {
         let date = |text: &str| {
-            text.trim()
-                .parse::<Date>()
-                .map_err(|_| StatsError::BadPeriod(format!("`{text}` 는 YYYY-MM-DD 날짜가 아니다")))
+            text.trim().parse::<Date>().map_err(|_| {
+                StatsError::BadPeriod(format!("`{text}`는 YYYY-MM-DD 날짜가 아닙니다"))
+            })
         };
         Ok(match self {
             Self::Today => Range::Today,

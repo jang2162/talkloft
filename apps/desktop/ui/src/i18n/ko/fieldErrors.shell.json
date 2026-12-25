@@ -3,56 +3,56 @@
     "code": {
       "kind": "keys_empty"
     },
-    "message": "단축키 표기가 비었다"
+    "message": "단축키를 입력하세요"
   },
   {
     "code": {
       "kind": "keys_empty_part"
     },
-    "message": "`+`로 나눈 단축키 표기에 빈 칸이 있다"
+    "message": "단축키의 `+` 사이가 비어 있습니다"
   },
   {
     "code": {
       "kind": "keys_fn_unsupported"
     },
-    "message": "`fn` 키는 macOS에서만 쓸 수 있다"
+    "message": "`fn` 키는 macOS에서만 쓸 수 있습니다"
   },
   {
     "code": {
       "kind": "keys_unknown",
       "notation": "x"
     },
-    "message": "handy-keys가 읽지 못하는 단축키 표기다: x"
+    "message": "읽을 수 없는 단축키입니다: x"
   },
   {
     "code": {
       "kind": "typing_key"
     },
-    "message": "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다"
+    "message": "수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이는 F 키만 단축키로 쓸 수 있습니다. 다른 키는 앱에서 입력할 수 없게 되므로 수정 키와 함께 쓰세요"
   },
   {
     "code": {
       "kind": "mouse_button"
     },
-    "message": "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다"
+    "message": "마우스 왼쪽과 오른쪽 버튼은 수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이 단축키로 쓸 수 없습니다"
   },
   {
     "code": {
       "kind": "panel_key_unreadable"
     },
-    "message": "패널 단축키에는 수정 키만 쓴 것, `fn`, 마우스 단추를 쓸 수 없다. 패널이 알아볼 수 없거나 다른 키를 누르는 도중에 눌리기 때문이다"
+    "message": "수정 키만 쓴 단축키, `fn`, 마우스 버튼은 패널 단축키로 쓸 수 없습니다. 패널이 인식하지 못하거나 다른 키를 누르는 동안 작동합니다"
   },
   {
     "code": {
       "kind": "panel_typing_key"
     },
-    "message": "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 패널 단축키로 쓸 수 있다. 패널에서는 그 키가 글자 입력이기 때문이다"
+    "message": "수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이는 F 키만 패널 단축키로 쓸 수 있습니다. 다른 키는 패널에서 글자로 입력됩니다"
   },
   {
     "code": {
       "kind": "panel_editor_key"
     },
-    "message": "미리보기 에디터가 쓰는 키(복사·붙여넣기·되돌리기·입력·프로필 번호 등)는 패널 단축키로 쓸 수 없다"
+    "message": "미리보기 편집기에서 사용하는 키(복사, 붙여넣기, 실행 취소, 입력, 프로필 번호 등)는 패널 단축키로 쓸 수 없습니다"
   },
   {
     "code": {
@@ -62,34 +62,34 @@
       },
       "kind": "hotkey_taken"
     },
-    "message": "`hotkeys.cancel` 에서 이미 쓰는 키다"
+    "message": "`hotkeys.cancel`에서 이미 사용하는 키입니다"
   },
   {
     "code": {
       "kind": "unknown_hotkey_mode",
       "value": "x"
     },
-    "message": "모르는 방식 `x`"
+    "message": "알 수 없는 방식입니다: `x`"
   },
   {
     "code": {
       "kind": "unknown_value",
       "value": "x"
     },
-    "message": "모르는 값 `x`"
+    "message": "알 수 없는 값입니다: `x`"
   },
   {
     "code": {
       "kind": "input_device_empty"
     },
-    "message": "장치 이름이 비었다"
+    "message": "장치 이름을 입력하세요"
   },
   {
     "code": {
       "kind": "unknown_model",
       "model": "x"
     },
-    "message": "모델 `x` 은 카탈로그에 없다"
+    "message": "카탈로그에 없는 모델입니다: `x`"
   },
   {
     "code": {
@@ -97,230 +97,230 @@
       "model": "x",
       "quant": "q8"
     },
-    "message": "모델 `x` 에 양자화 `q8` 가 없다"
+    "message": "모델 `x`에 양자화 `q8`가 없습니다"
   },
   {
     "code": {
       "kind": "language_not_pickable",
       "value": "x"
     },
-    "message": "화면에서 고를 수 없는 언어 `x`"
+    "message": "화면에서 선택할 수 없는 언어입니다: `x`"
   },
   {
     "code": {
       "kind": "term_empty"
     },
-    "message": "빈 용어는 더하지 않는다"
+    "message": "용어를 입력하세요"
   },
   {
     "code": {
       "kind": "match_empty"
     },
-    "message": "`match` 가 비었다"
+    "message": "찾을 말을 입력하세요"
   },
   {
     "code": {
       "kind": "model_empty"
     },
-    "message": "모델 이름이 비었다"
+    "message": "모델 이름을 입력하세요"
   },
   {
     "code": {
       "kind": "url_empty"
     },
-    "message": "주소가 비었다"
+    "message": "주소를 입력하세요"
   },
   {
     "code": {
       "kind": "url_invalid"
     },
-    "message": "base_url 이 올바른 http(s) 주소가 아니다"
+    "message": "올바른 http(s) 주소를 입력하세요"
   },
   {
     "code": {
       "kind": "typing_cpm_zero"
     },
-    "message": "타이핑 속도는 1 이상이어야 한다"
+    "message": "타이핑 속도는 1 이상이어야 합니다"
   },
   {
     "code": {
       "kind": "unknown_ui_language",
       "value": "x"
     },
-    "message": "모르는 화면 언어 `x`"
+    "message": "알 수 없는 화면 언어입니다: `x`"
   },
   {
     "code": {
       "kind": "path_not_absolute"
     },
-    "message": "절대 경로만 쓴다"
+    "message": "절대 경로만 사용할 수 있습니다"
   },
   {
     "code": {
       "kind": "no_remote_server"
     },
-    "message": "원격 서버 주소와 모델을 먼저 저장한다"
+    "message": "원격 서버의 주소와 모델을 먼저 저장하세요"
   },
   {
     "code": {
       "kind": "profile_no_remote_server"
     },
-    "message": "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다"
+    "message": "‘기본 설정’의 ‘음성 인식’에서 원격 서버를 먼저 저장하세요"
   },
   {
     "code": {
       "id": "x",
       "kind": "not_remote_provider"
     },
-    "message": "원격 STT 제공자가 아니다: x"
+    "message": "원격 음성 인식 제공자가 아닙니다: x"
   },
   {
     "code": {
       "kind": "name_empty"
     },
-    "message": "이름이 비었다"
+    "message": "이름을 입력하세요"
   },
   {
     "code": {
       "kind": "id_empty"
     },
-    "message": "`id` 가 비었다"
+    "message": "id를 입력하세요"
   },
   {
     "code": {
       "id": "x",
       "kind": "id_taken"
     },
-    "message": "`x` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)"
+    "message": "이미 있거나 이 기기의 단축키 설정에 남아 있는 id입니다: `x` (대소문자 무시)"
   },
   {
     "code": {
       "kind": "copy_source_missing"
     },
-    "message": "복제할 프로필이 없다"
+    "message": "복제할 프로필이 없습니다"
   },
   {
     "code": {
       "id": "x",
       "kind": "profile_missing"
     },
-    "message": "`x` 프로필이 없다"
+    "message": "프로필이 없습니다: `x`"
   },
   {
     "code": {
       "kind": "profile_gone"
     },
-    "message": "고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)"
+    "message": "프로필이 없습니다. 다른 곳에서 삭제했을 수 있습니다"
   },
   {
     "code": {
       "kind": "bundle_empty"
     },
-    "message": "번들 ID 가 비었다"
+    "message": "번들 ID를 입력하세요"
   },
   {
     "code": {
       "kind": "app_exists"
     },
-    "message": "이미 있는 앱이다"
+    "message": "이미 추가한 앱입니다"
   },
   {
     "code": {
       "kind": "title_pattern_empty"
     },
-    "message": "정규식이 비었다"
+    "message": "정규식을 입력하세요"
   },
   {
     "code": {
       "kind": "title_pattern_exists"
     },
-    "message": "이미 있는 정규식이다"
+    "message": "이미 추가한 정규식입니다"
   },
   {
     "code": {
       "kind": "paste_keys_empty"
     },
-    "message": "붙여넣기 키가 비었다"
+    "message": "붙여넣기 키를 입력하세요"
   },
   {
     "code": {
       "id": "x",
       "kind": "pack_not_here"
     },
-    "message": "언어 팩 `x` 이 이 기기에 없다"
+    "message": "이 기기에 없는 언어 팩입니다: `x`"
   },
   {
     "code": {
       "kind": "mixed_not_in_pack",
       "value": "x"
     },
-    "message": "주 언어 팩에 섞어 쓰는 언어 `x` 칸이 없다"
+    "message": "언어 팩에서 지원하지 않는 섞어 쓰는 언어입니다: `x`"
   },
   {
     "code": {
       "kind": "too_many_mixed"
     },
-    "message": "섞어 쓰는 언어는 2개까지다"
+    "message": "섞어 쓰는 언어는 2개까지 선택할 수 있습니다"
   },
   {
     "code": {
       "kind": "pack_item_gone"
     },
-    "message": "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)"
+    "message": "팩에 없는 항목입니다. 팩이 변경되었을 수 있습니다"
   },
   {
     "code": {
       "kind": "no_relay"
     },
-    "message": "릴레이를 먼저 연결한다"
+    "message": "릴레이를 먼저 연결하세요"
   },
   {
     "code": {
       "kind": "relay_id"
     },
-    "message": "릴레이 ID 는 영문 소문자·숫자·`-`·`_` 로 1~32자다"
+    "message": "릴레이 ID는 영문 소문자, 숫자, `-`, `_`로 1~32자까지 쓸 수 있습니다"
   },
   {
     "code": {
       "id": "Home",
       "kind": "new_relay_id"
     },
-    "message": "가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다: `pipeline.relays.Home`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다"
+    "message": "가져온 설정이 없습니다. 파일에서 릴레이 ID `pipeline.relays.Home`를 영문 소문자, 숫자, `-`, `_` 1~32자(예: `home`)로 변경한 뒤 다시 가져오세요"
   },
   {
     "code": {
       "kind": "relay_uri_scheme"
     },
-    "message": "연결 링크는 `talkloft-relay:` 로 시작한다"
+    "message": "연결 링크는 `talkloft-relay:`로 시작해야 합니다"
   },
   {
     "code": {
       "kind": "relay_uri_version"
     },
-    "message": "연결 링크의 판 번호를 읽지 못했다"
+    "message": "연결 링크의 버전을 읽지 못했습니다"
   },
   {
     "code": {
       "kind": "relay_uri_newer"
     },
-    "message": "이 앱보다 새 판의 연결 링크다(앱을 올린다)"
+    "message": "새 버전의 연결 링크입니다. 앱을 업데이트하세요"
   },
   {
     "code": {
       "kind": "relay_uri_token"
     },
-    "message": "연결 링크의 토큰을 읽지 못했다"
+    "message": "연결 링크의 토큰을 읽지 못했습니다"
   },
   {
     "code": {
       "kind": "relay_uri_address"
     },
-    "message": "연결 링크의 릴레이 주소를 읽지 못했다"
+    "message": "연결 링크의 릴레이 주소를 읽지 못했습니다"
   },
   {
     "code": {
       "kind": "relay_address"
     },
-    "message": "`http` 릴레이 주소는 루프백·사설망(Tailscale 포함)만 쓴다. 다른 주소는 `https` 여야 한다"
+    "message": "`http`는 이 기기와 사설망(Tailscale 포함)에서만 쓸 수 있습니다. 다른 주소는 `https`를 쓰세요"
   }
 ]

@@ -39,7 +39,7 @@ test("되돌리기의 거절은 직전 판의 이름이다", async () => {
   );
   assert.deepEqual(sent[0], { path: "/api/relay/restore", body: { revision: "r1" } });
   assert.equal(error.code, "missing_key");
-  assert.ok(error.problems[0].startsWith("정리 2번 「old-claude」 · API 키"));
+  assert.ok(error.problems[0].startsWith("정리 2번 ‘old-claude’ · API 키"));
 });
 
 test("시험은 누른 항목만 보낸다", async () => {

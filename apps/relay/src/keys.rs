@@ -34,24 +34,24 @@ impl fmt::Display for KeyRef {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyRefError {
     #[error(
-        "API 키는 `env:<변수>` 또는 `file:<경로>` 참조만 쓸 수 있다. 평문 키는 거부한다 — 키는 환경 변수나 도커 시크릿 파일에 둔다"
+        "API 키는 `env:<변수>` 또는 `file:<경로>` 참조만 쓸 수 있습니다. 평문 키는 거부합니다. 키는 환경 변수나 도커 시크릿 파일에 저장하세요"
     )]
     NotAReference,
     #[error(
-        "릴레이에는 보안 저장소가 없다 — `keychain:` 대신 `env:<변수>` 또는 `file:<경로>` 를 쓴다"
+        "릴레이에는 보안 저장소가 없습니다. `keychain:` 대신 `env:<변수>` 또는 `file:<경로>`를 사용하세요"
     )]
     Keychain,
-    #[error("`{prefix}` 뒤에 이름이 없다")]
+    #[error("`{prefix}` 뒤에 이름이 없습니다")]
     EmptyName { prefix: &'static str },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
-    #[error("환경 변수 `{0}` 이 없거나 비어 있다")]
+    #[error("환경 변수 `{0}`이 없거나 비어 있습니다")]
     MissingEnv(String),
-    #[error("키 파일 `{0}` 을 읽지 못했다")]
+    #[error("키 파일 `{0}`을 읽지 못했습니다")]
     Unreadable(String),
-    #[error("키 파일 `{0}` 이 비어 있다")]
+    #[error("키 파일 `{0}`이 비어 있습니다")]
     EmptyFile(String),
 }
 

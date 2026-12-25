@@ -195,7 +195,7 @@ function EmptyList({ query, onClear }: { query: ReturnType<typeof historyFilter>
   const text = emptyText(query);
   return (
     <Empty title={text.title}>
-      <p>{text.body}</p>
+      {text.body && <p>{text.body}</p>}
       {text.canClear && (
         <button type="button" className="secondary" onClick={onClear}>
           {t().history.clearFilters}

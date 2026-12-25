@@ -83,7 +83,7 @@ pub fn decide(
         }
         OnboardingPick::LowSpecModel => {
             let id = model_setup::low_spec_model()
-                .ok_or("카탈로그에 저사양 모델이 없다")?
+                .ok_or("카탈로그에 저사양 모델이 없습니다")?
                 .id
                 .clone();
             let default = &config.stt.default;

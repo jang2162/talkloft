@@ -38,7 +38,7 @@ pub fn plan_durations(manifest: &Manifest, audio_dir: &Path) -> Result<DurationP
     if !audio_dir.is_dir() {
         return Err(EvalError::io(
             audio_dir,
-            std::io::Error::new(std::io::ErrorKind::NotFound, "폴더가 없다"),
+            std::io::Error::new(std::io::ErrorKind::NotFound, "폴더가 없습니다"),
         ));
     }
     let mut plan = DurationPlan::default();
@@ -118,7 +118,7 @@ pub fn set_durations(text: &str, changes: &[DurationChange]) -> Result<String, E
         .collect();
     if !missing.is_empty() {
         return Err(EvalError::ManifestEdit(format!(
-            "`duration_ms:` 줄을 찾지 못한 발화: {}. 그 항목에 `duration_ms: null` 줄을 두고 다시 돌린다",
+            "`duration_ms:` 줄을 찾지 못한 발화: {}. 그 항목에 `duration_ms: null` 줄을 두고 다시 실행하세요",
             missing.join(", ")
         )));
     }
@@ -132,7 +132,7 @@ pub fn set_durations(text: &str, changes: &[DurationChange]) -> Result<String, E
         });
     if !same_shape {
         return Err(EvalError::ManifestEdit(
-            "바꾼 매니페스트를 다시 읽은 값이 계획과 다르다. 쓰지 않았다".to_owned(),
+            "바꾼 매니페스트를 다시 읽은 값이 계획과 다릅니다. 저장하지 않았습니다".to_owned(),
         ));
     }
     Ok(out)

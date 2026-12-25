@@ -564,7 +564,7 @@ async fn invite_page() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
         "talkloft sync invite\n\n\
-         이 링크를 talkloft 설정 창의 「동기화」 화면에 붙여 넣는다.\n\
+         이 링크를 talkloft 설정 창의 ‘동기화’ 화면에 붙여 넣으세요.\n\
          Paste this link into the Sync screen of the talkloft settings window.\n",
     )
 }
@@ -574,7 +574,7 @@ async fn recover_page() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
         "talkloft sync recovery invite\n\n\
-         이 링크를 새 기기의 talkloft 설정 창 「동기화」 화면의 「복구 초대로 되찾기」에 붙여 넣고 복구 암호문구를 넣는다.\n\
+         이 링크를 새 기기의 talkloft 설정 창 ‘동기화’ 화면의 ‘모든 기기를 잃었을 때 복구’에 붙여 넣고 복구 암호문구를 입력하세요.\n\
          Paste this link into \"Recover with a recovery invite\" on the Sync screen of the talkloft settings window \
          and enter the recovery passphrase.\n",
     )

@@ -116,7 +116,7 @@ pub fn too_large(path: &Path, bytes: u64) -> Option<Diagnostic> {
         location: None,
         path: crate::diagnostic::KeyPath::root(),
         message: format!(
-            "팩 파일이 {} 바이트다. 가져오는 팩은 {} 바이트까지다",
+            "팩 파일이 {} 바이트입니다. 가져오는 팩은 {} 바이트까지입니다",
             bytes,
             limits::FILE_BYTES
         ),
@@ -217,7 +217,7 @@ pub fn parse_stored(id: &str, body: &str) -> Result<LanguagePack, Vec<Diagnostic
             file: path.into(),
             location: None,
             path: crate::diagnostic::KeyPath::root().key("id"),
-            message: "본문의 `id` 가 행의 `id` 와 다르다".to_owned(),
+            message: "본문의 `id`가 행의 `id`와 다릅니다".to_owned(),
         }]);
     }
     Ok(pack)

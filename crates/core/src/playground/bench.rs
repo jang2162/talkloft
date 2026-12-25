@@ -116,20 +116,20 @@ pub fn apply_values(
             && !set.config.stt.providers.contains_key(provider)
         {
             return Err(invalid(format!(
-                "STT 제공자 `{provider}` 가 `stt.providers` 에 없다"
+                "STT 제공자 `{provider}`가 `stt.providers`에 없습니다"
             )));
         }
         for name in fields.llm_chain.iter().flatten() {
             if !set.config.llm.providers.contains_key(name) {
                 return Err(invalid(format!(
-                    "정리 체인의 `{name}` 이 `llm.providers` 에 없다"
+                    "정리 체인의 `{name}`이 `llm.providers`에 없습니다"
                 )));
             }
         }
         if let Some(style) = &fields.style
             && !set.prompts.has_style(style)
         {
-            return Err(invalid(format!("스타일 `{style}` 이 없다")));
+            return Err(invalid(format!("스타일 `{style}`이 없습니다")));
         }
         profile.stt.mode = fields.stt_mode;
         profile.stt.provider = fields.stt_provider.clone();
@@ -144,7 +144,7 @@ pub fn apply_values(
     }
     for add in &values.replacements_add {
         if add.pattern.trim().is_empty() {
-            return Err(invalid("실험용 치환의 찾을 말이 비었다".to_owned()));
+            return Err(invalid("실험용 치환의 찾을 말이 비었습니다".to_owned()));
         }
         let rules = &mut set.dictionary.replacements;
         match rules.iter_mut().find(|r| r.pattern == add.pattern) {
@@ -245,7 +245,8 @@ pub fn plan_playground(
         PlaygroundSource::Trace { id, from, context } => {
             if from == ReplayFrom::Llm {
                 return Err(PlaygroundError::Values(
-                    "지난 발화는 STT 나 사전 치환부터 돈다. LLM 부터는 텍스트로 넘긴다".to_owned(),
+                    "지난 발화는 STT나 사전 치환부터 돕니다. LLM부터는 텍스트로 넘깁니다"
+                        .to_owned(),
                 ));
             }
             let mut utterance = trace(id)?;
@@ -262,7 +263,7 @@ pub fn plan_playground(
         } => {
             if from == ReplayFrom::Stt {
                 return Err(PlaygroundError::Values(
-                    "텍스트는 음성 인식을 건너뛴다(사전 치환이나 LLM 부터)".to_owned(),
+                    "텍스트는 음성 인식을 건너뜁니다(사전 치환이나 LLM부터)".to_owned(),
                 ));
             }
             let context = context.map(trace).transpose()?.map(Box::new);

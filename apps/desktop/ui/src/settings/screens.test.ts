@@ -52,14 +52,14 @@ const rowResults = { set: () => undefined, saved: () => null, note: () => null }
 const save = async () => ({ status: "saved" as const, view: {} as never, warnings: [] });
 
 test("화면 뿌리: 처음 그림의 머리·불러오는 중을 두 언어로", () => {
-  both(createElement(ApiKeys), ["키를 확인하는 중이에요"], ["Checking keys"]);
+  both(createElement(ApiKeys), ["키 확인 중"], ["Checking keys"]);
   both(createElement(Troubleshoot), ["문제 해결", "내용 디버그 모드", "포함할 파일 보기"], ["Troubleshooting", "Content debug mode", "Show Included Files"]);
-  both(createElement(Transfer), ["가져오기·내보내기", "합치기", "폴더 골라 내보내기", "변경 기록"], ["Import & Export", "Merge", "Choose Folder and Export", "Change Log"]);
-  both(createElement(Dictionary), ["사전을 읽는 중이에요"], ["Reading the dictionary"]);
+  both(createElement(Transfer), ["가져오기·내보내기", "병합", "폴더 선택 후 내보내기", "변경 기록"], ["Import & Export", "Merge", "Choose Folder and Export", "Change Log"]);
+  both(createElement(Dictionary), ["사전 불러오는 중"], ["Reading the dictionary"]);
   both(createElement(History, { attention: 3 }), ["기록", "주의 필요 3", "모든 앱"], ["History", "Needs attention: 3", "All apps"]);
-  both(createElement(Editor, { id: "1", source: "history_edit" }), ["기록을 읽는 중이에요"], ["Reading history"]);
+  both(createElement(Editor, { id: "1", source: "history_edit" }), ["기록 불러오는 중"], ["Reading history"]);
   both(createElement(Stats), ["통계", "직접 지정", "모든 프로필"], ["Stats", "Custom", "All profiles"]);
-  both(createElement(Profiles), ["프로필을 읽는 중이에요"], ["Reading profiles"]);
+  both(createElement(Profiles), ["프로필 불러오는 중"], ["Reading profiles"]);
   both(createElement(Playground), ["플레이그라운드", "불러오는 중"], ["Playground", "Loading"]);
 });
 
@@ -67,13 +67,13 @@ test("API 키 줄: 상태·자세히·입력 칸 이름", () => {
   const apiKey = { name: "anthropic", source: "keychain" as const, providers: ["anthropic-fast"], state: { kind: "missing" as const } };
   both(
     createElement(KeyRow, { apiKey, gate: commandGate(), onChanged: () => undefined }),
-    ["아직 없음", "자세히", "설정의 참조:", "anthropic-fast 키", "키 붙여넣기", "저장"],
+    ["설정 안 됨", "자세히", "설정의 참조:", "anthropic-fast 키", "키 붙여넣기", "저장"],
     ["Not set", "Details", "Reference in settings:", "anthropic-fast key", "Paste key", "Save"],
   );
   const env = { ...apiKey, source: "env" as const, name: "ANTHROPIC_API_KEY", state: { kind: "unreadable" as const, reason: "locked" } };
   both(
     createElement(KeyRow, { apiKey: env, gate: commandGate(), onChanged: () => undefined }),
-    ["환경 변수 ANTHROPIC_API_KEY 를 읽지 못함", "이유: locked"],
+    ["환경 변수 ANTHROPIC_API_KEY 읽기 실패", "이유: locked"],
     ["Couldn't read environment variable ANTHROPIC_API_KEY", "Reason: locked"],
   );
 });
@@ -93,13 +93,13 @@ test("가져오기·내보내기의 변경 기록: 출처·몫 이름", () => {
 test("사전: 용어와 치환 규칙", () => {
   both(
     createElement(Terms, { terms: ["React"], store: save, results: rowResults }),
-    ["용어", "React 지우기", "용어 입력 후 Enter"],
+    ["용어", "React 삭제", "용어를 입력하고 Enter"],
     ["Terms", "Remove React", "Type a term and press Enter"],
   );
   const rules = [{ match: "리액트", to: "React", regex: true, particles: false }];
   both(
     createElement(Rules, { rules, hits: new Map([["리액트", 0]]), store: save, results: rowResults }),
-    ["치환 규칙", "규칙 찾기", "정규식", "조사 안 살림", "30일간 0회", "더하기"],
+    ["치환 규칙", "규칙 검색", "정규식", "조사 유지 안 함", "30일간 0회", "추가"],
     ["Replacement Rules", "Find rules", "Regex", "Particles not kept", "0 times in 30 days", "Add"],
     ["리액트"],
   );
@@ -110,7 +110,7 @@ test("기록 한 줄: 상태 칩·고침·기본 프로필 이름은 화면 언�
   const profiles = [{ id: "messenger", name: "메신저", name_is_default: true, color: null }];
   both(
     createElement(HistoryRow, { item, appName: "Slack", profiles, now: Date.now() }),
-    ["클립보드에만 남았어요", "고침", "프로필 메신저", "복사"],
+    ["클립보드에만 복사됨", "수정됨", "프로필 메신저", "복사"],
     ["Left on the clipboard", "Corrected", "Profile Messenger", "Copy"],
     ["안녕하세요"],
   );
@@ -122,7 +122,7 @@ test("기록 한 줄: 상태 칩·고침·기본 프로필 이름은 화면 언�
 test("설정 도우미: 단계 이름·첫 화면 언어 고르기·권한 단계", () => {
   both(
     createElement(Onboarding, { step: "intro", readiness: null }),
-    ["시작하기", "데이터가 가는 곳", "나중에 하기", "화면 언어", "시스템 언어", "목소리", "다음"],
+    ["시작하기", "데이터 처리 위치", "나중에 하기", "화면 언어", "시스템 언어", "음성", "다음"],
     ["Get Started", "Where Your Data Goes", "Later", "App language", "System", "Your voice", "Next"],
     // 언어 이름은 그 언어로 쓴다(홈의 「화면 언어」 칸과 같다).
     ["한국어"],
@@ -198,7 +198,7 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
   };
   both(
     createElement(DictationLanguage, { view: { dictation } as never, store: save, results: rowResults }),
-    ["받아쓰기 언어", "섞어 쓰는 언어", "언어 자동 감지", "가져온 팩 지우기", "앱에 더 새 판(rev 2)", "영어"],
+    ["받아쓰기 언어", "섞어 쓰는 언어", "언어 자동 감지", "가져온 팩 삭제", "앱에 새 버전(rev 2)", "영어"],
     ["Dictation language", "Mixed-in languages", "Detect language automatically", "Remove imported pack", "newer revision (rev 2)", "English"],
   );
   const group = {
@@ -226,7 +226,7 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
   };
   both(
     createElement(PackDictionary, { group, packs: [ko], store: save, results: rowResults, onView: () => undefined }),
-    ["한국어 팩에서", "팩 사전 쓰기", "내 사전이 덮어씀", "팩 값이 바뀜", "그대로 두기", "내 항목 지우기", "켜기", "팩에 없음"],
+    ["한국어 팩", "팩 사전 사용", "내 사전 우선", "팩 값이 변경됨", "내 항목 유지", "내 항목 삭제", "켜기", "팩에 없음"],
     ["From the Korean pack", "Use the pack dictionary", "Overridden by my dictionary", "Pack value changed", "Keep mine", "Remove my entry", "Turn on", "Not in this device's packs"],
     ["리액트", "깃헙"],
   );
@@ -286,10 +286,10 @@ test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세
   const about = createElement(UpdatesBody, { view: update, onChanged: () => undefined });
   const step = createElement(Onboarding, { step: "updates", readiness: null });
   for (const element of [about, step]) {
-    both(element, ["켜면 하루 한 번 확인해 새 판을 받아 두고, 끄면 「업데이트 확인」을 누를 때만 확인해요."], ["On: once a day, downloading any new version. Off: only when you press Check for Updates."]);
+    both(element, ["켜면 하루에 한 번 확인하고 새 버전을 다운로드합니다."], ["When on, checks once a day and downloads any new version."]);
     for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, element), /latest\.json|IP|그 밖에는|Otherwise/);
   }
-  both(about, ["녹음·처리·미리보기가 끝나면 재시작할 수 있어요."], ["You can restart once recording, processing, and the preview are done."]);
+  both(about, ["녹음, 처리, 미리보기가 끝나면 다시 시작할 수 있습니다."], ["You can restart once recording, processing, and the preview are done."]);
   for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, about), /다시 열 때도|next time the app opens/);
 });
 

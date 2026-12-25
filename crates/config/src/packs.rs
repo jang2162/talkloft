@@ -397,11 +397,11 @@ pub fn merge_dictionary(user: &Dictionary, layer: &LanguageLayer) -> Dictionary 
 /// 혼용 언어를 고른 값이 그 팩에 맞지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LayerError {
-    #[error("언어 팩 `{pack}` 에 혼용 언어 칸 `{mixed}` 가 없다")]
+    #[error("언어 팩 `{pack}`에 혼용 언어 칸 `{mixed}`가 없습니다")]
     UnknownMixed { pack: String, mixed: String },
-    #[error("혼용 언어 `{0}` 를 두 번 골랐다")]
+    #[error("혼용 언어 `{0}`를 두 번 선택했습니다")]
     DuplicateMixed(String),
-    #[error("혼용 언어는 {MAX_MIXED}개까지다")]
+    #[error("혼용 언어는 {MAX_MIXED}개까지입니다")]
     TooManyMixed,
 }
 
@@ -614,8 +614,7 @@ pub fn parse_pack(path: &Path, text: &str) -> Result<LanguagePack, Vec<Diagnosti
 }
 
 /// 팩의 모르는 키 문구. 설정 파일의 「모르는 키다. 무시한다」와 달리 팩은 거부된다.
-const UNKNOWN_KEY: &str =
-    "모르는 키다. 팩은 모르는 키가 있으면 읽지 않는다(반쯤 읽은 팩으로 받아쓰지 않는다)";
+const UNKNOWN_KEY: &str = "알 수 없는 키입니다. 팩은 알 수 없는 키가 있으면 읽지 않습니다(반쯤 읽은 팩으로 받아쓰지 않습니다)";
 
 /// 역직렬화 오류 문구를 팩에 맞게. serde 의 `unknown field `…`, expected one of …`(`deny_unknown_fields`)는
 /// [`UNKNOWN_KEY`] 와 쓸 수 있는 키로 바꾸고, 나머지는 그대로 둔다.
@@ -632,13 +631,13 @@ fn pack_message(message: &str) -> String {
 fn check_format(context: &FileContext, raw: &Value) -> Result<(), Vec<Diagnostic>> {
     let path = KeyPath::root().key("format");
     let message = match raw.get("format") {
-        None => "`format` 이 없다. 팩 파일 형식의 판(지금은 1)을 적는다".to_owned(),
+        None => "`format`이 없습니다. 팩 파일 형식의 버전(현재 1)을 입력하세요".to_owned(),
         Some(value) => match value.as_u64() {
             Some(n) if n == u64::from(PACK_FORMAT) => return Ok(()),
             Some(n) if n > u64::from(PACK_FORMAT) => format!(
-                "이 앱이 아는 팩 형식(format {PACK_FORMAT})보다 새 팩이다. 반쯤 읽은 팩으로 받아쓰지 않도록 읽지 않는다 — 앱을 올린다"
+                "이 앱이 아는 팩 형식(format {PACK_FORMAT})보다 새 팩입니다. 반쯤 읽은 팩으로 받아쓰지 않도록 읽지 않습니다. 앱을 업데이트하세요"
             ),
-            _ => format!("`format` 은 {PACK_FORMAT} 이어야 한다"),
+            _ => format!("`format`은 {PACK_FORMAT}이어야 합니다"),
         },
     };
     Err(vec![context.at_value(Severity::Error, path, message)])
@@ -662,7 +661,7 @@ impl Checker<'_> {
 
     fn not_blank(&mut self, path: KeyPath, text: &str) {
         if text.trim().is_empty() {
-            self.error(path, "빈 값이다");
+            self.error(path, "빈 값입니다");
         }
     }
 
@@ -670,9 +669,12 @@ impl Checker<'_> {
         for (i, line) in lines.iter().enumerate() {
             let at = path.index(i);
             if line.trim().is_empty() {
-                self.error(at, "빈 줄이다");
+                self.error(at, "빈 줄입니다");
             } else if line.chars().count() > limits::RULE_CHARS {
-                self.error(at, format!("규칙 줄 하나는 {}자까지다", limits::RULE_CHARS));
+                self.error(
+                    at,
+                    format!("규칙 줄 하나는 {}자까지입니다", limits::RULE_CHARS),
+                );
             }
         }
     }
@@ -693,7 +695,7 @@ impl Checker<'_> {
     /// 글자 수 한도. 값은 진단에 싣지 않는다(키 경로와 한도만).
     fn max_chars(&mut self, path: KeyPath, text: &str, limit: usize) {
         if text.chars().count() > limit {
-            self.error(path, format!("{limit}자까지다"));
+            self.error(path, format!("{limit}자까지입니다"));
         }
     }
 
@@ -719,14 +721,14 @@ impl Checker<'_> {
             self.max_chars(at.key("match"), &r.pattern, limits::REPLACEMENT_CHARS);
             self.max_chars(at.key("to"), &r.to, limits::REPLACEMENT_CHARS);
             if r.pattern.trim().is_empty() {
-                self.error(at.key("match"), "빈 값이다");
+                self.error(at.key("match"), "빈 값입니다");
             } else if r.regex
                 && let Err(error) = Regex::new(&r.pattern)
             {
                 // 패턴은 팩 내용이라 그대로 보여도 된다(사람이 고칠 곳).
                 self.error(
                     at.key("match"),
-                    format!("정규식을 컴파일하지 못했다: {error}"),
+                    format!("정규식을 컴파일하지 못했습니다: {error}"),
                 );
             }
         }
@@ -753,18 +755,18 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
     if !LANGUAGE_CODE.is_match(&pack.id) {
         c.error(
             root.key("id"),
-            "BCP 47 언어 코드(`ko`, `en`, `pt-BR` …)여야 한다",
+            "BCP 47 언어 코드(`ko`, `en`, `pt-BR` …)여야 합니다",
         );
     }
     if pack.revision == 0 {
-        c.error(root.key("revision"), "1부터 센다");
+        c.error(root.key("revision"), "1부터 셉니다");
     }
     c.not_blank(root.key("name").key("ko"), &pack.name.ko);
     c.not_blank(root.key("name").key("en"), &pack.name.en);
     c.not_blank(root.key("name").key("native"), &pack.name.native);
     c.not_blank(root.key("license"), &pack.license);
     if pack.authors.is_empty() {
-        c.error(root.key("authors"), "한 사람 이상 적는다");
+        c.error(root.key("authors"), "한 사람 이상 입력하세요");
     }
     for (i, author) in pack.authors.iter().enumerate() {
         c.not_blank(root.key("authors").index(i), author);
@@ -774,7 +776,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         if entry.revision == 0 || entry.revision > pack.revision {
             c.error(
                 at.key("revision"),
-                format!("1 이상 `revision`({}) 이하여야 한다", pack.revision),
+                format!("1 이상 `revision`({}) 이하여야 합니다", pack.revision),
             );
         }
         c.not_blank(at.key("note"), &entry.note);
@@ -782,7 +784,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
     if !pack.changelog.iter().any(|e| e.revision == pack.revision) {
         c.error(
             root.key("changelog"),
-            format!("지금 판(revision {})의 줄이 없다", pack.revision),
+            format!("현재 버전(revision {})의 줄이 없습니다", pack.revision),
         );
     }
     c.not_blank(root.key("stt").key("language"), &pack.stt.language);
@@ -793,9 +795,9 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
     for code in pack.mixed.keys() {
         let at = root.key("mixed").key(code.as_str());
         if !LANGUAGE_CODE.is_match(code) {
-            c.key_error(at, "혼용 언어 칸의 키는 BCP 47 언어 코드여야 한다");
+            c.key_error(at, "혼용 언어 칸의 키는 BCP 47 언어 코드여야 합니다");
         } else if *code == pack.id {
-            c.key_error(at, "혼용 언어가 주 언어와 같다");
+            c.key_error(at, "혼용 언어가 주 언어와 같습니다");
         }
     }
 
@@ -828,7 +830,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
             let at = path.key("dictionary").key("vocabulary").index(i);
             match terms.get(term.as_str()) {
                 Some(first) => {
-                    let message = format!("같은 용어가 `{first}` 에도 있다");
+                    let message = format!("같은 용어가 `{first}`에도 있습니다");
                     c.error(at, message);
                 }
                 None => {
@@ -844,7 +846,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
                 .key("match");
             match matches.get(r.pattern.as_str()) {
                 Some(first) => {
-                    let message = format!("같은 `match` 가 `{first}` 에도 있다");
+                    let message = format!("같은 `match`가 `{first}`에도 있습니다");
                     c.error(at, message);
                 }
                 None => {
@@ -859,7 +861,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("dictionary").key("vocabulary"),
             format!(
-                "용어는 팩 전체(바탕 + 혼용 칸)에서 {}개까지다(지금 {vocabulary}개). 용어는 STT 요청과 정리 프롬프트에 매번 실린다",
+                "용어는 팩 전체(바탕 + 혼용 칸)에서 {}개까지입니다(지금 {vocabulary}개). 용어는 STT 요청과 정리 프롬프트에 매번 실립니다",
                 limits::VOCABULARY
             ),
         );
@@ -868,7 +870,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("dictionary").key("replacements"),
             format!(
-                "치환은 팩 전체에서 {}개까지다(지금 {replacements}개)",
+                "치환은 팩 전체에서 {}개까지입니다(지금 {replacements}개)",
                 limits::REPLACEMENTS
             ),
         );
@@ -877,7 +879,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("prompt").key("rules"),
             format!(
-                "프롬프트 규칙 줄은 팩 전체에서 {}개까지다(지금 {rules}개)",
+                "프롬프트 규칙 줄은 팩 전체에서 {}개까지입니다(지금 {rules}개)",
                 limits::RULES
             ),
         );
@@ -887,7 +889,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
             c.error(
                 root.key("prompt").key("style_rules").key(style),
                 format!(
-                    "스타일 뒤 줄은 스타일마다 팩 전체에서 {}개까지다(지금 {n}개)",
+                    "스타일 뒤 줄은 스타일마다 팩 전체에서 {}개까지입니다(지금 {n}개)",
                     limits::RULES
                 ),
             );
@@ -897,7 +899,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
         c.error(
             root.key("prompt").key("examples").key("common"),
             format!(
-                "고정 예시는 팩 전체에서 {}개까지다(지금 {common}개)",
+                "고정 예시는 팩 전체에서 {}개까지입니다(지금 {common}개)",
                 limits::COMMON_EXAMPLES
             ),
         );
@@ -907,7 +909,7 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
             c.error(
                 root.key("prompt").key("examples").key(style),
                 format!(
-                    "스타일 예시는 스타일마다 팩 전체에서 {}개까지다(지금 {n}개)",
+                    "스타일 예시는 스타일마다 팩 전체에서 {}개까지입니다(지금 {n}개)",
                     limits::STYLE_EXAMPLES
                 ),
             );

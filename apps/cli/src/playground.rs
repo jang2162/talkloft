@@ -187,7 +187,7 @@ impl CompareArgs {
 }
 
 fn parse_from(text: &str) -> Result<ReplayFrom, String> {
-    ReplayFrom::parse(text).ok_or_else(|| format!("`{text}`: stt, replace, llm 중 하나다"))
+    ReplayFrom::parse(text).ok_or_else(|| format!("`{text}`: stt, replace, llm 중 하나입니다"))
 }
 
 fn finish(command: &str, result: Result<()>) -> ExitCode {
@@ -313,7 +313,7 @@ fn layer_summary(layer: &serde_json::Value) -> String {
             .map(|t| format!("{}자", t.chars().count()))
     };
     match layer["layer"].as_str().unwrap_or_default() {
-        "base_template" => format!("판 {}", layer["version"].as_str().unwrap_or("-")),
+        "base_template" => format!("버전 {}", layer["version"].as_str().unwrap_or("-")),
         "language" => {
             let pack = &layer["pack"];
             let mixed: Vec<&str> = pack["mixed"]
@@ -370,13 +370,13 @@ fn replay(args: ReplayArgs) -> Result<()> {
     for id in &args.ids {
         let parsed: UtteranceId = id
             .parse()
-            .map_err(|e| anyhow!("발화 ID `{id}` 가 ULID 가 아니다: {e}"))?;
+            .map_err(|e| anyhow!("발화 ID `{id}`가 ULID가 아닙니다: {e}"))?;
         ids.push(parsed);
     }
     let rules = match &args.rules_file {
         Some(path) => Some(
             std::fs::read_to_string(path)
-                .with_context(|| format!("`{}` 를 읽을 수 없다", path.display()))?,
+                .with_context(|| format!("`{}`를 읽을 수 없습니다", path.display()))?,
         ),
         None => None,
     };
@@ -409,12 +409,12 @@ fn compare(args: CompareArgs) -> Result<()> {
 /// 변형 YAML. 이름이 없으면 파일 이름에서 확장자를 뺀 것이다.
 fn read_variant(path: &Path) -> Result<Variant> {
     let text = std::fs::read_to_string(path)
-        .with_context(|| format!("변형 파일 `{}` 를 읽을 수 없다", path.display()))?;
+        .with_context(|| format!("변형 파일 `{}`를 읽을 수 없습니다", path.display()))?;
     // 오류는 설정 YAML 과 같은 진단(`파일:줄:열: error: 키 경로: 문구`)이다.
     let mut variant: Variant =
         talkloft_config::read_yaml_typed(path, &text).map_err(|diagnostics| {
             let lines: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
-            anyhow!("변형 파일을 읽을 수 없다:\n{}", lines.join("\n"))
+            anyhow!("변형 파일을 읽을 수 없습니다:\n{}", lines.join("\n"))
         })?;
     if variant.name.is_none() {
         variant.name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
@@ -439,7 +439,7 @@ fn experiment(
         options.yes,
         |estimated, limit| {
             anyhow!(
-                "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. 트레이스나 변형을 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
+                "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘습니다. 트레이스나 변형을 줄이거나, 비용을 확인했으면 `--yes`를 붙여 다시 실행하세요"
             )
         },
     )?;
@@ -495,7 +495,7 @@ pub(crate) fn run_experiment(
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("비동기 런타임을 만들 수 없다")?;
+        .context("비동기 런타임을 만들 수 없습니다")?;
     // 확인 검사는 core 의 실행 안에 있다 — 껍데기마다 따로 두면 빠뜨린 껍데기가 확인 없이 돈다.
     let report = runtime
         .block_on(experiment.run_with_stt(
@@ -523,11 +523,11 @@ pub(crate) fn read_settings(data_dir: &Path) -> Result<Arc<ConfigSet>> {
     match read_for_cli(&path, Platform::current()) {
         CliSettings::Loaded(loaded) => Ok(loaded.set),
         CliSettings::Missing => bail!(
-            "{}: 설정 DB가 없다. 설정 DB는 앱이 처음 뜰 때 만든다(다른 데이터 폴더면 `--data-dir`)",
+            "{}: 설정 DB가 없습니다. 설정 DB는 앱이 처음 뜰 때 만듭니다(다른 데이터 폴더면 `--data-dir`)",
             path.display()
         ),
         CliSettings::Unreadable(unreadable) => bail!(
-            "{}: {unreadable}\n설정 DB를 읽지 못했다. 앱의 「설정을 읽지 못함」 화면에서 초기화하거나 YAML 을 가져온다",
+            "{}: {unreadable}\n설정 DB를 읽지 못했습니다. 앱의 ‘설정을 읽지 못함’ 화면에서 초기화하거나 YAML을 가져오세요",
             path.display()
         ),
     }
@@ -563,7 +563,7 @@ fn render_report(report: &RunReport) -> String {
     }
     if report.results.is_empty() {
         w!(out, "");
-        w!(out, "조건에 맞는 발화가 없다.");
+        w!(out, "조건에 맞는 받아쓰기가 없습니다.");
         return out;
     }
     if report.kind == ExperimentKind::Compare {
@@ -594,7 +594,7 @@ fn render_report(report: &RunReport) -> String {
             current = Some(r.subject());
             w!(out, "");
             let profile = match (&r.profile_id, r.profile_missing) {
-                (_, true) => "프로필 없음(기록의 프로필이 지금 설정에 없다)".to_owned(),
+                (_, true) => "프로필 없음(기록의 프로필이 현재 설정에 없습니다)".to_owned(),
                 (Some(p), false) => p.clone(),
                 (None, false) => "프로필 없음".to_owned(),
             };

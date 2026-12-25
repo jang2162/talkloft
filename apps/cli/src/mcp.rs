@@ -104,7 +104,7 @@ fn done(result: anyhow::Result<Value>) -> BackendResult {
 /// 예상 호출 수가 한도를 넘었다. core 가 제공자를 하나도 부르지 않고 거부했다.
 fn too_many_calls(estimated: u64, limit: u64) -> anyhow::Error {
     anyhow!(
-        "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다(아무것도 부르지 않았다). 트레이스나 변형을 줄이거나, 사용자에게 비용을 확인받은 뒤 `confirm_calls: true` 로 다시 부른다"
+        "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘습니다(아무것도 부르지 않았습니다). 트레이스나 변형을 줄이거나, 사용자에게 비용을 확인받은 뒤 `confirm_calls: true`로 다시 호출하세요"
     )
 }
 

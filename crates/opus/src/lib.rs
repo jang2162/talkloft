@@ -56,26 +56,26 @@ impl fmt::Display for Kbps {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum OpusError {
-    #[error("Opus 비트율은 6..=510 kbps 여야 한다({0} kbps)")]
+    #[error("Opus 비트율은 6..=510 kbps여야 합니다({0} kbps)")]
     Bitrate(u32),
     #[error("Opus 인코더: {0}")]
     Encoder(&'static str),
     /// 본문이 길이 칸이나 패킷 중간에서 끊겼다. `offset` 은 그 항목이 시작한 바이트 위치다.
-    #[error("Opus 본문이 {offset} 바이트에서 끊겼다")]
+    #[error("Opus 본문이 {offset} 바이트에서 끊겼습니다")]
     Truncated { offset: usize },
     /// 길이 0 이거나 패킷 상한을 넘는 길이 칸.
-    #[error("Opus 본문 {offset} 바이트의 패킷 길이 {len} 이 틀리다")]
+    #[error("Opus 본문 {offset} 바이트의 패킷 길이 {len}이 틀립니다")]
     PacketLength { offset: usize, len: usize },
-    #[error("Opus 본문 {offset} 바이트의 패킷을 풀지 못했다: {message}")]
+    #[error("Opus 본문 {offset} 바이트의 패킷을 풀지 못했습니다: {message}")]
     Decoder {
         offset: usize,
         message: &'static str,
     },
     /// 20 ms 프레임 하나가 아닌 패킷(이 틀은 20 ms 프레임만 싣는다).
-    #[error("Opus 본문 {offset} 바이트의 패킷이 20 ms 프레임 하나가 아니다({samples} 샘플)")]
+    #[error("Opus 본문 {offset} 바이트의 패킷이 20 ms 프레임 하나가 아닙니다({samples} 샘플)")]
     FrameSize { offset: usize, samples: usize },
     /// 풀어낸 PCM 이 부른 쪽이 정한 상한을 넘는다. 작은 본문이 큰 PCM 으로 부풀어 메모리를 채우지 못하게 한다.
-    #[error("Opus 본문을 풀면 {limit} 샘플을 넘는다")]
+    #[error("Opus 본문을 풀면 {limit} 샘플을 넘습니다")]
     TooLong { limit: usize },
 }
 
@@ -98,7 +98,7 @@ pub fn encode(pcm: &[f32], kbps: Kbps) -> Result<Vec<u8>, OpusError> {
             .encode(&frame, FRAME_SAMPLES, &mut packet)
             .map_err(OpusError::Encoder)?;
         if len == 0 || len > MAX_PACKET_BYTES {
-            return Err(OpusError::Encoder("패킷 길이가 틀리다"));
+            return Err(OpusError::Encoder("패킷 길이가 틀립니다"));
         }
         body.extend_from_slice(&(len as u16).to_be_bytes());
         body.extend_from_slice(&packet[..len]);

@@ -30,7 +30,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
             problems.push(problem(
                 "settings_document",
                 KeyPath::root().key(row.name.clone()),
-                "이 판이 모르는 문서 몫이다",
+                "이 버전에서 알 수 없는 문서 항목입니다",
             ));
             continue;
         };
@@ -41,7 +41,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
                 _ => problems.push(problem(
                     part.name(),
                     KeyPath::root(),
-                    "저장된 값이 JSON 문자열이 아니다",
+                    "저장된 값이 JSON 문자열이 아닙니다",
                 )),
             },
             _ => match document(body) {
@@ -109,7 +109,7 @@ fn document(body: &str) -> Option<Document> {
 
 // serde_json 의 오류 문구는 값 조각을 옮길 수 있어 싣지 않는다(config.md 「검증과 오류 위치」 마지막 항목).
 fn not_a_map(file: &str, path: KeyPath) -> Diagnostic {
-    problem(file, path, "저장된 값이 JSON 맵이 아니다")
+    problem(file, path, "저장된 값이 JSON 맵이 아닙니다")
 }
 
 fn problem(file: &str, path: KeyPath, message: &str) -> Diagnostic {

@@ -53,7 +53,7 @@ fn status_before_connecting_says_so_and_now_sends_nothing() {
 
     let text = home.talkloft(&["status"]);
     assert!(
-        String::from_utf8_lossy(&text.stdout).contains("연결하지 않았다"),
+        String::from_utf8_lossy(&text.stdout).contains("연결하지 않았습니다"),
         "{text:?}"
     );
 
@@ -101,7 +101,7 @@ fn status_after_connecting_reads_the_settings_db_only() {
     }
     let text = home.talkloft(&["status"]);
     assert!(
-        String::from_utf8_lossy(&text.stdout).contains("보안 저장소를 읽지 않는다"),
+        String::from_utf8_lossy(&text.stdout).contains("보안 저장소를 읽지 않습니다"),
         "{text:?}"
     );
 }

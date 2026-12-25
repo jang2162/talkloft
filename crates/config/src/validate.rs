@@ -88,13 +88,13 @@ pub(crate) fn config(
         None => sink.error(
             stt.key("default"),
             format!(
-                "STT 제공자 `{}`가 `stt.providers`에 없다",
+                "STT 제공자 `{}`가 `stt.providers`에 없습니다",
                 config.stt.default
             ),
         ),
         Some(provider) if provider.kind != SttProviderType::TranscribeCpp => sink.error(
             stt.key("default"),
-            "`stt.default`는 이 기기 모델(`transcribe_cpp`) 제공자여야 한다. 원격 서버는 `stt.remote`와 `stt.mode`로 쓴다",
+            "`stt.default`는 이 기기 모델(`transcribe_cpp`) 제공자여야 합니다. 원격 서버는 `stt.remote`와 `stt.mode`로 지정하세요",
         ),
         Some(_) => {}
     }
@@ -105,7 +105,7 @@ pub(crate) fn config(
                 if provider.model.is_some() == provider.model_path.is_some() {
                     sink.error(
                         path.clone(),
-                        "`model`(카탈로그 ID)과 `model_path` 중 하나만 쓴다",
+                        "`model`(카탈로그 ID)과 `model_path` 중 하나만 사용하세요",
                     );
                 }
                 for (key, present) in [
@@ -117,7 +117,7 @@ pub(crate) fn config(
                         sink.error(
                             path.key(key),
                             format!(
-                                "`{key}`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자에만 쓴다"
+                                "`{key}`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자에만 사용합니다"
                             ),
                         );
                     }
@@ -127,13 +127,13 @@ pub(crate) fn config(
                 if provider.base_url.is_none() {
                     sink.error(
                         path.clone(),
-                        "`openai_compatible` STT 제공자에는 `base_url`이 필요하다",
+                        "`openai_compatible` STT 제공자에는 `base_url`이 필요합니다",
                     );
                 }
                 if provider.model.is_none() {
                     sink.error(
                         path.clone(),
-                        "`openai_compatible` STT 제공자에는 `model`(서버의 모델 이름)이 필요하다",
+                        "`openai_compatible` STT 제공자에는 `model`(서버의 모델 이름)이 필요합니다",
                     );
                 }
             }
@@ -142,7 +142,7 @@ pub(crate) fn config(
                     sink.error(
                         path.clone(),
                         format!(
-                            "`{}` STT 제공자에는 `api_key`(`keychain:` 또는 `env:` 참조)가 필요하다",
+                            "`{}` STT 제공자에는 `api_key`(`keychain:` 또는 `env:` 참조)가 필요합니다",
                             provider.kind.as_str()
                         ),
                     );
@@ -158,7 +158,9 @@ pub(crate) fn config(
                 if present {
                     sink.error(
                         path.key(key),
-                        format!("`{key}`는 이 기기 모델(`transcribe_cpp`) STT 제공자에만 쓴다"),
+                        format!(
+                            "`{key}`는 이 기기 모델(`transcribe_cpp`) STT 제공자에만 사용합니다"
+                        ),
                     );
                 }
             }
@@ -167,13 +169,13 @@ pub(crate) fn config(
         if !provider.kind.is_cloud() && provider.language.is_some() {
             sink.error(
                 path.key("language"),
-                "`language`는 클라우드(`deepgram`·`elevenlabs`) STT 제공자에만 쓴다. 요청 언어는 `stt.language`다",
+                "`language`는 클라우드(`deepgram`·`elevenlabs`) STT 제공자에만 사용합니다. 요청 언어는 `stt.language`입니다",
             );
         }
         if provider.kind != SttProviderType::Elevenlabs && provider.zero_retention.is_some() {
             sink.error(
                 path.key("zero_retention"),
-                "`zero_retention`은 `elevenlabs` STT 제공자에만 쓴다",
+                "`zero_retention`은 `elevenlabs` STT 제공자에만 사용합니다",
             );
         }
         // 상대 경로는 어디를 기준으로 읽느냐(앱·CLI의 작업 폴더, 가져온 파일의 자리)에 따라 다른 파일을 가리킨다(D-27).
@@ -182,13 +184,13 @@ pub(crate) fn config(
         {
             sink.error(
                 path.key("model_path"),
-                "`model_path`는 절대 경로여야 한다. 가져오는 YAML에서는 맨 앞의 `~`를 홈 폴더로 펼친다",
+                "`model_path`는 절대 경로여야 합니다. 가져오는 YAML에서는 맨 앞의 `~`를 홈 폴더로 펼칩니다",
             );
         }
         if provider.timeout_ms == Some(0) {
             sink.error(
                 path.key("timeout_ms"),
-                "`timeout_ms`는 1 이상이어야 한다(생략하면 기본값)",
+                "`timeout_ms`는 1 이상이어야 합니다(생략하면 기본값)",
             );
         }
     }
@@ -196,11 +198,11 @@ pub(crate) fn config(
         match config.stt.providers.get(remote) {
             None => sink.error(
                 stt.key("remote"),
-                format!("STT 제공자 `{remote}`가 `stt.providers`에 없다"),
+                format!("STT 제공자 `{remote}`가 `stt.providers`에 없습니다"),
             ),
             Some(provider) if !provider.kind.is_remote() => sink.error(
                 stt.key("remote"),
-                "`stt.remote`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자여야 한다",
+                "`stt.remote`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자여야 합니다",
             ),
             Some(_) => {}
         }
@@ -221,27 +223,27 @@ pub(crate) fn config(
         if id == RAW_PROVIDER {
             sink.error_at_key(
                 path.clone(),
-                "`raw`는 체인 끝에 자동으로 붙는 원문 폴백의 이름이라 제공자 ID로 쓸 수 없다",
+                "`raw`는 체인 끝에 자동으로 붙는 원문 폴백의 이름이라 제공자 ID로 쓸 수 없습니다",
             );
         }
         if provider.kind == LlmProviderType::OpenaiCompatible && provider.base_url.is_none() {
             sink.error(
                 path.clone(),
-                "`openai_compatible` 제공자에는 `base_url`이 필요하다",
+                "`openai_compatible` 제공자에는 `base_url`이 필요합니다",
             );
         }
         // 다른 종류의 칸은 제공자가 읽지 않아 보내지 않는다. 설정한 값이 조용히 무시되지 않게 알린다.
         if provider.kind != LlmProviderType::Anthropic && provider.effort.is_some() {
             sink.error(
                 path.key("effort"),
-                "`effort`는 `anthropic` 제공자에만 쓴다. `openai_compatible`은 `reasoning_effort`를 쓴다",
+                "`effort`는 `anthropic` 제공자에만 사용합니다. `openai_compatible`은 `reasoning_effort`를 사용합니다",
             );
         }
         if provider.kind != LlmProviderType::OpenaiCompatible && provider.reasoning_effort.is_some()
         {
             sink.error(
                 path.key("reasoning_effort"),
-                "`reasoning_effort`는 `openai_compatible` 제공자에만 쓴다. `anthropic`은 `effort`를 쓴다",
+                "`reasoning_effort`는 `openai_compatible` 제공자에만 사용합니다. `anthropic`은 `effort`를 사용합니다",
             );
         }
     }
@@ -252,7 +254,7 @@ pub(crate) fn config(
         if !(1..=MAX_EDIT_TIMEOUT_MS).contains(&value) {
             sink.error(
                 llm.key(key),
-                format!("`{key}`는 1 이상 {MAX_EDIT_TIMEOUT_MS} 이하여야 한다"),
+                format!("`{key}`는 1 이상 {MAX_EDIT_TIMEOUT_MS} 이하여야 합니다"),
             );
         }
     }
@@ -269,7 +271,7 @@ pub(crate) fn config(
     if config.stats.typing_cpm == 0 {
         sink.error_at_key(
             root().key("stats").key("typing_cpm"),
-            "`typing_cpm`(분당 글자 수)은 1 이상이어야 한다",
+            "`typing_cpm`(분당 글자 수)은 1 이상이어야 합니다",
         );
     }
     for (id, price) in &config.stats.prices {
@@ -280,7 +282,7 @@ pub(crate) fn config(
             if !value.is_finite() || value < 0.0 {
                 sink.error_at_key(
                     root().key("stats").key("prices").key(id.clone()).key(field),
-                    format!("`{field}` 는 0 이상의 수여야 한다"),
+                    format!("`{field}`는 0 이상의 수여야 합니다"),
                 );
             }
         }
@@ -289,7 +291,7 @@ pub(crate) fn config(
         if !config.llm.providers.contains_key(id) {
             sink.warn_at_key(
                 root().key("stats").key("prices").key(id.clone()),
-                format!("LLM 제공자 `{id}`가 `llm.providers`에 없어 이 단가는 쓰이지 않는다"),
+                format!("LLM 제공자 `{id}`가 `llm.providers`에 없어 이 단가는 쓰이지 않습니다"),
             );
         }
     }
@@ -305,7 +307,7 @@ pub(crate) fn config(
         ("max_chunk_ms", config.vad.max_chunk_ms),
     ] {
         if value == 0 {
-            sink.error(vad.key(key), "1 이상이어야 한다");
+            sink.error(vad.key(key), "1 이상이어야 합니다");
         }
     }
 
@@ -315,7 +317,7 @@ pub(crate) fn config(
         // 앱(runtime)은 읽지 못하는 값을 꺼진 것으로 본다. 설정 전체를 거부할 일은 아니라 경고다.
         sink.warn(
             root().key("logging").key("content_debug_until"),
-            "RFC 3339 시각(예: 2026-10-14T15:00:00+09:00)으로 읽을 수 없어 내용 디버그 모드는 꺼진 것으로 본다",
+            "RFC 3339 시각(예: 2026-10-14T15:00:00+09:00)으로 읽을 수 없어 내용 디버그 모드는 꺼진 것으로 처리합니다",
         );
     }
 }
@@ -377,11 +379,11 @@ fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
     match &pipeline.relay {
         None if pipeline.mode == PipelineMode::Integrated => sink.error(
             path.key("mode"),
-            "`integrated` 방식은 `pipeline.relay`(쓸 릴레이 ID)가 필요하다",
+            "`integrated` 방식은 `pipeline.relay`(쓸 릴레이 ID)가 필요합니다",
         ),
         Some(id) if !pipeline.relays.contains_key(id) => sink.error(
             path.key("relay"),
-            format!("릴레이 `{id}`가 `pipeline.relays`에 없다"),
+            format!("릴레이 `{id}`가 `pipeline.relays`에 없습니다"),
         ),
         _ => {}
     }
@@ -398,7 +400,7 @@ fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
             sink.error(
                 at.key("token"),
                 format!(
-                    "릴레이 토큰은 `keychain:` 참조만 쓴다(화면이 만드는 이름은 `keychain:{RELAY_SECRET_PREFIX}{id}`)"
+                    "릴레이 토큰은 `keychain:` 참조만 사용합니다(화면이 만드는 이름은 `keychain:{RELAY_SECRET_PREFIX}{id}`)"
                 ),
             );
         }
@@ -415,13 +417,13 @@ fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
             {
                 sink.error(
                     at.key(key),
-                    format!("`{key}`는 {max} 이하여야 한다(생략하면 기본값)"),
+                    format!("`{key}`는 {max} 이하여야 합니다(생략하면 기본값)"),
                 );
             }
             if value == Some(0) {
                 sink.error(
                     at.key(key),
-                    format!("`{key}`는 1 이상이어야 한다(생략하면 기본값)"),
+                    format!("`{key}`는 1 이상이어야 합니다(생략하면 기본값)"),
                 );
             }
         }
@@ -431,7 +433,7 @@ fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
             sink.error(
                 at.key("opus_kbps"),
                 format!(
-                    "`opus_kbps`는 {}~{} 사이여야 한다(생략하면 기본값)",
+                    "`opus_kbps`는 {}~{} 사이여야 합니다(생략하면 기본값)",
                     OPUS_KBPS_RANGE.start(),
                     OPUS_KBPS_RANGE.end()
                 ),
@@ -456,14 +458,14 @@ fn stt_mode_problem(
     }
     if remote.is_none() {
         return platform.has_local_stt().then(|| format!(
-            "`{}` 방식은 원격 STT 제공자를 쓴다. `stt.remote`(또는 프로필 `stt.remote`)에 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 제공자를 적는다",
+            "`{}` 방식은 원격 STT 제공자를 사용합니다. `stt.remote`(또는 프로필 `stt.remote`)에 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 제공자를 지정하세요",
             mode.as_str()
         ));
     }
     let route = stt.route_name_with(mode, remote, local);
     (mode == SttMode::RemoteFirst && stt.providers.contains_key(&route)).then(|| {
         format!(
-            "원격 경로 이름 `{route}`가 같은 이름의 STT 제공자와 겹친다. 그 제공자의 ID를 바꾼다"
+            "원격 경로 이름 `{route}`가 같은 이름의 STT 제공자와 겹칩니다. 그 제공자의 ID를 변경하세요"
         )
     })
 }
@@ -485,13 +487,16 @@ fn check_chain(sink: &mut Sink<'_>, path: &KeyPath, chain: &[String], defined: &
     for (i, id) in chain.iter().enumerate() {
         let item = path.index(i);
         if id == RAW_PROVIDER {
-            sink.error(item, "`raw`는 체인 끝에 자동으로 붙으므로 적지 않는다");
+            sink.error(item, "`raw`는 체인 끝에 자동으로 붙으므로 적지 않습니다");
         } else if !defined.contains(id) {
-            sink.error(item, format!("LLM 제공자 `{id}`가 `llm.providers`에 없다"));
+            sink.error(
+                item,
+                format!("LLM 제공자 `{id}`가 `llm.providers`에 없습니다"),
+            );
         } else if !seen.insert(id) {
             sink.warn(
                 item,
-                format!("`{id}`가 체인에 두 번 나온다. 두 번째는 시도하지 않는다"),
+                format!("`{id}`가 체인에 두 번 나옵니다. 두 번째는 시도하지 않습니다"),
             );
         }
     }
@@ -525,13 +530,13 @@ fn report_collision(
             Overlap::Same => (
                 Severity::Error,
                 format!(
-                    "{file}의 `{path}`와 함께 눌리는 단축키다. 단축키는 서로 겹치면 안 된다(좌우를 쓰지 않은 수정 키는 왼쪽·오른쪽 키에 모두 맞는다)"
+                    "{file}의 `{path}`와 함께 눌리는 단축키입니다. 단축키는 서로 겹치면 안 됩니다(좌우를 쓰지 않은 수정 키는 왼쪽·오른쪽 키에 모두 맞습니다)"
                 ),
             ),
             Overlap::Prefix => (
                 Severity::Warning,
                 format!(
-                    "{file}의 `{path}`와 수정 키가 겹친다. 수정 키만 쓴 쪽은 다른 쪽을 누르는 도중에 먼저 눌린다"
+                    "{file}의 `{path}`와 수정 키가 겹칩니다. 수정 키만 쓴 쪽은 다른 쪽을 누르는 도중에 먼저 눌립니다"
                 ),
             ),
         };
@@ -578,7 +583,7 @@ fn yielded_hotkeys(set: &ConfigSet, context: &FileContext, out: &mut Vec<Diagnos
             ..context.at_value(
                 Severity::Warning,
                 root().key("hotkeys").key(name),
-                format!("`{keys}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않는다"),
+                format!("`{keys}`는 {winner}와 함께 눌려 이 단축키는 쓰지 않습니다"),
             )
         });
     };
@@ -616,12 +621,12 @@ pub(crate) fn profiles(
     for (i, profile) in file.profiles.iter().enumerate() {
         let path = root().key("profiles").index(i);
         if profile.id.trim().is_empty() {
-            sink.error(path.key("id"), "프로필 `id`가 비었다");
+            sink.error(path.key("id"), "프로필 `id`가 비었습니다");
         } else if !ids.insert(profile.id.as_str()) {
             sink.error(
                 path.key("id"),
                 format!(
-                    "프로필 `id` `{}`가 이미 있다. `id`는 기록과 동기화의 키라 겹치면 안 된다",
+                    "프로필 `id` `{}`가 이미 있습니다. `id`는 기록과 동기화의 키라 겹치면 안 됩니다",
                     profile.id
                 ),
             );
@@ -638,7 +643,7 @@ pub(crate) fn profiles(
             if let Some(problem) = regex_problem(pattern) {
                 sink.error(
                     path.key("match").key("window_title").index(j),
-                    format!("정규식으로 읽을 수 없다: {problem}"),
+                    format!("정규식으로 읽을 수 없습니다: {problem}"),
                 );
             }
         }
@@ -660,7 +665,7 @@ pub(crate) fn profiles(
         {
             sink.error(
                 path.key("display").key("color"),
-                "색은 `#rrggbb` 또는 `#rgb` 형식이어야 한다",
+                "색은 `#rrggbb` 또는 `#rgb` 형식이어야 합니다",
             );
         }
     }
@@ -669,7 +674,7 @@ pub(crate) fn profiles(
     {
         sink.error(
             root().key("default"),
-            format!("기본 프로필 `{default}`가 `profiles`에 없다"),
+            format!("기본 프로필 `{default}`가 `profiles`에 없습니다"),
         );
     }
 }
@@ -687,7 +692,7 @@ fn paste_keys_problem(keys: &str) -> Option<String> {
             || (key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric()))
     });
     (!sendable || chord.has_fn()).then(|| {
-        "붙여넣기 키는 글자·숫자·`space`(Windows는 `insert`도) 하나와 수정 키(`fn` 제외)의 조합만 쓴다".to_owned()
+        "붙여넣기 키는 글자·숫자·`space`(Windows는 `insert`도) 하나와 수정 키(`fn` 제외)의 조합만 사용합니다".to_owned()
     })
 }
 
@@ -698,7 +703,7 @@ fn android_packages(sink: &mut Sink<'_>, path: &KeyPath, names: &[String]) {
         if !is_android_package(name) {
             sink.error(
                 path.index(i),
-                "Android 패키지 이름은 `com.example.app` 꼴이어야 한다(점으로 나뉜 두 마디 이상, 마디는 영문자로 시작하고 영문자·숫자·`_` 만)",
+                "Android 패키지 이름은 `com.example.app` 형식이어야 합니다(점으로 나뉜 두 마디 이상, 마디는 영문자로 시작하고 영문자·숫자·`_`만)",
             );
         }
     }
@@ -758,7 +763,10 @@ pub(crate) fn dictionary(
     let mut words = HashSet::new();
     for (i, word) in dict.vocabulary.iter().enumerate() {
         if !words.insert(word.as_str()) {
-            sink.warn(root().key("vocabulary").index(i), "같은 용어가 이미 있다");
+            sink.warn(
+                root().key("vocabulary").index(i),
+                "같은 용어가 이미 있습니다",
+            );
         }
     }
     let mut patterns = HashSet::new();
@@ -766,13 +774,13 @@ pub(crate) fn dictionary(
     for (i, rule) in dict.replacements.iter().enumerate() {
         let path = root().key("replacements").index(i).key("match");
         if rule.pattern.is_empty() {
-            sink.error(path, "`match`가 비었다");
+            sink.error(path, "`match`가 비었습니다");
             continue;
         }
         if !patterns.insert(rule.pattern.as_str()) {
             sink.warn(
                 path,
-                "같은 `match`의 규칙이 이미 있다. 앞의 규칙만 쓰고 이 규칙은 건너뛴다",
+                "같은 `match`의 규칙이 이미 있습니다. 앞의 규칙만 쓰고 이 규칙은 건너뜁니다",
             );
             dropped.insert(i);
             continue;
@@ -782,7 +790,7 @@ pub(crate) fn dictionary(
         {
             sink.warn(
                 path,
-                format!("정규식으로 읽을 수 없어 이 규칙은 건너뛴다: {problem}"),
+                format!("정규식으로 읽을 수 없어 이 규칙은 건너뜁니다: {problem}"),
             );
             dropped.insert(i);
         }
@@ -822,12 +830,12 @@ fn language_problems(
     if mixed.len() > MAX_MIXED {
         problems.push((
             LanguageKey::Mixed(None),
-            format!("혼용 언어는 {MAX_MIXED}개까지다"),
+            format!("혼용 언어는 {MAX_MIXED}개까지입니다"),
         ));
     }
     let pack = match primary {
         Some(id) if id.trim().is_empty() => {
-            problems.push((LanguageKey::Primary, "주 언어 팩이 비었다".to_owned()));
+            problems.push((LanguageKey::Primary, "주 언어 팩이 비었습니다".to_owned()));
             None
         }
         Some(id) => match packs::find(imported, id) {
@@ -840,7 +848,7 @@ fn language_problems(
                 problems.push((
                     LanguageKey::Primary,
                     format!(
-                        "언어 팩 `{id}` 이 이 기기에 없다. 이 기기의 팩: {}",
+                        "언어 팩 `{id}`이 이 기기에 없습니다. 이 기기의 팩: {}",
                         known.join(", ")
                     ),
                 ));
@@ -854,7 +862,7 @@ fn language_problems(
         if !seen.insert(code.as_str()) {
             problems.push((
                 LanguageKey::Mixed(Some(i)),
-                format!("혼용 언어 `{code}` 를 두 번 골랐다"),
+                format!("혼용 언어 `{code}`를 두 번 선택했습니다"),
             ));
         } else if let Some(pack) = pack
             && !pack.mixed.contains_key(code)
@@ -868,7 +876,7 @@ fn language_problems(
             problems.push((
                 LanguageKey::Mixed(Some(i)),
                 format!(
-                    "언어 팩 `{}` 에 혼용 언어 칸 `{code}` 가 없다. 고를 수 있는 혼용 언어: {available}",
+                    "언어 팩 `{}`에 혼용 언어 칸 `{code}`가 없습니다. 선택할 수 있는 혼용 언어: {available}",
                     pack.id
                 ),
             ));
@@ -896,13 +904,13 @@ pub(crate) fn styles(file: &StylesFile, context: &FileContext, out: &mut Vec<Dia
         if BUILTIN_STYLES.contains(&name.as_str()) {
             sink.error(
                 path,
-                format!("내장 스타일 `{name}`에는 규칙만 더한다. `base`를 쓰지 않는다"),
+                format!("내장 스타일 `{name}`에는 규칙만 더합니다. `base`를 쓰지 않습니다"),
             );
         } else if !BUILTIN_STYLES.contains(&base.as_str()) {
             sink.error(
                 path,
                 format!(
-                    "`base`는 내장 스타일({}) 중 하나여야 한다",
+                    "`base`는 내장 스타일({}) 중 하나여야 합니다",
                     BUILTIN_STYLES.join(", ")
                 ),
             );
@@ -916,9 +924,9 @@ pub(crate) fn examples(file: &ExamplesFile, context: &FileContext, out: &mut Vec
     for (i, example) in file.examples.iter().enumerate() {
         let path = root().key("examples").index(i).key("id");
         if example.id.trim().is_empty() {
-            sink.error(path, "예시 `id`가 비었다");
+            sink.error(path, "예시 `id`가 비었습니다");
         } else if !ids.insert(example.id.as_str()) {
-            sink.error(path, format!("예시 `id` `{}`가 이미 있다", example.id));
+            sink.error(path, format!("예시 `id` `{}`가 이미 있습니다", example.id));
         }
     }
 }
@@ -949,12 +957,12 @@ pub(crate) fn cross(
             match stt.providers.get(provider) {
                 None => sink.error(
                     path.key("stt").key("provider"),
-                    format!("STT 제공자 `{provider}`가 config.yaml의 `stt.providers`에 없다"),
+                    format!("STT 제공자 `{provider}`가 config.yaml의 `stt.providers`에 없습니다"),
                 ),
                 Some(definition) if definition.kind != SttProviderType::TranscribeCpp => sink
                     .error(
                         path.key("stt").key("provider"),
-                        "프로필 `stt.provider`는 이 기기 모델(`transcribe_cpp`) 제공자여야 한다. 원격 서버는 `stt.mode`로 쓴다",
+                        "프로필 `stt.provider`는 이 기기 모델(`transcribe_cpp`) 제공자여야 합니다. 원격 서버는 `stt.mode`로 지정하세요",
                     ),
                 Some(_) => {}
             }
@@ -963,11 +971,11 @@ pub(crate) fn cross(
             match stt.providers.get(remote) {
                 None => sink.error(
                     path.key("stt").key("remote"),
-                    format!("STT 제공자 `{remote}`가 config.yaml의 `stt.providers`에 없다"),
+                    format!("STT 제공자 `{remote}`가 config.yaml의 `stt.providers`에 없습니다"),
                 ),
                 Some(definition) if !definition.kind.is_remote() => sink.error(
                     path.key("stt").key("remote"),
-                    "프로필 `stt.remote`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자여야 한다",
+                    "프로필 `stt.remote`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자여야 합니다",
                 ),
                 Some(_) => {}
             }
@@ -1014,7 +1022,7 @@ pub(crate) fn cross(
                         sink.error(
                             language.key("primary"),
                             format!(
-                                "{message} — 사전의 `language.mixed` 를 물려받았다. 이 프로필에 `language.mixed` 를 적는다"
+                                "{message} — 사전의 `language.mixed`를 물려받았습니다. 이 프로필에 `language.mixed`를 지정하세요"
                             ),
                         );
                         continue;
@@ -1037,7 +1045,7 @@ pub(crate) fn cross(
             sink.error(
                 llm.key("style"),
                 format!(
-                    "스타일 `{style}`이 없다. 내장 스타일({})이나 prompts/styles.yaml에 정의한 이름을 쓴다",
+                    "스타일 `{style}`이 없습니다. 내장 스타일({})이나 prompts/styles.yaml에 정의한 이름을 사용하세요",
                     BUILTIN_STYLES.join(", ")
                 ),
             );
@@ -1052,7 +1060,7 @@ pub(crate) fn cross(
         if set.profiles.get(id).is_none() {
             sink.warn_at_key(
                 root().key("hotkeys").key("profiles").key(id.clone()),
-                format!("프로필 `{id}`가 profiles.yaml에 없어 이 덮어쓰기는 쓰이지 않는다"),
+                format!("프로필 `{id}`가 profiles.yaml에 없어 이 덮어쓰기는 쓰이지 않습니다"),
             );
         }
     }
@@ -1068,7 +1076,7 @@ pub(crate) fn cross(
         {
             sink.warn(
                 scope.key("style"),
-                format!("스타일 `{style}`이 없어 이 예시는 쓰이지 않는다"),
+                format!("스타일 `{style}`이 없어 이 예시는 쓰이지 않습니다"),
             );
         }
         if let Some(profile) = &example.scope.profile
@@ -1076,7 +1084,7 @@ pub(crate) fn cross(
         {
             sink.warn(
                 scope.key("profile"),
-                format!("프로필 `{profile}`이 없어 이 예시는 쓰이지 않는다"),
+                format!("프로필 `{profile}`이 없어 이 예시는 쓰이지 않습니다"),
             );
         }
     }

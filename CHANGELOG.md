@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The preview panel is now one text editor instead of a list of sentences.** Letters and Space type text, so the single-key shortcuts (**E**, **R**, **I**, **?**, and **1**–**9**), holding Space, **⌘E**, and moving between sentences are gone. Press **⌘1**–**⌘9** to clean up again with another profile. The marks on changed sentences and putting back one sentence are gone too.
 - The preview panel opens where the recording pill was, and the pill stays hidden while the panel is open.
 - If you start another dictation before the preview opens, the preview waits until that recording ends. Pressing Esc during that recording no longer discards the text that is waiting.
+- Korean text in the Mac app, the server admin console, the Android app, the command line, and server messages now uses one polite style and one word for each action. Some labels changed, such as **수정** for editing and **삭제** for deleting. English screens lost the same redundant sentences.
 - While the preview panel is open, the **Edit selected text** shortcut changes the part you selected in the panel.
 - Updating the server upgrades its database. You can still go back to 0.3.0 afterwards.
 - The server takes very large sync uploads one at a time and splits very large downloads into more pages. Ordinary sync is not affected.

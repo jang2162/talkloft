@@ -373,7 +373,7 @@ mod tests {
             model: ModelState::Downloading { percent: 40 },
             hotkeys: HotkeyState::NotStarted {
                 reason: HotkeyStartFailure::Accessibility,
-                detail: "접근성 권한이 없어 단축키를 등록할 수 없다".into(),
+                detail: "접근성 권한이 없어 단축키를 등록할 수 없습니다".into(),
             },
             ..all_good()
         };

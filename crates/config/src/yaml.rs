@@ -133,7 +133,7 @@ impl Builder {
             self.fail(
                 mark,
                 KeyPath::root(),
-                format!("별칭을 펼친 노드가 {MAX_NODES}개를 넘는다"),
+                format!("별칭을 펼친 노드가 {MAX_NODES}개를 넘습니다"),
             );
             return false;
         }
@@ -180,7 +180,7 @@ impl Builder {
         };
         let key_path = path.key(key.clone());
         if entries.contains_key(&key) {
-            self.fail(mark, key_path, "같은 키가 두 번 나온다");
+            self.fail(mark, key_path, "같은 키가 두 번 나옵니다");
             return true;
         }
         let key_location = location(&mark);
@@ -205,7 +205,7 @@ impl Builder {
         }) = self.stack.last()
         {
             let path = path.clone();
-            self.fail(mark, path, "키는 문자열이어야 한다");
+            self.fail(mark, path, "키는 문자열이어야 합니다");
             return true;
         }
         false
@@ -283,7 +283,7 @@ impl MarkedEventReceiver for Builder {
                     return;
                 };
                 let Some((value, size)) = self.anchors.get(&id).cloned() else {
-                    self.fail(mark, path, "정의되지 않은 별칭이다");
+                    self.fail(mark, path, "정의되지 않은 별칭입니다");
                     return;
                 };
                 if !self.count(size, mark) {

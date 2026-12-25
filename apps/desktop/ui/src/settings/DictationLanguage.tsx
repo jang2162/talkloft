@@ -25,7 +25,6 @@ export function DictationLanguage({ view, store, results }: { view: ScreenView; 
       <PackNotices />
       <Row
         label={text.input.dictationLanguage}
-        hint={text.input.dictationLanguageHint}
         saved={results.saved("dictation_language")}
         note={results.note("dictation_language")}
         changed={{

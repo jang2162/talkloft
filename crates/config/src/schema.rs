@@ -59,7 +59,7 @@ pub fn schema_path(kind: FileKind) -> String {
 /// 내보낸 YAML 맨 위의 두 줄: 에디터(yaml-language-server)가 스키마를 찾는 줄과 스키마 파일을 얻는 방법.
 pub fn schema_header(kind: FileKind) -> String {
     format!(
-        "# yaml-language-server: $schema={}\n# 스키마 파일(에디터 자동 완성·검사)은 `talkloft settings schema --output <내보낸 폴더>`로 만든다.\n",
+        "# yaml-language-server: $schema={}\n# 스키마 파일(에디터 자동 완성·검사)은 `talkloft settings schema --output <내보낸 폴더>`로 만듭니다.\n",
         schema_file_name(kind)
     )
 }

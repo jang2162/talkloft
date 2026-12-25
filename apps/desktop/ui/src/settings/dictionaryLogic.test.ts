@@ -25,8 +25,8 @@ const rule = (over: Partial<ReplacementView> = {}): ReplacementView => ({
 test("방식은 기본값과 다른 것만 칩으로 보인다", () => {
   assert.deepEqual(ruleChips(rule()), []);
   assert.deepEqual(ruleChips(rule({ regex: true })), ["정규식"]);
-  assert.deepEqual(ruleChips(rule({ particles: false })), ["조사 안 살림"]);
-  assert.deepEqual(ruleChips(rule({ regex: true, particles: false })), ["정규식", "조사 안 살림"]);
+  assert.deepEqual(ruleChips(rule({ particles: false })), ["조사 유지 안 함"]);
+  assert.deepEqual(ruleChips(rule({ regex: true, particles: false })), ["정규식", "조사 유지 안 함"]);
 });
 
 test("규칙 찾기는 찾을 말과 바꿀 말에서 대소문자 없이 거르고, 빈 검색어는 다 보인다", () => {

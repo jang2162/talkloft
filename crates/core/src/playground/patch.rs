@@ -217,7 +217,7 @@ impl Patch {
             && version != 1
         {
             problems.push(format!(
-                "version: 판 {version} 은 모른다(이 판은 1 만 읽는다)"
+                "version: 버전 {version}은 읽을 수 없습니다(이 버전은 1만 읽습니다)"
             ));
         }
         let mut examples = Vec::new();
@@ -231,12 +231,12 @@ impl Patch {
         {
             let at = |key: &str| format!("examples.add[{i}].{key}");
             if add.output.trim().is_empty() {
-                problems.push(format!("{}: 비었다", at("output")));
+                problems.push(format!("{}: 비었습니다", at("output")));
             }
             let (input, source) = match (&add.from_trace, &add.input) {
                 (Some(_), Some(_)) | (None, None) => {
                     problems.push(format!(
-                        "examples.add[{i}]: `from_trace` 와 `input` 중 하나만 준다"
+                        "examples.add[{i}]: `from_trace`와 `input` 중 하나만 지정하세요"
                     ));
                     continue;
                 }
@@ -250,12 +250,12 @@ impl Patch {
                 },
             };
             if input.trim().is_empty() {
-                problems.push(format!("{}: 비었다", at("input")));
+                problems.push(format!("{}: 비었습니다", at("input")));
                 continue;
             }
             let id = match add.id.as_deref().map(str::trim) {
                 Some("") => {
-                    problems.push(format!("{}: 비었다", at("id")));
+                    problems.push(format!("{}: 비었습니다", at("id")));
                     continue;
                 }
                 Some(id) => id.to_owned(),
@@ -293,17 +293,17 @@ impl Patch {
 fn trace_input(store: &ReadOnlyStore, id: &str) -> Result<String, String> {
     let parsed: UtteranceId = id
         .parse()
-        .map_err(|_| "발화 ID(ULID)가 아니다".to_owned())?;
+        .map_err(|_| "발화 ID(ULID)가 아닙니다".to_owned())?;
     let utterance = store
         .get_utterance(&parsed)
         .map_err(|e| format!("기록 DB: {e}"))?
-        .ok_or_else(|| "그 발화가 없다(지웠거나 다른 DB 의 발화)".to_owned())?;
+        .ok_or_else(|| "그 받아쓰기가 없습니다(삭제했거나 다른 DB의 발화)".to_owned())?;
     utterance
         .fields
         .replaced_text
         .map(SensitiveText::into_inner)
         .filter(|t| !t.trim().is_empty())
-        .ok_or_else(|| "전사가 이어지지 않은 발화라 LLM 입력이 없다".to_owned())
+        .ok_or_else(|| "전사가 이어지지 않은 발화라 LLM 입력이 없습니다".to_owned())
 }
 
 /// 프로필이 받는 쪽에 없을 때(팩 가져오기는 건너뛰고 경고, 변경안은 오류).
@@ -376,12 +376,12 @@ impl ResolvedPatch {
         for (i, line) in self.rules.add.iter().enumerate() {
             let line = line.trim();
             if line.is_empty() {
-                problems.push(format!("rules.add[{i}]: 비었다"));
+                problems.push(format!("rules.add[{i}]: 비었습니다"));
                 continue;
             }
             let bullet = format!("- {line}");
             if rules.lines().any(|l| l.trim() == bullet) {
-                notes.push(format!("rules.add[{i}]: 이미 있는 줄이라 건너뛴다"));
+                notes.push(format!("rules.add[{i}]: 이미 있는 줄이라 건너뜁니다"));
                 continue;
             }
             push_block(&mut rules, &bullet);
@@ -389,9 +389,9 @@ impl ResolvedPatch {
         if let Some(block) = &self.rules.append {
             let block = block.trim();
             if block.is_empty() {
-                problems.push("rules.append: 비었다".to_owned());
+                problems.push("rules.append: 비었습니다".to_owned());
             } else if contains_lines(&rules, block) {
-                notes.push("rules.append: 이미 있는 본문이라 건너뛴다".to_owned());
+                notes.push("rules.append: 이미 있는 본문이라 건너뜁니다".to_owned());
             } else {
                 push_block(&mut rules, block);
             }
@@ -405,18 +405,18 @@ impl ResolvedPatch {
                 let at = format!("styles.{name}");
                 let builtin = BUILTIN_STYLES.contains(&name.as_str());
                 if name.trim().is_empty() {
-                    problems.push("styles: 이름이 비었다".to_owned());
+                    problems.push("styles: 이름이 비었습니다".to_owned());
                     continue;
                 }
                 if builtin && patch.base.is_some() {
-                    problems.push(format!("{at}.base: 내장 스타일에는 `base` 를 쓰지 않는다"));
+                    problems.push(format!("{at}.base: 내장 스타일에는 `base`를 쓰지 않습니다"));
                     continue;
                 }
                 if let Some(base) = &patch.base
                     && !BUILTIN_STYLES.contains(&base.as_str())
                 {
                     problems.push(format!(
-                        "{at}.base: 내장 스타일(minimal·casual·polished)만 쓴다"
+                        "{at}.base: 내장 스타일(minimal·casual·polished)만 사용합니다"
                     ));
                     continue;
                 }
@@ -424,14 +424,14 @@ impl ResolvedPatch {
                     .entry(name.clone())
                     .or_insert_with(|| Value::Object(Map::new()));
                 let Value::Object(style) = style else {
-                    problems.push(format!("{at}: 저장된 값이 맵이 아니다"));
+                    problems.push(format!("{at}: 저장된 값이 맵이 아닙니다"));
                     continue;
                 };
                 if let Some(base) = &patch.base {
                     match style.get("base").and_then(Value::as_str) {
                         Some(existing) if existing != base => {
                             problems.push(format!(
-                                "{at}.base: 이미 있는 스타일의 바탕(`{existing}`)과 다르다"
+                                "{at}.base: 이미 있는 스타일의 바탕(`{existing}`)과 다릅니다"
                             ));
                             continue;
                         }
@@ -444,9 +444,9 @@ impl ResolvedPatch {
                 for (i, rule) in patch.add.iter().enumerate() {
                     let rule = rule.trim();
                     if rule.is_empty() {
-                        problems.push(format!("{at}.add[{i}]: 비었다"));
+                        problems.push(format!("{at}.add[{i}]: 비었습니다"));
                     } else if rules.iter().any(|r| r.as_str() == Some(rule)) {
-                        notes.push(format!("{at}.add[{i}]: 이미 있는 규칙이라 건너뛴다"));
+                        notes.push(format!("{at}.add[{i}]: 이미 있는 규칙이라 건너뜁니다"));
                     } else {
                         rules.push(Value::from(rule));
                     }
@@ -459,10 +459,10 @@ impl ResolvedPatch {
             let Some(entry) = after.profiles.items.iter_mut().find(|e| &e.key == id) else {
                 match missing {
                     MissingProfile::Error => problems.push(format!(
-                        "profiles.{id}: 그 프로필이 없다(지시문은 있는 프로필에만 바꾼다)"
+                        "profiles.{id}: 그 프로필이 없습니다(지시문은 있는 프로필에만 바꿉니다)"
                     )),
                     MissingProfile::Skip => notes.push(format!(
-                        "profiles.{id}: 이 설정에 없는 프로필이라 지시문을 건너뛴다"
+                        "profiles.{id}: 이 설정에 없는 프로필이라 지시문을 건너뜁니다"
                     )),
                 }
                 continue;
@@ -493,12 +493,12 @@ impl ResolvedPatch {
                 {
                     Some(existing) if same_example(existing, &value) => {
                         notes.push(format!(
-                            "examples.add[{i}]: 같은 예시(`{}`)가 이미 있어 건너뛴다",
+                            "examples.add[{i}]: 같은 예시(`{}`)가 이미 있어 건너뜁니다",
                             example.id
                         ));
                     }
                     Some(_) => problems.push(format!(
-                        "examples.add[{i}].id: `{}` 가 이미 다른 내용으로 있다",
+                        "examples.add[{i}].id: `{}`가 이미 다른 내용으로 있습니다",
                         example.id
                     )),
                     None => list.push(example_value(example)),
@@ -510,14 +510,16 @@ impl ResolvedPatch {
         for (i, term) in self.vocabulary.iter().enumerate() {
             let term = term.trim();
             if term.is_empty() {
-                problems.push(format!("dictionary.vocabulary.add[{i}]: 비었다"));
+                problems.push(format!("dictionary.vocabulary.add[{i}]: 비었습니다"));
             } else if !after.dictionary.vocabulary.iter().any(|t| t == term) {
                 after.dictionary.vocabulary.push(term.to_owned());
             }
         }
         for (i, rule) in self.replacements.iter().enumerate() {
             if rule.pattern.is_empty() {
-                problems.push(format!("dictionary.replacements.add[{i}].match: 비었다"));
+                problems.push(format!(
+                    "dictionary.replacements.add[{i}].match: 비었습니다"
+                ));
                 continue;
             }
             let mut body = Map::new();
@@ -552,7 +554,7 @@ impl ResolvedPatch {
             .collect();
         if parts.is_empty() {
             return Err(vec![
-                "바뀌는 것이 없다(모두 이미 있거나 같은 값이다)".to_owned(),
+                "바뀌는 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned(),
             ]);
         }
         Ok(Applied {
@@ -754,7 +756,7 @@ pub fn export_pack(settings: &ConfigSet) -> Patch {
 }
 
 /// 팩 파일의 머리 주석.
-pub const PACK_HEADER: &str = "# talkloft 프롬프트 팩: 사용자 층(공통 지침·스타일·예시·프로필 지시문·사전).\n# 받는 쪽은 `talkloft prompt import <파일>` 로 미리보기와 회귀 확인을 거친 제안을 만들고 `talkloft prompt apply` 로 적용한다.\n# 형식: docs/guides/design/playground.md 「CLI」 변경안\n";
+pub const PACK_HEADER: &str = "# talkloft 프롬프트 팩: 사용자 층(공통 지침·스타일·예시·프로필 지시문·사전).\n# 받는 쪽은 `talkloft prompt import <파일>`로 미리보기와 회귀 확인을 거친 제안을 만들고 `talkloft prompt apply`로 적용합니다.\n# 형식: docs/guides/design/playground.md ‘CLI’ 변경안\n";
 
 /// 제안 행(`patch_json`)의 값: 해석한 변경안, 바뀌는 몫, 그 몫들의 바탕 해시, 없는 프로필을 어떻게 했는가.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -772,6 +774,6 @@ impl PatchRecord {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|e| format!("제안의 변경안을 읽지 못했다: {e}"))
+        serde_json::from_str(text).map_err(|e| format!("제안의 변경안을 읽지 못했습니다: {e}"))
     }
 }

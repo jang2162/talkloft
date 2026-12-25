@@ -123,7 +123,7 @@ fn write_changes_only_the_duration_lines() {
     );
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
-        stdout(&out).contains("manifest.yaml에 썼다"),
+        stdout(&out).contains("manifest.yaml에 저장했습니다"),
         "{}",
         stdout(&out)
     );

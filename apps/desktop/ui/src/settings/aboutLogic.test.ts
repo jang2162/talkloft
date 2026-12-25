@@ -32,7 +32,7 @@ test("다섯 고지를 한 번씩 읽어 지금 차례대로, 머리 줄을 붙�
   assert.deepEqual([...asked].sort(), [...ALL].sort());
   const text = r.status === "ok" ? r.text : "";
   const headings = [
-    "===== 함께 넣은 코드와 모델 (Handy, Silero VAD, opus-rs, ONNX Runtime) =====",
+    "===== 포함된 코드와 모델 (Handy, Silero VAD, opus-rs, ONNX Runtime) =====",
     "===== ONNX Runtime 1.24.2 라이선스 =====",
     "===== ONNX Runtime 1.24.2 제3자 고지 =====",
     "===== Rust 라이브러리 =====",

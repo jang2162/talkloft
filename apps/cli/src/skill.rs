@@ -94,7 +94,7 @@ fn install(args: InstallArgs) -> Result<()> {
             Ok(_) => State::Different,
             Err(e) if e.kind() == io::ErrorKind::NotFound => State::Missing,
             Err(e) => {
-                return Err(e).with_context(|| format!("`{}` 를 읽을 수 없다", path.display()));
+                return Err(e).with_context(|| format!("`{}`를 읽을 수 없습니다", path.display()));
             }
         };
         plan.push((rel, *text, path, state));
@@ -106,7 +106,7 @@ fn install(args: InstallArgs) -> Result<()> {
         .collect();
     if !different.is_empty() && !args.force {
         bail!(
-            "`{}` 에 내용이 다른 파일이 있어 아무것도 쓰지 않았다: {}. 고친 것을 버려도 되면 `--force`",
+            "`{}`에 내용이 다른 파일이 있어 아무것도 저장하지 않았습니다: {}. 수정한 것을 버려도 되면 `--force`",
             target.display(),
             different.join(", ")
         );
@@ -119,10 +119,10 @@ fn install(args: InstallArgs) -> Result<()> {
             State::Missing | State::Different => {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)
-                        .with_context(|| format!("`{}` 를 만들 수 없다", parent.display()))?;
+                        .with_context(|| format!("`{}`를 만들 수 없습니다", parent.display()))?;
                 }
                 fs::write(path, text)
-                    .with_context(|| format!("`{}` 를 쓸 수 없다", path.display()))?;
+                    .with_context(|| format!("`{}`를 쓸 수 없습니다", path.display()))?;
                 if *state == State::Missing {
                     "written"
                 } else {
@@ -144,7 +144,10 @@ fn install(args: InstallArgs) -> Result<()> {
         output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
         return Ok(());
     }
-    let mut text = format!("{} 에 스킬 talkloft-tuning 을 설치했다\n", target.display());
+    let mut text = format!(
+        "{}에 스킬 talkloft-tuning을 설치했습니다\n",
+        target.display()
+    );
     for (path, status) in &files {
         let label = match *status {
             "written" => "씀",
@@ -161,7 +164,7 @@ fn install(args: InstallArgs) -> Result<()> {
 fn refuse_link(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(anyhow!(
-            "`{}` 가 심볼릭 링크라 쓰지 않았다(대상 폴더 밖에 쓰지 않는다). 링크를 치우거나 다른 `--target` 을 준다",
+            "`{}`가 심볼릭 링크라 저장하지 않았습니다(대상 폴더 밖에 쓰지 않습니다). 링크를 치우거나 다른 `--target`을 지정하세요",
             path.display()
         )),
         _ => Ok(()),
@@ -173,6 +176,6 @@ fn default_target() -> Result<PathBuf> {
     let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let home = std::env::var_os(key)
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| anyhow!("사용자 폴더(`{key}`)를 모른다. `--target` 으로 준다"))?;
+        .ok_or_else(|| anyhow!("사용자 폴더(`{key}`)를 모릅니다. `--target`으로 지정하세요"))?;
     Ok(PathBuf::from(home).join(DEFAULT_TARGET))
 }

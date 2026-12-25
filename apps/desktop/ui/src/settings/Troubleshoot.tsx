@@ -18,7 +18,7 @@ export function Troubleshoot() {
   const text = t().troubleshoot;
   return (
     <section>
-      <Header title={text.title}>{text.intro}</Header>
+      <Header title={text.title} />
       <ContentDebug />
       <Diagnostics />
     </section>

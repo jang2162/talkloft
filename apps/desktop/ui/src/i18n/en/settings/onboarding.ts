@@ -55,7 +55,7 @@ export const onboarding = {
     externalMissing: "The model file you chose is missing",
   },
   intro: {
-    lede: "Set up what dictation needs, step by step. You can skip any step and come back later.",
+    lede: "You can skip any step and set it up later.",
     voice: "Your voice",
     voiceHint: "Transcribed on this computer only. Recordings stay in memory and are never written to disk.",
     text: "Transcripts and history",
@@ -64,7 +64,7 @@ export const onboarding = {
     apiHint: "Only the transcribed text goes to that company. You pick the cleanup method in step 6.",
   },
   permissions: {
-    lede: "Only two are needed. Once allowed, it moves to the next step by itself.",
+    lede: "Moves to the next step once both are allowed.",
     microphone: "Microphone",
     microphoneReason: "Recording",
     accessibility: "Accessibility",
@@ -94,7 +94,7 @@ export const onboarding = {
   },
   model: {
     checking: "Checking the model…",
-    lede: "The speech recognition model used for dictation. Once downloaded, it runs only on this computer.",
+    lede: "Once downloaded, it runs only on this computer.",
     size: (size: string, free: string) => `${size} · ${free} free`,
     notCatalog: "Not a downloadable model",
     notCatalogHint: (provider: string) => `The speech recognition provider ${provider} in the settings isn't a model downloaded on this device.`,
@@ -127,11 +127,11 @@ export const onboarding = {
     tapAfterHold: "Now tap the shortcut once to start recording, speak, then press it again to finish.",
   },
   updates: {
-    lede: "Should Talkloft check for new versions on its own? You can change this later in Settings → About.",
+    lede: "Check for new versions automatically? You can change this in About.",
     saveFailed: "Couldn't save",
   },
   tryElsewhere: {
-    lede: "Click a text box in another app, like Notes or a messenger, then press the shortcut and speak. It's typed right into that app.",
+    lede: "Click a text box in another app, like Notes or a messenger, then press the shortcut and speak.",
     inserted: "Typed into the other app. You're ready to dictate.",
     ownWindow: "It was typed into the Talkloft window. Click a text box in another app, like Notes, and try again.",
     clipboardOnly: (pasteKey: string) =>
@@ -190,7 +190,7 @@ export const onboarding = {
   },
   profiles: {
     loading: "Reading profiles…",
-    lede: "Profiles dictate and clean up differently per app. Turn off the ones you won't use. If you skip, the current profiles stay.",
+    lede: "Dictate with different settings per app. Turn off the ones you won't use.",
     empty: "No profiles. Every app dictates with the general settings.",
     title: "Profiles",
     default: "Default",

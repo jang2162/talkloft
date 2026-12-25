@@ -121,7 +121,7 @@ export function emptyText(filter: HistoryFilter): { title: string; body: string;
   if (filter.show === "attention" && filter.search === "" && filter.app.kind === "any" && filter.profile.kind === "any") {
     return { title: text.attention, body: text.attentionBody, canClear: true };
   }
-  return { title: text.filtered, body: text.filteredBody, canClear: true };
+  return { title: text.filtered, body: "", canClear: true };
 }
 
 /** 한 번에 읽는 줄 수. 더 오래된 것은 검색어·필터로 좁혀 찾는다(명령의 상한은 500). */

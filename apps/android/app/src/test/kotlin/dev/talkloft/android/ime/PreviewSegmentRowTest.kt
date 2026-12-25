@@ -40,7 +40,7 @@ class PreviewSegmentRowTest {
         node.assertHasClickAction()
         node.assert(
             SemanticsMatcher("click label") {
-                it.config.getOrNull(SemanticsActions.OnClick)?.label == "정리한 문장과 말한 그대로를 오가기"
+                it.config.getOrNull(SemanticsActions.OnClick)?.label == "정리한 내용과 원문 전환"
             },
         )
         // 접근성 서비스가 보내는 동작(두 번 탭)으로 오간다.

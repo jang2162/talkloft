@@ -72,10 +72,10 @@ pub struct ProposalRequest {
 #[derive(Debug, thiserror::Error)]
 pub enum ProposalError {
     /// 변경안 자체의 문제(키 경로와 문구).
-    #[error("변경안을 얹을 수 없다:\n{}", .0.join("\n"))]
+    #[error("변경안을 적용할 수 없습니다:\n{}", .0.join("\n"))]
     Patch(Vec<String>),
     /// 얹은 설정 전체가 검증에 실패했다.
-    #[error("변경안을 얹은 설정이 검증에 실패한다:\n{0}")]
+    #[error("변경안을 적용한 설정이 검증에 실패합니다:\n{0}")]
     Invalid(Diagnostics),
     #[error(transparent)]
     Playground(#[from] PlaygroundError),
@@ -336,7 +336,7 @@ pub fn compare(before: &VariantMetrics, after: &VariantMetrics) -> Vec<ProposalW
         warnings.push(ProposalWarning {
             code: "not_checked",
             message: format!(
-                "회귀 확인에서 출력 검사까지 간 응답이 없어 견주지 못했다(변경 전 {}개, 변경 후 {}개). 트레이스·평가 세트·체인을 확인한다",
+                "회귀 확인에서 출력 검사까지 간 응답이 없어 비교하지 못했습니다(변경 전 {}개, 변경 후 {}개). 트레이스·평가 세트·체인을 확인하세요",
                 before.responses, after.responses
             ),
         });
@@ -345,7 +345,7 @@ pub fn compare(before: &VariantMetrics, after: &VariantMetrics) -> Vec<ProposalW
         warnings.push(ProposalWarning {
             code: "answers_increased",
             message: format!(
-                "답변·요약으로 보이는 결과가 늘었다({} → {})",
+                "답변·요약으로 보이는 결과가 늘었습니다({} → {})",
                 before.answer_suspects, after.answer_suspects
             ),
         });
@@ -356,7 +356,7 @@ pub fn compare(before: &VariantMetrics, after: &VariantMetrics) -> Vec<ProposalW
         warnings.push(ProposalWarning {
             code: "term_accuracy_dropped",
             message: format!(
-                "영어 용어 정확도가 떨어졌다({:.1}% → {:.1}%)",
+                "영어 용어 정확도가 떨어졌습니다({:.1}% → {:.1}%)",
                 b * 100.0,
                 a * 100.0
             ),

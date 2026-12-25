@@ -9,13 +9,13 @@ use talkloft_config::Platform;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeysError {
-    #[error("단축키 표기가 비었다")]
+    #[error("단축키를 입력하세요")]
     Empty,
-    #[error("`+`로 나눈 단축키 표기에 빈 칸이 있다")]
+    #[error("단축키의 `+` 사이가 비어 있습니다")]
     EmptyPart,
-    #[error("`fn` 키는 macOS에서만 쓸 수 있다")]
+    #[error("`fn` 키는 macOS에서만 쓸 수 있습니다")]
     FnUnsupported,
-    #[error("handy-keys가 읽지 못하는 단축키 표기다: {0}")]
+    #[error("읽을 수 없는 단축키입니다: {0}")]
     Unknown(String),
 }
 

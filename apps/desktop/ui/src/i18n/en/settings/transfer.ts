@@ -2,7 +2,7 @@ import type { Messages } from "../../ko/index.ts";
 
 export const transfer = {
   title: "Import & Export",
-  intro: "Export the settings as YAML files, edit them and import them back. Settings without a screen (LLM providers, prompts, profiles and so on) are changed this way too.",
+  intro: "For settings without a screen (LLM providers, prompts), export them to a file, edit it and import it back.",
   parts: {
     config: "Device settings",
     profiles: "Profiles",
@@ -57,7 +57,7 @@ export const transfer = {
   },
   changes: {
     title: "Change Log",
-    hint: "Keeps the last 50 imports, applied agent suggestions, playground saves and undos. Changes made on screens aren't logged.",
+    hint: "Keeps the last 50. Changes made on screens aren't logged.",
     loading: "Reading the log…",
     empty: "No changes logged yet",
     undo: "Undo",

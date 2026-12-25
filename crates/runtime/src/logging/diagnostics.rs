@@ -98,7 +98,7 @@ pub enum DiagnosticsError {
         #[source]
         source: io::Error,
     },
-    #[error("zip 을 쓸 수 없다: {0}")]
+    #[error("zip을 쓸 수 없습니다: {0}")]
     Zip(#[from] zip::result::ZipError),
 }
 
@@ -149,13 +149,13 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
         SettingsCopy::Missing => entries.push(file_entry(
             SETTINGS_WITHHELD.to_owned(),
             EntrySource::Withheld {
-                reason: "설정 DB가 없다(앱을 아직 띄우지 않았다)".to_owned(),
+                reason: "설정 DB가 없습니다(앱을 아직 띄우지 않았습니다)".to_owned(),
             },
         )),
         SettingsCopy::Unreadable(kind) => entries.push(file_entry(
             SETTINGS_WITHHELD.to_owned(),
             EntrySource::Withheld {
-                reason: format!("설정 DB를 읽지 못했다({})", kind.label()),
+                reason: format!("설정 DB를 읽지 못했습니다({})", kind.label()),
             },
         )),
     }
@@ -173,13 +173,13 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
     entries.sort_by(|a, b| a.archive_path.cmp(&b.archive_path));
     let mut excluded = vec![
         "기록 DB(받아쓴 내용·트레이스)",
-        "설정 DB 파일(설정은 가린 YAML 사본만 넣는다)",
+        "설정 DB 파일(설정은 가린 YAML 사본만 넣습니다)",
         "설정의 변경 기록(이전 설정 값)",
         "오디오",
         "키체인(보안 저장소) 내용",
     ];
     if !input.include_content_logs {
-        excluded.push("내용 디버그 로그(따로 고르면 넣는다)");
+        excluded.push("내용 디버그 로그(따로 선택하면 넣습니다)");
     }
     Ok(DiagnosticsPlan {
         entries,
@@ -205,7 +205,7 @@ fn config_entry(archive_path: String, text: &str) -> PlanEntry {
             format!("{archive_path}.withheld.txt"),
             EntrySource::Withheld {
                 reason: format!(
-                    "{reason}. 평문 API 키가 있으면 보안 저장소로 옮기고 `keychain:<이름>` 으로 가리킨다"
+                    "{reason}. 평문 API 키가 있으면 보안 저장소로 옮기고 `keychain:<이름>`으로 지정하세요"
                 ),
             },
         ),
@@ -213,7 +213,7 @@ fn config_entry(archive_path: String, text: &str) -> PlanEntry {
 }
 
 fn withheld_notice(reason: &str) -> String {
-    format!("이 설정 사본은 넣지 않았다: {reason}.\n")
+    format!("이 설정 사본은 넣지 않았습니다: {reason}.\n")
 }
 
 fn file_entry(archive_path: String, source: EntrySource) -> PlanEntry {

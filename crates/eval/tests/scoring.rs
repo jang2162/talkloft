@@ -458,7 +458,7 @@ fn compare_shows_metric_deltas_and_changed_items() {
     );
     assert_eq!(cmp.warnings[1], format!("A: {MIXED_SPLITS_WARNING}"));
     assert!(
-        text.starts_with("> 경고: 두 실행의 발화 집합이 다르다"),
+        text.starts_with("> 경고: 두 실행의 발화 집합이 다릅니다"),
         "{text}"
     );
     // 같은 발화 집합이면 경고가 없다.

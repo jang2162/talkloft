@@ -1376,7 +1376,7 @@ pub fn written_warnings(written: &SettingsWritten) -> Vec<String> {
         .collect();
     if let Some(error) = &written.outcome.assembly_error {
         warnings.push(format!(
-            "저장했지만 실행 중 설정에 반영하지 못해 이전 설정을 계속 쓴다: {error}"
+            "저장했지만 실행 중 설정에 반영하지 못해 이전 설정을 계속 사용합니다: {error}"
         ));
     }
     warnings
@@ -1423,7 +1423,7 @@ pub fn content_debug_change(
             .map_err(|e| e.to_string())?,
         Some(hours) => {
             return Err(format!(
-                "내용 디버그는 1시간이나 24시간만 켤 수 있다({hours}시간)"
+                "내용 디버그는 1시간이나 24시간만 켤 수 있습니다({hours}시간)"
             ));
         }
     };
@@ -1716,7 +1716,7 @@ pub fn parts_named(names: &[String]) -> Result<Vec<Part>, String> {
             Part::ALL
                 .into_iter()
                 .find(|part| part.name() == name)
-                .ok_or_else(|| format!("모르는 몫 `{name}`"))
+                .ok_or_else(|| format!("알 수 없는 항목 `{name}`"))
         })
         .collect()
 }

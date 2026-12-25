@@ -18,19 +18,19 @@ const MAX_LIST_BYTES: usize = 1024 * 1024;
 /// 모델 목록을 받지 못한 이유. 문구는 분류뿐이다(주소·본문 없음).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ListModelsError {
-    #[error("주소가 올바른 http(s) 주소가 아니다")]
+    #[error("주소가 올바른 http(s) 주소가 아닙니다")]
     InvalidUrl,
-    #[error("시간 안에 응답하지 않았다")]
+    #[error("시간 안에 응답하지 않았습니다")]
     Timeout,
-    #[error("연결하지 못했다")]
+    #[error("연결하지 못했습니다")]
     Connect,
     #[error("http {0}")]
     Status(u16),
-    #[error("요청이 실패했다")]
+    #[error("요청이 실패했습니다")]
     Request,
-    #[error("모델 목록이 아닌 응답이다")]
+    #[error("모델 목록이 아닌 응답입니다")]
     Malformed,
-    #[error("응답이 너무 크다")]
+    #[error("응답이 너무 큽니다")]
     TooLarge,
 }
 

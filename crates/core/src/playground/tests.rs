@@ -297,7 +297,7 @@ fn query_takes_ids_or_filters_but_not_both() {
     }
     for key in ["profile", "since", "limit"] {
         let err = TraceQuery::parse(&format!("tone-changed,{key}=")).unwrap_err();
-        assert_eq!(err.to_string(), format!("`{key}=` 에 값이 없다"));
+        assert_eq!(err.to_string(), format!("`{key}=`에 값이 없습니다"));
     }
 }
 
@@ -1159,7 +1159,7 @@ fn a_patch_changes_only_the_user_layer_parts() {
     assert_eq!(applied.after.config, before.config, "기기 설정은 그대로");
     assert_eq!(
         applied.notes,
-        vec!["rules.add[1]: 이미 있는 줄이라 건너뛴다".to_owned()]
+        vec!["rules.add[1]: 이미 있는 줄이라 건너뜁니다".to_owned()]
     );
     let set = applied.after.to_config_set(Platform::MacOs).unwrap().value;
     assert_eq!(
@@ -1200,7 +1200,7 @@ fn a_patch_changes_only_the_user_layer_parts() {
         .unwrap();
     assert_eq!(
         again,
-        vec!["바뀌는 것이 없다(모두 이미 있거나 같은 값이다)".to_owned()]
+        vec!["바뀌는 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned()]
     );
 }
 
@@ -1220,10 +1220,10 @@ fn patch_problems_name_the_key_path() {
     .err()
     .unwrap();
     for needle in [
-        "rules.add[0]: 비었다",
+        "rules.add[0]: 비었습니다",
         "styles.casual.base: 내장 스타일에는",
         "styles.terse.base: 내장 스타일(minimal·casual·polished)만",
-        "profiles.ghost: 그 프로필이 없다",
+        "profiles.ghost: 그 프로필이 없습니다",
     ] {
         assert!(
             problems.iter().any(|p| p.contains(needle)),
@@ -1285,7 +1285,7 @@ fn an_example_with_the_same_id_but_another_scope_is_a_clash() {
     .unwrap();
     assert_eq!(
         same,
-        vec!["바뀌는 것이 없다(모두 이미 있거나 같은 값이다)".to_owned()]
+        vec!["바뀌는 것이 없습니다(모두 이미 있거나 같은 값입니다)".to_owned()]
     );
     // 범위 없음과 빈 범위는 같다.
     let bare = resolved(json!({ "examples": { "add": [
@@ -1298,7 +1298,7 @@ fn an_example_with_the_same_id_but_another_scope_is_a_clash() {
             { "id": "ex-2", "input": "a", "output": "b", "scope": {} }
         ] } }))
         .apply(&bare.after, MissingProfile::Error)
-        .is_err_and(|p| p[0].starts_with("바뀌는 것이 없다"))
+        .is_err_and(|p| p[0].starts_with("바뀌는 것이 없습니다"))
     );
 }
 
@@ -1327,7 +1327,7 @@ fn rules_append_matches_whole_lines() {
         .apply(&first.after, MissingProfile::Error)
         .err()
         .unwrap();
-    assert!(again[0].starts_with("바뀌는 것이 없다"), "{again:?}");
+    assert!(again[0].starts_with("바뀌는 것이 없습니다"), "{again:?}");
 }
 
 #[test]
@@ -1353,7 +1353,7 @@ fn examples_from_a_trace_take_its_llm_input() {
     assert!(example.id.starts_with("ex-"), "{}", example.id);
 
     for (trace, needle) in [
-        (UtteranceId::new().to_string(), "그 발화가 없다"),
+        (UtteranceId::new().to_string(), "그 받아쓰기가 없습니다"),
         (history.ids[1].to_string(), "전사가 이어지지 않은"),
         ("nope".to_owned(), "ULID"),
     ] {

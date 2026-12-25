@@ -17,7 +17,7 @@ test("릴레이 상태 다섯의 문구", () => {
   const states: RelayState[] = ["off", "empty", "ready", "missing_keys", "invalid"];
   assert.deepEqual(
     states.map((s) => relaySummary(relay(s)).label),
-    ["꺼짐", "추론 서버 없음", "정상", "키를 읽지 못함", "설정 오류"],
+    ["꺼짐", "추론 서버 없음", "정상", "키 읽기 실패", "설정 오류"],
   );
   assert.deepEqual(
     states.map((s) => relaySummary(relay(s)).tone),

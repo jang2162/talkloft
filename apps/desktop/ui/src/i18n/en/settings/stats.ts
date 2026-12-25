@@ -10,7 +10,6 @@ export const stats = {
   anyProfile: "All profiles",
   app: "App",
   anyApp: "All apps",
-  lede: "Calculated from this device's dictation history.",
   from: "Start date",
   to: "End date",
   pickRange: "Pick a start and end date (the end date must be the same as or after the start).",
@@ -118,7 +117,7 @@ export const stats = {
   },
   table: {
     title: "By App and Profile",
-    hint: "Click a row to see that app's and profile's history.",
+    hint: "Click a row to see its history.",
     app: "App",
     profile: "Profile",
     count: "Count",
@@ -146,7 +145,7 @@ export const stats = {
   },
   timezone: (zone: string) => `Times in ${zone}.`,
   tone: {
-    intro: "Some profiles change tone often. The playground shows which dictations changed and why.",
+    intro: "Some profiles change tone often. Check why in the playground.",
     count: (changed: number, checked: number, rate: string) => `${changed}/${checked} (${rate})`,
     mcpBefore:
       "If you've connected talkloft MCP to an agent, you can also ask it “show me dictations whose tone changed in this profile” (",

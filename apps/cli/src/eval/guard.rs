@@ -45,17 +45,17 @@ impl GuardArgs {
 fn parse_range(s: &str) -> Result<RatioRange, String> {
     let (min, max) = s
         .split_once("..")
-        .ok_or_else(|| format!("`MIN..MAX` 꼴이어야 한다(예: 0.5..2.0): `{s}`"))?;
+        .ok_or_else(|| format!("`MIN..MAX` 형식이어야 합니다(예: 0.5..2.0): `{s}`"))?;
     let number = |v: &str| {
         v.trim()
             .parse::<f64>()
             .ok()
             .filter(|n| n.is_finite() && *n >= 0.0)
-            .ok_or_else(|| format!("0 이상의 수가 아니다: `{v}`"))
+            .ok_or_else(|| format!("0 이상의 수가 아닙니다: `{v}`"))
     };
     let (min, max) = (number(min)?, number(max)?);
     if min > max {
-        return Err(format!("MIN 이 MAX 보다 크다: `{s}`"));
+        return Err(format!("MIN이 MAX보다 큽니다: `{s}`"));
     }
     Ok(RatioRange { min, max })
 }
@@ -65,7 +65,7 @@ fn parse_term_loss(s: &str) -> Result<f64, String> {
         .parse::<f64>()
         .ok()
         .filter(|n| (0.0..=1.0).contains(n))
-        .ok_or_else(|| format!("0 이상 1 이하의 비율이어야 한다: `{s}`"))
+        .ok_or_else(|| format!("0 이상 1 이하의 비율이어야 합니다: `{s}`"))
 }
 
 #[cfg(test)]

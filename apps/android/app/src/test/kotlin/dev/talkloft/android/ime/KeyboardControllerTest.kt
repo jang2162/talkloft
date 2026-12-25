@@ -572,7 +572,7 @@ class KeyboardControllerTest {
     fun aSuccessfulInsertReportsInserted() = runTest {
         val r = rig()
         r.open()
-        r.talkloft.nextResult = FakeResult("넣음")
+        r.talkloft.nextResult = FakeResult("입력함")
         tap(r)
         tap(r)
         assertEquals("inserted", r.talkloft.utteranceStatus(r.talkloft.lastDictation!!.utteranceId))
@@ -858,7 +858,7 @@ class KeyboardControllerTest {
         val r = rig()
         r.open()
         r.input.selection = "고칠 문단"
-        r.talkloft.nextResult = FakeResult("정리한 글")
+        r.talkloft.nextResult = FakeResult("정리한 내용")
         tap(r)
         assertEquals(1, r.input.selectionReads)
         assertEquals("고칠 문단", r.talkloft.lastDictation!!.request.selection.toString())
@@ -866,7 +866,7 @@ class KeyboardControllerTest {
         tap(r)
         // 넣기 전에 선택을 끝으로 접는다 — 선택은 그대로 두고 그 뒤에 넣는다.
         assertEquals(listOf("collapse", "commit"), r.input.events)
-        assertEquals(listOf("정리한 글"), r.input.committed)
+        assertEquals(listOf("정리한 내용"), r.input.committed)
         assertEquals(1, r.input.selectionReads)
     }
 

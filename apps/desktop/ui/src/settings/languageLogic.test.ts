@@ -95,7 +95,7 @@ test("가져온 팩은 늘 안내 줄이 있고, 내장 팩을 가리거나 앱�
   const lines = importedLines(shadow);
   assert.equal(lines.length, 3);
   assert.match(lines[0], /가져온 팩/);
-  assert.match(lines[1], /앱 내장 팩 대신/);
+  assert.match(lines[1], /앱에 포함된 팩 대신/);
   assert.match(lines[2], /rev 2/);
 });
 
@@ -114,18 +114,18 @@ test("첫 열기 알림: 판 줄, 출처가 바뀌면 그 줄, 값이 달라진 
     changed: 2,
   };
   const { title, lines } = noticeLines(notice);
-  assert.equal(title, "한국어 팩이 rev 1 에서 rev 3 로 바뀌었어요");
+  assert.equal(title, "한국어 팩이 rev 1에서 rev 3로 업데이트되었습니다");
   assert.deepEqual(lines.slice(0, 2), ["rev 2: 깃허브 → GitHub", "rev 3: 필러 줄 고침"]);
   assert.match(lines[2], /2개/);
   const swapped = noticeLines({ ...notice, to_origin: "imported", changelog: [], changed: 0 });
-  assert.deepEqual(swapped.lines, ["앱 내장 → 가져온 팩"]);
+  assert.deepEqual(swapped.lines, ["앱 포함 → 가져온 팩"]);
 });
 
 test("팩 항목: 끈 항목은 켜기, 덮어쓴 항목은 복사가 없다", () => {
   assert.deepEqual(itemActions(item()), ["hide", "copy"]);
   assert.deepEqual(itemActions(item({ hidden: true, state: "hidden" })), ["unhide", "copy"]);
   assert.deepEqual(itemActions(item({ state: "overridden" })), ["hide"]);
-  assert.equal(itemStateText("overridden").text, "내 사전이 덮어씀");
+  assert.equal(itemStateText("overridden").text, "내 사전 우선");
   assert.equal(itemStateText("active").tone, "ok");
   assert.deepEqual(itemDetail(item(), [ko]), ["→ React", "영어 섞어 쓰기"]);
   assert.deepEqual(itemDetail(item({ kind: "vocabulary", key: "talkloft", mixed: null, replacement: null }), [ko]), []);

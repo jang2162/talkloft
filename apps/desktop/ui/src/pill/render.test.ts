@@ -40,7 +40,7 @@ test("알약 단추: 「미리보기」는 켜고 끄는 단추이고 「완료�
 
 test("알약 단추: 늘 미리보기면 누를 수 없는 글이고, 다시 말하기면 「완료」만 있다", () => {
   const always = render("ko", actions({ preview: { kind: "always" } }));
-  assert.match(always, /<span[^>]*>미리보기로 열려요<\/span>/);
+  assert.match(always, /<span[^>]*>미리보기로 열립니다<\/span>/);
   assert.equal(always.match(/<button/g)?.length, 1);
   assert.doesNotMatch(always, /aria-pressed/);
   assert.match(render("en", actions({ preview: { kind: "always" } })), /Opens in preview/);
@@ -56,6 +56,6 @@ test("알약 단추: 키가 없으면 키캡이 없고 단추는 그대로 있�
 });
 
 test("기다리는 앞 글을 두 언어로 알린다", () => {
-  assert.match(render("ko", createElement(PillWaiting)), />앞 글이 확인을 기다려요</);
+  assert.match(render("ko", createElement(PillWaiting)), />이전 글이 확인을 기다립니다</);
   assert.match(render("en", createElement(PillWaiting)), />Earlier text is waiting</);
 });

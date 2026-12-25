@@ -128,7 +128,7 @@ type Loaded = std::result::Result<LanguagePack, Vec<talkloft_config::Diagnostic>
 fn load(path: &Path) -> Result<(PathBuf, Loaded)> {
     let file = pack_file(path);
     let text = std::fs::read_to_string(&file)
-        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?;
+        .with_context(|| format!("{}을 읽을 수 없습니다", file.display()))?;
     let loaded = packs::parse_pack(&file, &text);
     Ok((file, loaded))
 }
@@ -141,14 +141,14 @@ pub(crate) fn resolve_pack(spec: &str) -> Result<(LanguagePack, PackSource)> {
     let (file, loaded) = load(Path::new(spec)).with_context(|| {
         let known: Vec<&str> = packs::bundled().iter().map(|p| p.id.as_str()).collect();
         format!(
-            "`{spec}` 은 내장 팩 id({})도 읽을 수 있는 파일도 아니다",
+            "`{spec}`은 내장 팩 id({})도 읽을 수 있는 파일도 아닙니다",
             known.join(", ")
         )
     })?;
     match loaded {
         Ok(pack) => Ok((pack, PackSource::File)),
         Err(errors) => bail!(
-            "{} 은 언어 팩으로 읽을 수 없다 (`talkloft packs check` 로 본다):\n{}",
+            "{}은 언어 팩으로 읽을 수 없습니다 (`talkloft packs check`로 확인하세요):\n{}",
             file.display(),
             talkloft_config::Diagnostics(errors)
         ),
@@ -165,7 +165,7 @@ pub(crate) fn resolve_pack_text(spec: &str) -> Result<(LanguagePack, PackSource,
     // `resolve_pack` 이 읽은 그 파일이다(디렉터리면 그 안의 `pack.yaml`).
     let (file, _) = load(Path::new(spec))?;
     let text = std::fs::read_to_string(&file)
-        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?;
+        .with_context(|| format!("{}을 읽을 수 없습니다", file.display()))?;
     Ok((pack, source, text))
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn layer_of(
         .collect();
     let mut layer = pack
         .layer(&mixed)
-        .with_context(|| format!("언어 팩 `{}` 의 혼용 언어를 고를 수 없다", pack.id))?;
+        .with_context(|| format!("언어 팩 `{}`의 혼용 언어를 선택할 수 없습니다", pack.id))?;
     layer.source = source;
     Ok(layer)
 }
@@ -232,14 +232,14 @@ fn list(data_dir: Option<PathBuf>, json: bool) -> Result<bool> {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "| id | 판 | 상태 | 이름 | 혼용 언어 | 라이선스 | 출처 |"
+        "| id | 버전 | 상태 | 이름 | 혼용 언어 | 라이선스 | 출처 |"
     );
     let _ = writeln!(out, "| --- | --- | --- | --- | --- | --- | --- |");
     for (pack, source) in &available {
         let mixed: Vec<&str> = pack.mixed.keys().map(String::as_str).collect();
         let origin = match (source, packs::bundled_pack(&pack.id)) {
             (PackSource::Imported, Some(b)) if b.revision > pack.revision => {
-                format!("가져온 팩 (앱에 더 새 판 rev {})", b.revision)
+                format!("가져온 팩 (앱에 새 버전 rev {})", b.revision)
             }
             (PackSource::Imported, Some(_)) => "가져온 팩 (내장 팩 대신)".to_owned(),
             (PackSource::Imported, None) => "가져온 팩".to_owned(),
@@ -266,7 +266,7 @@ fn list(data_dir: Option<PathBuf>, json: bool) -> Result<bool> {
     if let Some(problem) = problem {
         let _ = writeln!(
             out,
-            "\n설정 DB 를 읽지 못해 가져온 팩은 보이지 않는다: {problem}"
+            "\n설정 DB를 읽지 못해 가져온 팩은 보이지 않습니다: {problem}"
         );
     }
     output::print(&out)?;
@@ -432,7 +432,7 @@ fn show(spec: &str, mixed: &[String], json: bool) -> Result<bool> {
     );
     let _ = writeln!(
         out,
-        "\n조립될 정리 프롬프트 전체는 `talkloft prompt show --pack {spec} --layers` 로 본다."
+        "\n조립될 정리 프롬프트 전체는 `talkloft prompt show --pack {spec} --layers`로 확인하세요."
     );
     output::print(&out)?;
     Ok(true)
@@ -451,7 +451,7 @@ fn check(paths: &[PathBuf], license: Option<&str>, json: bool) -> Result<bool> {
                     && pack.license != expected
                 {
                     errors.push(format!(
-                        "{}: license: `{}` 이다. 이 확인은 `{expected}` 만 받는다",
+                        "{}: license: `{}`입니다. 이 확인은 `{expected}`만 받습니다",
                         file.display(),
                         pack.license
                     ));
@@ -517,7 +517,7 @@ fn test(paths: &[PathBuf], json: bool) -> Result<bool> {
         let pack = match loaded {
             Ok(pack) => pack,
             Err(errors) => bail!(
-                "{} 은 언어 팩으로 읽을 수 없다 (`talkloft packs check` 로 본다):\n{}",
+                "{}은 언어 팩으로 읽을 수 없습니다 (`talkloft packs check`로 확인하세요):\n{}",
                 file.display(),
                 talkloft_config::Diagnostics(errors)
             ),
@@ -567,8 +567,8 @@ fn schema(output_path: Option<&Path>) -> Result<bool> {
     match output_path {
         Some(path) => {
             std::fs::write(path, &text)
-                .with_context(|| format!("{} 에 쓸 수 없다", path.display()))?;
-            eprintln!("{} 에 썼다", path.display());
+                .with_context(|| format!("{}에 쓸 수 없습니다", path.display()))?;
+            eprintln!("{}에 저장했습니다", path.display());
         }
         None => output::print(&text)?,
     }
@@ -618,18 +618,18 @@ fn import(data_dir: Option<PathBuf>, path: &Path, yes: bool, json: bool) -> Resu
     let file = pack_file(path);
     // 읽기 전에 크기를 본다 — 큰 파일을 메모리에 올리지 않는다.
     let bytes = std::fs::metadata(&file)
-        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?
+        .with_context(|| format!("{}을 읽을 수 없습니다", file.display()))?
         .len();
     if let Some(error) = talkloft_config::packs::import::too_large(&file, bytes) {
         bail!("{error}");
     }
     let text = std::fs::read_to_string(&file)
-        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?;
+        .with_context(|| format!("{}을 읽을 수 없습니다", file.display()))?;
     let (data_dir, mut store, current) = open_settings(data_dir, yes)?;
     let preview = match import_preview(&current.settings.language_packs, &file, &text) {
         Ok(preview) => preview,
         Err(errors) => bail!(
-            "{} 은 언어 팩으로 읽을 수 없다 (`talkloft packs check` 로 본다):\n{}",
+            "{}은 언어 팩으로 읽을 수 없습니다 (`talkloft packs check`로 확인하세요):\n{}",
             file.display(),
             talkloft_config::Diagnostics(errors)
         ),
@@ -652,22 +652,22 @@ fn import(data_dir: Option<PathBuf>, path: &Path, yes: bool, json: bool) -> Resu
     }
     let mut out = render_import(&preview);
     match (&change, preview.unchanged, yes) {
-        (_, true, _) => out.push_str("같은 팩이 이미 있어 쓰지 않았다\n"),
+        (_, true, _) => out.push_str("같은 팩이 이미 있어 저장하지 않았습니다\n"),
         (Some(change), _, _) => {
             let _ = writeln!(
                 out,
-                "가져왔다. 되돌리려면 `talkloft settings undo {}`. 앱이 켜져 있으면 2초 안에 반영한다",
+                "가져왔습니다. 되돌리려면 `talkloft settings undo {}`. 앱이 켜져 있으면 2초 안에 반영합니다",
                 change.id
             );
             let _ = writeln!(
                 out,
-                "주 언어로 고르기 전에는 받아쓰기에 쓰이지 않는다(설정 창 「기본 설정 → 입력 → 받아쓰기 언어」 또는 dictionary.yaml `language.primary`)."
+                "주 언어로 선택하기 전에는 받아쓰기에 쓰이지 않습니다(설정 창 ‘기본 설정 → 입력 → 받아쓰기 언어’ 또는 dictionary.yaml `language.primary`)."
             );
         }
         (None, _, false) => out.push_str(
-            "미리보기만 했다. 위 언어 층의 줄은 정리 프롬프트에 그대로 들어간다. 읽어 보고 쓰려면 --yes 를 붙인다\n",
+            "미리보기만 했습니다. 위 언어 층의 줄은 정리 프롬프트에 그대로 들어갑니다. 읽어 보고 쓰려면 --yes를 붙이세요\n",
         ),
-        (None, _, true) => out.push_str("썼다\n"),
+        (None, _, true) => out.push_str("저장했습니다\n"),
     }
     output::print(&out)?;
     Ok(true)
@@ -694,12 +694,12 @@ fn render_import(preview: &PackPreview) -> String {
     );
     match preview.replaces {
         Some(Replaces::Imported { revision }) => {
-            let _ = writeln!(out, "이 기기에 가져온 같은 팩(rev {revision})을 바꾼다");
+            let _ = writeln!(out, "이 기기에 가져온 같은 팩(rev {revision})을 교체합니다");
         }
         Some(Replaces::Bundled { revision }) => {
             let _ = writeln!(
                 out,
-                "앱 내장 팩 `{}`(rev {revision}) 대신 이 기기에서 쓴다. 지우면 내장 팩으로 돌아간다",
+                "앱 내장 팩 `{}`(rev {revision}) 대신 이 기기에서 사용합니다. 삭제하면 내장 팩으로 돌아갑니다",
                 pack.id
             );
         }
@@ -729,7 +729,7 @@ fn render_import(preview: &PackPreview) -> String {
     );
     let _ = writeln!(
         out,
-        "\n## 언어 층 전문 (정리 프롬프트의 시스템 줄에 그대로 들어간다)\n"
+        "\n## 언어 층 전문 (정리 프롬프트의 시스템 줄에 그대로 들어갑니다)\n"
     );
     out.push_str(&layer_text(&preview.sections));
     out
@@ -739,7 +739,7 @@ fn remove(data_dir: Option<PathBuf>, id: &str, yes: bool, json: bool) -> Result<
     let (data_dir, mut store, current) = open_settings(data_dir, yes)?;
     let Some(pack) = current.settings.language_packs.iter().find(|p| p.id == id) else {
         bail!(
-            "`{id}` 은 이 기기에 가져온 팩이 아니다(`talkloft packs list`). 내장 팩은 지울 수 없다"
+            "`{id}`은 이 기기에 가져온 팩이 아닙니다(`talkloft packs list`). 내장 팩은 삭제할 수 없습니다"
         );
     };
     let fallback = packs::bundled_pack(id).map(|b| b.revision);
@@ -763,12 +763,15 @@ fn remove(data_dir: Option<PathBuf>, id: &str, yes: bool, json: bool) -> Result<
     let _ = writeln!(out, "가져온 팩 {id} rev {}", pack.revision);
     match fallback {
         Some(revision) => {
-            let _ = writeln!(out, "지우면 앱 내장 팩 `{id}`(rev {revision})을 쓴다");
+            let _ = writeln!(
+                out,
+                "삭제하면 앱 내장 팩 `{id}`(rev {revision})을 사용합니다"
+            );
         }
         None => {
             let _ = writeln!(
                 out,
-                "이 팩을 주 언어로 고른 설정(사전·프로필)이 있으면 지우지 못한다 — 먼저 다른 팩을 고른다"
+                "이 팩을 주 언어로 선택한 설정(사전·프로필)이 있으면 삭제하지 못합니다. 먼저 다른 팩을 선택하세요"
             );
         }
     }
@@ -776,11 +779,11 @@ fn remove(data_dir: Option<PathBuf>, id: &str, yes: bool, json: bool) -> Result<
         Some(change) => {
             let _ = writeln!(
                 out,
-                "지웠다. 되돌리려면 `talkloft settings undo {}`",
+                "삭제했습니다. 되돌리려면 `talkloft settings undo {}`",
                 change.id
             );
         }
-        None => out.push_str("미리보기만 했다. 지우려면 --yes 를 붙인다\n"),
+        None => out.push_str("미리보기만 했습니다. 삭제하려면 --yes를 붙이세요\n"),
     }
     output::print(&out)?;
     Ok(true)

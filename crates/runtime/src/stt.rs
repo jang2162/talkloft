@@ -17,23 +17,23 @@ use transcribe_cpp::Backend;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SttError {
-    #[error("`stt.providers` 에 `{0}` 가 없다")]
+    #[error("`stt.providers`에 `{0}`가 없습니다")]
     UnknownProvider(String),
-    #[error("STT 제공자 `{provider}`: `model` 이나 `model_path` 중 하나가 있어야 한다")]
+    #[error("STT 제공자 `{provider}`: `model`이나 `model_path` 중 하나가 있어야 합니다")]
     NoModel { provider: String },
     #[error(
-        "STT 제공자 `{provider}`: 모델 `{model}` 은 카탈로그에 없다 — 카탈로그 밖 모델은 `model_path` 로 지정한다"
+        "STT 제공자 `{provider}`: 모델 `{model}`은 카탈로그에 없습니다. 카탈로그 밖 모델은 `model_path`로 지정하세요"
     )]
     UnknownModel { provider: String, model: String },
     #[error(
-        "STT 제공자 `{provider}`: 모델 `{model}` ({quant}) 을 아직 받지 않았다 — `talkloft models download {model} --quant {quant}` 나 설정 창에서 받는다"
+        "STT 제공자 `{provider}`: 모델 `{model}` ({quant})을 다운로드하지 않았습니다. `talkloft models download {model} --quant {quant}`나 설정 창에서 다운로드하세요"
     )]
     NotDownloaded {
         provider: String,
         model: String,
         quant: String,
     },
-    #[error("STT 제공자 `{provider}`: {}: 모델 파일이 없다", path.display())]
+    #[error("STT 제공자 `{provider}`: {}: 모델 파일이 없습니다", path.display())]
     MissingModelFile { provider: String, path: PathBuf },
     /// 양자화가 카탈로그에 없음, 검증 기록 없음, 크기가 다름.
     #[error("STT 제공자 `{provider}`: {source}")]
@@ -41,7 +41,7 @@ pub enum SttError {
         provider: String,
         source: ModelError,
     },
-    #[error("STT 제공자 `{provider}`: 모델을 올리지 못했다: {source}")]
+    #[error("STT 제공자 `{provider}`: 모델을 불러오지 못했습니다: {source}")]
     Engine {
         provider: String,
         source: EngineError,

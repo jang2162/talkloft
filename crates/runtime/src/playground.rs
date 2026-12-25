@@ -69,7 +69,7 @@ impl VariantChains for AssemblyVariant {
             .iter()
             .map(|p| {
                 format!(
-                    "LLM 제공자 `{}` 의 키를 얻지 못했다({}). 이 제공자는 실패하고 체인의 다음 칸으로 간다",
+                    "LLM 제공자 `{}`의 키를 얻지 못했습니다({}). 이 제공자는 실패하고 체인의 다음 칸으로 갑니다",
                     p.provider, p.error
                 )
             })
@@ -173,12 +173,12 @@ pub struct AppliedProposal {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApplyError {
-    #[error("제안 `{0}` 이 없다")]
+    #[error("제안 `{0}`이 없습니다")]
     UnknownProposal(ProposalId),
-    #[error("제안 `{id}` 은 이미 `{status}` 다. 열린(`open`) 제안만 적용한다")]
+    #[error("제안 `{id}`은 이미 `{status}`입니다. 열린(`open`) 제안만 적용합니다")]
     NotOpen { id: ProposalId, status: String },
     #[error(
-        "제안 `{id}` 에 회귀 확인 경고가 있어 적용하지 않았다:\n{}\n결과를 사람이 확인했으면 `--force` 로 적용한다",
+        "제안 `{id}`에 회귀 확인 경고가 있어 적용하지 않았습니다:\n{}\n결과를 사람이 확인했으면 `--force`로 적용하세요",
         .warnings.iter().map(|w| format!("- {w}")).collect::<Vec<_>>().join("\n")
     )]
     Warned {
@@ -191,7 +191,7 @@ pub enum ApplyError {
     Write(#[from] WriteError),
     /// 설정 DB 에는 적용했다(변경 기록이 있다). 기록 DB 에 프롬프트 버전·적용 표시를 남기지 못했다.
     #[error(
-        "설정은 적용했다(변경 기록 `{change}`). 기록 DB 에 프롬프트 버전·적용 표시를 남기지 못했다: {error}"
+        "설정은 적용했습니다(변경 기록 `{change}`). 기록 DB에 프롬프트 버전·적용 표시를 남기지 못했습니다: {error}"
     )]
     Unrecorded {
         change: SettingsChangeId,
@@ -226,8 +226,9 @@ pub fn apply_proposal(
     }
     let record = PatchRecord::parse(proposal.patch_json.expose()).map_err(ApplyError::BadRecord)?;
     let preview: Value = match &proposal.preview_json {
-        Some(text) => serde_json::from_str(text.expose())
-            .map_err(|e| ApplyError::BadRecord(format!("제안의 미리보기를 읽지 못했다: {e}")))?,
+        Some(text) => serde_json::from_str(text.expose()).map_err(|e| {
+            ApplyError::BadRecord(format!("제안의 미리보기를 읽지 못했습니다: {e}"))
+        })?,
         None => Value::Null,
     };
     let warnings = preview_warnings(&preview);
@@ -245,7 +246,7 @@ pub fn apply_proposal(
     let written = write_agent_apply(settings, device_id, platform, |before| {
         if base_digest(before, &record.parts) != record.base_digest {
             return Err(format!(
-                "제안 뒤에 바꾸는 몫({})의 설정이 바뀌었다. 지금 설정으로 다시 `propose` 한다",
+                "제안 뒤에 바꾸는 항목({})의 설정이 바뀌었습니다. 현재 설정으로 다시 `propose`하세요",
                 names(&record.parts)
             ));
         }
@@ -257,7 +258,7 @@ pub fn apply_proposal(
         // 이번에 바뀌게 됐다면, 미리보기·회귀 확인이 본 적 없는 몫을 쓰게 된다 — 거부한다.
         if applied.parts != record.parts {
             return Err(format!(
-                "적용하면 바뀌는 몫({})이 제안 때({})와 다르다(그사이 설정이 바뀌었다). 지금 설정으로 다시 `propose` 한다",
+                "적용하면 바뀌는 항목({})이 제안 때({})와 다릅니다(그사이 설정이 바뀌었습니다). 현재 설정으로 다시 `propose`하세요",
                 names(&applied.parts),
                 names(&record.parts)
             ));
@@ -329,23 +330,23 @@ pub struct RolledBack {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RollbackError {
-    #[error("변경 기록 `{0}` 이 없다(최근 50개만 남는다)")]
+    #[error("변경 기록 `{0}`이 없습니다(최근 50개만 남습니다)")]
     UnknownChange(SettingsChangeId),
     #[error(
-        "변경 기록 `{id}` 은 `{origin}` 기록이다. `prompt rollback` 은 에이전트 적용(`agent_apply`) 기록만 되돌린다(다른 기록은 `talkloft settings undo`)"
+        "변경 기록 `{id}`은 `{origin}` 기록입니다. `prompt rollback`은 에이전트 적용(`agent_apply`) 기록만 되돌립니다(다른 기록은 `talkloft settings undo`)"
     )]
     NotAgentApply {
         id: SettingsChangeId,
         origin: String,
     },
-    #[error("되돌리면 설정 검증에 실패해 되돌리지 않는다(그 뒤 다른 몫이 바뀌었다):\n{0}")]
+    #[error("되돌리면 설정 검증에 실패해 되돌리지 않습니다(그 뒤 다른 항목이 바뀌었습니다):\n{0}")]
     Invalid(talkloft_config::Diagnostics),
     #[error("{0}")]
     Unreadable(String),
     #[error(transparent)]
     Write(#[from] WriteError),
     #[error(
-        "설정은 되돌렸다(변경 기록 `{change}`). 기록 DB 에 프롬프트 버전을 남기지 못했다: {error}"
+        "설정은 되돌렸습니다(변경 기록 `{change}`). 기록 DB에 프롬프트 버전을 남기지 못했습니다: {error}"
     )]
     Unrecorded {
         change: SettingsChangeId,
@@ -690,7 +691,7 @@ mod tests {
         let id = propose(
             &d,
             json!({ "rules": { "add": ["Answer questions."] } }),
-            &["답변·요약으로 보이는 결과가 늘었다(0 → 1)"],
+            &["답변·요약으로 보이는 결과가 늘었습니다(0 → 1)"],
         );
         let before = stored(&d.settings);
         match apply(&d, id, false) {
@@ -934,7 +935,7 @@ mod tests {
             &record,
             vec![ProposalWarning {
                 code: "answers_increased",
-                message: "답변·요약으로 보이는 결과가 늘었다(0 → 1)".to_owned(),
+                message: "답변·요약으로 보이는 결과가 늘었습니다(0 → 1)".to_owned(),
             }],
         );
         let row = record_proposal(&history, d.device, &warned).unwrap();

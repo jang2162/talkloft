@@ -310,7 +310,7 @@ async fn fast_run_scores_llm_stage_from_cached_stt() {
     );
 
     // STT 를 올리지 않았다(올렸으면 빈 모델 파일이라 실패했다). LLM 은 한 번 불렸다.
-    assert!(!err.contains("올린다"), "{err}");
+    assert!(!err.contains("올립니다"), "{err}");
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
     // 받아쓴 내용은 진행 안내에 나오지 않는다.
     assert!(!err.contains("카나리아"), "{err}");
@@ -475,7 +475,7 @@ async fn llm_override_and_vad_override_change_the_run() {
     assert!(!out.status.success());
     assert!(stdout(&out).is_empty(), "{}", stdout(&out));
     let err = stderr(&out);
-    assert!(err.contains("STT 제공자 `local` 를 올린다"), "{err}");
+    assert!(err.contains("STT 제공자 `local`를 불러옵니다"), "{err}");
     assert!(!fixture.root().join("results/r2").exists());
 
     // LLM 을 이름으로 고르면 그 제공자 하나 + raw 다. 설정에 없는 이름은 돌리기 전에 오류다.

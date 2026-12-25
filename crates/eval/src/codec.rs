@@ -87,11 +87,11 @@ impl FromStr for AudioCodec {
             return Ok(Self::Pcm);
         }
         let Some(kbps) = s.strip_prefix("opus:") else {
-            return Err(format!("`pcm` 또는 `opus:<kbps>` 여야 한다(`{s}`)"));
+            return Err(format!("`pcm` 또는 `opus:<kbps>`여야 합니다(`{s}`)"));
         };
         let kbps: u32 = kbps
             .parse()
-            .map_err(|_| format!("`opus:` 뒤는 kbps 정수여야 한다(`{s}`)"))?;
+            .map_err(|_| format!("`opus:` 뒤는 kbps 정수여야 합니다(`{s}`)"))?;
         Kbps::new(kbps).map(Self::Opus).map_err(|e| e.to_string())
     }
 }

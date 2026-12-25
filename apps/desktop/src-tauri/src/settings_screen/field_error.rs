@@ -138,7 +138,7 @@ pub enum FieldErrorCode {
 }
 
 impl FieldErrorCode {
-    /// 코드를 달기 전의 문장(「~다」체). 다른 크레이트가 문장을 가진 까닭은 그 크레이트의 `Display` 를 그대로 쓴다.
+    /// 코드를 달기 전의 문장(합니다체). 다른 크레이트가 문장을 가진 까닭은 그 크레이트의 `Display` 를 그대로 쓴다.
     pub fn message(&self) -> String {
         match self {
             Self::KeysEmpty => KeysError::Empty.to_string(),
@@ -152,17 +152,17 @@ impl FieldErrorCode {
             Self::PanelEditorKey => hotkey::PANEL_EDITOR_KEY_REFUSAL.to_owned(),
             Self::HotkeyTaken { by } => match by {
                 YieldView::Hotkey { name } => {
-                    format!("`hotkeys.{}` 에서 이미 쓰는 키다", name.key())
+                    format!("`hotkeys.{}`에서 이미 사용하는 키입니다", name.key())
                 }
-                YieldView::Profile { id } => format!("프로필 `{id}` 에서 이미 쓰는 키다"),
+                YieldView::Profile { id } => format!("프로필 `{id}`에서 이미 사용하는 키입니다"),
                 YieldView::DropSelection => format!(
-                    "녹음 중 선택 텍스트를 빼는 고정 키 `{}` 이다",
+                    "녹음 중 선택 텍스트를 제외하는 고정 키 `{}`입니다",
                     talkloft_config::DROP_SELECTION_KEYS
                 ),
             },
-            Self::UnknownHotkeyMode { value } => format!("모르는 방식 `{value}`"),
-            Self::UnknownValue { value } => format!("모르는 값 `{value}`"),
-            Self::InputDeviceEmpty => "장치 이름이 비었다".to_owned(),
+            Self::UnknownHotkeyMode { value } => format!("알 수 없는 방식입니다: `{value}`"),
+            Self::UnknownValue { value } => format!("알 수 없는 값입니다: `{value}`"),
+            Self::InputDeviceEmpty => "장치 이름을 입력하세요".to_owned(),
             Self::UnknownModel { model } => ModelProblem::UnknownModel {
                 model: model.clone(),
             }
@@ -172,51 +172,51 @@ impl FieldErrorCode {
                 quant: quant.clone(),
             }
             .to_string(),
-            Self::LanguageNotPickable { value } => format!("화면에서 고를 수 없는 언어 `{value}`"),
-            Self::TermEmpty => "빈 용어는 더하지 않는다".to_owned(),
-            Self::MatchEmpty => "`match` 가 비었다".to_owned(),
-            Self::ModelEmpty => "모델 이름이 비었다".to_owned(),
-            Self::UrlEmpty => "주소가 비었다".to_owned(),
+            Self::LanguageNotPickable { value } => format!("화면에서 선택할 수 없는 언어입니다: `{value}`"),
+            Self::TermEmpty => "용어를 입력하세요".to_owned(),
+            Self::MatchEmpty => "찾을 말을 입력하세요".to_owned(),
+            Self::ModelEmpty => "모델 이름을 입력하세요".to_owned(),
+            Self::UrlEmpty => "주소를 입력하세요".to_owned(),
             Self::UrlInvalid => talkloft_llm::BuildError::InvalidBaseUrl.to_string(),
-            Self::TypingCpmZero => "타이핑 속도는 1 이상이어야 한다".to_owned(),
-            Self::UnknownUiLanguage { value } => format!("모르는 화면 언어 `{value}`"),
-            Self::PathNotAbsolute => "절대 경로만 쓴다".to_owned(),
-            Self::PackNotHere { id } => format!("언어 팩 `{id}` 이 이 기기에 없다"),
+            Self::TypingCpmZero => "타이핑 속도는 1 이상이어야 합니다".to_owned(),
+            Self::UnknownUiLanguage { value } => format!("알 수 없는 화면 언어입니다: `{value}`"),
+            Self::PathNotAbsolute => "절대 경로만 사용할 수 있습니다".to_owned(),
+            Self::PackNotHere { id } => format!("이 기기에 없는 언어 팩입니다: `{id}`"),
             Self::MixedNotInPack { value } => {
-                format!("주 언어 팩에 섞어 쓰는 언어 `{value}` 칸이 없다")
+                format!("언어 팩에서 지원하지 않는 섞어 쓰는 언어입니다: `{value}`")
             }
             Self::TooManyMixed => format!(
-                "섞어 쓰는 언어는 {}개까지다",
+                "섞어 쓰는 언어는 {}개까지 선택할 수 있습니다",
                 talkloft_config::packs::MAX_MIXED
             ),
-            Self::PackItemGone => "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)".to_owned(),
-            Self::NoRelay => "릴레이를 먼저 연결한다".to_owned(),
+            Self::PackItemGone => "팩에 없는 항목입니다. 팩이 변경되었을 수 있습니다".to_owned(),
+            Self::NoRelay => "릴레이를 먼저 연결하세요".to_owned(),
             Self::RelayId => talkloft_config::pipeline::relay_id_problem("")
                 .unwrap_or_default()
                 .to_owned(),
             Self::NewRelayId { id } => talkloft_runtime::settings::new_relay_id_message(id),
-            Self::RelayUriScheme => "연결 링크는 `talkloft-relay:` 로 시작한다".to_owned(),
-            Self::RelayUriVersion => "연결 링크의 판 번호를 읽지 못했다".to_owned(),
-            Self::RelayUriNewer => "이 앱보다 새 판의 연결 링크다(앱을 올린다)".to_owned(),
-            Self::RelayUriToken => "연결 링크의 토큰을 읽지 못했다".to_owned(),
-            Self::RelayUriAddress => "연결 링크의 릴레이 주소를 읽지 못했다".to_owned(),
-            Self::RelayAddress => "`http` 릴레이 주소는 루프백·사설망(Tailscale 포함)만 쓴다. 다른 주소는 `https` 여야 한다".to_owned(),
+            Self::RelayUriScheme => "연결 링크는 `talkloft-relay:`로 시작해야 합니다".to_owned(),
+            Self::RelayUriVersion => "연결 링크의 버전을 읽지 못했습니다".to_owned(),
+            Self::RelayUriNewer => "새 버전의 연결 링크입니다. 앱을 업데이트하세요".to_owned(),
+            Self::RelayUriToken => "연결 링크의 토큰을 읽지 못했습니다".to_owned(),
+            Self::RelayUriAddress => "연결 링크의 릴레이 주소를 읽지 못했습니다".to_owned(),
+            Self::RelayAddress => "`http`는 이 기기와 사설망(Tailscale 포함)에서만 쓸 수 있습니다. 다른 주소는 `https`를 쓰세요".to_owned(),
             Self::NoRemoteServer => super::stt::NO_REMOTE_SERVER.to_owned(),
             Self::ProfileNoRemoteServer => super::profiles::NO_REMOTE_SERVER.to_owned(),
-            Self::NotRemoteProvider { id } => format!("원격 STT 제공자가 아니다: {id}"),
-            Self::NameEmpty => "이름이 비었다".to_owned(),
-            Self::IdEmpty => "`id` 가 비었다".to_owned(),
+            Self::NotRemoteProvider { id } => format!("원격 음성 인식 제공자가 아닙니다: {id}"),
+            Self::NameEmpty => "이름을 입력하세요".to_owned(),
+            Self::IdEmpty => "id를 입력하세요".to_owned(),
             Self::IdTaken { id } => format!(
-                "`{id}` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)"
+                "이미 있거나 이 기기의 단축키 설정에 남아 있는 id입니다: `{id}` (대소문자 무시)"
             ),
-            Self::CopySourceMissing => "복제할 프로필이 없다".to_owned(),
-            Self::ProfileMissing { id } => format!("`{id}` 프로필이 없다"),
-            Self::ProfileGone => "고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)".to_owned(),
-            Self::BundleEmpty => "번들 ID 가 비었다".to_owned(),
-            Self::AppExists => "이미 있는 앱이다".to_owned(),
-            Self::TitlePatternEmpty => "정규식이 비었다".to_owned(),
-            Self::TitlePatternExists => "이미 있는 정규식이다".to_owned(),
-            Self::PasteKeysEmpty => "붙여넣기 키가 비었다".to_owned(),
+            Self::CopySourceMissing => "복제할 프로필이 없습니다".to_owned(),
+            Self::ProfileMissing { id } => format!("프로필이 없습니다: `{id}`"),
+            Self::ProfileGone => "프로필이 없습니다. 다른 곳에서 삭제했을 수 있습니다".to_owned(),
+            Self::BundleEmpty => "번들 ID를 입력하세요".to_owned(),
+            Self::AppExists => "이미 추가한 앱입니다".to_owned(),
+            Self::TitlePatternEmpty => "정규식을 입력하세요".to_owned(),
+            Self::TitlePatternExists => "이미 추가한 정규식입니다".to_owned(),
+            Self::PasteKeysEmpty => "붙여넣기 키를 입력하세요".to_owned(),
         }
     }
 

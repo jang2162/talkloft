@@ -144,7 +144,7 @@ test("「시작 프로필 그대로」는 (입력, 시작 프로필)마다 한 �
 
 test("호출 수 문구와 100회 넘으면 한 번 더 묻기", () => {
   const e = { llm_calls: 2, max_llm_calls: 4, stt_runs: 1, limit: 100, needs_confirmation: false };
-  assert.equal(callText(e), "LLM 2회 · STT 1회");
+  assert.equal(callText(e), "LLM 2회 · 음성 인식 1회");
   assert.equal(callText(null), "호출 수 계산 중");
   assert.equal(needsAsk(e), false);
   assert.equal(needsAsk({ ...e, llm_calls: 101, needs_confirmation: true }), true);
@@ -163,16 +163,16 @@ test("그 단계를 지난 글의 차이: 앞 단계 글에서 이번 글로", (
 
 test("① 받은 것", () => {
   const stt = { status: "complete", text: "", provider: null, model: null, chunks: 3, weak_chunks: 1, elapsed_ms: 620 };
-  assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt }), "오디오 4.2초 · 구간 3개 (조용한 구간 1개 버림)");
+  assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt }), "오디오 4.2초 · 구간 3개 (조용한 구간 1개 제외)");
   assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt: { ...stt, weak_chunks: 0 } }), "오디오 4.2초 · 구간 3개");
   assert.equal(inputText({ kind: "trace", hasAudio: true, audioMs: 4200, stt: null }), "오디오 4.2초");
-  assert.equal(inputText({ kind: "trace", hasAudio: false, audioMs: 2100, stt: null }), "기록의 받아쓴 글(보관한 오디오 없음)");
+  assert.equal(inputText({ kind: "trace", hasAudio: false, audioMs: 2100, stt: null }), "기록의 받아쓴 내용(보관한 오디오 없음)");
   assert.equal(inputText({ kind: "text", length: 12 }), "텍스트 12자");
 });
 
 test("실험 목록 한 줄: 바꾼 칸과 그때의 결과", () => {
   const view = { final_text: "할게요." } as PlaygroundVariantView;
-  assert.equal(experimentSummary([], view), "시작값 → 할게요.");
+  assert.equal(experimentSummary([], view), "초깃값 → 할게요.");
   assert.equal(experimentSummary(["style", "instructions", "rules"], view), "스타일 · 지시문 · 공통 지침 → 할게요.");
   assert.equal(experimentSummary(["style"], { final_text: null } as PlaygroundVariantView), "스타일 → (결과 없음)");
 });
@@ -185,18 +185,18 @@ test("실험 값이 있을 때 화면을 떠나면 묻는다 — 플레이그라
 });
 
 test("앞 단계부터 다시 돈 결과는 그보다 앞 노드의 값을 지난 결과에서 잇는다", () => {
-  const stt = { status: "complete", text: "받아쓴 글", provider: "local", model: "m", chunks: 2, weak_chunks: 0, elapsed_ms: 500 };
-  const replace = { text: "바꾼 글", hits: [], elapsed_ms: 1 };
+  const stt = { status: "complete", text: "받아쓴 내용", provider: "local", model: "m", chunks: 2, weak_chunks: 0, elapsed_ms: 500 };
+  const replace = { text: "치환한 내용", hits: [], elapsed_ms: 1 };
   const prev = { name: "now", stt, replace, llm: { outcome: "llm" }, final_text: "옛 결과" } as unknown as PlaygroundVariantView;
   const fromLlm = { name: "now", stt: null, replace: null, llm: { outcome: "llm" }, final_text: "새 결과" } as unknown as PlaygroundVariantView;
   const merged = mergeResult(prev, fromLlm, 4);
   assert.equal(merged.stt, stt);
   assert.equal(merged.replace, replace);
   assert.equal(merged.final_text, "새 결과");
-  const fromReplace = { ...fromLlm, replace: { ...replace, text: "새로 바꾼 글" } };
+  const fromReplace = { ...fromLlm, replace: { ...replace, text: "새로 치환한 내용" } };
   const m3 = mergeResult(prev, fromReplace, 3);
   assert.equal(m3.stt, stt);
-  assert.equal(m3.replace?.text, "새로 바꾼 글");
+  assert.equal(m3.replace?.text, "새로 치환한 내용");
   // 처음부터 돈 결과는 그대로다(STT 를 돌지 않은 입력이면 ②는 비어 있다).
   assert.equal(mergeResult(prev, fromLlm, 1).stt, null);
   assert.equal(mergeResult(null, fromLlm, 4).stt, null);
@@ -308,7 +308,7 @@ test("되돌리기 이름의 을/를은 받침으로 고른다", () => {
     ["조용한 구간", "을"],
     ["정리 방식", "을"],
     ["공통 지침", "을"],
-    ["선택 텍스트 맥락", "을"],
+    ["선택 텍스트", "를"],
     ["프로필 지시문", "을"],
     ["STT", "를"],
   ] as const) {
@@ -331,23 +331,23 @@ test("녹음은 늘 음성 인식부터 돌고, ③·④부터는 앞 단계의 
 
 test("① 받은 것: 녹음", () => {
   const stt = { status: "complete", text: "", provider: null, model: null, chunks: 3, weak_chunks: 1, elapsed_ms: 620 };
-  assert.equal(inputText({ kind: "recording", audioMs: null, capped: false, stt: null }), "아직 녹음하지 않았어요");
+  assert.equal(inputText({ kind: "recording", audioMs: null, capped: false, stt: null }), "녹음하지 않았습니다");
   assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt: null }), "녹음 2.3초");
-  assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt }), "녹음 2.3초 · 구간 3개 (조용한 구간 1개 버림)");
+  assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt }), "녹음 2.3초 · 구간 3개 (조용한 구간 1개 제외)");
   assert.equal(
     inputText({ kind: "recording", audioMs: 300000, capped: true, stt: { ...stt, weak_chunks: 0 } }),
-    "녹음 300.0초 · 구간 3개 · 5분에서 멈췄어요",
+    "녹음 300.0초 · 구간 3개 · 최대 5분을 넘어 녹음을 중지했습니다",
   );
 });
 
 test("녹음 단추와 녹음이 먼저 끝난 까닭", () => {
-  assert.equal(recordButtonText(false), "녹음해서 돌리기");
-  assert.equal(recordButtonText(true), "끝내고 돌리기");
+  assert.equal(recordButtonText(false), "녹음 후 실행");
+  assert.equal(recordButtonText(true), "녹음 끝내고 실행");
   assert.equal(recordElapsedText(0), "0:00");
   assert.equal(recordElapsedText(72.6), "1:12");
-  assert.equal(recordingEndText("taken_over"), "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요");
-  assert.equal(recordingEndText("level_preview"), "음량 확인이 마이크를 열어 녹음을 멈췄어요. 녹음한 것은 버렸어요");
-  assert.equal(recordingEndText("limit"), "5분에서 멈췄어요");
+  assert.equal(recordingEndText("taken_over"), "받아쓰기를 시작해 녹음을 중지하고 삭제했습니다");
+  assert.equal(recordingEndText("level_preview"), "음량 확인을 시작해 녹음을 중지하고 삭제했습니다");
+  assert.equal(recordingEndText("limit"), "최대 5분을 넘어 녹음을 중지했습니다");
 });
 
 test("녹음 중에는 ① 분할 단추의 다른 칸을 막고, 끝내면 다시 바꿀 수 있다", () => {
@@ -360,7 +360,7 @@ test("녹음 중에는 ① 분할 단추의 다른 칸을 막고, 끝내면 다�
       ["text", true],
     ],
   );
-  assert.equal(during[1]?.disabled, "녹음 중에는 바꿀 수 없어요. 녹음을 끝낸 뒤 바꿔요");
+  assert.equal(during[1]?.disabled, "녹음을 끝낸 뒤 변경할 수 있습니다");
   assert.ok(sourceOptions(false).every((o) => o.disabled == null));
 });
 

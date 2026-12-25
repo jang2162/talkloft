@@ -353,10 +353,10 @@ mod mac {
     /// Carbon 으로 등록할 단축키. platform 이 좌우 수정 키를 이미 넓혔다(`ShadowBinding::hotkey`).
     pub(super) fn shortcut_of(hotkey: &Hotkey) -> Result<Shortcut, String> {
         let Some(key) = hotkey.key else {
-            return Err("수정 키 단독 단축키는 대체 등록하지 않는다".into());
+            return Err("수정 키 단독 단축키는 대체 등록하지 않습니다".into());
         };
         let code =
-            code_of(key).ok_or_else(|| format!("{key} 는 Carbon 단축키로 등록할 수 없다"))?;
+            code_of(key).ok_or_else(|| format!("{key}는 Carbon 단축키로 등록할 수 없습니다"))?;
         let mut modifiers = Modifiers::empty();
         for (group, modifier) in [
             (HandyModifiers::CTRL, Modifiers::CONTROL),

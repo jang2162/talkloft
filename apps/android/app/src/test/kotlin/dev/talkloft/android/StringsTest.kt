@@ -22,13 +22,13 @@ class StringsTest {
     @Test
     @Config(qualifiers = "ko")
     fun koreanDeviceGetsKorean() {
-        assertEquals("여는 중이에요", statusText(CoreState.Opening))
+        assertEquals("시작하는 중입니다", statusText(CoreState.Opening))
         assertEquals(
-            "이 빌드에는 talkloft 코어 라이브러리가 없어요.",
+            "이 빌드에는 talkloft 코어 라이브러리가 없습니다.",
             statusText(CoreState.Unavailable(TalkloftLoader.CODE_NO_LIBRARY)),
         )
         assertEquals(
-            "talkloft 코어의 보안 연결(TLS) 확인을 준비하지 못했어요.",
+            "보안 연결(TLS)을 준비하지 못했습니다.",
             statusText(CoreState.Unavailable(TalkloftLoader.CODE_PLATFORM_TLS)),
         )
     }

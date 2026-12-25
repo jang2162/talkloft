@@ -61,7 +61,7 @@ pub fn read_wav(path: &Path) -> Result<EvalAudio, EvalError> {
         return Err(EvalError::Audio {
             path: path.to_path_buf(),
             message: format!(
-                "16 kHz 모노 16비트 PCM 이어야 한다(이 파일: {} Hz, {}채널, {}비트 {:?})",
+                "16 kHz 모노 16비트 PCM이어야 합니다(이 파일: {} Hz, {}채널, {}비트 {:?})",
                 spec.sample_rate, spec.channels, spec.bits_per_sample, spec.sample_format
             ),
         });

@@ -30,7 +30,7 @@ export function PackDictionary({
   const name = packName(group.name);
   const { terms, rules } = splitItems(group);
   return (
-    <Group title={p.title(name)} count={group.items.length} hint={p.hint}>
+    <Group title={p.title(name)} count={group.items.length}>
       <Row
         label={p.dictionaryOn}
         hint={p.dictionaryOnHint}

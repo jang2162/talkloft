@@ -49,10 +49,10 @@ impl fmt::Display for SecretRef {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SecretRefError {
     #[error(
-        "API 키는 `keychain:<이름>` 또는 `env:<변수>` 참조만 쓸 수 있다. 평문 키는 거부한다 — 키는 설정 창에서 보안 저장소에 넣는다"
+        "API 키는 `keychain:<이름>` 또는 `env:<변수>` 참조만 쓸 수 있습니다. 평문 키는 거부합니다. 키는 설정 창에서 보안 저장소에 저장하세요"
     )]
     NotAReference,
-    #[error("`{prefix}` 뒤에 이름이 없다")]
+    #[error("`{prefix}` 뒤에 이름이 없습니다")]
     EmptyName { prefix: &'static str },
 }
 

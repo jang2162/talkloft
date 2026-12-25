@@ -77,7 +77,7 @@ test("바뀜은 설정 DB에 사용자 값이 있을 때만", () => {
 test("설정 반영 토스트: 깨끗한 성공만 저절로 사라진다", () => {
   assert.deepEqual(reloadToast({ applied: true, messages: [], source: "outside" }), {
     tone: "ok",
-    text: "바뀐 설정을 적용했어요.",
+    text: "변경된 설정을 적용했습니다.",
     details: [],
     sticky: false,
   });
@@ -100,7 +100,7 @@ test("설정 반영 토스트: 적용하지 못했으면 오류로 남는다", (
   assert.ok(toast);
   assert.equal(toast.tone, "error");
   assert.equal(toast.sticky, true);
-  assert.match(toast.text, /적용하지 않았어요/);
+  assert.match(toast.text, /적용하지 않았습니다/);
   assert.equal(reloadToast({ applied: false, messages: [], source: "outside" })?.sticky, true);
 });
 

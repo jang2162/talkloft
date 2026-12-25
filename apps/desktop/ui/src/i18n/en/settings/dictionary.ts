@@ -2,12 +2,11 @@ import type { Messages } from "../../ko/index.ts";
 
 export const dictionary = {
   title: "Dictionary",
-  intro: "Teach it the terms you use often, and correct words it mishears.",
   loading: "Reading the dictionary…",
-  foot: "Longer phrases apply first. A Korean particle attached to a word is kept when the word is replaced. Click a row to edit.",
+  foot: "Longer phrases apply first. A Korean particle attached to a word is kept when the word is replaced.",
   terms: {
     title: "Terms",
-    hint: "Sent to speech recognition and cleanup · earlier ones take priority",
+    hint: "Earlier ones take priority",
     list: "Terms",
     remove: (term: string) => `Remove ${term}`,
     add: "Term to add",
@@ -18,7 +17,6 @@ export const dictionary = {
     title: "Replacement Rules",
     search: "Find rules",
     emptyTitle: "No replacement rules yet",
-    emptyHint: "Type what to find and what to replace it with above, then press Enter.",
     noMatch: (query: string) => `No rules match “${query}”`,
     list: "Replacement rules",
     match: "Find",
@@ -38,12 +36,11 @@ export const dictionary = {
   },
   pack: {
     title: (name: string) => `From the ${name} pack`,
-    hint: "Entries the pack provides. Turn them off or copy them to your dictionary",
     list: (name: string) => `${name} pack entries`,
     imported: "Imported pack",
     experimental: "Experimental",
     dictionaryOn: "Use the pack dictionary",
-    dictionaryOnHint: "Off: none of the pack's terms or replacements are used. Its cleanup rules stay",
+    dictionaryOnHint: "When off, the pack's terms and replacements aren't used",
     terms: "Terms",
     rules: "Replacement rules",
     empty: "This pack has no dictionary entries",
@@ -61,7 +58,7 @@ export const dictionary = {
     unhideLabel: (key: string) => `Turn on ${key}`,
     copyLabel: (key: string) => `Copy ${key} to my dictionary`,
     missingTitle: "Not in this device's packs",
-    missingHint: "You turned these off, but no pack on this device has them. They may belong to a pack used on another device. Removing a line turns that entry back on there too.",
+    missingHint: "They may belong to a pack on another device. Removing one turns it back on there.",
     missingRemove: (key: string) => `Remove the ${key} line`,
   },
 } satisfies Messages["dictionary"];

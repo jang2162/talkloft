@@ -1178,7 +1178,7 @@ fn check_references(w: &talkloft_store::HistoryWrite<'_>, row: &HistoryRow) -> R
     };
     if gone {
         return Err(Fail::Hold(HoldReason::Rejected {
-            message: "받은 기록이 가리키는 기기나 발화가 서버에 없다".to_owned(),
+            message: "받은 기록이 가리키는 기기나 발화가 서버에 없습니다".to_owned(),
             missing_language_packs: Vec::new(),
         }));
     }

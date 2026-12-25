@@ -27,7 +27,7 @@ pub enum SecretStoreError {
 impl From<uniffi::UnexpectedUniFFICallbackError> for SecretStoreError {
     fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
         Self::Failed {
-            reason: format!("콜백이 예상하지 못한 오류를 냈다: {}", error.reason),
+            reason: format!("콜백이 예상하지 못한 오류를 냈습니다: {}", error.reason),
         }
     }
 }

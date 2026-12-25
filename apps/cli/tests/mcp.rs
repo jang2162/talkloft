@@ -462,7 +462,7 @@ async fn over_one_hundred_calls_need_confirm_calls_and_nothing_runs_without_it()
     for reply in &replies[1..] {
         let text = tool_error(reply);
         assert!(text.contains("confirm_calls: true"), "{text}");
-        assert!(text.contains("아무것도 부르지 않았다"), "{text}");
+        assert!(text.contains("아무것도 부르지 않았습니다"), "{text}");
     }
     assert_eq!(home.requests().await, 0, "확인 없이 제공자를 부르지 않는다");
     // 회귀 확인을 돌리지 못했으니 제안도 없다.

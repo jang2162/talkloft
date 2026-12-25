@@ -196,7 +196,7 @@ pub fn capture_keys(
                 return match parse_keys(&keys, platform) {
                     Ok(read) if read == hotkey => Ok(Captured::Keys(keys)),
                     _ => Err(HotkeyError::Start(format!(
-                        "`{keys}` 는 단축키로 쓸 수 없는 키다"
+                        "`{keys}`는 단축키로 사용할 수 없는 키입니다"
                     ))),
                 };
             }

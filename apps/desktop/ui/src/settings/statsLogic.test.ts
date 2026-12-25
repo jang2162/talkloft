@@ -82,14 +82,14 @@ test("change against the previous period", () => {
   assert.deepEqual(deltaText(15, 10, (n) => `${n}회`), { text: "지난 기간보다 +5회 (+50%)", tone: "ok" });
   assert.deepEqual(deltaText(5, 10, (n) => `${n}회`), { text: "지난 기간보다 -5회 (-50%)", tone: "warn" });
   assert.deepEqual(deltaText(3, 0), { text: "지난 기간보다 +3", tone: "ok" }, "지난 기간이 0 이면 퍼센트 없이");
-  assert.deepEqual(deltaText(7, 7), { text: "지난 기간과 같아요", tone: "info" });
+  assert.deepEqual(deltaText(7, 7), { text: "지난 기간과 같습니다", tone: "info" });
   assert.equal(deltaText(2, 1, String, "down")?.tone, "warn", "비용은 늘면 경고 색");
   assert.equal(deltaText(1, 2, String, "down")?.tone, "ok", "비용은 줄면 좋은 색");
 });
 
 test("the previous period is named under the summary", () => {
-  assert.match(previousLabel("today") ?? "", /어제 0시부터 어제의 지금 시각까지/);
-  assert.match(previousLabel("7d") ?? "", /7일 전의 지금 시각까지/);
+  assert.match(previousLabel("today") ?? "", /어제 0시부터 같은 시각까지/);
+  assert.match(previousLabel("7d") ?? "", /그 앞 7일/);
   assert.match(previousLabel("custom") ?? "", /바로 앞의 같은 일수/);
   assert.equal(previousLabel("all"), null, "전체는 비교하지 않는다");
 });
@@ -136,7 +136,7 @@ test("line charts describe their values in text", () => {
     ),
     "2026-11-01: p50 1200ms, p90 2000ms; 2026-11-02: p90 900ms",
   );
-  assert.equal(lineDescription(["2026-11-01"], [{ label: "p50", values: [null] }], String), "값이 없어요");
+  assert.equal(lineDescription(["2026-11-01"], [{ label: "p50", values: [null] }], String), "값이 없습니다");
 });
 
 test("heatmap grid is weekday by hour", () => {
@@ -192,7 +192,7 @@ test("only the latest stats request is applied", () => {
 });
 
 test("a bad custom period has its own message", () => {
-  assert.match(commandErrorText({ kind: "stats_period" }), /기간/);
+  assert.match(commandErrorText({ kind: "stats_period" }), /종료일/);
 });
 
 /** 손으로 울리는 앱 이벤트. */
@@ -314,7 +314,7 @@ test("quality tiles colour only what went wrong", () => {
   assert.deepEqual(
     tiles.map((t) => [t.label, t.value, t.warn]),
     [
-      ["직접 고침", "6.0%", false],
+      ["직접 수정", "6.0%", false],
       ["미리보기 수정", "10.0%", false],
       ["말투 변화", "5.0%", false],
       ["정리 실패", "5.0%", true],
@@ -326,7 +326,7 @@ test("quality tiles colour only what went wrong", () => {
   assert.equal(tiles[3].detail, "시간 초과 2", "폴백 사유만, LLM 을 건너뛴 사유는 빼고");
   assert.equal(tiles[1].detail, null, "받은 기록이 없으면 안내가 없다");
   const received = qualityTiles({ ...report, quality: { ...report.quality, preview_unmeasured: 4 } });
-  assert.equal(received[1].detail, "다른 기기에서 받은 기록 4건은 이 값에 들지 않아요", "D-82");
+  assert.equal(received[1].detail, "다른 기기에서 받은 기록 4건 제외", "D-82");
   const worse = qualityTiles({
     quality: { ...report.quality, tone_changed: 5, tone_change_rate: 0.25, guard_failed: 1, guard_fail_rate: 0.05 },
     stability: { ...report.stability, fallback: 0, fallback_rate: 0, reasons: [], insert_unconfirmed: 3, insert_failed: 2 },
@@ -347,8 +347,8 @@ test("fallback reasons read in words; unknown ones stay as they are", () => {
 });
 
 test("speed lines are named in plain words with the exact name on hover", () => {
-  assert.deepEqual(speedLabel("p50"), { label: "보통", title: "p50(중앙값): 절반이 이보다 빨랐어요" });
-  assert.deepEqual(speedLabel("p90"), { label: "느릴 때", title: "p90: 10번 중 9번은 이보다 빨랐어요" });
+  assert.deepEqual(speedLabel("p50"), { label: "보통", title: "p50(중앙값): 절반이 이보다 빠릅니다" });
+  assert.deepEqual(speedLabel("p90"), { label: "느릴 때", title: "p90: 10번 중 9번은 이보다 빠릅니다" });
 });
 
 test("rate axes tick in whole percents so every label is the value it marks", () => {
@@ -373,7 +373,7 @@ test("bar and heatmap charts describe their values in text for screen readers", 
     barsDescription([day("2026-11-01", 1200, [["chat", 1000], [null, 200]]), day("2026-11-02", 0)], name),
     "2026-11-01: 1,200자(메신저 1,000, (없음) 200); 2026-11-02: 0자",
   );
-  assert.equal(barsDescription([], name), "값이 없어요");
+  assert.equal(barsDescription([], name), "값이 없습니다");
   assert.equal(
     heatDescription([
       { weekday: 1, hour: 9, dictations: 3 },
@@ -382,12 +382,12 @@ test("bar and heatmap charts describe their values in text for screen readers", 
     ]),
     "월 9시 3회; 일 23시 1회",
   );
-  assert.equal(heatDescription([]), "값이 없어요");
+  assert.equal(heatDescription([]), "값이 없습니다");
 });
 
 test("the received-records note hides at zero and reads in both languages (D-82)", () => {
   assert.equal(unmeasuredNote(0), null);
-  assert.equal(unmeasuredNote(3), "다른 기기에서 받은 기록 3건은 이 값에 들지 않아요");
+  assert.equal(unmeasuredNote(3), "다른 기기에서 받은 기록 3건 제외");
   setLang("en");
   try {
     assert.equal(unmeasuredNote(1), "1 dictation received from other devices isn't counted here");

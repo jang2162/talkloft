@@ -139,9 +139,9 @@ class KeyboardScreenTest {
     @Test
     fun bottomRowKeysAreNamedButtonsAScreenReaderCanPress() {
         show()
-        button("키보드 바꾸기").performSemanticsAction(SemanticsActions.OnClick)
+        button("키보드 전환").performSemanticsAction(SemanticsActions.OnClick)
         button("띄어쓰기").performSemanticsAction(SemanticsActions.OnClick)
-        button("지우기").performSemanticsAction(SemanticsActions.OnClick)
+        button("삭제").performSemanticsAction(SemanticsActions.OnClick)
         button("엔터").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(1, switched)
         assertEquals(listOf(" "), input.committed)
@@ -159,7 +159,7 @@ class KeyboardScreenTest {
         compose.waitForIdle()
         assertEquals(Phase.LISTENING, controller.ui.value.phase)
         assertTrue(controller.ui.value.handsFree)
-        assertEquals("받아쓰기 끝내기", clickLabel(mic.fetchSemanticsNode()))
+        assertEquals("받아쓰기 종료", clickLabel(mic.fetchSemanticsNode()))
         // 녹음 중에만 보이는 취소도 이름 있는 단추다.
         button("받아쓰기 취소").assertExists()
 
@@ -176,7 +176,7 @@ class KeyboardScreenTest {
         assertNull(mic.config.getOrNull(SemanticsActions.OnClick))
         assertTrue(mic.config.contains(SemanticsProperties.Disabled))
         // 알림 줄은 나타날 때 읽힌다.
-        val notice = compose.onNodeWithText("비밀번호 칸에서는 받아쓰지 않아요.").fetchSemanticsNode()
+        val notice = compose.onNodeWithText("비밀번호 칸에서는 받아쓸 수 없습니다.").fetchSemanticsNode()
         assertEquals(LiveRegionMode.Polite, notice.config.getOrNull(SemanticsProperties.LiveRegion))
     }
 
@@ -197,7 +197,7 @@ class KeyboardScreenTest {
     @Test
     fun theIdleHintIsNotALiveRegion() {
         show()
-        val hint = compose.onNode(hasContentDescription("누른 채 말하거나, 눌러서 시작하고 다시 눌러 끝내요")).fetchSemanticsNode()
+        val hint = compose.onNode(hasContentDescription("누른 채 말하거나, 눌러서 시작하고 다시 눌러 종료하세요")).fetchSemanticsNode()
         assertNull(hint.config.getOrNull(SemanticsProperties.LiveRegion))
     }
 
@@ -233,7 +233,7 @@ class KeyboardScreenTest {
     @Test
     fun holdingDeleteRepeats() {
         show()
-        val delete = button("지우기")
+        val delete = button("삭제")
         delete.performTouchInput { down(center) }
         compose.mainClock.advanceTimeBy(1_000)
         delete.performTouchInput { up() }
@@ -252,7 +252,7 @@ class KeyboardScreenTest {
         controller.micClick()
         compose.waitForIdle()
         compose.onNode(hasContentDescription("엔터")).assertDoesNotExist()
-        button("넣기").performSemanticsAction(SemanticsActions.OnClick)
+        button("입력").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(listOf("띠 글"), input.committed)
         assertTrue(input.actions.isEmpty())
@@ -267,7 +267,7 @@ class KeyboardScreenTest {
     @Test
     fun theTouchAreaIsTheWholeVisibleKey() {
         show()
-        val switch = button("키보드 바꾸기")
+        val switch = button("키보드 전환")
         val space = button("띄어쓰기")
         val switchBounds = switch.fetchSemanticsNode().boundsInRoot
         val spaceBounds = space.fetchSemanticsNode().boundsInRoot
@@ -319,7 +319,7 @@ class KeyboardScreenTest {
         assertEquals(MicLook.UNAVAILABLE, mic().config.getOrNull(MicLookKey))
         assertEquals("받아쓸 수 없음", mic().config.getOrNull(SemanticsProperties.StateDescription))
         assertTrue(mic().config.contains(SemanticsActions.OnClick))
-        compose.onNodeWithText("음성 인식 서버를 먼저 설정해 주세요.").assertExists()
+        compose.onNodeWithText("음성 인식 서버를 먼저 설정하세요.").assertExists()
         compose.onNodeWithText("앱 열기").performClick()
         assertEquals(1, openedApp)
     }
@@ -340,8 +340,8 @@ class KeyboardScreenTest {
         talkloft.processing!!.complete(Unit)
         online = false
         show(stt = false)
-        compose.onNodeWithText("입력하지 못한 받아쓰기가 있어요.").assertExists()
-        compose.onNodeWithText("인터넷에 연결되지 않았어요. 받아쓰기가 실패할 수 있어요.").assertDoesNotExist()
+        compose.onNodeWithText("입력하지 못한 받아쓰기가 있습니다.").assertExists()
+        compose.onNodeWithText("인터넷에 연결되어 있지 않습니다. 받아쓰지 못할 수 있습니다.").assertDoesNotExist()
         assertEquals(MicLook.UNAVAILABLE, mic().config.getOrNull(MicLookKey))
     }
 
@@ -351,7 +351,7 @@ class KeyboardScreenTest {
         online = false
         show()
         assertEquals(MicLook.UNAVAILABLE, mic().config.getOrNull(MicLookKey))
-        compose.onNodeWithText("인터넷에 연결되지 않았어요. 받아쓰기가 실패할 수 있어요.").assertExists()
+        compose.onNodeWithText("인터넷에 연결되어 있지 않습니다. 받아쓰지 못할 수 있습니다.").assertExists()
         compose.onNodeWithText("설정 열기").performClick()
         assertEquals(1, openedNetwork)
         assertEquals(0, openedApp)

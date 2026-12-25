@@ -63,11 +63,11 @@ impl FocusedApp {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FocusError {
-    #[error("앞에 있는 앱이 없다")]
+    #[error("앞에 있는 앱이 없습니다")]
     NoForegroundApp,
-    #[error("이 OS에서는 포커스 앱을 읽을 수 없다")]
+    #[error("이 OS에서는 포커스 앱을 읽을 수 없습니다")]
     Unsupported,
-    #[error("포커스 앱을 읽지 못했다: {0}")]
+    #[error("포커스 앱을 읽지 못했습니다: {0}")]
     Os(String),
 }
 

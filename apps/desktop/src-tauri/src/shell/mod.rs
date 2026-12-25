@@ -186,7 +186,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
     let paths = Paths::resolve()?;
     std::fs::create_dir_all(&paths.data_dir).map_err(|e| {
         StartError::Other(format!(
-            "{}: 데이터 폴더를 만들지 못했다: {e}",
+            "{}: 데이터 폴더를 만들지 못했습니다: {e}",
             paths.data_dir.display()
         ))
     })?;
@@ -371,7 +371,7 @@ fn init_logging(paths: &Paths) -> Option<Logging> {
     let config = talkloft_runtime::settings::logging_config(&paths.data_dir, Platform::current());
     let options = LogOptions::new(LogKind::App, paths.data_dir.join("logs"), &config).with_env();
     logging::init(options)
-        .map_err(|error| eprintln!("talkloft-app: 로그를 걸 수 없다: {error}"))
+        .map_err(|error| eprintln!("talkloft-app: 로그를 걸 수 없습니다: {error}"))
         .ok()
 }
 
@@ -759,7 +759,7 @@ pub fn app_facts_without_hotkeys() -> AppFacts {
         permissions: check_permissions(),
         hotkeys: readiness::HotkeyState::NotStarted {
             reason: readiness::HotkeyStartFailure::SettingsUnreadable,
-            detail: "설정 DB를 읽지 못해 단축키를 등록하지 않았다".to_owned(),
+            detail: "설정 DB를 읽지 못해 단축키를 등록하지 않았습니다".to_owned(),
         },
     }
 }

@@ -46,7 +46,7 @@ test("녹음: 프로필 이름·색과 고른 방식. 프로필 아이콘은 쓰
   assert.equal(view.head.name, "AI 코딩");
   assert.equal("icon" in view.head, false);
   assert.equal(view.head.accent, DEFAULT_COLOR);
-  assert.deepEqual(view.head.pick, { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" });
+  assert.deepEqual(view.head.pick, { mark: "앱", label: "현재 앱에 맞춰 선택한 프로필" });
 });
 
 test("전용 단축키와 앱 매칭을 다른 표시로, 기본 프로필은 표시 없음", () => {
@@ -126,7 +126,7 @@ test("처리 중: LLM 을 부르지 않는 발화는 모델 없이 「정리 중
 
 test("처리 중: 준비 운전을 기다리면 「모델을 올리는 중」과 그 모델(D-60)", () => {
   const view = pillView(processing(cleaning({ provider: "local", model: "gemma4:e4b" }, true)), "light", true);
-  assert.equal(view.kind === "processing" && view.stage, "모델을 올리는 중");
+  assert.equal(view.kind === "processing" && view.stage, "모델 불러오는 중");
   assert.equal(view.kind === "processing" && view.model, "gemma4:e4b");
 });
 
@@ -164,14 +164,14 @@ test("알림: 아이콘·문구·색, 앞 발화 표시. 클립보드에 남겼�
   assert.deepEqual(view, {
     kind: "notice",
     icon: "clip",
-    text: "앞 받아쓰기: 다른 앱으로 옮겨 가서 클립보드에만 남겼어요",
-    hint: { keys: "⌘V", text: "로 넣기" },
+    text: "이전 받아쓰기: 앱이 바뀌어 클립보드에만 복사했습니다",
+    hint: { keys: "⌘V", text: "로 붙여넣기" },
     tone: "warn",
     earlier: true,
   });
   assert.deepEqual(
     noticeView({ kind: "clipboard_only", reason: "paste_failed" }, false, false).hint,
-    { keys: "Ctrl+V", text: "로 넣기" },
+    { keys: "Ctrl+V", text: "로 붙여넣기" },
   );
   assert.deepEqual(pillView({ state: "hidden" }, "dark", true), { kind: "hidden" });
 });
@@ -183,10 +183,10 @@ test("알림: 오류는 경고 아이콘, 녹음할 수 없으면 할 일을 볼
   assert.equal(failed.hint, null);
   const notReady = noticeView({ kind: "not_ready", reason: { kind: "microphone_denied" } }, false, true);
   assert.equal(notReady.icon, "alert");
-  assert.deepEqual(notReady.hint, { keys: null, text: "메뉴 막대 아이콘의 할 일을 봐 주세요" });
+  assert.deepEqual(notReady.hint, { keys: null, text: "메뉴 막대 아이콘에서 할 일을 확인하세요" });
   assert.deepEqual(noticeView({ kind: "not_ready", reason: { kind: "microphone_denied" } }, false, false).hint, {
     keys: null,
-    text: "트레이 아이콘의 할 일을 봐 주세요",
+    text: "트레이 아이콘에서 할 일을 확인하세요",
   });
   const info = noticeView({ kind: "nothing_heard" }, false, true);
   assert.equal(info.icon, "info");
@@ -216,7 +216,7 @@ test("녹음: 선택 텍스트를 넣었으면 글자 수를, 뺐거나 없으�
   assert.deepEqual(view.selection, {
     icon: "copy",
     mark: "1,200자",
-    label: "선택 텍스트 1,200자 포함 — Backspace 로 이번 발화에서 빼요",
+    label: "선택 텍스트 1,200자 포함. Backspace로 이번 받아쓰기에서 제외",
     notice: null,
   });
   const none = pillView(recordingState(), "dark", true);
@@ -226,7 +226,7 @@ test("녹음: 선택 텍스트를 넣었으면 글자 수를, 뺐거나 없으�
 test("처음 API 제공자에게 보낼 때만 알림을 붙인다", () => {
   assert.equal(
     selectionView({ chars: 12, shared_with: "anthropic-fast" })?.notice,
-    "선택 텍스트를 정리할 때 anthropic-fast에 보내요 · Backspace 로 빼기",
+    "선택 텍스트를 anthropic-fast에 보내 정리합니다 · Backspace로 제외",
   );
   assert.equal(selectionView({ chars: 12, shared_with: " " })?.notice, null);
   assert.equal(selectionView(undefined), null);
@@ -236,11 +236,11 @@ test("명령 방식 녹음의 선택 표시는 고칠 대상이고 Backspace 를
   const view = selectionView({ chars: 1200, shared_with: null, command: true });
   // 아이콘이 다르고(연필), 글자도 고칠 대상임을 밝힌다. 프로필 표시(「앱」「단축키」)와는 칩 모양으로 나뉜다.
   assert.equal(view?.icon, "pen");
-  assert.equal(view?.mark, "고칠 1,200자");
+  assert.equal(view?.mark, "수정할 1,200자");
   assert.doesNotMatch(view?.label ?? "", /Backspace/);
   assert.equal(
     selectionView({ chars: 12, shared_with: "anthropic-fast", command: true })?.notice,
-    "선택 텍스트를 고칠 때 anthropic-fast에 보내요",
+    "선택 텍스트를 anthropic-fast에 보내 수정합니다",
   );
 });
 
@@ -282,7 +282,7 @@ test("영어 화면: 단계·고른 방식·선택 칩·알림과 힌트", () =>
     assert.equal(clip.text, "Previous dictation: No app to paste into, so it's on the clipboard only");
     assert.deepEqual(clip.hint, { keys: "⌘V", text: "to paste" });
     const notReady = noticeView({ kind: "not_ready", reason: { kind: "model_missing", model: "qwen3-asr" } }, false, false);
-    assert.equal(notReady.text, "Can't record: The STT model (qwen3-asr) isn't downloaded yet");
+    assert.equal(notReady.text, "Can't record: The speech recognition model (qwen3-asr) isn't downloaded");
     assert.equal(notReady.hint?.text, "See the to-dos in the tray icon");
   });
 });
@@ -299,21 +299,21 @@ test("통합 처리(D-74): 녹음 중 warming, 릴레이 단계와 그 준비 �
   assert.equal(relay.kind === "processing" && relay.model, null);
   assert.deepEqual(relay.kind === "processing" && relay.progress, { step: 1, steps: 2 });
   const loading = pillView(processing({ kind: "relay", loading_model: true }), "light", true);
-  assert.equal(loading.kind === "processing" && loading.stage, "모델을 올리는 중");
+  assert.equal(loading.kind === "processing" && loading.stage, "모델 불러오는 중");
 });
 
 test("릴레이 폴백 알림: 들어갔으면 경고, 받아쓰지 못했으면 오류, 사유마다 앞말(ko/en)", () => {
   const inserted = noticeView({ kind: "relay_fallback", reason: "unavailable", inserted: true }, false, true);
-  assert.equal(inserted.text, "릴레이에 닿지 않아 이 기기에서 처리했어요");
+  assert.equal(inserted.text, "릴레이에 연결되지 않아 이 기기에서 처리했습니다");
   assert.equal(inserted.tone, "warn");
   assert.equal(inserted.icon, "alert");
   assert.equal(inserted.hint, null);
   const failed = noticeView({ kind: "relay_fallback", reason: "auth", inserted: false }, false, true);
-  assert.equal(failed.text, "릴레이가 이 기기의 토큰을 받지 않아 이 기기에서 처리했지만 받아쓰지 못했어요");
+  assert.equal(failed.text, "릴레이가 토큰을 거절해 이 기기에서 처리했지만 받아쓰지 못했습니다");
   assert.equal(failed.tone, "error");
   assert.equal(
     noticeView({ kind: "relay_fallback", reason: "timeout", inserted: true }, true, true).text,
-    "앞 받아쓰기: 릴레이가 제때 답하지 않아 이 기기에서 처리했어요",
+    "이전 받아쓰기: 릴레이가 제때 응답하지 않아 이 기기에서 처리했습니다",
   );
   inLang("en", () => {
     assert.equal(
@@ -331,10 +331,10 @@ test("릴레이 폴백 알림: 들어갔으면 경고, 받아쓰지 못했으면
 
 test("통합 처리 녹음의 첫 공유 안내: 정리 때가 아니라 받아쓰는 동안 릴레이로, Backspace 는 결과에서(ko/en)", () => {
   const relay = { chars: 12, shared_with: "home", command: false, relay: true };
-  assert.equal(selectionView(relay)?.notice, "선택 텍스트를 받아쓰는 동안 릴레이(home)에 보내요 · Backspace 로 결과에서 빼기");
+  assert.equal(selectionView(relay)?.notice, "선택 텍스트를 릴레이(home)에 보냅니다 · Backspace로 결과에서 제외");
   assert.equal(
     selectionView({ ...relay, relay: false })?.notice,
-    "선택 텍스트를 정리할 때 home에 보내요 · Backspace 로 빼기",
+    "선택 텍스트를 home에 보내 정리합니다 · Backspace로 제외",
   );
   assert.equal(selectionView({ ...relay, shared_with: null })?.notice, null);
   inLang("en", () => {

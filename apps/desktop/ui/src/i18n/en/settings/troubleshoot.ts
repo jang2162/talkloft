@@ -3,7 +3,6 @@ import { count } from "../plural.ts";
 
 export const troubleshoot = {
   title: "Troubleshooting",
-  intro: "Logs and diagnostics to use when reporting a problem.",
   contentDebug: {
     title: "Content debug mode",
     unavailable: "Unavailable because logging couldn't be set up.",

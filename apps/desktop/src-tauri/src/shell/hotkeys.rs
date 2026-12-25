@@ -125,7 +125,10 @@ impl Hotkeys {
             inner: Mutex::new(Inner {
                 service: None,
                 reports: Vec::new(),
-                start_error: Some((HotkeyStartFailure::NotYet, "아직 시작하지 않았다".into())),
+                start_error: Some((
+                    HotkeyStartFailure::NotYet,
+                    "아직 시작하지 않았습니다".into(),
+                )),
                 sync: BindingSync::default(),
                 secure_input,
             }),

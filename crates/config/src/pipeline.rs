@@ -139,7 +139,7 @@ pub fn relay_id_problem(id: &str) -> Option<&'static str> {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
-    (!ok).then_some("릴레이 ID 는 영문 소문자·숫자·`-`·`_` 로 1~32자다")
+    (!ok).then_some("릴레이 ID는 영문 소문자, 숫자, `-`, `_`로 1~32자까지 쓸 수 있습니다")
 }
 
 /// 릴레이 주소의 문제(설정 검증과 연결 화면이 같이 쓴다). `http(s)` 로 시작하고 호스트가 있어야 하며, userinfo
@@ -152,21 +152,21 @@ pub fn relay_url_problem(url: &str) -> Option<&'static str> {
     } else if let Some(rest) = url.strip_prefix("http://") {
         (true, rest)
     } else {
-        return Some("릴레이 주소는 `http://` 또는 `https://` 로 시작한다");
+        return Some("릴레이 주소는 `http://` 또는 `https://`로 시작합니다");
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') {
         return Some(
-            "릴레이 주소에 사용자 이름·암호(`user:pw@`)를 넣지 않는다. 토큰은 `token` 에 둔다",
+            "릴레이 주소에 사용자 이름·암호(`user:pw@`)를 넣을 수 없습니다. 토큰은 `token`에 입력하세요",
         );
     }
     let host = host_of(authority);
     if host.is_empty() || host.chars().any(char::is_whitespace) {
-        return Some("릴레이 주소에 호스트가 없다");
+        return Some("릴레이 주소에 호스트가 없습니다");
     }
     if plain && !is_loopback_or_private(host) {
         return Some(
-            "`http` 릴레이 주소는 루프백·사설망(Tailscale `100.64.0.0/10` 포함) IP 만 받는다. 그 밖은 `https` 로 쓴다",
+            "`http` 릴레이 주소는 루프백·사설망(Tailscale `100.64.0.0/10` 포함) IP만 받습니다. 그 밖은 `https`를 사용하세요",
         );
     }
     None

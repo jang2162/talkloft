@@ -94,7 +94,7 @@ pub(crate) fn read_typed<T: DeserializeOwned>(
             Severity::Warning,
             KeyPath::root().key("version"),
             format!(
-                "이 앱이 아는 형식(version {CURRENT_VERSION})보다 새 파일이다. 아는 키만 읽는다"
+                "이 앱이 아는 형식(version {CURRENT_VERSION})보다 새 파일입니다. 아는 키만 읽습니다"
             ),
         ));
     }
@@ -139,13 +139,13 @@ pub(crate) fn decode<T: DeserializeOwned>(
             context.at_key(
                 Severity::Error,
                 path.clone(),
-                "모르는 키지만 API 키 자리로 보이고 값이 참조가 아니다. 평문 키는 거부한다 — 키는 보안 저장소에 넣고 `keychain:<이름>`·`env:<변수>`로 가리킨다".to_owned(),
+                "알 수 없는 키지만 API 키 자리로 보이고 값이 참조가 아닙니다. 평문 키는 거부합니다. 키는 보안 저장소에 저장하고 `keychain:<이름>`·`env:<변수>`로 지정하세요".to_owned(),
             )
         } else {
             context.at_key(
                 Severity::Warning,
                 path.clone(),
-                "모르는 키다. 무시한다".to_owned(),
+                "알 수 없는 키입니다. 무시합니다".to_owned(),
             )
         };
         if diagnostic.is_error() {
@@ -320,9 +320,9 @@ fn check_version(context: &FileContext, value: &Value) -> Result<u32, Vec<Diagno
     let root = KeyPath::root();
     let Value::Object(entries) = value else {
         let message = if value.is_null() {
-            "파일이 비어 있다. 맨 위에 `version: 1`이 있어야 한다"
+            "파일이 비어 있습니다. 맨 위에 `version: 1`이 있어야 합니다"
         } else {
-            "파일 최상위는 키: 값 맵이어야 한다"
+            "파일 최상위는 키: 값 맵이어야 합니다"
         };
         return Err(vec![context.at_value(
             Severity::Error,
@@ -334,7 +334,7 @@ fn check_version(context: &FileContext, value: &Value) -> Result<u32, Vec<Diagno
         return Err(vec![context.at_value(
             Severity::Error,
             root,
-            "`version`이 없다. 맨 위에 `version: 1`을 둔다".to_owned(),
+            "`version`이 없습니다. 맨 위에 `version: 1`을 추가하세요".to_owned(),
         )]);
     };
     match version.as_u64().map(u32::try_from) {
@@ -342,7 +342,7 @@ fn check_version(context: &FileContext, value: &Value) -> Result<u32, Vec<Diagno
         _ => Err(vec![context.at_value(
             Severity::Error,
             root.key("version"),
-            "`version`은 1 이상의 정수여야 한다".to_owned(),
+            "`version`은 1 이상의 정수여야 합니다".to_owned(),
         )]),
     }
 }

@@ -25,7 +25,7 @@ use super::{FieldError, FieldErrorCode};
 const PART: &str = "profiles";
 
 /// 원격 서버 없이 프로필에 원격 방식을 고르면 칸 옆에 보이는 말(화면 단계 오류, D-55).
-pub const NO_REMOTE_SERVER: &str = "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다";
+pub const NO_REMOTE_SERVER: &str = "‘기본 설정’의 ‘음성 인식’에서 원격 서버를 먼저 저장하세요";
 
 // --- 화면 값 ------------------------------------------------------------------------------------
 

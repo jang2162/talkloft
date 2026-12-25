@@ -302,25 +302,25 @@ impl fmt::Debug for Change {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EditError {
-    #[error("`{path}`: 기기 설정의 키 경로가 아니다(맵 키로만 이루어져야 한다)")]
+    #[error("`{path}`: 기기 설정의 키 경로가 아닙니다(맵 키로만 이루어져야 합니다)")]
     NotAKey { path: KeyPath },
-    #[error("`{path}`: 맵이 아닌 값 아래에는 키를 둘 수 없다")]
+    #[error("`{path}`: 맵이 아닌 값 아래에는 키를 둘 수 없습니다")]
     NotAMap { path: KeyPath },
     /// 고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다). 프로필 `id`는 싣지 않는다 — 설정 DB 진단과 같이 자연 키를
     /// 오류 문구에 옮기지 않는다(config.md 「검증과 오류 위치」).
-    #[error("고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)")]
+    #[error("수정하려는 프로필이 없습니다(다른 곳에서 삭제했을 수 있습니다)")]
     NoProfile,
-    #[error("같은 `id`의 프로필이 이미 있다")]
+    #[error("같은 `id`의 프로필이 이미 있습니다")]
     ProfileExists,
     /// 고치려는 치환 규칙이 없다(다른 곳에서 지웠을 수 있다). `match` 는 싣지 않는다(프로필 `id` 와 같은 까닭).
-    #[error("고치려는 치환 규칙이 없다(다른 곳에서 지웠을 수 있다)")]
+    #[error("수정하려는 치환 규칙이 없습니다(다른 곳에서 삭제했을 수 있습니다)")]
     NoReplacement,
-    #[error("같은 `match`의 치환 규칙이 이미 있다")]
+    #[error("같은 `match`의 치환 규칙이 이미 있습니다")]
     ReplacementExists,
-    #[error("`{path}`: 목록이 아닌 값에는 항목을 더하거나 뺄 수 없다")]
+    #[error("`{path}`: 목록이 아닌 값에는 항목을 더하거나 뺄 수 없습니다")]
     NotAList { path: KeyPath },
     /// 지우려는 가져온 언어 팩이 없다(다른 곳에서 지웠거나 내장 팩이다).
-    #[error("언어 팩 `{0}` 은 가져온 팩이 아니다(내장 팩은 지울 수 없다)")]
+    #[error("언어 팩 `{0}`은 가져온 팩이 아닙니다(내장 팩은 삭제할 수 없습니다)")]
     NoLanguagePack(String),
 }
 

@@ -30,7 +30,7 @@ test("상태 카드: 읽기 전에는 확인 중, 준비됐으면 녹음 키, �
   assert.deepEqual(statusCard(readiness), {
     kind: "todos",
     count: 2,
-    text: "남은 할 일 2개: 마이크 권한, STT 모델 받기",
+    text: "남은 할 일 2개: 마이크 권한, 음성 인식 모델 다운로드",
     step: "permissions",
     route: null,
   });
@@ -46,7 +46,7 @@ test("상태 카드: 준비 안 됨인데 할 일이 비었으면(있을 수 없
   assert.deepEqual(statusCard({ ready: false, todos: [] }), {
     kind: "todos",
     count: 0,
-    text: "남은 할 일이 있어요",
+    text: "남은 할 일이 있습니다",
     step: "intro",
     route: null,
   });
@@ -56,11 +56,11 @@ test("할 일 짧은 이름: 마이크 둘은 「마이크 권한」, 받는 중
   assert.equal(todoShortLabel({ kind: "microphone_denied" }), "마이크 권한");
   assert.equal(todoShortLabel({ kind: "microphone_not_asked" }), "마이크 권한");
   assert.equal(todoShortLabel({ kind: "accessibility_missing" }), "접근성 권한");
-  assert.equal(todoShortLabel({ kind: "model_missing", model: "m" }), "STT 모델 받기");
-  assert.equal(todoShortLabel({ kind: "model_downloading", percent: 42 }), "STT 모델 받는 중 42%");
-  assert.equal(todoShortLabel({ kind: "model_loading" }), "STT 모델 올리는 중");
+  assert.equal(todoShortLabel({ kind: "model_missing", model: "m" }), "음성 인식 모델 다운로드");
+  assert.equal(todoShortLabel({ kind: "model_downloading", percent: 42 }), "음성 인식 모델 다운로드 중 42%");
+  assert.equal(todoShortLabel({ kind: "model_loading" }), "음성 인식 모델 불러오는 중");
   assert.equal(todoShortLabel({ kind: "vad_model_missing" }), "음성 구간 모델");
-  assert.equal(todoShortLabel({ kind: "settings_unreadable", label: "깨짐" }), "설정 읽기");
+  assert.equal(todoShortLabel({ kind: "settings_unreadable", label: "깨짐" }), "설정 확인");
 });
 
 const profile = (id: string, over: Partial<ProfileView> = {}): ProfileView =>
@@ -82,7 +82,7 @@ test("요약 줄: 녹음 방식 · 기본을 뺀 켜진 프로필 · 정리 제�
   ];
   assert.equal(
     homeSummaryLine(screen({ profiles })),
-    "누르고 있는 동안 녹음 · 프로필 Slack 외 2개 켜짐 · 정리 claude-haiku-4-5",
+    "누르는 동안 녹음 · 프로필 Slack 외 2개 켜짐 · 정리 claude-haiku-4-5",
   );
 });
 
@@ -93,10 +93,10 @@ test("요약 줄: 프로필이 하나면 그 이름, 없으면 「켜진 프로�
 
 test("요약 줄: 녹음 방식 넷과 모르는 값", () => {
   const mode = (m: string) => homeSummaryLine(screen({ mode: m })).split(" · ")[0];
-  assert.equal(mode("hybrid"), "길게 누르거나 눌러서 켜고 끄기");
-  assert.equal(mode("push_to_talk"), "누르고 있는 동안 녹음");
-  assert.equal(mode("toggle"), "눌러서 켜고 끄기");
-  assert.equal(mode("double_tap"), "두 번 눌러 켜고 끄기");
+  assert.equal(mode("hybrid"), "길게 누르거나 짧게 눌러 녹음");
+  assert.equal(mode("push_to_talk"), "누르는 동안 녹음");
+  assert.equal(mode("toggle"), "눌러서 시작하고 종료");
+  assert.equal(mode("double_tap"), "두 번 눌러 시작하고 종료");
   assert.equal(mode("later_mode"), "later_mode");
 });
 

@@ -91,28 +91,28 @@ pub enum ModelFileState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelProblem {
-    #[error("`stt.providers` 에 `{provider}` 가 없다")]
+    #[error("`stt.providers`에 `{provider}`가 없습니다")]
     UnknownProvider { provider: String },
-    #[error("제공자에 `model` 이 없다")]
+    #[error("제공자에 `model`이 없습니다")]
     NoModel,
-    #[error("모델 `{model}` 은 카탈로그에 없다")]
+    #[error("카탈로그에 없는 모델입니다: `{model}`")]
     UnknownModel { model: String },
-    #[error("모델 `{model}` 에 양자화 `{quant}` 가 없다")]
+    #[error("모델 `{model}`에 양자화 `{quant}`가 없습니다")]
     UnknownQuant { model: String, quant: String },
     /// 올리려는 사이 받은 파일이 없어졌다(보통은 준비 상태가 먼저 「받아야 함」으로 나눈다).
-    #[error("모델 `{model}` 을 아직 받지 않았다")]
+    #[error("모델 `{model}`을 다운로드하지 않았습니다")]
     NotDownloaded { model: String },
     /// `model_path` 로 지정한 파일이 없다. 경로는 사용자가 고칠 때 필요해 싣는다.
-    #[error("{path}: 모델 파일이 없다")]
+    #[error("{path}: 모델 파일이 없습니다")]
     MissingFile { path: String },
     /// 받은 파일의 검증 기록이 카탈로그와 맞지 않는다. 받기를 다시 누르면 검증부터 한다.
-    #[error("모델 파일의 검증 기록이 카탈로그와 맞지 않는다")]
+    #[error("모델 파일의 검증 기록이 카탈로그와 맞지 않습니다")]
     Unverified,
     /// 모델 파일을 읽지 못했다(입출력 오류 등).
-    #[error("모델 파일을 읽지 못했다")]
+    #[error("모델 파일을 읽지 못했습니다")]
     Unreadable,
     /// 엔진이 모델을 올리지 못했다.
-    #[error("모델을 올리지 못했다")]
+    #[error("모델을 불러오지 못했습니다")]
     LoadFailed,
 }
 
@@ -625,7 +625,7 @@ mod tests {
         // 칸 거부 사유와 로그는 「~다」체 문장 그대로다.
         assert_eq!(
             ModelProblem::NoModel.to_string(),
-            "제공자에 `model` 이 없다"
+            "제공자에 `model`이 없습니다"
         );
     }
 

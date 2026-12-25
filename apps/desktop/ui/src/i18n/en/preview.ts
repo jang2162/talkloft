@@ -41,7 +41,7 @@ export const preview = {
   },
   summary: {
     noCleanup: "No cleanup",
-    cleanupFailed: "Cleanup failed — original",
+    cleanupFailed: "Cleanup failed (original)",
     tooShort: "Too short to clean up",
     noChain: "No cleanup chain",
     cleanupOff: "Cleanup off",
@@ -49,7 +49,7 @@ export const preview = {
     prompt: (version: string, base: string) => `${version} (base ${base})`,
     noLlm: "LLM not called",
     cleanup: (value: string) => `Cleanup: ${value}`,
-    stt: (value: string) => `STT: ${value}`,
+    stt: (value: string) => `Speech recognition: ${value}`,
     unknown: "Unknown",
     replacements: (value: string) => `Dictionary replacements: ${value}`,
     promptLine: (value: string) => `Prompt: ${value}`,
@@ -61,7 +61,7 @@ export const preview = {
     original: "Insert into original app",
     current: "Insert into current app",
   },
-  waiting: (n: number) => `${count(n, "dictation")} waiting — they'll be inserted after this preview`,
+  waiting: (n: number) => `${count(n, "dictation")} waiting. They're inserted after this preview`,
   busy: {
     loadingModel: (profile: string) => `Loading model · ${profile}`,
     recleaning: (profile: string) => `Cleaning up · ${profile}`,

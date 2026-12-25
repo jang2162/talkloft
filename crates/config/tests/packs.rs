@@ -222,14 +222,14 @@ fn newer_format_is_not_read() {
 
 #[test]
 fn missing_format_is_an_error() {
-    rejects("format: 1\n", "", "`format` 이 없다");
+    rejects("format: 1\n", "", "`format`이 없습니다");
 }
 
 // --- 모르는 키·빈 줄·중복 ---
 
 #[test]
 fn unknown_keys_are_errors_not_warnings() {
-    const UNKNOWN: &str = "모르는 키다. 팩은 모르는 키가 있으면 읽지 않는다";
+    const UNKNOWN: &str = "알 수 없는 키입니다. 팩은 알 수 없는 키가 있으면 읽지 않습니다";
     rejects(
         "status: experimental",
         "status: experimental\nextra: 1",
@@ -249,7 +249,7 @@ fn unknown_keys_are_errors_not_warnings() {
     );
     let errors = parse(&text).unwrap_err();
     assert!(
-        errors.iter().all(|e| !e.contains("무시한다")),
+        errors.iter().all(|e| !e.contains("무시합니다")),
         "{errors:#?}"
     );
     // serde 의 영어 문구 대신 쓸 수 있는 키를 보인다.
@@ -290,7 +290,7 @@ fn invalid_regex_is_an_error() {
 #[test]
 fn metadata_rules() {
     rejects("id: xx", "id: Korean", "BCP 47");
-    rejects("  - { revision: 2, note: second }\n", "", "지금 판");
+    rejects("  - { revision: 2, note: second }\n", "", "현재 버전");
     rejects(
         "{ revision: 1, note: first }",
         "{ revision: 3, note: first }",
@@ -303,7 +303,7 @@ fn metadata_rules() {
         "suffixes: ja_particles",
         "unknown variant",
     );
-    rejects("  en:\n", "  xx:\n", "주 언어와 같다");
+    rejects("  en:\n", "  xx:\n", "주 언어와 같습니다");
 }
 
 // --- 한도 ---
@@ -380,7 +380,7 @@ fn example_limits() {
         "스타일 예시는",
     );
     // 내장 스타일이 아닌 키는 모르는 키다.
-    rejects("dictionary:", &examples("formal", 1), "모르는 키다");
+    rejects("dictionary:", &examples("formal", 1), "알 수 없는 키입니다");
 }
 
 #[test]

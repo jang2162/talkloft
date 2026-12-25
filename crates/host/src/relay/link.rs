@@ -116,7 +116,7 @@ pub fn connect_token(
     let unbindable = || {
         origin(base_url)
             .is_none()
-            .then_some("주소에서 서버를 읽지 못한다")
+            .then_some("주소에서 서버를 읽지 못합니다")
     };
     if let Some(problem) = relay_url_problem(base_url).or_else(unbindable) {
         tracing::info!(relay = id, problem, "relay address refused");
@@ -658,7 +658,7 @@ pub enum RelayLinkError {
     #[error("{0}")]
     RelayId(&'static str),
     /// 연결 URI 를 읽지 못했다(코드 `relay_uri_<까닭>`).
-    #[error("연결 링크를 읽지 못했다: {0}")]
+    #[error("연결 링크를 읽지 못했습니다: {0}")]
     Uri(UriError),
     /// 릴레이 주소가 설정 검증의 규칙 밖이다(`pipeline.relays.<id>.base_url`, 코드 `invalid`).
     #[error("{problem}")]
@@ -675,13 +675,13 @@ pub enum RelayLinkError {
     /// 이 토큰을 필수 `api_key` 로 쓰는 `deepgram`·`elevenlabs` 제공자의 주소가 새 서버가 아니다. 키를 지우면 설정이
     /// 검증에 걸리므로 아무것도 바꾸지 않는다(코드 `relay_key_required`).
     #[error(
-        "STT 제공자 {} 가 이 릴레이 토큰을 다른 주소의 필수 키로 쓴다. 그 제공자의 `api_key` 를 바꾼 뒤 다시 연결한다",
+        "STT 제공자 {}가 이 릴레이 토큰을 다른 주소의 필수 키로 사용합니다. 그 제공자의 `api_key`를 바꾼 뒤 다시 연결하세요",
         .providers.join(", ")
     )]
     KeyRequired { providers: Vec<String> },
     /// 설정은 저장했지만 앱이 적용하지 못해 앞 구성을 계속 쓴다. 릴레이 토큰은 없다(코드 `relay_not_applied`).
     #[error(
-        "설정은 저장했지만 앱에 적용하지 못해 릴레이 토큰을 넣지 않았다. 설정의 오류를 고친 뒤 다시 연결한다{}",
+        "설정은 저장했지만 앱에 적용하지 못해 릴레이 토큰을 넣지 않았습니다. 설정의 오류를 수정한 뒤 다시 연결하세요{}",
         .reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default()
     )]
     NotApplied {
@@ -689,13 +689,13 @@ pub enum RelayLinkError {
         keys_removed: Vec<(&'static str, String)>,
     },
     /// 설정은 적용됐는데 새 토큰을 넣지 못했다. 다시 연결한다.
-    #[error("설정은 적용했지만 릴레이 토큰을 저장하지 못했다. 다시 연결한다: {source}")]
+    #[error("설정은 적용했지만 릴레이 토큰을 저장하지 못했습니다. 다시 연결하세요: {source}")]
     TokenNotStored {
         source: SecretError,
         keys_removed: Vec<(&'static str, String)>,
     },
     /// 설정을 쓰지 못했는데 앞 토큰으로 되돌리지도 못했다. 그 릴레이는 다시 연결해야 한다.
-    #[error("설정을 쓰지 못했고 앞 릴레이 토큰으로 되돌리지 못했다: {0}")]
+    #[error("설정을 쓰지 못했고 앞 릴레이 토큰으로 되돌리지 못했습니다: {0}")]
     Restore(SecretError),
 }
 

@@ -67,7 +67,7 @@ fn run_check(data_dir_arg: Option<PathBuf>, id: &str, json: bool) -> Result<bool
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("tokio 런타임을 만들지 못했다")?;
+        .context("tokio 런타임을 만들지 못했습니다")?;
     let result = runtime.block_on(check(&config, &secrets, id));
     let ok = result.is_ok();
     let text = if json {
@@ -109,7 +109,7 @@ pub fn check_text(id: &str, result: &Result<RelayInfo, RelayCheckFailure>) -> St
             if !reads_this_bundle(info) {
                 let _ = writeln!(
                     out,
-                    "  경고: 릴레이가 이 앱의 설정 묶음(스키마 {})을 읽지 못한다. 통합 처리 발화는 모두 단계별로 처리된다 — 릴레이 이미지를 앱과 같은 판으로 올린다",
+                    "  경고: 릴레이가 이 앱의 설정 묶음(스키마 {})을 읽지 못합니다. 통합 처리 발화는 모두 단계별로 처리됩니다. 릴레이 이미지를 앱과 같은 버전으로 업데이트하세요",
                     talkloft_runtime::relay::BUNDLE_SCHEMA
                 );
             }

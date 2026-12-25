@@ -155,7 +155,7 @@ fn write_crash_file(
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "같은 초의 충돌 기록이 너무 많다",
+        "같은 초의 충돌 기록이 너무 많습니다",
     ))
 }
 

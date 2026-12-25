@@ -68,9 +68,9 @@ impl Paths {
 /// 폴더 위치를 정하지 못한 이유.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathsError {
-    #[error("이 OS({0})의 데이터 폴더 위치가 설계에 없다(macOS·Windows 만)")]
+    #[error("이 OS({0})의 데이터 폴더 위치가 설계에 없습니다(macOS·Windows만)")]
     UnsupportedOs(String),
-    #[error("환경 변수 `{0}` 가 비어 있어 데이터 폴더 위치를 정할 수 없다")]
+    #[error("환경 변수 `{0}`가 비어 있어 데이터 폴더 위치를 정할 수 없습니다")]
     MissingVariable(String),
 }
 

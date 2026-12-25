@@ -416,7 +416,7 @@ fn remote_view(id: &str, provider: &SttProviderConfig) -> RemoteSttView {
 pub enum SpeechEdit {
     /// 기본 방식. 「이 기기만」은 `stt.mode` 를 지운다. 원격 서버가 없으면 원격 방식은 저장하지 않는다.
     SetMode { mode: SpeechMode },
-    /// 원격 서버 주소와 모델을 함께 저장한다. 원격 제공자가 없으면 만들고 `stt.remote` 를 같은 쓰기에서 쓴다.
+    /// 원격 서버의 주소와 모델을 함께 저장한다. 원격 제공자가 없으면 만들고 `stt.remote` 를 같은 쓰기에서 쓴다.
     SetServer { base_url: String, model: String },
     /// 원격 제공자의 주소 하나.
     SetBaseUrl { base_url: String },
@@ -584,7 +584,7 @@ pub fn speech_change(
 }
 
 /// 원격 서버가 없을 때 원격 방식을 고르면 칸 옆에 보이는 말(화면 단계 오류).
-pub const NO_REMOTE_SERVER: &str = "원격 서버 주소와 모델을 먼저 저장한다";
+pub const NO_REMOTE_SERVER: &str = "원격 서버의 주소와 모델을 먼저 저장하세요";
 
 /// 새 원격 제공자 ID: `base`(`remote`·`deepgram`·`elevenlabs`), 그 이름의 STT 제공자가 이미 있으면 `<base>-2`, `-3`…
 pub fn new_provider_id(loaded: &LoadedSettings, base: &str) -> String {

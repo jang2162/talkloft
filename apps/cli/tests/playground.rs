@@ -318,7 +318,7 @@ async fn failures_leave_stdout_empty() {
         bad.to_str().unwrap(),
         "--json",
     ]));
-    assert!(err.contains("섞을 수 없다"), "{err}");
+    assert!(err.contains("섞을 수 없습니다"), "{err}");
 
     // 설정 DB가 없는 데이터 폴더.
     let empty = home.sandbox.path().join("empty");
@@ -330,7 +330,7 @@ async fn failures_leave_stdout_empty() {
         "--data-dir",
         empty.to_str().unwrap(),
     ]));
-    assert!(err.contains("설정 DB가 없다"), "{err}");
+    assert!(err.contains("설정 DB가 없습니다"), "{err}");
     assert!(!empty.join("talkloft.db").exists());
 
     // 설정 DB 는 있고 기록 DB 가 없는 데이터 폴더: 이 명령의 플래그(`--data-dir`)를 안내한다(`--db` 는 `traces` 것).

@@ -51,9 +51,8 @@ test("항목: 순서, 키 상태, 순서의 뜻. 손대지 않으면 저장이 �
   const html = render(loaded());
   for (const text of ["음성 인식", "정리", "whisper-home", "ollama-home", "claude", t("relayScreen.order")])
     assert.ok(html.includes(text), text);
-  assert.equal(count(html, "키 저장됨"), 1);
-  assert.equal(count(html, "서버에서 관리하는 키"), 1);
-  assert.equal(count(html, "키 없음"), 1);
+  // 정상인 키의 상태는 목록에 없고 수정 화면에서 보인다.
+  for (const text of ["키 저장됨", "서버에서 관리하는 키", "키 없음"]) assert.equal(count(html, text), 0, text);
   assert.match(button(html, "저장")!, /aria-disabled="true"/);
   assert.ok(!html.includes(t("relayScreen.unsaved")));
 });
@@ -74,19 +73,19 @@ test("새 키는 화면 어디에도 나오지 않는다", () => {
   const html = render(s, llm[0].uid);
   assert.ok(!html.includes("sk-secret-value"));
   assert.match(html, /<input[^>]*type="password"[^>]*autoComplete="new-password"/i);
-  assert.ok(html.includes("새 키(저장 전)"));
+  assert.ok(html.includes("새 키(저장 안 됨)"));
 });
 
 test("키를 읽지 못한 항목", () => {
   const html = render(loaded({ state: "missing_keys", problems: ["llm[0].api_key: the key cannot be read"] }));
-  assert.equal(count(html, "키를 읽지 못함</span>"), 2);
+  assert.equal(count(html, "키 읽기 실패</span>"), 2);
   assert.equal(count(html, "키 저장됨"), 0);
 });
 
 test("클라우드는 확인 전에 저장이 꺼져 있고, 이름 주소는 상태 확인이 없다고 알린다", () => {
   const s = editFirst(loaded(), "base_url", "http://nas:11434/v1");
   const html = render(s, s.draft!.llm[0].uid);
-  assert.ok(html.includes("이 서버로 오디오와 글이 나간다"));
+  assert.ok(html.includes("오디오와 텍스트가 이 서버로 전송되는 것을 확인했습니다"));
   assert.ok(html.includes(t("relayScreen.issue.confirmCloud")));
   assert.ok(html.includes(t("relayScreen.byName")));
   assert.match(button(html, "저장")!, /aria-disabled="true"/);
@@ -98,7 +97,7 @@ test("클라우드 항목의 시험에는 요금을 알린다", () => {
 
 test("상태: 사설망 확인 전은 「확인 중」과 새로 고침 안내, 클라우드는 확인하지 않는다", () => {
   const html = render(loaded());
-  assert.ok(html.includes("상태 확인 안 함"));
+  assert.ok(!html.includes("상태 확인 안 함"));
   assert.ok(!html.includes("확인 중"));
   const waiting = view().stt[0];
   const soon = render(loaded({ stt: [{ ...waiting, status: "unchecked" }] }));
@@ -122,7 +121,7 @@ test("저장 422 는 자리를 먼저 보이고 그 항목으로 가게 한다",
   s = reduceRelay(s, { type: "saving" });
   s = reduceRelay(s, { type: "saveFailed", failure: { code: "missing_key", places } });
   const html = render(s);
-  assert.ok(html.includes("정리 1번 「ollama-home」 · API 키"));
+  assert.ok(html.includes("정리 1번 ‘ollama-home’ · API 키"));
   assert.ok(button(html, t("relayScreen.goto")));
   assert.equal(count(html, "llm[0].api_key: the key cannot be read"), 2);
 });
@@ -131,11 +130,11 @@ test("editable 이 거짓이면 편집 단추가 없고 고치는 길과 되돌�
   const html = render(
     loaded({ editable: false, state: "invalid", problems: ["relay.yaml:1:1: error: x"], previous: null, stt: [], llm: [] }),
   );
-  for (const label of ["저장", "추가", "수정", "삭제", "시험"]) assert.equal(button(html, label), undefined, label);
+  for (const label of ["저장", "추가", "수정", "삭제", "테스트"]) assert.equal(button(html, label), undefined, label);
   assert.ok(html.includes(t("relayScreen.notEditable")));
   assert.ok(html.includes(t("relayScreen.noPrevious")));
   assert.ok(html.includes("relay.yaml:1:1"));
-  assert.match(button(html, "직전 설정으로")!, /disabled=""/);
+  assert.match(button(html, "이전 설정 복원")!, /disabled=""/);
 });
 
 test("릴레이 역할이 꺼져 있으면 그렇다고만 보인다", () => {
@@ -147,7 +146,7 @@ test("릴레이 역할이 꺼져 있으면 그렇다고만 보인다", () => {
 
 test("시험 결과의 문구", () => {
   for (const [code, text] of [
-    ["connected", "연결됐습니다"],
+    ["connected", "연결되었습니다"],
     ["bad_response", "추론 서버의 응답이 아닙니다"],
     ["missing_key", "키가 없습니다"],
   ] as const) {
@@ -164,7 +163,7 @@ test("추가한 항목의 폼: 종류별 칸", () => {
   const v = { stt: [entry("d", { type: "deepgram" }, { allow_cloud: true, key: "saved" })], llm: [] };
   const s = loaded(v);
   const html = render(s, s.draft!.stt[0].uid);
-  for (const text of ["용어 싣기", "언어", "시간 제한", "https://api.deepgram.com/v1"]) assert.ok(html.includes(text), text);
+  for (const text of ["사전 용어 전송", "언어", "시간 제한", "https://api.deepgram.com/v1"]) assert.ok(html.includes(text), text);
   assert.ok(!html.includes("reasoning_effort"));
   const llm = loaded();
   assert.ok(render(llm, llm.draft!.llm[0].uid).includes("reasoning_effort"));
@@ -173,13 +172,13 @@ test("추가한 항목의 폼: 종류별 칸", () => {
 
 test("영어에서도 문구가 나온다", () => {
   const html = render(loaded(), null, "en");
-  for (const text of ["Speech to text", "Key saved", "Save"]) assert.ok(html.includes(text), text);
+  for (const text of ["Speech to text", "Test", "Save"]) assert.ok(html.includes(text), text);
 });
 
 test("편집을 잃은 만료는 로그인 화면이 알린다", () => {
   setLang("ko");
   const html = renderToStaticMarkup(createElement(Login, { onLogin: nothing, lost: true }));
-  assert.ok(html.includes("로그인이 만료되어 저장하지 않은 편집이 사라졌습니다"));
+  assert.ok(html.includes("로그인이 만료되어 저장하지 않은 변경 사항이 사라졌습니다"));
   assert.ok(!renderToStaticMarkup(createElement(Login, { onLogin: nothing })).includes("만료"));
 });
 
@@ -197,10 +196,10 @@ test("시험의 거절은 칸 이름을 먼저 보이고 틀린 번호가 없다
 test("서버에서 관리하는 키는 그렇게 보이고, 바꾸면 참조가 빠진다고 알린다", () => {
   const s = loaded();
   const html = render(s, s.draft!.llm[1].uid);
-  assert.ok(html.includes("서버에서 관리하는 키"));
+  assert.ok(html.includes("참조를 사용하는 키입니다"));
   assert.ok(html.includes(t("relayScreen.keyServerNote")));
   assert.ok(!html.includes(t("relayScreen.keyHidden")));
-  assert.ok(render(s, null, "en").includes("Key managed on the server"));
+  assert.ok(render(s, s.draft!.llm[1].uid, "en").includes("env: or file: reference in relay.yaml"));
 });
 
 test("버린 새 키: 새 항목에도 「키를 쓰지 않음」이 보이고 「바꿀 때만」은 숨는다", () => {
@@ -210,12 +209,12 @@ test("버린 새 키: 새 항목에도 「키를 쓰지 않음」이 보이고 �
   const s = reduceRelay(added, { type: "edit", draft: { ...added.draft!, llm: [moved] } });
   const html = render(s, moved.uid);
   assert.ok(html.includes(t("relayScreen.issue.reenterKey")));
-  assert.ok(html.includes("키를 쓰지 않음</span></label>"));
+  assert.ok(html.includes("키 사용 안 함</span></label>"));
   assert.ok(!html.includes(t("relayScreen.keyHidden")));
   const fresh = newItem("llm", s.draft!);
   const discarded = setField({ ...fresh, newKey: "sk" }, "base_url", "http://10.0.0.3/v1");
   const n = reduceRelay(s, { type: "edit", draft: { ...s.draft!, llm: [discarded] } });
-  assert.ok(render(n, discarded.uid).includes("키를 쓰지 않음</span></label>"));
+  assert.ok(render(n, discarded.uid).includes("키 사용 안 함</span></label>"));
 });
 
 test("저장의 답을 못 받으면 저장됐을 수 있다고 알리고 다시 읽게 한다", () => {
@@ -229,7 +228,7 @@ test("저장의 답을 못 받으면 저장됐을 수 있다고 알리고 다시
 
 test("읽지 못한 키의 목록도 자리와 이름으로 보인다", () => {
   const html = render(loaded({ state: "missing_keys", problems: ["llm[0].api_key: the key cannot be read"] }));
-  assert.ok(html.includes("정리 1번 「ollama-home」 · API 키"));
+  assert.ok(html.includes("정리 1번 ‘ollama-home’ · API 키"));
 });
 
 test("저장한 주소로 돌아온 버린 항목: 고르기 단추와 버렸다는 안내가 보이고, 고르면 사라진다", () => {

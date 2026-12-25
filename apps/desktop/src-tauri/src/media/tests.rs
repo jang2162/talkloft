@@ -884,7 +884,10 @@ fn the_real_media_pauses_and_resumes() {
     let recording = start(&media, Pause);
     settle(&media);
     let paused = started.elapsed();
-    assert!(SystemMedia.now_playing().unwrap() == state(false), "멈췄다");
+    assert!(
+        SystemMedia.now_playing().unwrap() == state(false),
+        "멈췄습니다"
+    );
     let stopped = Instant::now();
     recording.stop();
     settle(&media);

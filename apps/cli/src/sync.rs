@@ -160,7 +160,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("tokio 런타임을 만들지 못했다")
+        .context("tokio 런타임을 만들지 못했습니다")
 }
 
 /// 표준 입력의 첫 줄(끝의 줄바꿈을 뗀다). 비어 있으면 오류다.
@@ -168,11 +168,11 @@ fn passphrase_from_stdin() -> Result<SecretString> {
     let mut line = zeroize::Zeroizing::new(String::new());
     std::io::stdin()
         .read_line(&mut line)
-        .context("표준 입력에서 복구 암호문구를 읽지 못했다")?;
+        .context("표준 입력에서 복구 암호문구를 읽지 못했습니다")?;
     let trimmed = line.trim_end_matches(['\r', '\n']);
     anyhow::ensure!(
         !trimmed.is_empty(),
-        "표준 입력의 첫 줄에 복구 암호문구를 넣는다"
+        "표준 입력의 첫 줄에 복구 암호문구를 입력하세요"
     );
     Ok(SecretString::from(trimmed.to_owned()))
 }
@@ -185,18 +185,18 @@ fn run_rotate(data_dir_arg: Option<PathBuf>, with_passphrase: bool, json: bool) 
             if json {
                 output::print(&format!("{}\n", json!({ "rotated": outcome })))?;
             } else {
-                let mut text = format!("동기화 키를 {}판으로 바꿨다\n", outcome.key_version);
+                let mut text = format!("동기화 키를 변경했습니다(버전 {})\n", outcome.key_version);
                 text.push_str(if outcome.recovery_set {
-                    "새 키의 복구본을 서버에 두었다\n"
+                    "새 키의 복구본을 서버에 저장했습니다\n"
                 } else {
-                    "서버의 옛 복구본을 지웠다(모든 기기를 잃으면 서버의 데이터를 열 수 없다)\n"
+                    "서버의 이전 복구본을 삭제했습니다(모든 기기를 잃으면 서버의 데이터를 열 수 없습니다)\n"
                 });
                 text.push_str(
-                    "다른 기기는 이 기기의 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다\n",
+                    "다른 기기는 이 기기의 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 복구하세요\n",
                 );
                 if let Err(error) = &outcome.sync {
                     text.push_str(&format!(
-                        "이어진 동기화가 실패했다: {} ({}). 다음 동기화가 이어 한다\n",
+                        "이어진 동기화가 실패했습니다: {} ({}). 다음 동기화에서 이어서 합니다\n",
                         error.message, error.kind
                     ));
                 }
@@ -223,7 +223,7 @@ fn run_recover(data_dir_arg: Option<PathBuf>, link: Option<&str>, json: bool) ->
                 output::print(&format!("{}\n", json!({ "recovered": true })))?;
             } else {
                 output::print(
-                    "동기화 키를 되찾았다. `talkloft sync now` 가 서버의 값을 받아 이 기기의 값과 합친다\n",
+                    "동기화 키를 복구했습니다. `talkloft sync now`가 서버의 값을 받아 이 기기의 값과 병합합니다\n",
                 )?;
             }
             Ok(true)
@@ -243,10 +243,10 @@ fn report_problem(problem: &SyncProblem, json: bool) -> Result<bool> {
 
 fn status_text(status: &SyncStatus) -> String {
     let Some(connection) = &status.connection else {
-        return "동기화 서버에 연결하지 않았다(앱의 「동기화」 화면에서 연결한다)\n".to_owned();
+        return "동기화 서버에 연결하지 않았습니다(앱의 ‘동기화’ 화면에서 연결하세요)\n".to_owned();
     };
     let mut text = format!(
-        "서버        {}\n이 기기      {}\n마지막 동기화 {}\n올리지 못함  {}\n",
+        "서버        {}\n이 기기      {}\n마지막 동기화 {}\n업로드 대기  {}\n",
         connection.server_url,
         connection.device_id,
         status
@@ -271,11 +271,11 @@ fn status_text(status: &SyncStatus) -> String {
         (Some(needs_key), Some(rotating)) => text.push_str(&format!(
             "동기화 키    {}{}\n",
             if needs_key {
-                "없음(복구 암호문구로 되찾는다)".to_owned()
+                "없음(복구 암호문구로 복구합니다)".to_owned()
             } else {
                 status
                     .key_version
-                    .map_or_else(|| "있음".to_owned(), |v| format!("{v}판"))
+                    .map_or_else(|| "있음".to_owned(), |v| format!("버전 {v}"))
             },
             if rotating {
                 ", 교체가 끝나지 않음"
@@ -284,7 +284,7 @@ fn status_text(status: &SyncStatus) -> String {
             }
         )),
         _ => text.push_str(
-            "동기화 키    이 명령은 보안 저장소를 읽지 않는다(`talkloft sync now` 가 키를 쓴다)\n",
+            "동기화 키    이 명령은 보안 저장소를 읽지 않습니다(`talkloft sync now`가 키를 사용합니다)\n",
         ),
     }
     if let Some(error) = &status.last_error {
@@ -298,15 +298,15 @@ fn status_text(status: &SyncStatus) -> String {
 
 fn outcome_text(outcome: &SyncOutcome) -> String {
     let mut text = format!(
-        "받음 {}, 올림 {}/{}\n",
+        "받은 항목 {}, 업로드 {}/{}\n",
         outcome.received, outcome.accepted, outcome.sent
     );
     for (scope, n) in &outcome.applied {
-        text.push_str(&format!("{scope}: {n}개 바뀜\n"));
+        text.push_str(&format!("{scope}: {n}개 변경됨\n"));
     }
     for (scope, n) in &outcome.overwritten {
         text.push_str(&format!(
-            "{scope}: 이 기기의 변경 {n}개가 다른 기기의 더 나중 값으로 바뀜\n"
+            "{scope}: 이 기기의 변경 {n}개가 다른 기기의 더 나중 값으로 변경됨\n"
         ));
     }
     for (scope, reason) in &outcome.held {
@@ -316,10 +316,10 @@ fn outcome_text(outcome: &SyncOutcome) -> String {
         ));
     }
     if outcome.rewound {
-        text.push_str("서버가 되돌려진 것을 알아보고 처음부터 다시 받았다\n");
+        text.push_str("서버가 이전 상태로 복원되어 처음부터 다시 받았습니다\n");
     }
     if outcome.gave_up {
-        text.push_str("올리기가 세 번 거절돼 멈췄다. 다음 동기화에서 다시 한다\n");
+        text.push_str("업로드가 세 번 거절되어 중지했습니다. 다음 동기화에서 다시 시도합니다\n");
     }
     text
 }

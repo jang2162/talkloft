@@ -186,10 +186,10 @@ fn system_txt_says_when_the_settings_db_is_missing_or_unreadable() {
         (
             "unreadable",
             Some("not a database 5c3e"),
-            "settings: 읽을 수 없음(깨짐)",
-            "읽지 못했다(깨짐)",
+            "settings: 읽을 수 없음(손상됨)",
+            "읽지 못했습니다(손상됨)",
         ),
-        ("missing", None, "settings: 없음", "없다"),
+        ("missing", None, "settings: 없음", "없습니다"),
     ] {
         match prepare {
             Some(bytes) => fs::write(&settings, bytes).unwrap(),
@@ -254,7 +254,7 @@ fn export_writes_the_listed_entries() {
     assert!(out.status.success(), "stderr: {}", text(&out.stderr));
     let stdout = text(&out.stdout);
     assert!(
-        stdout.contains("넣는 것:") && stdout.contains("만들었다:"),
+        stdout.contains("넣는 것:") && stdout.contains("만들었습니다:"),
         "{stdout}"
     );
     let names = zip_names(&zip);

@@ -68,12 +68,12 @@ pub enum RuntimeError {
     /// 읽지 못하면」). 기록 DB·`device_id` 는 이미 열어 두었다.
     #[error(transparent)]
     Settings(Unreadable),
-    #[error("{}: 데이터 폴더를 만들지 못했다: {source}", path.display())]
+    #[error("{}: 데이터 폴더를 만들지 못했습니다: {source}", path.display())]
     DataDir {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("기록 DB 를 열지 못했다: {0}")]
+    #[error("기록 DB를 열지 못했습니다: {0}")]
     Store(#[from] talkloft_store::Error),
     #[error(transparent)]
     Device(#[from] DeviceError),

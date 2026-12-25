@@ -70,15 +70,15 @@ pub fn url_host(text: &str) -> Option<String> {
 /// 제공자를 만들 수 없다. 설정 값은 문구에 넣지 않는다 — 주소에 `user:pass@` 나 키가 있을 수 있다.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BuildError {
-    #[error("`openai_compatible` 제공자에는 base_url 이 필요하다")]
+    #[error("`openai_compatible` 제공자에는 base_url이 필요합니다")]
     MissingBaseUrl,
-    #[error("base_url 이 올바른 http(s) 주소가 아니다")]
+    #[error("올바른 http(s) 주소를 입력하세요")]
     InvalidBaseUrl,
-    #[error("제공자 type 이 이 구현과 맞지 않는다")]
+    #[error("제공자 type이 이 구현과 맞지 않습니다")]
     WrongType,
-    #[error("HTTP 클라이언트를 만들 수 없다")]
+    #[error("HTTP 클라이언트를 만들 수 없습니다")]
     Client,
-    #[error("릴레이 `opus_kbps` 가 Opus 가 받는 범위 밖이다")]
+    #[error("릴레이 `opus_kbps`가 Opus가 받는 범위 밖입니다")]
     OpusBitrate,
 }
 

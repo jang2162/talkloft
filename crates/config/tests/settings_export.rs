@@ -226,8 +226,8 @@ fn exported_files_start_with_the_header_and_follow_schema_order() {
         assert!(
             file.text.starts_with(&format!(
                 "# yaml-language-server: $schema={schema}\n\
-                 # 스키마 파일(에디터 자동 완성·검사)은 `talkloft settings schema --output <내보낸 폴더>`로 만든다.\n\
-                 # talkloft {name} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n",
+                 # 스키마 파일(에디터 자동 완성·검사)은 `talkloft settings schema --output <내보낸 폴더>`로 만듭니다.\n\
+                 # talkloft {name} — talkloft에서 내보낸 설정입니다. 수정한 뒤 가져오기로 적용하세요.\n",
             )),
             "{}",
             file.text

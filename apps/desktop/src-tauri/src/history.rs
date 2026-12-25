@@ -22,11 +22,11 @@ const LAST_LOOKBACK: u32 = 50;
 pub enum HistoryError {
     #[error("기록 DB 오류: {0}")]
     Store(#[from] talkloft_store::Error),
-    #[error("발화 ID 가 올바르지 않다")]
+    #[error("발화 ID가 올바르지 않습니다")]
     BadId,
-    #[error("그 발화가 기록에 없다")]
+    #[error("그 발화가 기록에 없습니다")]
     NotFound,
-    #[error("고친 텍스트가 비었다")]
+    #[error("수정한 텍스트가 비었습니다")]
     EmptyText,
 }
 

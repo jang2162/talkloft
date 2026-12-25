@@ -40,7 +40,7 @@ pub fn sanitize_config(text: &str) -> ConfigCopy {
     let docs = match YamlLoader::load_from_str(text) {
         Ok(docs) => docs,
         Err(_) => {
-            return ConfigCopy::Withheld("YAML 로 읽을 수 없어 평문 키가 없는지 확인할 수 없다");
+            return ConfigCopy::Withheld("YAML로 읽을 수 없어 평문 키가 없는지 확인할 수 없습니다");
         }
     };
     let mut secrets = BTreeSet::new();
@@ -56,7 +56,7 @@ pub fn sanitize_config(text: &str) -> ConfigCopy {
         .filter(|s| s.as_str() != REDACTED)
         .any(|s| masked.contains(s.as_str()))
     {
-        return ConfigCopy::Withheld("평문 키를 가리지 못했다");
+        return ConfigCopy::Withheld("평문 키를 가리지 못했습니다");
     }
     ConfigCopy::Masked(masked)
 }
@@ -333,7 +333,7 @@ hotkeys:
         let sneaky = "x: &k\n  sk-sneaky-zz99\napi_key: *k\n";
         assert_eq!(
             sanitize_config(sneaky),
-            ConfigCopy::Withheld("평문 키를 가리지 못했다")
+            ConfigCopy::Withheld("평문 키를 가리지 못했습니다")
         );
         // YAML 이 아니면 확인할 수 없다.
         let broken = "api_key: [sk-broken-zz88\n  : :\n";

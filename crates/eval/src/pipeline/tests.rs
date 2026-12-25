@@ -278,7 +278,7 @@ impl PipelineEnv for Env {
             .config
             .profiles
             .get(profile)
-            .ok_or_else(|| EvalError::Pipeline(format!("프로필 `{profile}` 이 설정에 없다")))?
+            .ok_or_else(|| EvalError::Pipeline(format!("프로필 `{profile}`이 설정에 없습니다")))?
             .clone();
         if let Some(words) = self.skip_llm_max_words {
             p.skip_llm_max_words = words;

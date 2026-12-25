@@ -403,7 +403,7 @@ pub fn save_with(
                     PlaygroundSaveRefusal::Invalid,
                     FieldError::from_diagnostics(&diagnostics),
                 ));
-                return Err("저장된 설정이 검증에 실패한다".to_owned());
+                return Err("저장된 설정이 검증에 실패합니다".to_owned());
             }
         };
         match save_change(input, &loaded, platform) {

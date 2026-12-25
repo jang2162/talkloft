@@ -50,12 +50,12 @@ pub enum HostError {
     /// 읽지 못하면」). 기록 DB·`device_id` 는 이미 열어 두었다.
     #[error(transparent)]
     Settings(Unreadable),
-    #[error("{}: 데이터 폴더를 만들지 못했다: {source}", path.display())]
+    #[error("{}: 데이터 폴더를 만들지 못했습니다: {source}", path.display())]
     DataDir {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("기록 DB 를 열지 못했다: {0}")]
+    #[error("기록 DB를 열지 못했습니다: {0}")]
     Store(#[from] talkloft_store::Error),
     #[error(transparent)]
     Device(#[from] DeviceError),
@@ -85,10 +85,10 @@ pub struct SettingsWritten {
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsReadError {
     /// 설정 DB 없이 연 host(`talkloft eval`)다.
-    #[error("이 실행은 설정 DB 없이 떴다")]
+    #[error("이 실행은 설정 DB 없이 떴습니다")]
     NoDatabase,
     /// 저장된 값을 읽지 못했거나 검증에 실패했다(다른 판 실행 파일이 쓴 틀린 값 등). 실행 중 구성은 그대로다.
-    #[error("저장된 설정을 읽지 못했다:\n{0}")]
+    #[error("저장된 설정을 읽지 못했습니다:\n{0}")]
     Stored(Diagnostics),
     #[error("설정 DB: {0}")]
     Store(#[from] talkloft_store::Error),
@@ -99,7 +99,7 @@ pub enum SettingsWriteError {
     #[error(transparent)]
     Write(#[from] WriteError),
     /// 설정 DB 없이 연 host(`talkloft eval`)다.
-    #[error("이 실행은 설정 DB 없이 떴다(쓰기 경로가 없다)")]
+    #[error("이 실행은 설정 DB 없이 떴습니다(쓰기 경로가 없습니다)")]
     NoDatabase,
 }
 

@@ -149,11 +149,11 @@ impl MicFilter {
 pub enum ManifestError {
     /// 파일이 없다. 개인 평가 매니페스트는 저장소에 들어 있지 않으므로(D-83) 새 체크아웃에서 흔히 만난다.
     #[error(
-        "매니페스트 `{path}`가 없다. 평가 매니페스트는 저장소에 들어 있지 않다 — `eval/manifest.example.yaml` 을 복사해 녹음한 발화의 정답으로 채워 이 자리에 두거나, 다른 자리의 파일을 `--manifest` 로 준다(eval/README.md 「매니페스트」)",
+        "매니페스트 `{path}`가 없습니다. 평가 매니페스트는 저장소에 들어 있지 않습니다. `eval/manifest.example.yaml`을 복사해 녹음한 발화의 정답으로 채워 이 자리에 두거나, 다른 자리의 파일을 `--manifest`로 지정하세요(eval/README.md ‘매니페스트’)",
         path = path.display()
     )]
     NotFound { path: PathBuf },
-    #[error("`{path}`를 읽을 수 없다: {source}", path = path.display())]
+    #[error("`{path}`를 읽을 수 없습니다: {source}", path = path.display())]
     Io {
         path: PathBuf,
         source: std::io::Error,
@@ -166,9 +166,9 @@ pub enum ManifestError {
     },
     #[error("`{path}`: {message}")]
     Invalid { path: String, message: String },
-    #[error("매니페스트 버전 {0}은 읽을 수 없다 (읽을 수 있는 버전: {MANIFEST_VERSION})")]
+    #[error("매니페스트 버전 {0}은 읽을 수 없습니다 (읽을 수 있는 버전: {MANIFEST_VERSION})")]
     UnsupportedVersion(u64),
-    #[error("발화 ID `{0}`가 두 번 나온다")]
+    #[error("발화 ID `{0}`가 두 번 나옵니다")]
     DuplicateId(String),
 }
 

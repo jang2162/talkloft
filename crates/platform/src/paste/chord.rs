@@ -21,7 +21,7 @@ pub enum ChordError {
     #[error(transparent)]
     Keys(#[from] KeysError),
     /// Only letters, digits, space and (Windows) Insert are mapped to injected keys.
-    #[error("붙여넣기 키로 보낼 수 없는 키다: {0}")]
+    #[error("붙여넣기 키로 보낼 수 없는 키입니다: {0}")]
     Unsupported(String),
 }
 

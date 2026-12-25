@@ -63,7 +63,7 @@ impl Range {
             Range::All => Period { since: None, until },
             Range::Custom { from, to } => {
                 if to < from {
-                    return Err(format!("끝일 {to} 이 시작일 {from} 보다 앞이다"));
+                    return Err(format!("끝일 {to}이 시작일 {from}보다 앞입니다"));
                 }
                 Period {
                     since: Some(start_of(from, tz)?),
@@ -100,11 +100,11 @@ impl Range {
             }
             Range::Custom { from, to } => {
                 if to < from {
-                    return Err(format!("끝일 {to} 이 시작일 {from} 보다 앞이다"));
+                    return Err(format!("끝일 {to}이 시작일 {from}보다 앞입니다"));
                 }
                 let days = from
                     .until(to)
-                    .map_err(|e| format!("기간을 계산하지 못했다: {e}"))?
+                    .map_err(|e| format!("기간을 계산하지 못했습니다: {e}"))?
                     .get_days();
                 Period {
                     since: Some(start_of(days_before(from, i64::from(days) + 1)?, tz)?),
@@ -118,7 +118,7 @@ impl Range {
 
 fn days_before(date: Date, days: i64) -> Result<Date, String> {
     date.checked_sub(jiff::Span::new().days(days))
-        .map_err(|e| format!("기간을 계산하지 못했다: {e}"))
+        .map_err(|e| format!("기간을 계산하지 못했습니다: {e}"))
 }
 
 /// 로컬 달력으로 `days` 일 앞의 같은 벽시계 시각.
@@ -126,7 +126,7 @@ fn wall_clock_days_before(at: UnixMillis, days: i64, tz: &TimeZone) -> Result<Un
     let zoned = timestamp(at)
         .to_zoned(tz.clone())
         .checked_sub(jiff::Span::new().days(days))
-        .map_err(|e| format!("기간을 계산하지 못했다: {e}"))?;
+        .map_err(|e| format!("기간을 계산하지 못했습니다: {e}"))?;
     Ok(UnixMillis(zoned.timestamp().as_millisecond()))
 }
 
@@ -152,7 +152,7 @@ pub fn parse_period(
     if let Some(since) = since
         && since >= until
     {
-        return Err("`since` 가 `until` 보다 앞이어야 한다".to_owned());
+        return Err("`since`가 `until`보다 앞이어야 합니다".to_owned());
     }
     Ok(Period { since, until })
 }
@@ -177,7 +177,7 @@ fn parse_bound(
         };
     }
     let duration = parse_since(text).map_err(|_| {
-        format!("`{text}` 는 기간이 아니다. 30m, 12h, 7d, 2w 처럼 쓰거나 날짜 YYYY-MM-DD 로 쓴다")
+        format!("`{text}`는 기간이 아닙니다. 30m, 12h, 7d, 2w처럼 입력하거나 날짜 YYYY-MM-DD로 입력하세요")
     })?;
     let ms = i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
     Ok(UnixMillis(now.0.saturating_sub(ms)))
@@ -193,13 +193,13 @@ pub fn start_of(date: Date, tz: &TimeZone) -> Result<UnixMillis, String> {
     let zoned = date
         .to_zoned(tz.clone())
         .and_then(|z| z.start_of_day())
-        .map_err(|e| format!("{date} 의 0시를 계산하지 못했다: {e}"))?;
+        .map_err(|e| format!("{date}의 0시를 계산하지 못했습니다: {e}"))?;
     Ok(UnixMillis(zoned.timestamp().as_millisecond()))
 }
 
 fn next_day(date: Date) -> Result<Date, String> {
     date.tomorrow()
-        .map_err(|e| format!("{date} 다음 날을 계산하지 못했다: {e}"))
+        .map_err(|e| format!("{date} 다음 날을 계산하지 못했습니다: {e}"))
 }
 
 /// 밀리초 → `Timestamp`. 범위 밖이면 가장 가까운 끝값.

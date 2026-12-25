@@ -71,11 +71,11 @@ impl Variant {
         let mut set = base.clone();
         if let Some(chain) = &self.llm {
             if chain.is_empty() {
-                return Err("`llm` 이 비었다".to_owned());
+                return Err("`llm`이 비었습니다".to_owned());
             }
             for name in chain {
                 if !set.config.llm.providers.contains_key(name) {
-                    return Err(format!("`llm` 의 `{name}` 이 `llm.providers` 에 없다"));
+                    return Err(format!("`llm`의 `{name}`이 `llm.providers`에 없습니다"));
                 }
             }
         }
@@ -84,13 +84,13 @@ impl Variant {
                 Some([one]) => one,
                 _ => {
                     return Err(
-                        "`model` 은 `llm` 을 한 칸으로 줄 때만 쓴다(어느 제공자의 모델인지 정해야 한다)"
+                        "`model`은 `llm`을 한 칸으로 줄 때만 사용합니다(어느 제공자의 모델인지 정해야 합니다)"
                             .to_owned(),
                     );
                 }
             };
             if model.trim().is_empty() {
-                return Err("`model` 이 비었다".to_owned());
+                return Err("`model`이 비었습니다".to_owned());
             }
             if let Some(config) = set.config.llm.providers.get_mut(provider) {
                 config.model = model.clone();
@@ -100,7 +100,7 @@ impl Variant {
             && !set.prompts.has_style(style)
         {
             return Err(format!(
-                "스타일 `{style}` 이 없다(내장 minimal·casual·polished 또는 prompts/styles.yaml 의 이름)"
+                "스타일 `{style}`이 없습니다(내장 minimal·casual·polished 또는 prompts/styles.yaml의 이름)"
             ));
         }
         if let Some(rules) = &self.rules {

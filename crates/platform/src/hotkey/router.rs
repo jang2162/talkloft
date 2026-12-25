@@ -57,7 +57,7 @@ pub enum RegisterError {
     #[error(transparent)]
     Keys(#[from] KeysError),
     /// handy-keys가 거절했다(같은 키 중복 등). 설정 창·진단 정보의 「단축키 등록 결과」에 보인다.
-    #[error("단축키를 등록하지 못했다: {0}")]
+    #[error("단축키를 등록하지 못했습니다: {0}")]
     Backend(String),
 }
 

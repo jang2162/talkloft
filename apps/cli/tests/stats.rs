@@ -311,7 +311,7 @@ fn stability_line_counts_unconfirmed_and_not_inserted() {
 /// 다른 기기에서 받은 기록(재는 값이 빈 행)을 뺀 수(D-82)는 0 이 아닐 때만 텍스트 출력에 한 줄로 보인다.
 #[test]
 fn received_rows_left_out_of_measured_values_get_one_line() {
-    const LINE: &str = "다른 기기에서 받은 기록은 재는 값이 없어 뺐다";
+    const LINE: &str = "다른 기기에서 받은 기록은 재는 값이 없어 뺐습니다";
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
     common::settings_db(&data_dir, &[]);

@@ -65,9 +65,7 @@ export function OverviewView({ data, busy, failed, onRefresh }: Props) {
                   <DescriptionItem term={t("overview.version")}>{data.version}</DescriptionItem>
                   {(["sync", "relay"] as const).map((role) => (
                     <DescriptionItem key={role} term={t(`overview.${role}`)}>
-                      <Badge color={badgeColor[data.roles[role] ? "ok" : "info"]}>
-                        {t(data.roles[role] ? "overview.on" : "overview.off")}
-                      </Badge>
+                      {t(data.roles[role] ? "overview.on" : "overview.off")}
                     </DescriptionItem>
                   ))}
                   <DescriptionItem term={t("overview.publicUrl")}>
@@ -93,7 +91,8 @@ export function OverviewView({ data, busy, failed, onRefresh }: Props) {
           <Card>
             <CardHeader>
               <Heading level={2} size="title">
-                {t("overview.relay")} <Badge color={badgeColor[relay.tone]}>{relay.label}</Badge>
+                {t("overview.relay")}{" "}
+                {relay.tone !== "ok" && <Badge color={badgeColor[relay.tone]}>{relay.label}</Badge>}
               </Heading>
             </CardHeader>
             <CardBody>

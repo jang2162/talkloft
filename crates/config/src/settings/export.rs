@@ -67,11 +67,11 @@ pub fn export(settings: &Settings, parts: &[Part], options: &ExportOptions) -> V
     let mut files = Vec::new();
     for &part in Part::ALL.iter().filter(|part| parts.contains(part)) {
         let header = format!(
-            "{}# talkloft {} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n{FORMAT_LINE}{}\n",
+            "{}# talkloft {} — talkloft에서 내보낸 설정입니다. 수정한 뒤 가져오기로 적용하세요.\n{FORMAT_LINE}{}\n",
             part.file_kind().map(schema_header).unwrap_or_default(),
             part.file_name(),
             if options.redact {
-                "# 진단용 사본: API 키 자리의 평문 값, URL의 userinfo·쿼리, 파일 경로를 가렸다.\n"
+                "# 진단용 사본: API 키 자리의 평문 값, URL의 userinfo·쿼리, 파일 경로를 가렸습니다.\n"
             } else {
                 ""
             }
@@ -135,7 +135,7 @@ fn pack_stt_language(settings: &Settings) -> String {
 pub fn snapshot(set: &ConfigSet) -> Vec<ExportFile> {
     let header = |part: Part| {
         format!(
-            "# talkloft {} — 이 실행에 쓴 설정이다(저장된 값에 앱 기본값을 채운 것).\n{FORMAT_LINE}\n",
+            "# talkloft {} — 이 실행에 쓴 설정입니다(저장된 값에 앱 기본값을 채운 것).\n{FORMAT_LINE}\n",
             part.file_name()
         )
     };

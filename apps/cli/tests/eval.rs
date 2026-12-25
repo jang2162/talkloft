@@ -132,7 +132,7 @@ fn rerun_with_same_id_does_not_overwrite() {
     let out = score(dir.path(), "b.jsonl", "run-a", &["--json"]);
     assert!(!out.status.success());
     assert!(stdout(&out).is_empty(), "{}", stdout(&out));
-    assert!(stderr(&out).contains("이미 있다"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("이미 있습니다"), "{}", stderr(&out));
     let after = std::fs::read_to_string(dir.path().join("results/run-a/items.jsonl")).unwrap();
     assert_eq!(before, after);
 }

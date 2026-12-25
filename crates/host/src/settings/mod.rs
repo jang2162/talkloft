@@ -48,11 +48,11 @@ impl UnreadableKind {
     /// 화면·`system.txt` 에 보이는 이름.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Corrupt => "깨짐",
-            Self::TooNew => "더 새 판",
-            Self::UpgradeFailed => "판 올리기 실패",
+            Self::Corrupt => "손상됨",
+            Self::TooNew => "새 버전의 설정",
+            Self::UpgradeFailed => "업데이트 실패",
             Self::Invalid => "내용 오류",
-            Self::TooOld => "옛 판",
+            Self::TooOld => "이전 버전",
         }
     }
 
@@ -115,7 +115,7 @@ impl fmt::Display for Unreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "설정 DB를 읽지 못했다({}): {}",
+            "설정 DB를 읽지 못했습니다({}): {}",
             self.kind.label(),
             self.detail
         )
@@ -199,16 +199,16 @@ pub struct Written {
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
     /// 저장된 행을 읽지 못했다. 바꿀 것을 얹을 바탕이 없어 쓰지 않았다.
-    #[error("저장된 설정을 읽지 못해 아무것도 쓰지 않았다:\n{0}")]
+    #[error("저장된 설정을 읽지 못해 아무것도 저장하지 않았습니다:\n{0}")]
     Stored(Diagnostics),
     #[error(transparent)]
     Edit(#[from] EditError),
     /// 바꾼 뒤의 설정 전체가 검증에 실패했다. 아무것도 쓰지 않았다.
-    #[error("설정 검증에 실패해 아무것도 쓰지 않았다:\n{0}")]
+    #[error("설정 검증에 실패해 아무것도 저장하지 않았습니다:\n{0}")]
     Invalid(Diagnostics),
-    #[error("변경 기록 `{0}` 이 없다(최근 50개만 남는다)")]
+    #[error("변경 기록 `{0}`이 없습니다(최근 50개만 남습니다)")]
     UnknownChange(SettingsChangeId),
-    #[error("변경 기록 `{0}` 의 이전 값을 읽지 못했다")]
+    #[error("변경 기록 `{0}`의 이전 값을 읽지 못했습니다")]
     BadChange(SettingsChangeId),
     /// 잠금 안에서 다시 읽은 값에 바꿀 것을 만들 수 없었다(에이전트 제안의 바탕이 그사이 바뀌었다 등). 아무것도 쓰지
     /// 않았다.
@@ -286,7 +286,7 @@ pub fn write_agent_apply(
                 .collect();
             if !outside.is_empty() {
                 return Err(WriteError::Rejected(format!(
-                    "에이전트 제안은 사용자 층만 바꾼다. 사용자 층 밖 몫({})은 쓰지 않는다",
+                    "에이전트 제안은 사용자 층만 바꿉니다. 사용자 층 밖 항목({})은 저장하지 않습니다",
                     outside.join(", ")
                 )));
             }
@@ -326,7 +326,7 @@ pub fn write_playground(
                 .collect();
             if !outside.is_empty() {
                 return Err(WriteError::Rejected(format!(
-                    "플레이그라운드 저장은 프로필·공통 지침·사전만 바꾼다. 그 밖의 몫({})은 쓰지 않는다",
+                    "플레이그라운드 저장은 프로필·공통 지침·사전만 바꿉니다. 그 밖의 항목({})은 저장하지 않습니다",
                     outside.join(", ")
                 )));
             }
@@ -404,13 +404,12 @@ pub fn new_relay_id_problems(before: &Settings, after: &Settings) -> Vec<Diagnos
 
 /// [`new_relay_id_problems`] 의 문장 앞부분. 화면이 이 문장으로 시작하는 진단을 코드(`new_relay_id`)로 바꿔 지금 화면
 /// 언어로 보인다.
-pub const NEW_RELAY_ID_REFUSAL: &str =
-    "가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다";
+pub const NEW_RELAY_ID_REFUSAL: &str = "가져온 설정이 없습니다. 파일에서 릴레이 ID";
 
 /// 거절 문장: 어느 키인지와 사람이 할 일(ID 를 꼴 안으로 바꿔 다시 가져오기).
 pub fn new_relay_id_message(id: &str) -> String {
     format!(
-        "{NEW_RELAY_ID_REFUSAL}: `pipeline.relays.{id}`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다"
+        "{NEW_RELAY_ID_REFUSAL} `pipeline.relays.{id}`를 영문 소문자, 숫자, `-`, `_` 1~32자(예: `home`)로 변경한 뒤 다시 가져오세요"
     )
 }
 
@@ -901,9 +900,9 @@ pub struct Recovered {
 #[derive(Debug, thiserror::Error)]
 pub enum RecoverError {
     /// 가져올 파일이 검증에 실패했다. 아무것도 옮기지 않았다.
-    #[error("가져올 설정이 검증에 실패해 아무것도 옮기지 않았다:\n{0}")]
+    #[error("가져올 설정이 검증에 실패해 아무것도 옮기지 않았습니다:\n{0}")]
     Import(Diagnostics),
-    #[error("읽지 못한 설정 DB를 옆으로 옮기지 못했다: {0}")]
+    #[error("읽지 못한 설정 DB를 옆으로 옮기지 못했습니다: {0}")]
     Move(talkloft_store::Error),
     #[error(transparent)]
     Open(Unreadable),

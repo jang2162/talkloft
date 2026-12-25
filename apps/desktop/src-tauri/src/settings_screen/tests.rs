@@ -233,7 +233,7 @@ fn rejections_are_structured_by_part_key_path_and_message() {
         json!({
             "part": "dictionary",
             "path": "vocabulary",
-            "message": "빈 용어는 더하지 않는다",
+            "message": "용어를 입력하세요",
             "code": { "kind": "term_empty" },
         })
     );
@@ -257,7 +257,7 @@ fn screen_refusals_carry_a_code_and_validation_diagnostics_do_not() {
         [FieldError {
             part: "config".into(),
             path: "ui.language".into(),
-            message: "모르는 화면 언어 `fr`".into(),
+            message: "알 수 없는 화면 언어입니다: `fr`".into(),
             code: Some(FieldErrorCode::UnknownUiLanguage { value: "fr".into() }),
         }]
     );
@@ -302,10 +302,7 @@ fn screen_refusals_carry_a_code_and_validation_diagnostics_do_not() {
         Some(FieldErrorCode::UrlInvalid),
         "{errors:?}"
     );
-    assert_eq!(
-        errors[0].message,
-        "base_url 이 올바른 http(s) 주소가 아니다"
-    );
+    assert_eq!(errors[0].message, "올바른 http(s) 주소를 입력하세요");
 
     // 단축키 겹침은 쓰기 경로의 설정 검증이 거부한다 — 코드가 없다.
     let errors = rejected_errors(edit(
@@ -875,7 +872,7 @@ fn a_save_keeps_every_warning_except_the_unused_key() {
         .filter(|w| w.contains("warning: hotkeys.preview_once:"))
         .collect();
     assert_eq!(at_preview.len(), 1, "{warnings:?}");
-    assert!(at_preview[0].contains("수정 키가 겹친다"), "{warnings:?}");
+    assert!(at_preview[0].contains("수정 키가 겹칩니다"), "{warnings:?}");
     assert!(
         warnings.iter().any(|w| w.contains("replacements")),
         "{warnings:?}"
@@ -1988,7 +1985,11 @@ fn a_backup_with_a_relay_id_outside_the_shape_is_refused_with_its_key_and_what_t
         "{}",
         error.message
     );
-    assert!(error.message.contains("다시 가져온다"), "{}", error.message);
+    assert!(
+        error.message.contains("다시 가져오세요"),
+        "{}",
+        error.message
+    );
 
     // 미리보기를 건너뛰어도(그사이 바뀐 등) 쓰기 경로가 같은 코드로 거절하고 아무것도 쓰지 않는다.
     let mut forced = before.clone();
@@ -2316,7 +2317,7 @@ fn typing_speed_is_one_key_and_resets_to_the_default() {
 
     assert_eq!(
         rejected(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 0 })),
-        ["config: stats.typing_cpm: 타이핑 속도는 1 이상이어야 한다"]
+        ["config: stats.typing_cpm: 타이핑 속도는 1 이상이어야 합니다"]
     );
 
     let (view, _) = saved(edit(
@@ -2376,7 +2377,7 @@ fn ui_language_writes_one_key_and_system_clears_it() {
                 language: "fr".into(),
             },
         )),
-        ["config: ui.language: 모르는 화면 언어 `fr`"]
+        ["config: ui.language: 알 수 없는 화면 언어입니다: `fr`"]
     );
 
     let (view, _) = saved(edit(

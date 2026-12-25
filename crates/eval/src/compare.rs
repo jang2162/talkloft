@@ -120,7 +120,7 @@ pub fn compare(a: &[ItemResult], b: &[ItemResult]) -> Comparison {
     let mut warnings = Vec::new();
     if !only_in_a.is_empty() || !only_in_b.is_empty() {
         warnings.push(format!(
-            "두 실행의 발화 집합이 다르다(A에만 {}개, B에만 {}개). 지표에는 한쪽에만 있는 발화도 들어 있어 차이가 같은 발화끼리의 비교가 아니다",
+            "두 실행의 발화 집합이 다릅니다(A에만 {}개, B에만 {}개). 지표에는 한쪽에만 있는 발화도 들어 있어 차이가 같은 발화끼리의 비교가 아닙니다",
             only_in_a.len(),
             only_in_b.len()
         ));

@@ -37,7 +37,7 @@ impl std::fmt::Debug for SttSlots {
 #[derive(Debug, thiserror::Error)]
 pub enum SttSlotsError {
     /// 풀리지 않는 이름(그 제공자가 설정에서 사라졌다).
-    #[error("`stt.providers` 에 `{0}` 가 없다")]
+    #[error("`stt.providers`에 `{0}`가 없습니다")]
     UnknownRoute(String),
     /// 원격 칸의 제공자를 만들지 못했다.
     #[error(transparent)]

@@ -16,12 +16,12 @@ pub const DEVICE_ID_FILE: &str = "device_id";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
-    #[error("{}: 읽거나 쓰지 못했다: {source}", path.display())]
+    #[error("{}: 읽거나 저장하지 못했습니다: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
     /// 파일을 새 ID 로 덮어쓰지 않는다. 덮어쓰면 지금까지의 기록이 다른 기기의 것이 된다.
-    #[error("{}: ULID 한 줄이 아니다. 고치거나 지우면 다시 만든다", path.display())]
+    #[error("{}: ULID 한 줄이 아닙니다. 고치거나 삭제하면 다시 만듭니다", path.display())]
     InvalidFile { path: PathBuf },
-    #[error("기기 행을 만들지 못했다: {0}")]
+    #[error("기기 행을 만들지 못했습니다: {0}")]
     Store(#[from] talkloft_store::Error),
 }
 

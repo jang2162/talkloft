@@ -58,7 +58,7 @@ pub fn read_inputs(
 ) -> Result<(Vec<PipelineInput>, usize)> {
     if !audio_dir.is_dir() {
         bail!(
-            "오디오 폴더 `{}`가 없다(--audio-dir 또는 TALKLOFT_EVAL_AUDIO)",
+            "오디오 폴더 `{}`가 없습니다(--audio-dir 또는 TALKLOFT_EVAL_AUDIO)",
             audio_dir.display()
         );
     }
@@ -145,14 +145,14 @@ pub fn read_settings(
         CliSettings::Loaded(loaded) => (loaded.settings, SettingsOrigin::Read),
         CliSettings::Missing => {
             eprintln!(
-                "talkloft eval: 설정 DB가 없어({}) 그 OS 기본 설정으로 돈다",
+                "talkloft eval: 설정 DB가 없어({}) 그 OS 기본 설정으로 돕니다",
                 settings_db.display()
             );
             (initial_settings(platform), SettingsOrigin::Missing)
         }
         CliSettings::Unreadable(unreadable) => {
             eprintln!(
-                "talkloft eval: 설정 DB를 읽지 못해({}) 그 OS 기본 설정으로 돈다: {unreadable}",
+                "talkloft eval: 설정 DB를 읽지 못해({}) 그 OS 기본 설정으로 돕니다: {unreadable}",
                 unreadable.kind.label()
             );
             let kind = unreadable.kind.label();
@@ -183,7 +183,7 @@ pub fn start_runtime(config_dir: Option<&Path>) -> Result<(Runtime, CapturedConf
     for problem in &report.key_problems {
         // 제공자 이름과 사유만 싣는다. 키 값은 이 구조에 없다.
         eprintln!(
-            "talkloft eval: LLM 제공자 `{}` 의 키를 얻지 못했다({}). 이 제공자는 실패하고 체인의 다음 칸으로 간다",
+            "talkloft eval: LLM 제공자 `{}`의 키를 얻지 못했습니다({}). 이 제공자는 실패하고 체인의 다음 칸으로 갑니다",
             problem.provider, problem.error
         );
     }
@@ -323,7 +323,7 @@ impl CliEnv {
         profiles.get(id).ok_or_else(|| {
             let known: Vec<&str> = profiles.profiles.iter().map(|p| p.id.as_str()).collect();
             EvalError::Pipeline(format!(
-                "매니페스트의 프로필 `{id}`가 profiles.yaml 에 없다(있는 것: {})",
+                "매니페스트의 프로필 `{id}`가 profiles.yaml에 없습니다(있는 것: {})",
                 known.join(", ")
             ))
         })
@@ -491,7 +491,7 @@ impl PipelineEnv for CliEnv {
         let stt_provider = self.stt_name(profile);
         if self.assembly.stt_route(&stt_provider).is_none() {
             return Err(EvalError::Pipeline(format!(
-                "STT 제공자 `{stt_provider}`가 config.yaml 의 `stt.providers` 에 없다"
+                "STT 제공자 `{stt_provider}`가 config.yaml의 `stt.providers`에 없습니다"
             )));
         }
         let chain = self
@@ -513,7 +513,9 @@ impl PipelineEnv for CliEnv {
     /// 앱의 녹음 시작과 같다), 원격만 `[원격]`. `--stt <원격 ID>` 면 그 원격 한 칸이다.
     fn stt_slots(&self, name: &str) -> Result<Vec<String>, EvalError> {
         let route = self.assembly.stt_route(name).ok_or_else(|| {
-            EvalError::Pipeline(format!("STT 경로 `{name}`를 `stt.providers` 로 풀 수 없다"))
+            EvalError::Pipeline(format!(
+                "STT 경로 `{name}`를 `stt.providers`로 풀 수 없습니다"
+            ))
         })?;
         Ok(match route {
             SttRoute::Local(local) => vec![local],
@@ -526,7 +528,7 @@ impl PipelineEnv for CliEnv {
                     vec![remote, local]
                 } else {
                     eprintln!(
-                        "talkloft eval: 이 기기 모델 `{local}` 을 쓸 수 없어 원격만으로 돈다"
+                        "talkloft eval: 이 기기 모델 `{local}`을 쓸 수 없어 원격만으로 돕니다"
                     );
                     vec![remote]
                 }
@@ -536,7 +538,7 @@ impl PipelineEnv for CliEnv {
 
     fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError> {
         let config = self.stt_config(provider).ok_or_else(|| {
-            EvalError::Pipeline(format!("`stt.providers` 에 `{provider}`가 없다"))
+            EvalError::Pipeline(format!("`stt.providers`에 `{provider}`가 없습니다"))
         })?;
         if config.kind.is_remote() {
             return Ok(remote_model_key(config));
@@ -559,10 +561,10 @@ impl PipelineEnv for CliEnv {
             .stt_config(provider)
             .is_some_and(|c| c.kind.is_remote())
         {
-            eprintln!("talkloft eval: 원격 STT 제공자 `{provider}` 를 쓴다");
+            eprintln!("talkloft eval: 원격 STT 제공자 `{provider}`를 사용합니다");
             return self.assembly.remote_stt(provider).map_err(pipeline_error);
         }
-        eprintln!("talkloft eval: STT 제공자 `{provider}` 를 올린다");
+        eprintln!("talkloft eval: STT 제공자 `{provider}`를 불러옵니다");
         let stt = self.runtime.load_stt(provider).map_err(pipeline_error)?;
         Ok(Arc::new(stt))
     }
@@ -694,7 +696,7 @@ pub fn run(
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("비동기 런타임을 만들지 못했다")?;
+        .context("비동기 런타임을 만들지 못했습니다")?;
     let run = tokio.block_on(talkloft_eval::run_pipeline(env, inputs, options, |p| {
         let mut line = format!(
             "talkloft eval: [{}/{}] {} {}",
@@ -724,7 +726,7 @@ pub fn cache_for(dir: &Path, enabled: bool) -> Option<SttCache> {
 /// `base_url` 의 userinfo·쿼리에 키를 넣는 서버가 있어 `config.yaml` 의 URL 은 그 둘을 가린다.
 pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &VadKey) -> String {
     let mut out = String::from(
-        "# talkloft eval 이 이 실행에 쓴 설정. files 는 몫별 YAML 이고, overrides 는 명령줄 덮어쓰기다.\n",
+        "# talkloft eval이 이 실행에 쓴 설정. files는 항목별 YAML이고, overrides는 명령줄 덮어쓰기입니다.\n",
     );
     let files: Vec<(Part, Option<String>)> = match captured {
         CapturedConfig::Settings { source, files } => {
@@ -1104,7 +1106,7 @@ mod tests {
         assert!(matches!(
             captured,
             CapturedConfig::Settings {
-                source: SettingsOrigin::Unreadable("깨짐"),
+                source: SettingsOrigin::Unreadable("손상됨"),
                 ..
             }
         ));

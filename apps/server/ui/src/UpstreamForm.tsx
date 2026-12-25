@@ -66,6 +66,8 @@ function statusOf(saved: RelayEntry | undefined, item: Item): [Tone, Key] {
   return ["info", saved.place.cloud ? "relayScreen.notChecked" : "relayScreen.checking"];
 }
 
+const KEY_EXCEPTIONS = new Set<Key>(["relayScreen.keyUnreadable", "relayScreen.keyNew"]);
+
 export function UpstreamRow(props: RowProps) {
   const { state, open, onOpen, onEdit, onTest, role, item, index } = props;
   const view = state.view!;
@@ -78,6 +80,7 @@ export function UpstreamRow(props: RowProps) {
   const issues = issuesOf(saved, item);
   const noTest = running || issues.includes("reenterKey");
   const [tone, status] = statusOf(saved, item);
+  const key = keyLabel(view, role, saved, item);
   const of = (label: string) => `${label}: ${item.id}`;
   // 줄은 `uid` 로 남으므로 여기 적은 말이 옮긴 뒤에 읽힌다.
   const [moved, setMoved] = useState("");
@@ -191,9 +194,10 @@ export function UpstreamRow(props: RowProps) {
         .filter(Boolean)
         .join(" · ")}
       <span className="badges">
-        <Badge color={badgeColor[tone]}>{t(status)}</Badge>
+        {tone !== "ok" && status !== "relayScreen.notChecked" && <Badge color={badgeColor[tone]}>{t(status)}</Badge>}
         {isCloud(item.settings) && <Badge color="warn">{t("relayScreen.cloud")}</Badge>}
-        <Badge>{t(keyLabel(view, role, saved, item))}</Badge>
+        {/* 저장된 키와 키 없음은 정상이라 폼에서만 보인다. */}
+        {KEY_EXCEPTIONS.has(key) && <Badge color={key === "relayScreen.keyUnreadable" ? "warn" : "default"}>{t(key)}</Badge>}
       </span>
     </ListItem>
   );

@@ -37,7 +37,7 @@ test("선택 옆의 단추는 「수정」과 「다시 녹음」 둘이고 정�
 
 test("llm_off_disables_two_buttons_with_a_reason", () => {
   const [edit, respeak] = render("ko", bar(true)).split("<button").slice(1);
-  assert.match(edit, /disabled="" title="이 프로필은 LLM 정리를 꺼 두어[^"]+"/);
+  assert.match(edit, /disabled="" title="이 프로필은 LLM 정리가 꺼져 있어[^"]+"/);
   assert.doesNotMatch(respeak, /disabled|title/);
   const all = createElement(VoiceButton, {
     purpose: "edit_all",
@@ -45,10 +45,10 @@ test("llm_off_disables_two_buttons_with_a_reason", () => {
     keys: "cmd+k",
     mac: true,
     disabled: true,
-    reason: "까닭",
+    reason: "이유",
     onStart: () => {},
   } as never);
-  assert.match(render("ko", all), /disabled="" title="까닭"/);
+  assert.match(render("ko", all), /disabled="" title="이유"/);
 });
 
 test("실패는 알아들은 말과 다시 실행할 목적을, 성공은 목적과 되돌리기를 보인다", () => {
@@ -62,13 +62,13 @@ test("실패는 알아들은 말과 다시 실행할 목적을, 성공은 목적
   };
   const failed = createElement(VoiceFailure, { note, place: null, onRetry: () => {} } as never);
   const ko = render("ko", failed);
-  for (const text of ["API 키가 없거나 맞지 않아요. 글은 그대로예요", "마크다운으로 &lt;바꿔&gt;", ">다시 시도<", ">이 말을 커서에 넣기<"]) {
+  for (const text of ["API 키가 없거나 올바르지 않습니다. 글은 그대로입니다", "마크다운으로 &lt;바꿔&gt;", ">다시 시도<", ">이 말을 커서 위치에 삽입<"]) {
     assert.ok(ko.includes(text), text);
   }
   assert.ok(!ko.includes("floating"));
   const applied = (purpose: string) => createElement(VoiceApplied, { purpose, place: null, onUndo: () => {} } as never);
-  assert.match(render("ko", applied("edit_selection")), /선택영역 수정으로 적용.*되돌리기/);
-  assert.match(render("ko", applied("append")), /커서에 추가로 적용/);
+  assert.match(render("ko", applied("edit_selection")), /적용: 선택영역 수정.*실행 취소/);
+  assert.match(render("ko", applied("append")), /적용: 커서 위치에 추가/);
   for (const element of [createElement(VoiceFailure, { note: { ...note, heard: "x" }, place: null, onRetry: () => {} } as never), applied("respeak")]) {
     assert.doesNotMatch(render("en", element), /\p{Script=Hangul}/u);
   }

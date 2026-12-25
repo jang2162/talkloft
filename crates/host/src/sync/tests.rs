@@ -249,7 +249,7 @@ async fn a_received_profile_with_a_key_this_app_does_not_know_is_held() {
     let Some(HoldReason::Rejected { message, .. }) = held.held.get("profiles") else {
         panic!("profiles not held: {held:?}");
     };
-    assert!(message.contains("더 새 판"), "{message}");
+    assert!(message.contains("새 버전 앱"), "{message}");
     assert!(!profile_ids(&b).contains(&"future".to_owned()));
 }
 
@@ -698,7 +698,7 @@ async fn a_received_language_row_with_a_key_this_app_does_not_know_is_held() {
     else {
         panic!("dictionary not held: {held:?}");
     };
-    assert!(message.contains("더 새 판"), "{message}");
+    assert!(message.contains("새 버전 앱"), "{message}");
     assert!(missing_language_packs.is_empty());
     assert!(language_of(&b).is_empty());
 }

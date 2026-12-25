@@ -58,7 +58,7 @@ fn body(runtime: &Runtime, id: &str) -> Map<String, Value> {
         .iter()
         .find(|e| e.key == id)
         .map(|e| e.body.clone())
-        .unwrap_or_else(|| panic!("`{id}` 프로필이 없다"))
+        .unwrap_or_else(|| panic!("프로필이 없습니다: `{id}`"))
 }
 
 /// 시작 프로필을 골랐을 때 화면이 받은 값으로 만든 저장 창 입력(아직 아무 칸도 바꾸지 않음).

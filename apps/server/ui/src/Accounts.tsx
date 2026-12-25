@@ -34,7 +34,7 @@ import {
 import { api, type ApiError } from "./api";
 import { ConfirmDialog, FormDialog } from "./ConfirmDialog";
 import { errorText } from "./format";
-import { lang, t } from "./i18n/index.ts";
+import { t } from "./i18n/index.ts";
 import { LinkDialog } from "./LinkDialog";
 import { Hint, Loading, PageHead } from "./Page";
 import type {
@@ -143,7 +143,6 @@ type ViewProps = {
 
 export function AccountsView(props: ViewProps) {
   const { list, overview, busy, failed, notice, onRefresh, onOpen } = props;
-  const number = new Intl.NumberFormat(lang());
   const now = Date.now();
   const noInvite = blockedReason(overview, "sync");
   const noDevice = blockedReason(overview, "relay");
@@ -214,11 +213,9 @@ export function AccountsView(props: ViewProps) {
               <CardBody>
                 <Stack gap="sm">
                   <ul className="facts">
-                    <li>{t("accounts.devices", { count: number.format(account.devices.length) })}</li>
-                    <li>{t(account.relay_enabled ? "accounts.relayAllowed" : "accounts.relayBlocked")}</li>
                     <li>{seen(account.last_seen_at)}</li>
-                    <li>{t(account.has_recovery_key ? "accounts.hasRecovery" : "accounts.noRecovery")}</li>
-                    <li>{t("accounts.rows", { count: number.format(account.rows) })}</li>
+                    {!account.relay_enabled && <li>{t("accounts.relayBlocked")}</li>}
+                    {!account.has_recovery_key && <li>{t("accounts.noRecovery")}</li>}
                   </ul>
                   {account.devices.length === 0 ? (
                     <Hint>{t("accounts.noDevices")}</Hint>
@@ -268,16 +265,14 @@ export function AccountsView(props: ViewProps) {
               </CardBody>
             </Card>
           ))}
-          <Card>
-            <CardHeader>
-              <Heading level={2} size="title">
-                {t("accounts.invites")}
-              </Heading>
-            </CardHeader>
-            <CardBody>
-              {list.invites.length === 0 ? (
-                <Hint>{t("accounts.noInvites")}</Hint>
-              ) : (
+          {list.invites.length > 0 && (
+            <Card>
+              <CardHeader>
+                <Heading level={2} size="title">
+                  {t("accounts.invites")}
+                </Heading>
+              </CardHeader>
+              <CardBody>
                 <List wrap divider flush>
                   {list.invites.map((invite) => {
                     const title = inviteTitle(invite, list.accounts);
@@ -296,9 +291,9 @@ export function AccountsView(props: ViewProps) {
                     );
                   })}
                 </List>
-              )}
-            </CardBody>
-          </Card>
+              </CardBody>
+            </Card>
+          )}
         </>
       )}
     </Stack>

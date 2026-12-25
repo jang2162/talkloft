@@ -55,7 +55,7 @@ test("undo_of_a_voice_edit_restores_text_and_ops", () => {
 
 test("undo_of_a_reclean_restores_the_result_number", () => {
   let s = apply(open("처음 결과"), { from: 0, to: 2, insert: "첫" }, "edit_all");
-  s = apply(s, { from: 0, to: s.doc.length, insert: "다시 정리한 글" }, "reclean", 1);
+  s = apply(s, { from: 0, to: s.doc.length, insert: "다시 정리한 내용" }, "reclean", 1);
   // 다시 정리는 그동안 고친 것을 버린다.
   assert.deepEqual(metaOf(s), { result: 1, ops: [] });
 

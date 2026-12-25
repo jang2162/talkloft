@@ -3,7 +3,7 @@ import { count } from "../plural.ts";
 
 export const prefs = {
   title: "General",
-  lede: "Changes save right away. These values apply to apps without a profile.",
+  lede: "Applies to apps without a profile.",
   reading: "Reading settings…",
   tabs: { input: "Input", speech: "Speech Recognition", cleanup: "Cleanup" },
   input: {
@@ -30,9 +30,8 @@ export const prefs = {
     },
     language: "Language",
     dictationLanguage: "Dictation language",
-    dictationLanguageHint: "The language you speak. Set separately from the display language",
     footer:
-      "Set per-app shortcuts and recording modes in Profiles. For other shortcuts, export from Import & Export, edit, and import again.",
+      "Set per-app shortcuts in Profiles, and shortcuts not listed here in Import & Export.",
   },
   hotkeyTitles: {
     record: "Record",
@@ -96,7 +95,7 @@ export const prefs = {
     profilesLabel: "Profiles with their own mode",
     remoteServer: "Remote speech recognition",
     footer:
-      "For timeouts, sending dictionary terms, a cloud service's language or address, or other remote servers, export from Import & Export, edit, and import again.",
+      "Set timeouts, sending dictionary terms, and a cloud service's language or address in Import & Export.",
     remoteKind: "Type",
     remoteKindLabel: "Remote speech recognition type",
     remoteKinds: { own_server: "My server", deepgram: "Deepgram", elevenlabs: "ElevenLabs" },
@@ -202,7 +201,7 @@ export const prefs = {
     profilesAfter: ".",
     profilesLabel: "Profiles with their own chain",
     footer:
-      "For prompts, timeouts, reasoning effort, or other providers, export from Import & Export, edit, and import again.",
+      "Set prompts, timeouts, reasoning effort, and other providers in Import & Export.",
     details: "Details",
     currentChain: "Current chain: ",
     model: "Model",

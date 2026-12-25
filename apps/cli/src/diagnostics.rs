@@ -72,7 +72,7 @@ fn run_export(args: ExportArgs) -> Result<()> {
     let data_dir = match args.data_dir {
         Some(dir) => dir,
         None => talkloft_runtime::paths::data_dir()
-            .context("이 OS 의 데이터 폴더가 정해져 있지 않다. `--data-dir` 로 준다")?,
+            .context("이 OS의 데이터 폴더가 정해져 있지 않습니다. `--data-dir`로 지정하세요")?,
     };
     // 설정 사본은 설정 DB를 가려 내보낸 것이다. 설정 DB가 없거나 읽지 못하면 사유의 종류만 싣는다.
     let settings = diagnostics_settings(&SettingsStore::path_in(&data_dir), Platform::current());
@@ -123,9 +123,9 @@ fn run_export(args: ExportArgs) -> Result<()> {
     let mut text = render_plan(&plan);
     if let Some(output) = output {
         for skipped in &output.skipped {
-            text.push_str(&format!("고른 뒤 사라져 넣지 못했다: {skipped}\n"));
+            text.push_str(&format!("선택한 뒤 사라져 넣지 못했습니다: {skipped}\n"));
         }
-        text.push_str(&format!("\n만들었다: {}\n", output.path.display()));
+        text.push_str(&format!("\n만들었습니다: {}\n", output.path.display()));
     }
     output::print(&text)?;
     Ok(())
@@ -162,7 +162,7 @@ fn render_plan(plan: &DiagnosticsPlan) -> String {
     }
     if !plan.available_content_logs.is_empty() {
         text.push_str(&format!(
-            "내용 디버그 로그 {}개가 있다. 넣으려면 --include-content-logs\n",
+            "내용 디버그 로그 {}개가 있습니다. 넣으려면 --include-content-logs\n",
             plan.available_content_logs.len()
         ));
     }

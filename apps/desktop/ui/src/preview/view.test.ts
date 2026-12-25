@@ -241,29 +241,29 @@ test("안내 문구는 번들 ID 대신 설치된 앱 이름을 쓰고, 모르�
   const names = new Map([["com.apple.TextEdit", "TextEdit"]]);
   assert.equal(
     askTargetText("com.apple.TextEdit", "com.apple.UserNotificationCenter", names),
-    "TextEdit이(가) 더 이상 앞에 없어요. TextEdit으로 돌아가 넣을까요, com.apple.UserNotificationCenter에 넣을까요?",
+    "TextEdit 앱이 더 이상 앞에 없습니다. TextEdit에 입력할까요, com.apple.UserNotificationCenter에 입력할까요?",
   );
-  assert.match(askTargetText(null, null, names), /^녹음을 시작한 앱이\(가\).*지금 앱에 넣을까요\?$/);
+  assert.match(askTargetText(null, null, names), /^녹음을 시작한 앱이 더 이상.*현재 앱에 입력할까요\?$/);
 });
 
 const caps = (list) => list.map((c) => `${c.keys} ${c.label}`);
 const context = (over = {}) => ({ mac: true, mode: "edit", busy: false, command: null, keys: NO_KEYS, ...over });
 
 test("아래 키캡: 입력, 입력 후 전송, 되돌리기, 취소. 작업 중에는 멈추기만(D-68)", () => {
-  assert.deepEqual(caps(keyCaps(context())), ["⌘↵ 입력", "⌘⇧↵ 입력 후 전송", "⌘Z 되돌리기", "Esc 취소"]);
+  assert.deepEqual(caps(keyCaps(context())), ["⌘↵ 입력", "⌘⇧↵ 입력 후 전송", "⌘Z 실행 취소", "Esc 취소"]);
   assert.deepEqual(caps(keyCaps(context({ mac: false }))).slice(0, 3), [
     "Ctrl+↵ 입력",
     "Ctrl+Shift+↵ 입력 후 전송",
-    "Ctrl+Z 되돌리기",
+    "Ctrl+Z 실행 취소",
   ]);
-  assert.deepEqual(caps(keyCaps(context({ busy: true }))), ["Esc 멈추기"]);
-  assert.deepEqual(caps(allKeys(context({ busy: true }))), ["Esc 멈추기"]);
-  assert.deepEqual(caps(keyCaps(context({ mode: "ask_target" }))), ["←→ 고르기", "↵ 넣기", "Esc 돌아가기"]);
+  assert.deepEqual(caps(keyCaps(context({ busy: true }))), ["Esc 중지"]);
+  assert.deepEqual(caps(allKeys(context({ busy: true }))), ["Esc 중지"]);
+  assert.deepEqual(caps(keyCaps(context({ mode: "ask_target" }))), ["←→ 선택", "↵ 입력", "Esc 돌아가기"]);
 });
 
 test("모든 키 겹침은 지금 되는 것만 보인다", () => {
   const all = caps(allKeys(context())).join(" / ");
-  for (const k of ["↵ 줄바꿈", "⌘Z 되돌리기", "⌘⇧Z 다시 하기", "⌘1~9 다른 프로필로 다시 정리", "녹음 단축키 커서 자리에", "Esc 취소"]) {
+  for (const k of ["↵ 줄바꿈", "⌘Z 실행 취소", "⌘⇧Z 다시 실행", "⌘1~9 다른 프로필로 다시 정리", "녹음 단축키 커서 위치에", "Esc 취소"]) {
     assert.ok(all.includes(k), k);
   }
   // 아직 없는 기능과 없앤 키를 안내하지 않는다.
@@ -275,14 +275,14 @@ test("모든 키 겹침은 지금 되는 것만 보인다", () => {
 
 test("명령 방식 패널의 키캡은 D-66 문구이고, 겹침에서 다시 정리를 뺀다", () => {
   const command = { replaceable: true };
-  assert.deepEqual(caps(keyCaps(context({ command }))).slice(0, 2), ["⌘↵ 선택을 바꾸기", "⌘⇧↵ 바꾸고 Enter"]);
+  assert.deepEqual(caps(keyCaps(context({ command }))).slice(0, 2), ["⌘↵ 선택 텍스트 바꾸기", "⌘⇧↵ 바꾸고 Enter"]);
   const all = caps(allKeys(context({ command }))).join(" / ");
   assert.doesNotMatch(all, /다른 프로필/);
-  assert.match(all, /녹음 단축키 커서 자리에/);
+  assert.match(all, /녹음 단축키 커서 위치에/);
 });
 
 test("편집할 수 없는 곳의 명령 패널은 입력이 클립보드에만 남긴다고 미리 보인다", () => {
-  assert.equal(commandNote({ replaceable: false }), "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요");
+  assert.equal(commandNote({ replaceable: false }), "편집할 수 없는 곳이라 클립보드에만 복사합니다");
   assert.equal(commandNote({ replaceable: true }), null);
   assert.equal(commandNote(null), null);
   const command = { replaceable: false };
@@ -347,25 +347,25 @@ test("글을 쓰는 명령만 녹음을 버리기를 기다리는 동안 글을 
 test("작업 표시: 다시 정리는 프로필, 음성 수정은 목적과 단계", () => {
   assert.equal(recleanText(null), null);
   assert.equal(recleanText(reclean), "정리 중 · 문서");
-  assert.equal(recleanText({ ...reclean, loading_model: true }), "모델을 올리는 중 · 문서");
+  assert.equal(recleanText({ ...reclean, loading_model: true }), "모델 불러오는 중 · 문서");
   const recording = { kind: "recording", started_at_ms: 0, finish_key: "enter", held: false } as const;
   assert.equal(recleanText({ kind: "voice", purpose: "append", stage: recording }), null);
   assert.equal(voiceText("respeak", recording), "다시 녹음");
-  assert.equal(voiceText("append", { kind: "transcribing" }), "커서에 추가 · 받아쓰는 중");
-  assert.equal(voiceText("append", { kind: "cleaning", loading_model: false }), "커서에 추가 · 정리 중");
-  assert.equal(voiceText("respeak", { kind: "cleaning", loading_model: true }), "다시 녹음 · 모델을 올리는 중");
+  assert.equal(voiceText("append", { kind: "transcribing" }), "커서 위치에 추가 · 받아쓰는 중");
+  assert.equal(voiceText("append", { kind: "cleaning", loading_model: false }), "커서 위치에 추가 · 정리 중");
+  assert.equal(voiceText("respeak", { kind: "cleaning", loading_model: true }), "다시 녹음 · 모델 불러오는 중");
 });
 
 test("알림: 알약으로만 보이던 것도 패널 안의 문구와 색이 있다", () => {
   assert.equal(noteView(null), null);
-  assert.deepEqual(noteView({ kind: "discarded_edits", count: 2 }), { text: "고친 것 2개를 버리고 다시 정리했어요", tone: "info" });
-  assert.deepEqual(noteView({ kind: "reclean_failed" }), { text: "다시 정리하지 못했어요", tone: "error" });
-  assert.deepEqual(noteView({ kind: "nothing_heard" }), { text: "들리지 않았어요", tone: "info" });
-  assert.match(noteView({ kind: "needs_selection" })?.text ?? "", /먼저 선택해 주세요/);
-  assert.match(noteView({ kind: "llm_off" })?.text ?? "", /LLM 정리를 꺼 두어/);
+  assert.deepEqual(noteView({ kind: "discarded_edits", count: 2 }), { text: "수정 2개를 버리고 다시 정리했습니다", tone: "info" });
+  assert.deepEqual(noteView({ kind: "reclean_failed" }), { text: "다시 정리하지 못했습니다", tone: "error" });
+  assert.deepEqual(noteView({ kind: "nothing_heard" }), { text: "인식된 말이 없습니다", tone: "info" });
+  assert.match(noteView({ kind: "needs_selection" })?.text ?? "", /먼저 선택하세요/);
+  assert.match(noteView({ kind: "llm_off" })?.text ?? "", /LLM 정리가 꺼져 있어/);
   assert.equal(noteView({ kind: "nothing_to_edit" })?.tone, "warn");
   assert.deepEqual(noteView({ kind: "notice", notice: { kind: "preview_open" } }), {
-    text: "미리보기를 먼저 끝내 주세요",
+    text: "미리보기를 먼저 끝내세요",
     tone: "info",
   });
   // 뒤에서 끝난 받아쓰기의 실패는 이 패널의 글 이야기가 아니라고 밝힌다.
@@ -374,7 +374,7 @@ test("알림: 알약으로만 보이던 것도 패널 안의 문구와 색이 �
   assert.equal(behind.tone, "error");
   assert.equal(localNoteView(null), null);
   assert.match(localNoteView("voice_raw")?.text ?? "", /받아쓴 그대로/);
-  assert.match(localNoteView("stale")?.text ?? "", /넣지 않았어요/);
+  assert.match(localNoteView("stale")?.text ?? "", /적용하지 않았습니다/);
 });
 
 const failure = (over = {}) => ({
@@ -393,16 +393,16 @@ test("실패한 음성 수정: 알아들은 말이 있으면 다시 실행할 �
   assert.deepEqual(retryable(note), note);
   assert.deepEqual(
     retryPurposes(note).map((p) => [p.purpose, p.label]),
-    [["edit_selection", "다시 시도"], ["edit_all", "전체 내용 수정"], ["respeak", "선택을 이 말로 바꾸기"]],
+    [["edit_selection", "다시 시도"], ["edit_all", "전체 내용 수정"], ["respeak", "선택 부분을 이 말로 변경"]],
   );
   // 선택이 풀려 같은 목적을 할 수 없으면 「다시 시도」가 없다.
   assert.deepEqual(
     retryPurposes(failure({ purposes: ["edit_all", "append"] })).map((p) => p.label),
-    ["전체 내용 수정", "이 말을 커서에 넣기"],
+    ["전체 내용 수정", "이 말을 커서 위치에 삽입"],
   );
   const unheard = failure({ heard: "", purposes: [], reason: "not_transcribed" });
   assert.equal(retryable(unheard), null);
-  assert.deepEqual(noteView(unheard), { text: "말을 받아쓰지 못했어요. 글은 그대로예요", tone: "error" });
+  assert.deepEqual(noteView(unheard), { text: "말을 받아쓰지 못했습니다. 글은 그대로입니다", tone: "error" });
   const reasons = ["not_transcribed", "no_place", "llm_off", "no_provider", "no_key", "timeout", "bad_answer", "unavailable"];
   for (const lang of ["ko", "en"]) {
     inLang(lang, () => assert.equal(new Set(reasons.map(failureText)).size, reasons.length, lang));
@@ -444,7 +444,7 @@ const header = {
 };
 
 test("머리: 「→ <앱> 에 넣어요」, LLM 제공자는 머리에 없다(D-68)", () => {
-  assert.deepEqual(headLine(header, names, null), { before: "", target: "Slack", rest: "에 넣어요", warning: null });
+  assert.deepEqual(headLine(header, names, null), { before: "", target: "Slack", rest: "에 입력합니다", warning: null });
   assert.equal(headLine({ ...header, app_id: null }, names, null).target, "녹음을 시작한 앱");
   assert.equal(headLine({ ...header, app_id: "com.example.x" }, names, null).target, "com.example.x");
   assert.doesNotMatch(JSON.stringify(headLine(header, names, null)), /anthropic/);
@@ -461,7 +461,7 @@ test("머리·요약: 정리 체인이 비어 원문인 것(fallback_no_provider
   assert.equal(headLine(empty, names, null).warning, null);
   const summary = { stt_provider: "local", stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null };
   assert.equal(summaryLines(summary, empty)[0], "정리: 정리 체인 없음");
-  assert.equal(summaryLines(summary, { ...empty, llm_note: "fallback_auth" })[0], "정리: 정리 실패 — 원문");
+  assert.equal(summaryLines(summary, { ...empty, llm_note: "fallback_auth" })[0], "정리: 정리 실패(원문)");
   inLang("en", () => {
     assert.equal(headLine(empty, names, null).warning, null);
     assert.equal(headLine({ ...empty, llm_note: "fallback_timeout" }, names, null).warning, "Cleanup failed");
@@ -473,13 +473,13 @@ test("머리: 명령 방식은 선택을 바꾸거나 클립보드에 남긴다�
   assert.deepEqual(headLine(header, names, { selected_text: "옛 글", replaceable: true }), {
     before: "",
     target: "Slack",
-    rest: "의 선택을 바꿔요",
+    rest: "의 선택 텍스트를 바꿉니다",
     warning: null,
   });
   assert.deepEqual(headLine(header, names, { selected_text: "옛 글", replaceable: false }), {
     before: "",
     target: null,
-    rest: "클립보드에 남겨요",
+    rest: "클립보드에 복사합니다",
     warning: null,
   });
   assert.equal(appName("com.example.unknown", names), "com.example.unknown");
@@ -499,7 +499,7 @@ test("트레이스 요약: LLM 제공자(머리에서 옮겨 옴)·STT·사전 �
   );
   assert.deepEqual(lines, [
     "정리: anthropic-fast",
-    "STT: local · qwen3-asr-1.7b",
+    "음성 인식: local · qwen3-asr-1.7b",
     "사전 치환: 깃헙 → GitHub",
     "프롬프트: 0123456789ab (기본 3)",
   ]);
@@ -507,10 +507,10 @@ test("트레이스 요약: LLM 제공자(머리에서 옮겨 옴)·STT·사전 �
     { stt_provider: null, stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null },
     { ...header, llm_provider: null, llm_note: "short_utterance" },
   );
-  assert.deepEqual(none, ["정리: 짧아서 정리 안 함", "STT: 알 수 없음", "사전 치환: 없음", "프롬프트: LLM 을 부르지 않음"]);
+  assert.deepEqual(none, ["정리: 짧아서 정리 안 함", "음성 인식: 알 수 없음", "사전 치환: 없음", "프롬프트: LLM 호출 없음"]);
   for (const [note, text] of [
-    ["fallback_timeout", "정리 실패 — 원문"],
-    ["disabled", "정리 끔"],
+    ["fallback_timeout", "정리 실패(원문)"],
+    ["disabled", "정리 꺼짐"],
     [null, "정리 안 함"],
   ]) {
     const empty = { stt_provider: null, stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null };
@@ -520,7 +520,7 @@ test("트레이스 요약: LLM 제공자(머리에서 옮겨 옴)·STT·사전 �
 
 test("뒤에 기다리는 받아쓰기가 있을 때만 그 수를 한 줄로 보인다", () => {
   assert.equal(waitingText(0), null);
-  assert.match(waitingText(2) ?? "", /뒤에 기다리는 받아쓰기 2개/);
+  assert.match(waitingText(2) ?? "", /대기 중인 받아쓰기 2개/);
 });
 
 test("칩·다시 정리 표시는 기본 프로필 이름 그대로면 화면 언어의 이름이다(D-70)", () => {
@@ -544,7 +544,7 @@ test("영어 화면: 머리 줄·키캡·알림·요약", () => {
     assert.equal(headLine(header, names, { selected_text: "옛 글", replaceable: true }).before, "Replace selection in ");
     assert.deepEqual(caps(keyCaps(context())), ["⌘↵ Insert", "⌘⇧↵ Insert and send", "⌘Z Undo", "Esc Cancel"]);
     assert.equal(noteView({ kind: "discarded_edits", count: 1 })?.text, "Discarded 1 edit and cleaned up again");
-    assert.equal(waitingText(2), "2 dictations waiting — they'll be inserted after this preview");
+    assert.equal(waitingText(2), "2 dictations waiting. They're inserted after this preview");
     assert.equal(
       askTargetText("com.tinyspeck.slackmacgap", null, names),
       "Slack is no longer in front. Go back and insert into Slack, or insert into the current app?",

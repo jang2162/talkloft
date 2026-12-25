@@ -62,9 +62,9 @@ const start: PlaygroundStart = {
 
 const labels: Labels = {
   speechModes: { local: "이 기기만" },
-  llmMethods: { follow: "기본 설정 따름", off: "정리 안 함" },
+  llmMethods: { follow: "기본 설정 사용", off: "정리 안 함" },
   outputModes: { auto: "바로 입력", preview: "미리보기" },
-  languages: { follow: "기본 따름", ko: "한국어", auto: "자동 감지" },
+  languages: { follow: "기본 설정 사용", ko: "한국어", auto: "자동 감지" },
   providers: {},
   sttDefault: "local",
 };
@@ -103,7 +103,7 @@ test("「프로필에 들어가는 것」은 바꾼 프로필 칸의 전·후다
   assert.deepEqual(
     profileDiff(startExp, lang, labels).map((l) => [l.before, l.after]),
     [
-      ["기본 따름", "한국어"],
+      ["기본 설정 사용", "한국어"],
       ["메신저 대화체.", "없음"],
     ],
   );
@@ -175,19 +175,19 @@ test("확인 결과는 `prompt propose` 의 회귀 확인 항목으로 보이고
     { tone: "warn", text: "답변·요약 0 → 1" },
     { tone: "warn", text: "영어 용어 90% → 80%" },
     { tone: "ok", text: "말투 유지 90% → 90%" },
-    { tone: "warn", text: "출력 검사 걸림 0 → 1" },
+    { tone: "warn", text: "출력 검사 실패 0 → 1" },
   ]);
-  assert.equal(warningText(view), "답변·요약으로 보이는 결과가 늘었어요 · 영어 용어 정확도가 떨어졌어요");
+  assert.equal(warningText(view), "답변·요약으로 보이는 결과가 늘었습니다 · 영어 용어 정확도가 떨어졌습니다");
   assert.equal(warningText({ ...view, warnings: [] }), null);
-  assert.equal(checkPlanText({ traces: 0, estimate: { llm_calls: 0 } }), "이 프로필로 받아쓴 발화가 없어 확인할 수 없어요. 그래도 저장할 수 있어요.");
-  assert.equal(checkPlanText({ traces: 20, estimate: { llm_calls: 40 } }), "최근 발화 20개 · LLM 40회 · 바꾸기 전과 뒤를 비교해요");
+  assert.equal(checkPlanText({ traces: 0, estimate: { llm_calls: 0 } }), "이 프로필로 받아쓴 기록이 없어 확인할 수 없습니다. 그래도 저장할 수 있습니다.");
+  assert.equal(checkPlanText({ traces: 20, estimate: { llm_calls: 40 } }), "최근 받아쓰기 20개 · LLM 40회 · 변경 전후를 비교합니다");
 });
 
 test("거부 문구는 무엇이 바뀌었는지(프로필·공통 지침)를 구별한다", () => {
-  assert.match(refusalText("profile_changed", "메신저"), /메신저 프로필이 다른 곳에서 바뀌었어요/);
-  assert.match(refusalText("rules_changed", "메신저"), /공통 지침이 다른 곳에서 바뀌었어요/);
+  assert.match(refusalText("profile_changed", "메신저"), /메신저 프로필이 다른 곳에서 변경되어/);
+  assert.match(refusalText("rules_changed", "메신저"), /공통 지침이 다른 곳에서 변경되어/);
   assert.notEqual(refusalText("profile_changed", "메신저"), refusalText("rules_changed", "메신저"));
-  assert.match(refusalText("no_profile", ""), /프로필 없음/);
+  assert.match(refusalText("no_profile", ""), /덮어쓸 프로필이 없습니다/);
 });
 
 test("확인 계획을 읽지 못하면 그 줄에 오류를 보이고, 확인을 켠 채로는 막되 끄면 저장할 수 있다고 알린다", () => {
@@ -198,9 +198,9 @@ test("확인 계획을 읽지 못하면 그 줄에 오류를 보이고, 확인�
   assert.equal(saveBlocked({ ...base, check: "failed" }), true);
   assert.equal(
     checkPlanText(null, "기록 DB 를 열지 못했어요."),
-    "기록 DB 를 열지 못했어요. 확인을 끄면 저장할 수 있어요.",
+    "기록 DB 를 열지 못했어요. 확인을 끄면 저장할 수 있습니다.",
   );
-  assert.equal(checkPlanText(null, "기록을 읽거나 저장하지 못했어요"), "기록을 읽거나 저장하지 못했어요. 확인을 끄면 저장할 수 있어요.");
+  assert.equal(checkPlanText(null, "기록을 읽거나 저장하지 못했습니다"), "기록을 읽거나 저장하지 못했습니다. 확인을 끄면 저장할 수 있습니다.");
   assert.equal(checkPlanText(null), "호출 수 계산 중");
 });
 
@@ -216,5 +216,5 @@ test("덮어쓰기에 쓸 것이 없으면(바꾼 프로필 칸 없음, 공통 �
   const base = { busy: false, mode: "overwrite" as const, profileId: "messenger", name: "", id: null, check: "off" as const };
   assert.equal(saveBlocked(base), false);
   assert.equal(saveBlocked({ ...base, nothing: true }), true);
-  assert.match(refusalText("nothing", "메신저"), /덮어쓸 것이 없어요/);
+  assert.match(refusalText("nothing", "메신저"), /다른 항목이 없습니다/);
 });

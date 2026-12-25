@@ -30,7 +30,7 @@ pub struct DurationsArgs {
 pub fn run(args: DurationsArgs) -> Result<()> {
     let manifest = Manifest::load(&args.manifest)?;
     let Some(audio_dir) = &args.audio_dir else {
-        bail!("평가 오디오 폴더가 없다. --audio-dir 이나 TALKLOFT_EVAL_AUDIO 로 지정한다");
+        bail!("평가 오디오 폴더가 없습니다. --audio-dir이나 TALKLOFT_EVAL_AUDIO로 지정하세요");
     };
     let plan = plan_durations(&manifest, audio_dir)?;
     let written = args.write && !plan.changes.is_empty();
@@ -69,11 +69,11 @@ fn render(plan: &DurationPlan, manifest: &Path, write: bool, written: bool) -> S
         out.push_str(&format!("{}: duration_ms {from} → {}\n", c.id, c.to));
     }
     if plan.changes.is_empty() {
-        out.push_str("바꿀 duration_ms 가 없다.\n");
+        out.push_str("바꿀 duration_ms가 없습니다.\n");
     } else if written {
-        out.push_str(&format!("{}에 썼다.\n", manifest.display()));
+        out.push_str(&format!("{}에 저장했습니다.\n", manifest.display()));
     } else if !write {
-        out.push_str("미리보기다. 매니페스트에 쓰려면 --write 를 붙인다.\n");
+        out.push_str("미리보기입니다. 매니페스트에 쓰려면 --write를 붙이세요.\n");
     }
     out
 }

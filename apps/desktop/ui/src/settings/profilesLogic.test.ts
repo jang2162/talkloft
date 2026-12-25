@@ -123,47 +123,47 @@ test("전용 단축키는 이 기기 덮어쓰기를 따른다(`null` 이면 이
 
 test("한 줄 요약: 앱과 단축키, 앱만, 단축키만, 둘 다 없음", () => {
   const text = (p: ProfileView) => summaryText(profileSummary(p, installed, true));
-  assert.equal(text(slack), "Slack·Discord 에서 말하거나 ⌥ Option + 1 을 누르면 이 프로필로 받아써요.");
-  assert.equal(text({ ...slack, hotkey: null }), "Slack·Discord 에서 말하면 이 프로필로 받아써요.");
+  assert.equal(text(slack), "Slack·Discord에서 말하거나 ⌥ Option + 1을 누르면 이 프로필로 받아씁니다.");
+  assert.equal(text({ ...slack, hotkey: null }), "Slack·Discord에서 말하면 이 프로필로 받아씁니다.");
   assert.equal(
     text({ ...slack, macos_bundle: [], hotkey: "ctrl+2" }),
-    "어느 앱에서든 ⌃ Control + 2 를 누르면 이 프로필로 받아써요.",
+    "어느 앱에서든 ⌃ Control + 2를 누르면 이 프로필로 받아씁니다.",
   );
-  assert.equal(text(profile()), "대상 앱도 전용 단축키도 없어 자동으로 쓰이지 않아요.");
+  assert.equal(text(profile()), "앱이나 전용 단축키를 추가해야 사용됩니다.");
 });
 
 test("한 줄 요약: 창 제목, 다른 OS 앱만, 기본 프로필, 꺼짐", () => {
   const text = (p: ProfileView) => summaryText(profileSummary(p, installed, true));
   assert.equal(
     text(profile({ macos_bundle: ["com.tinyspeck.slackmacgap"], window_title: ["^#dev"] })),
-    "Slack 에서 창 제목이 맞을 때 말하면 이 프로필로 받아써요.",
+    "Slack에서 창 제목이 맞을 때 말하면 이 프로필로 받아씁니다.",
   );
-  assert.equal(text(profile({ window_title: ["(?i)claude"] })), "창 제목이 맞는 앱에서 말하면 이 프로필로 받아써요.");
+  assert.equal(text(profile({ window_title: ["(?i)claude"] })), "창 제목이 맞는 앱에서 말하면 이 프로필로 받아씁니다.");
   // 지금 OS 의 앱 목록이 비고 다른 OS 목록만 있으면 이 기기에서는 자동 선택하지 않는다(창 제목이 있어도).
   assert.equal(
     text(profile({ windows_exe: ["slack.exe"], window_title: ["x"] })),
-    "대상 앱도 전용 단축키도 없어 자동으로 쓰이지 않아요.",
+    "앱이나 전용 단축키를 추가해야 사용됩니다.",
   );
   // Android 패키지만 있어도 같다(D-75): 데스크톱에서 창 제목만으로 맞지 않는다.
   assert.equal(
     text(profile({ android_package: ["com.Slack"], window_title: ["x"] })),
-    "대상 앱도 전용 단축키도 없어 자동으로 쓰이지 않아요.",
+    "앱이나 전용 단축키를 추가해야 사용됩니다.",
   );
   assert.equal(
     text(profile({ is_default: true })),
-    "대상 앱도 전용 단축키도 없어요. 맞는 프로필이 없는 앱에서 이 프로필로 받아써요.",
+    "맞는 프로필이 없는 앱에서 사용됩니다.",
   );
   assert.equal(
     text({ ...slack, is_default: true }),
-    "Slack·Discord 에서 말하거나 ⌥ Option + 1 을 누르면 이 프로필로 받아써요. 맞는 프로필이 없는 앱에서도 이 프로필을 써요.",
+    "Slack·Discord에서 말하거나 ⌥ Option + 1을 누르면 이 프로필로 받아씁니다. 맞는 프로필이 없는 앱에서도 사용됩니다.",
   );
-  assert.equal(text({ ...slack, enabled: false }), "꺼져 있어 쓰이지 않아요.");
+  assert.equal(text({ ...slack, enabled: false }), "꺼져 있어 사용되지 않습니다.");
 });
 
 test("한 줄 요약의 조각: 앱 이름과 키를 따로 둔다(굵게·키캡으로 그린다)", () => {
   assert.deepEqual(profileSummary(slack, installed, true).slice(0, 3), [
     { kind: "apps", text: "Slack·Discord" },
-    { kind: "text", text: " 에서 말하거나 " },
+    { kind: "text", text: "에서 말하거나 " },
     { kind: "keys", text: "⌥ Option + 1" },
   ]);
 });
@@ -197,8 +197,8 @@ test("⌥↑·⌥↓: 옵션 키와 함께일 때만, 끝에서는 아무것도 
 });
 
 test("순서 알림: 화면 읽기 프로그램에 읽힐 문장", () => {
-  assert.equal(moveAnnouncement("Slack", 1, 4), "「Slack」을 4개 중 2번째로 옮겼어요.");
-  assert.equal(moveAnnouncement("메신저", 0, 3), "「메신저」를 3개 중 1번째로 옮겼어요.");
+  assert.equal(moveAnnouncement("Slack", 1, 4), "‘Slack’을 4개 중 2번째로 이동했습니다.");
+  assert.equal(moveAnnouncement("메신저", 0, 3), "‘메신저’를 3개 중 1번째로 이동했습니다.");
 });
 
 test("복제 이름: 원래 이름 뒤에 「사본」", () => {
@@ -218,7 +218,7 @@ test("건너뛸 단어 수: 0 이상 정수만, 같은 값이면 쓰지 않음",
   assert.equal(wordsCommit("4", 4), null);
   assert.deepEqual(wordsCommit(" 6 ", 4), { words: 6 });
   assert.deepEqual(wordsCommit("0", 4), { words: 0 });
-  for (const bad of ["", "-1", "2.5", "네"]) assert.deepEqual(wordsCommit(bad, 4), { error: "0 이상의 정수를 넣어요." }, bad);
+  for (const bad of ["", "-1", "2.5", "네"]) assert.deepEqual(wordsCommit(bad, 4), { error: "0 이상의 정수를 입력하세요." }, bad);
 });
 
 test("새로 만든 프로필: 저장 뒤 목록에 새로 생긴 id", () => {
@@ -231,12 +231,12 @@ test("작은 창의 오류: 이름·id 칸 옆과 그 밖", () => {
     status: "rejected" as const,
     errors: [
       { part: "profiles", path: "id", message: "`messenger` 프로필이 이미 있다" },
-      { part: "profiles", path: "name", message: "이름이 비었다" },
+      { part: "profiles", path: "name", message: "이름을 입력하세요" },
       { part: "profiles", path: "profiles[3].match", message: "?" },
     ],
   };
   assert.deepEqual(dialogErrors(rejected), {
-    name: "이름이 비었다",
+    name: "이름을 입력하세요",
     id: "`messenger` 프로필이 이미 있다",
     other: ["프로필 profiles[3].match: ?"],
   });
@@ -251,8 +251,8 @@ test("지운 뒤 고를 프로필: 같은 자리의 다음 것, 끝이면 앞의
 });
 
 test("지움 알림: 화면 읽기 프로그램에 읽힐 문장", () => {
-  assert.equal(deleteAnnouncement("Slack"), "「Slack」을 지웠어요.");
-  assert.equal(deleteAnnouncement("메신저"), "「메신저」를 지웠어요.");
+  assert.equal(deleteAnnouncement("Slack"), "‘Slack’을 삭제했습니다.");
+  assert.equal(deleteAnnouncement("메신저"), "‘메신저’를 삭제했습니다.");
 });
 
 test("영어 한 줄 요약: 앱 앞에 동사, 단축키는 Press, 조사 없이", () => {
@@ -342,7 +342,7 @@ test("가림 문구: 앱 이름과 위 프로필 이름", () => {
   setLang("ko");
   assert.equal(
     shadowText({ id: "messenger", index: 0, apps: ["com.tinyspeck.slackmacgap", "com.example.x"] }, mine, [messenger], installed),
-    "Slack, com.example.x 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.",
+    "Slack, com.example.x에서는 위에 있는 ‘메신저’ 프로필이 먼저 적용되어 이 프로필은 사용되지 않습니다.",
   );
   setLang("en");
   assert.equal(
@@ -358,17 +358,17 @@ test("가림 문구: 전용 단축키가 있으면 그 단축키로는 쓰인다
   setLang("ko");
   assert.equal(
     shadowText(shadow, keyed, [messenger], installed),
-    "Slack 에서 앱으로는 위에 있는 「메신저」 프로필이 먼저 맞아요(이 프로필은 전용 단축키로는 쓰여요).",
+    "Slack에서는 위에 있는 ‘메신저’ 프로필이 먼저 적용됩니다. 이 프로필은 전용 단축키로만 사용됩니다.",
   );
   // 이 기기에서 전용 단축키를 껐으면(덮어쓰기 `null`) 단축키로도 쓰이지 않는다.
   assert.equal(
     shadowText(shadow, { ...keyed, hotkey_override: { keys: null } }, [messenger], installed),
-    "Slack 에서는 위에 있는 「메신저」 프로필이 먼저 맞아 이 프로필이 쓰이지 않아요.",
+    "Slack에서는 위에 있는 ‘메신저’ 프로필이 먼저 적용되어 이 프로필은 사용되지 않습니다.",
   );
   // 프로필에는 없어도 이 기기에서 단축키를 주었으면 단축키로 쓰인다.
   assert.equal(
     shadowText(shadow, { ...mine, hotkey_override: { keys: "ctrl+9" } }, [messenger], installed),
-    "Slack 에서 앱으로는 위에 있는 「메신저」 프로필이 먼저 맞아요(이 프로필은 전용 단축키로는 쓰여요).",
+    "Slack에서는 위에 있는 ‘메신저’ 프로필이 먼저 적용됩니다. 이 프로필은 전용 단축키로만 사용됩니다.",
   );
   setLang("en");
   assert.equal(

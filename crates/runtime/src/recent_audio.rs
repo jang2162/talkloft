@@ -127,7 +127,7 @@ impl RecentAudio {
         let removed = remove_all(&paths);
         if removed < paths.len() {
             return Err(io::Error::other(format!(
-                "{}개 중 {}개를 지우지 못했다",
+                "{}개 중 {}개를 삭제하지 못했습니다",
                 paths.len(),
                 paths.len() - removed
             )));
@@ -259,7 +259,7 @@ fn read_wav(path: &Path) -> Result<Vec<f32>, String> {
         || spec.bits_per_sample != 32
     {
         return Err(format!(
-            "16 kHz 모노 32비트 float WAV 가 아니다({} Hz, {}채널)",
+            "16 kHz 모노 32비트 float WAV가 아닙니다({} Hz, {}채널)",
             spec.sample_rate, spec.channels
         ));
     }

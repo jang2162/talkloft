@@ -148,13 +148,13 @@ fn purge_audio(db: &Path, json: bool) -> Result<()> {
     let dir = audio.dir();
     let removed = audio
         .purge()
-        .map_err(|e| anyhow!("{}: 보관 오디오를 지우지 못했다: {e}", dir.display()))?;
+        .map_err(|e| anyhow!("{}: 보관 오디오를 삭제하지 못했습니다: {e}", dir.display()))?;
     if json {
         let value = serde_json::json!({ "removed": removed, "dir": dir.display().to_string() });
         output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
     } else {
         output::print(&format!(
-            "보관 오디오 {removed}개를 지웠다({})\n",
+            "보관 오디오 {removed}개를 삭제했습니다({})\n",
             dir.display()
         ))?;
     }
@@ -174,19 +174,19 @@ pub(crate) enum DbHint {
 impl DbHint {
     fn other_path(self) -> &'static str {
         match self {
-            Self::DbFile => "경로가 다르면 `--db` 로 준다",
-            Self::DataDir => "데이터 폴더가 다르면 `--data-dir` 로 준다",
+            Self::DbFile => "경로가 다르면 `--db`로 지정하세요",
+            Self::DataDir => "데이터 폴더가 다르면 `--data-dir`로 지정하세요",
         }
     }
 
     fn copy_elsewhere(self) -> &'static str {
         match self {
             Self::DbFile => {
-                "쓰기 권한이 있는 폴더로 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 `--db` 로 준다"
+                "쓰기 권한이 있는 폴더로 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 `--db`로 지정하세요"
             }
             Self::DataDir => {
-                "쓰기 권한이 있는 폴더로 기록 DB 와 설정 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 그 폴더를 \
-                 `--data-dir` 로 준다"
+                "쓰기 권한이 있는 폴더로 기록 DB와 설정 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 그 폴더를 \
+                 `--data-dir`로 지정하세요"
             }
         }
     }
@@ -196,7 +196,7 @@ pub(crate) fn open(db: &Path, hint: DbHint) -> Result<ReadOnlyStore> {
     // 없는 파일을 SQLite 의 「열 수 없다」 대신 알아볼 수 있는 문구로 알린다. 읽기 전용 열기는 파일을 만들지 않는다.
     if !db.exists() {
         bail!(
-            "기록 DB `{}` 가 없다. 앱으로 받아쓰기를 한 번 했는지, {}",
+            "기록 DB `{}`가 없습니다. 앱으로 받아쓰기를 한 번 했는지, {}",
             db.display(),
             hint.other_path()
         );
@@ -205,14 +205,14 @@ pub(crate) fn open(db: &Path, hint: DbHint) -> Result<ReadOnlyStore> {
         if is_read_only_failure(&error) {
             let folder = db.parent().unwrap_or(Path::new("."));
             anyhow!(
-                "기록 DB `{}` 를 열 수 없다: 폴더 `{}` 에 쓰기 권한이 없다. 기록 DB 는 WAL 이라 읽기만 해도 같은 폴더에 \
-                 공유 메모리 파일(`-shm`)을 만든다. {}",
+                "기록 DB `{}`를 열 수 없습니다: 폴더 `{}`에 쓰기 권한이 없습니다. 기록 DB는 WAL이라 읽기만 해도 같은 폴더에 \
+                 공유 메모리 파일(`-shm`)을 만듭니다. {}",
                 db.display(),
                 folder.display(),
                 hint.copy_elsewhere()
             )
         } else {
-            anyhow::Error::new(error).context(format!("기록 DB `{}` 를 열 수 없다", db.display()))
+            anyhow::Error::new(error).context(format!("기록 DB `{}`를 열 수 없습니다", db.display()))
         }
     })
 }
@@ -234,7 +234,7 @@ fn is_read_only_failure(error: &talkloft_store::Error) -> bool {
 fn default_db_path() -> Result<PathBuf> {
     db_path_for(std::env::consts::OS, |key| std::env::var_os(key)).ok_or_else(|| {
         anyhow!(
-            "이 OS({})의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있다. `--db` 로 기록 DB 경로를 준다",
+            "이 OS({})의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있습니다. `--db`로 기록 DB 경로를 지정하세요",
             std::env::consts::OS
         )
     })
@@ -262,7 +262,7 @@ fn list_rows(store: &ReadOnlyStore, args: &ListArgs) -> Result<Vec<Row>> {
 fn render_list(rows: &[Row]) -> String {
     let mut out = String::new();
     if rows.is_empty() {
-        w!(out, "조건에 맞는 발화가 없다.");
+        w!(out, "조건에 맞는 받아쓰기가 없습니다.");
         return out;
     }
     w!(
@@ -509,7 +509,7 @@ fn render_diff(v: &Value) -> String {
     w!(out, "발화 {}", v["id"].as_str().unwrap_or("-"));
     let stages = v["stages"].as_array().cloned().unwrap_or_default();
     let Some(first) = stages.first() else {
-        w!(out, "  텍스트 기록이 없다.");
+        w!(out, "  텍스트 기록이 없습니다.");
         return out;
     };
     w!(

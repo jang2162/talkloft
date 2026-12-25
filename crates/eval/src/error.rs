@@ -7,7 +7,7 @@ use crate::score::ItemKey;
 pub enum EvalError {
     #[error(transparent)]
     Manifest(#[from] ManifestError),
-    #[error("`{path}`에 접근할 수 없다: {source}", path = path.display())]
+    #[error("`{path}`에 접근할 수 없습니다: {source}", path = path.display())]
     Io {
         path: PathBuf,
         source: std::io::Error,
@@ -15,17 +15,17 @@ pub enum EvalError {
     /// JSONL 한 줄이 형식에 맞지 않는다. 메시지에 줄 내용은 싣지 않는다(받아쓴 텍스트일 수 있다).
     #[error("{line}번째 줄: {message}")]
     Jsonl { line: usize, message: String },
-    #[error("발화 `{0}`가 매니페스트에 없다")]
+    #[error("발화 `{0}`가 매니페스트에 없습니다")]
     UnknownItem(String),
-    #[error("{0}가 두 번 나온다")]
+    #[error("{0}가 두 번 나옵니다")]
     DuplicateOutput(ItemKey),
-    #[error("실행 폴더 `{}`가 이미 있다", .0.display())]
+    #[error("실행 폴더 `{}`가 이미 있습니다", .0.display())]
     RunExists(PathBuf),
     /// 평가 오디오를 읽을 수 없거나 형식이 다르다.
     #[error("`{path}`: {message}", path = path.display())]
     Audio { path: PathBuf, message: String },
     /// 매니페스트 원문을 고칠 수 없다(`talkloft eval durations`). 메시지에는 발화 ID 만 넣는다.
-    #[error("매니페스트를 고칠 수 없다: {0}")]
+    #[error("매니페스트를 수정할 수 없습니다: {0}")]
     ManifestEdit(String),
     /// 설정·제공자 준비 실패. 메시지에는 설정 이름·경로 같은 메타데이터만 넣는다.
     #[error("{0}")]

@@ -282,18 +282,18 @@ pub(crate) fn split_panel(
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeysError {
-    #[error("단축키 표기가 비었다")]
+    #[error("단축키 표기가 비었습니다")]
     Empty,
-    #[error("`+`로 나눈 단축키 표기에 빈 칸이 있다")]
+    #[error("`+`로 나눈 단축키 표기에 빈 칸이 있습니다")]
     EmptyPart,
-    #[error("같은 키가 단축키 표기에 두 번 나온다")]
+    #[error("같은 키가 단축키 표기에 두 번 나옵니다")]
     Repeated,
-    #[error("수정 키가 아닌 키가 둘 이상이다. 단축키에는 수정 키 밖의 키를 하나만 쓴다")]
+    #[error("수정 키가 아닌 키가 둘 이상입니다. 단축키에는 수정 키 밖의 키를 하나만 사용하세요")]
     TwoKeys,
-    #[error("`fn`은 좌우를 가르지 않는다. `fn`으로 쓴다")]
+    #[error("`fn`은 좌우를 구분하지 않습니다. `fn`으로 입력하세요")]
     SidedFn,
     #[error(
-        "`plus`라는 키 이름은 없다(`+`는 칸을 나누는 기호다). 숫자 자판의 +는 `keypadplus`, 본 자판의 +는 `shift+equal`로 쓴다"
+        "`plus`라는 키 이름은 없습니다(`+`는 칸을 나누는 기호입니다). 숫자 자판의 +는 `keypadplus`, 본 자판의 +는 `shift+equal`로 입력하세요"
     )]
     Plus,
 }
@@ -593,10 +593,10 @@ fn canonical_key(name: &str) -> &str {
 }
 
 /// 마우스 왼쪽·오른쪽 단추를 수정 키 없이 쓸 때의 거부 이유.
-pub const MOUSE_BUTTON_REFUSAL: &str = "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다";
+pub const MOUSE_BUTTON_REFUSAL: &str = "마우스 왼쪽과 오른쪽 버튼은 수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이 단축키로 쓸 수 없습니다";
 
 /// 수정 키 없는 입력 키를 쓸 때의 거부 이유.
-pub const TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다";
+pub const TYPING_KEY_REFUSAL: &str = "수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이는 F 키만 단축키로 쓸 수 있습니다. 다른 키는 앱에서 입력할 수 없게 되므로 수정 키와 함께 쓰세요";
 
 /// 늘 등록되는 단축키([`HotkeyAction::only_while_busy`]가 아닌 것: 녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`, 프로필 단축키)로
 /// 받지 않으면 그 이유(D-36, hotkeys-profiles.md 「녹음 단축키 동작 방식」).
@@ -636,13 +636,13 @@ pub fn typing_key_refusal(keys: &str) -> Option<&'static str> {
 }
 
 /// 패널이 알아볼 수 없는 키를 쓸 때의 거부 이유.
-pub const PANEL_UNREADABLE_KEY_REFUSAL: &str = "패널 단축키에는 수정 키만 쓴 것, `fn`, 마우스 단추를 쓸 수 없다. 패널이 알아볼 수 없거나 다른 키를 누르는 도중에 눌리기 때문이다";
+pub const PANEL_UNREADABLE_KEY_REFUSAL: &str = "수정 키만 쓴 단축키, `fn`, 마우스 버튼은 패널 단축키로 쓸 수 없습니다. 패널이 인식하지 못하거나 다른 키를 누르는 동안 작동합니다";
 
 /// 수정 키 없는 입력 키를 패널 단축키로 쓸 때의 거부 이유.
-pub const PANEL_TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 패널 단축키로 쓸 수 있다. 패널에서는 그 키가 글자 입력이기 때문이다";
+pub const PANEL_TYPING_KEY_REFUSAL: &str = "수정 키(ctrl, option, cmd 등. shift만으로는 안 됩니다) 없이는 F 키만 패널 단축키로 쓸 수 있습니다. 다른 키는 패널에서 글자로 입력됩니다";
 
 /// 에디터의 고정 키를 패널 단축키로 쓸 때의 거부 이유.
-pub const PANEL_EDITOR_KEY_REFUSAL: &str = "미리보기 에디터가 쓰는 키(복사·붙여넣기·되돌리기·입력·프로필 번호 등)는 패널 단축키로 쓸 수 없다";
+pub const PANEL_EDITOR_KEY_REFUSAL: &str = "미리보기 편집기에서 사용하는 키(복사, 붙여넣기, 실행 취소, 입력, 프로필 번호 등)는 패널 단축키로 쓸 수 없습니다";
 
 /// 미리보기 에디터의 고정 키(floating-ui.md, D-92). `⌘`(Windows 는 `Ctrl`)과 함께 누르는 것과 `Esc` 다.
 fn is_editor_key(chord: &Chord, platform: Platform) -> bool {

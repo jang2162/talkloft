@@ -22,23 +22,23 @@ import {
 
 test("save_correction 이 null 이면 저장하지 않았다고 알린다", () => {
   assert.deepEqual(saveMessage({ status: "ok", data: null }), {
-    text: "바뀐 것이 없어 저장하지 않았어요.",
+    text: "변경된 내용이 없어 저장하지 않았습니다.",
     tone: "info",
   });
   assert.deepEqual(saveMessage({ status: "ok", data: "01JC0000000000000000000000" }), {
-    text: "저장했어요.",
+    text: "저장했습니다.",
     tone: "ok",
   });
   assert.deepEqual(saveMessage({ status: "error", error: { kind: "history_not_found" } }), {
-    text: "그 기록을 찾지 못했어요",
+    text: "기록을 찾을 수 없습니다",
     tone: "error",
   });
 });
 
 test("앞 발화의 알림은 그렇다고 밝힌다", () => {
   const notice = { kind: "clipboard_only", reason: "focus_changed" } as const;
-  assert.equal(pillNoticeText(notice, false), "다른 앱으로 옮겨 가서 클립보드에만 남겼어요");
-  assert.equal(pillNoticeText(notice, true), "앞 받아쓰기: 다른 앱으로 옮겨 가서 클립보드에만 남겼어요");
+  assert.equal(pillNoticeText(notice, false), "앱이 바뀌어 클립보드에만 복사했습니다");
+  assert.equal(pillNoticeText(notice, true), "이전 받아쓰기: 앱이 바뀌어 클립보드에만 복사했습니다");
 });
 
 test("알림 색: 클립보드는 주의, 입력 실패는 오류, 기록 없음은 안내", () => {
@@ -59,7 +59,7 @@ test("기록 상태: 클립보드에만·실패는 눈에 띄고 할 일을 알�
   assert.deepEqual([historyStatus("insert_failed").label, historyStatus("insert_failed").tone], ["입력하지 못함", "error"]);
   assert.equal(historyStatus("cancelled").hint, null);
   // 무음(결정 6)은 실패가 아니다. 할 일도 없다.
-  assert.deepEqual(historyStatus("empty"), { label: "들린 말 없음", tone: "info", hint: null });
+  assert.deepEqual(historyStatus("empty"), { label: "인식된 말 없음", tone: "info", hint: null });
   // 모르는 값(새 status)은 그대로 보인다.
   assert.equal(historyStatus("preview").label, "preview");
 });
@@ -82,7 +82,7 @@ test("단축키 표기를 사람이 읽는 이름으로", () => {
 });
 
 test("녹음 방식 설명", () => {
-  assert.match(modeLabel("hybrid"), /누른 채/);
+  assert.match(modeLabel("hybrid"), /누르고 말하거나/);
   assert.equal(modeLabel("push_to_talk"), "누르는 동안 녹음");
   assert.equal(modeLabel("something_new"), "something_new");
 });
@@ -90,15 +90,15 @@ test("녹음 방식 설명", () => {
 test("설정을 읽지 못함은 사유의 종류와 함께 할 일로 보인다", () => {
   assert.equal(
     todoText({ kind: "settings_unreadable", label: "더 새 판" }),
-    "설정을 읽지 못해 받아쓰기를 시작하지 않았어요(더 새 판)",
+    "설정을 읽지 못해 받아쓰기를 시작하지 않았습니다(더 새 판)",
   );
 });
 
-/** 화면 문구가 「~어요」체로 끝나는지(덧붙인 원문 앞에서 끊어 본다). */
+/** 화면 문구가 합니다체로 끝나는지(덧붙인 원문 앞에서 끊어 본다). 시키는 말은 「~하세요」다. */
 function assertPolite(text: string, label: string) {
   const sentence = text.split(": ")[0].replace(/\(.*\)$/, "");
-  assert.match(sentence, /요$/, label);
-  assert.doesNotMatch(text, /다\.?$/, label);
+  assert.match(sentence, /(니다|세요)$/, label);
+  assert.doesNotMatch(text, /(?<!니)다\.?$/, label);
 }
 
 test("할 일의 모델·단축키 문제는 까닭 코드로 문구를 고른다", () => {
@@ -117,26 +117,26 @@ test("할 일의 모델·단축키 문제는 까닭 코드로 문구를 고른�
     assertPolite(modelProblemText(problem), problem.kind);
   }
   // 사용자가 고칠 때 필요한 경로는 문구 뒤에 붙인다.
-  assert.equal(modelProblemText({ kind: "missing_file", path: "/m/a.gguf" }), "모델 파일이 없어요: /m/a.gguf");
+  assert.equal(modelProblemText({ kind: "missing_file", path: "/m/a.gguf" }), "모델 파일이 없습니다: /m/a.gguf");
   assert.equal(
     todoText({ kind: "model_failed", problem: { kind: "load_failed" } }),
-    "STT 모델을 쓸 수 없어요: 모델을 올리지 못했어요",
+    "음성 인식 모델을 사용할 수 없습니다: 모델을 불러오지 못했습니다",
   );
   for (const reason of ["not_yet", "accessibility", "failed", "stopped", "settings_unreadable"] as const) {
     assertPolite(todoText({ kind: "hotkeys_not_started", reason, restart_suggested: true }), reason);
   }
   assert.equal(
     todoText({ kind: "hotkey_failed", action: "cancel", keys: "escape", reason: "refused" }),
-    "단축키 escape (cancel)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
+    "단축키 escape(cancel)를 등록하지 못했습니다. 다른 단축키와 겹치거나 다른 앱에서 사용 중일 수 있습니다",
   );
   assertPolite(todoText({ kind: "hotkey_failed", action: "record", keys: "x", reason: "invalid_keys" }), "invalid");
   // 녹음 중 두 키는 설정 줄과 같은 이름으로 보인다. 키는 사용자가 바꿀 수 있어 이름에 넣지 않는다.
   const failed = (action: string, keys: string) => todoText({ kind: "hotkey_failed", action, keys, reason: "refused" });
   assert.equal(
     failed("preview", "f5"),
-    "단축키 f5 (이번만 미리보기)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
+    "단축키 f5(이번만 미리보기)를 등록하지 못했습니다. 다른 단축키와 겹치거나 다른 앱에서 사용 중일 수 있습니다",
   );
-  assert.match(failed("finish_recording", "enter"), /^단축키 enter \(녹음 끝내고 제출\)를 등록하지 못했어요/);
+  assert.match(failed("finish_recording", "enter"), /^단축키 enter\(녹음 완료\)를 등록하지 못했습니다/);
 });
 
 test("모델 받기 실패는 까닭 코드로 문구를 고른다", () => {
@@ -154,22 +154,22 @@ test("모델 받기 실패는 까닭 코드로 문구를 고른다", () => {
   }
   assert.equal(
     downloadFailureText({ kind: "no_space", needed: 2_000_000_000, available: 1_000_000_000 }),
-    `디스크 공간이 모자라요(필요 ${bytes(2_000_000_000)}, 남은 공간 ${bytes(1_000_000_000)})`,
+    `디스크 공간이 부족합니다(필요 ${bytes(2_000_000_000)}, 남은 공간 ${bytes(1_000_000_000)})`,
   );
   assert.equal(
     downloadFailureText({ kind: "io", detail: "Permission denied (os error 13)" }),
-    "파일을 쓰지 못했어요: Permission denied (os error 13)",
+    "파일을 저장하지 못했습니다: Permission denied (os error 13)",
   );
 });
 
-test("녹음할 수 없는 까닭은 「~어요」체 문구로, Rust 오류 문장 없이", () => {
+test("녹음할 수 없는 까닭은 합니다체 문구로, Rust 오류 문장 없이", () => {
   assert.equal(
     noticeText({ kind: "not_ready", reason: { kind: "model_missing", model: "whisper-small" } }),
-    "녹음할 수 없어요: STT 모델(whisper-small)을 아직 받지 않았어요",
+    "녹음할 수 없습니다: 음성 인식 모델(whisper-small)이 없습니다",
   );
   assert.equal(
     noticeText({ kind: "not_ready", reason: { kind: "no_microphone" } }),
-    "녹음할 수 없어요: 마이크를 찾지 못했어요",
+    "녹음할 수 없습니다: 마이크를 찾지 못했습니다",
   );
   const kinds = [
     "model_downloading",
@@ -182,12 +182,11 @@ test("녹음할 수 없는 까닭은 「~어요」체 문구로, Rust 오류 문
   ] as const;
   for (const kind of kinds) {
     const text = notReadyText({ kind });
-    assert.match(text, /요$/, kind);
-    assert.doesNotMatch(text, /다$/, kind);
+    assert.match(text, /니다$/, kind);
   }
 });
 
-test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, 고칠 때 필요한 원문만 붙인다", () => {
+test("명령 오류는 까닭 코드로 합니다체 문구를 고르고, 고칠 때 필요한 원문만 붙인다", () => {
   const errors = [
     { kind: "starting" },
     { kind: "start_failed" },
@@ -224,43 +223,43 @@ test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, �
   }
   assert.equal(
     commandErrorText({ kind: "export_exists", files: ["config.yaml", "profiles.yaml"] }),
-    "같은 이름 파일이 있어 아무것도 쓰지 않았어요: config.yaml, profiles.yaml",
+    "이름이 같은 파일이 있어 저장하지 않았습니다: config.yaml, profiles.yaml",
   );
   assert.equal(
     commandErrorText({ kind: "microphone", reason: { kind: "microphone_denied" } }),
-    "마이크 권한이 없어요",
+    "마이크 권한이 없습니다",
   );
   // 초기화하지 못한 까닭은 어느 파일을 고칠지 알도록 원문째 붙는다(로그에는 남기지 않는다).
   assert.equal(
     commandErrorText({ kind: "settings_reset", detail: "/data/device_id: ULID 한 줄이 아니다" }),
-    "설정을 처음 값으로 다시 만들지 못했어요: /data/device_id: ULID 한 줄이 아니다",
+    "설정을 초기화하지 못했습니다: /data/device_id: ULID 한 줄이 아니다",
   );
   // 저장된 설정의 진단 줄(CLI 와 같은 꼴)은 「~어요」체 안내 아래에 그대로 붙는다.
   assert.equal(
     commandErrorText({ kind: "settings_unreadable", messages: ["config: error: stt.default: 없는 제공자다"] }),
-    "저장된 설정을 읽지 못했어요:\nconfig: error: stt.default: 없는 제공자다",
+    "저장된 설정을 읽지 못했습니다:\nconfig: error: stt.default: 없는 제공자다",
   );
 });
 
 test("명령 방식(D-20)을 하지 않은 까닭과 선택이 바뀐 대체를 알린다", () => {
-  assert.equal(noticeText({ kind: "command", reason: { kind: "no_selection" } }), "고칠 텍스트를 먼저 선택해 주세요");
+  assert.equal(noticeText({ kind: "command", reason: { kind: "no_selection" } }), "수정할 텍스트를 먼저 선택하세요");
   assert.equal(
     noticeText({ kind: "command", reason: { kind: "too_long", chars: 4321, max: 4000 } }),
-    "선택 텍스트가 너무 길어요(4,321자, 최대 4,000자)",
+    "선택 텍스트가 너무 깁니다(4,321자, 최대 4,000자)",
   );
   assert.equal(
     noticeText({ kind: "command", reason: { kind: "rewrite_failed" } }),
-    "선택 텍스트를 다시 쓰지 못했어요. 선택은 그대로예요",
+    "선택 텍스트를 다시 쓰지 못했습니다. 선택한 내용은 그대로입니다",
   );
   assert.equal(noticeTone({ kind: "command", reason: { kind: "rewrite_failed" } }), "error");
   assert.equal(noticeTone({ kind: "command", reason: { kind: "excluded" } }), "info");
   assert.equal(
     noticeText({ kind: "clipboard_only", reason: "selection_changed" }),
-    "선택이 바뀌어 바꾸지 않고 클립보드에만 남겼어요",
+    "선택이 변경되어 클립보드에만 복사했습니다",
   );
   assert.equal(
     noticeText({ kind: "clipboard_only", reason: "not_editable" }),
-    "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겼어요",
+    "편집할 수 없는 곳이라 클립보드에만 복사했습니다",
   );
 });
 

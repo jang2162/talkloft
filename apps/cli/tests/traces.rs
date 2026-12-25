@@ -594,7 +594,7 @@ fn a_db_in_a_read_only_folder_explains_what_to_do() {
     assert!(!out.status.success());
     assert!(stdout(&out).is_empty());
     let err = stderr(&out);
-    assert!(err.contains("쓰기 권한이 없다"), "{err}");
+    assert!(err.contains("쓰기 권한이 없습니다"), "{err}");
     assert!(err.contains("--db"), "{err}");
     assert!(!err.contains("attempt to write"), "{err}");
 }

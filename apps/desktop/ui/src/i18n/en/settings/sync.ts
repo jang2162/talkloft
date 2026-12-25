@@ -5,7 +5,7 @@ import { count, plural } from "../plural.ts";
 
 export const sync = {
   title: "Sync",
-  intro: "Keep profiles, the dictionary and prompts (and, if you turn it on, dictation history) the same across devices through a sync server you run. The server only sees ciphertext.",
+  intro: "Keeps your devices' settings the same through a server you run. The server stores only encrypted data.",
   notBackup: "Sync is not a backup. If the sync key is lost, nobody can open the data on the server (each device keeps its own values).",
   connect: {
     title: "Connect to a server",
@@ -52,7 +52,6 @@ export const sync = {
   },
   steps: {
     scopes: "What to sync",
-    scopesHint: "Turn each part on or off. You can change this later on this screen.",
     recovery: "Recovery passphrase",
     recoveryHint:
       "Opens the sync key if you lose every device. Four or five words (12+ characters) work well. The server only gets a copy of the key locked with this passphrase.",
@@ -71,7 +70,7 @@ export const sync = {
     replaceHint: "This device's values stay in the change history.",
     replaceKeepsLanguage: "If the server has no dictation language choice, this device's choice is kept and uploaded (older apps cannot hold it).",
     languageHideAtRisk:
-      "You picked a dictation language on this device before syncing, so merging keeps this device's choice. Initial dictionary items removed on another device may come back as language pack items — turn them off in the “From the <pack> pack” group on the Dictionary screen after merging, or choose Replace.",
+      "You picked a dictation language on this device before syncing, so merging keeps this device's choice. Initial dictionary items removed on another device may come back as language pack items. Turn them off on the Dictionary screen after merging, or choose Replace.",
     start: "Start first sync",
     next: "Next",
   },
@@ -163,7 +162,7 @@ export const sync = {
   },
   link: {
     title: "Link a new device",
-    hint: "Paste this link code on the new device's Sync screen. This code contains the sync key — do not show it to others. Copying keeps it out of clipboard history and clears it after a minute if it's still there.",
+    hint: "Paste this link code on the new device's Sync screen. It contains the sync key, so do not show it to others. The copied code is cleared from the clipboard after a minute.",
     create: "Create link code",
     copy: "Copy",
     copied: "Copied (cleared from the clipboard in one minute)",

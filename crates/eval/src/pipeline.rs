@@ -137,7 +137,7 @@ pub async fn run_pipeline(
                 let route = env.stt_slots(&plan.stt_provider)?;
                 let Some(first) = route.first() else {
                     return Err(EvalError::Pipeline(format!(
-                        "STT 경로 `{}` 에 칸이 없다",
+                        "STT 경로 `{}`에 칸이 없습니다",
                         plan.stt_provider
                     )));
                 };
@@ -369,7 +369,9 @@ async fn load_slot(
     tokio::task::spawn_blocking(move || env.load_stt(&name))
         .await
         .map_err(|e| {
-            EvalError::Pipeline(format!("STT 제공자 `{provider}` 를 올리다 멈췄다: {e}"))
+            EvalError::Pipeline(format!(
+                "STT 제공자 `{provider}`를 불러오다 멈췄습니다: {e}"
+            ))
         })?
 }
 

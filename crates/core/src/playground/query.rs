@@ -64,16 +64,15 @@ impl TraceQuery {
             };
             match (key, value) {
                 (key @ ("since" | "profile" | "limit"), Some("")) => {
-                    return Err(bad(format!("`{key}=` 에 값이 없다")));
+                    return Err(bad(format!("`{key}=`에 값이 없습니다")));
                 }
                 ("since", Some(v)) => filter.since = Some(parse_since(v).map_err(bad)?),
                 ("profile", Some(v)) => filter.profile = Some(v.to_owned()),
                 ("limit", Some(v)) => {
-                    filter.limit = v
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|n| *n > 0)
-                        .ok_or_else(|| bad(format!("`limit={v}` 는 1 이상의 정수여야 한다")))?;
+                    filter.limit =
+                        v.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                            bad(format!("`limit={v}`는 1 이상의 정수여야 합니다"))
+                        })?;
                 }
                 ("tone-changed", None) => filter.tone_changed = true,
                 ("fallback", None) => filter.fallback = true,
@@ -85,13 +84,13 @@ impl TraceQuery {
                     }
                     Err(_) => {
                         return Err(bad(format!(
-                            "쿼리 항목 `{item}` 을 모른다(발화 ID 또는 since=·profile=·limit=·tone-changed·fallback·corrected)"
+                            "쿼리 항목 `{item}`을 모릅니다(발화 ID 또는 since=·profile=·limit=·tone-changed·fallback·corrected)"
                         )));
                     }
                 },
                 (_, Some(_)) => {
                     return Err(bad(format!(
-                        "쿼리 항목 `{item}` 을 모른다(since=·profile=·limit= 만 값을 받는다)"
+                        "쿼리 항목 `{item}`을 모릅니다(since=·profile=·limit=만 값을 받습니다)"
                     )));
                 }
             }
@@ -99,7 +98,7 @@ impl TraceQuery {
         }
         match (ids.is_empty(), filters) {
             (false, 0) => Ok(Self::Ids(ids)),
-            (false, _) => Err(bad("쿼리에 발화 ID 와 거르기를 섞을 수 없다".to_owned())),
+            (false, _) => Err(bad("쿼리에 발화 ID와 거르기를 섞을 수 없습니다".to_owned())),
             (true, _) => Ok(Self::Filter(filter)),
         }
     }
@@ -107,7 +106,7 @@ impl TraceQuery {
 
 /// `30m`, `12h`, `1d`, `2w`. `traces list --since` 와 쿼리의 `since=` 가 같이 쓴다.
 pub fn parse_since(s: &str) -> Result<Duration, String> {
-    let bad = || format!("`{s}` 는 기간이 아니다. 30m, 12h, 1d, 2w 처럼 쓴다");
+    let bad = || format!("`{s}`는 기간이 아닙니다. 30m, 12h, 1d, 2w처럼 입력하세요");
     let split = s.find(|c: char| !c.is_ascii_digit()).ok_or_else(bad)?;
     let (n, unit) = s.split_at(split);
     let n: u64 = n.parse().map_err(|_| bad())?;

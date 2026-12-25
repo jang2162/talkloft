@@ -27,11 +27,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 #[derive(Debug, thiserror::Error)]
 pub enum HotkeyError {
     /// macOS 접근성 권한이 없어 키보드 이벤트를 받을 수 없다. 권한을 켠 뒤 다시 시작한다.
-    #[error("접근성 권한이 없어 단축키를 등록할 수 없다")]
+    #[error("접근성 권한이 없어 단축키를 등록할 수 없습니다")]
     AccessibilityNotGranted,
-    #[error("단축키 감시를 시작하지 못했다: {0}")]
+    #[error("단축키 감시를 시작하지 못했습니다: {0}")]
     Start(String),
-    #[error("단축키 감시 스레드가 멈췄다")]
+    #[error("단축키 감시 스레드가 멈췄습니다")]
     Stopped,
 }
 

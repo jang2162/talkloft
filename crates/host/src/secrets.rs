@@ -265,25 +265,25 @@ fn checked_name(name: &str) -> Result<&str, SecretError> {
 /// 키를 얻지 못했다. 문구에는 참조 이름만 있다.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SecretError {
-    #[error("보안 저장소에 `keychain:{name}` 키가 없다 — 설정 창에서 키를 넣는다")]
+    #[error("보안 저장소에 `keychain:{name}` 키가 없습니다. 설정 창에서 키를 입력하세요")]
     MissingKeychain { name: String },
-    #[error("환경 변수 `{name}` 이 없거나 비어 있다 (`env:{name}`)")]
+    #[error("환경 변수 `{name}`이 없거나 비어 있습니다 (`env:{name}`)")]
     MissingEnv { name: String },
-    #[error("환경 변수 `{name}` 의 값이 UTF-8 이 아니다 (`env:{name}`)")]
+    #[error("환경 변수 `{name}`의 값이 UTF-8이 아닙니다 (`env:{name}`)")]
     EnvNotUnicode { name: String },
     /// 릴레이 토큰을 받은 origin 과 보낼 주소의 origin 이 다르다(D-93). 주소와 토큰은 싣지 않는다.
     #[error(
-        "`keychain:{name}` 의 토큰은 다른 서버에서 받은 것이라 보내지 않는다 — 릴레이에 다시 연결한다"
+        "`keychain:{name}`의 토큰은 다른 서버에서 받은 것이라 보내지 않습니다. 릴레이에 다시 연결하세요"
     )]
     OtherServer { name: String },
     /// 앱이 제 비밀을 두는 이름이다(D-94).
-    #[error("`keychain:{name}` 는 앱이 쓰는 이름이라 키로 쓸 수 없다 — 다른 이름을 쓴다")]
+    #[error("`keychain:{name}`는 앱이 쓰는 이름이라 키로 쓸 수 없습니다. 다른 이름을 사용하세요")]
     Reserved { name: String },
-    #[error("키 이름이 비어 있다")]
+    #[error("키 이름이 비어 있습니다")]
     EmptyName,
-    #[error("빈 키는 저장하지 않는다")]
+    #[error("빈 키는 저장하지 않습니다")]
     EmptyKey,
-    #[error("보안 저장소의 `keychain:{name}` 를 다루지 못했다: {source}")]
+    #[error("보안 저장소의 `keychain:{name}`를 다루지 못했습니다: {source}")]
     Store { name: String, source: StoreError },
 }
 

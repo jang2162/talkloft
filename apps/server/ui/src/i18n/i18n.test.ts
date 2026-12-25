@@ -24,7 +24,7 @@ test("브라우저 언어에서 처음 언어를 고른다", () => {
 
 test("t 는 지금 언어의 문구에 값을 넣는다", () => {
   setLang("en");
-  assert.equal(t("overview.upstreams", { configured: 2, running: 1 }), "Inference servers: configured 2, running 1");
+  assert.equal(t("overview.upstreams", { configured: 2, running: 1 }), "1 of 2 inference servers running");
   setLang("ko");
-  assert.equal(t("overview.upstreams", { configured: 2, running: 1 }), "추론 서버: 설정 2개, 동작 1개");
+  assert.equal(t("overview.upstreams", { configured: 2, running: 1 }), "추론 서버 2개 중 1개 실행 중");
 });

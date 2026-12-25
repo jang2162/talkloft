@@ -176,7 +176,7 @@ fn render(report: &StatsReport) -> String {
     if skipped_saved > 0 || skipped_preview > 0 {
         w!(
             out,
-            "다른 기기에서 받은 기록은 재는 값이 없어 뺐다: 절약한 시간 {skipped_saved}건, 미리보기 수정 {skipped_preview}건"
+            "다른 기기에서 받은 기록은 재는 값이 없어 뺐습니다: 절약한 시간 {skipped_saved}건, 미리보기 수정 {skipped_preview}건"
         );
     }
     let sp = &report.speed;

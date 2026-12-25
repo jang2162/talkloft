@@ -314,9 +314,9 @@ pub fn timeouts(relay: &RelayConfig) -> PipelineTimeouts {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
-    #[error("`{0}` 는 `pipeline.relays` 에 없는 릴레이다")]
+    #[error("`{0}`는 `pipeline.relays`에 없는 릴레이입니다")]
     UnknownRelay(String),
-    #[error("릴레이 `{relay}` 를 만들지 못했다: {source}")]
+    #[error("릴레이 `{relay}`를 만들지 못했습니다: {source}")]
     Build {
         relay: String,
         source: talkloft_llm::BuildError,
@@ -326,9 +326,9 @@ pub enum RelayError {
 /// 연결 확인이 실패한 까닭. 화면·CLI 는 [`RelayCheckFailure::code`] 로 문구를 고른다(D-70).
 #[derive(Debug, thiserror::Error)]
 pub enum RelayCheckFailure {
-    #[error("`{0}` 는 `pipeline.relays` 에 없는 릴레이다")]
+    #[error("`{0}`는 `pipeline.relays`에 없는 릴레이입니다")]
     UnknownRelay(String),
-    #[error("릴레이 토큰을 읽지 못했다: {0}")]
+    #[error("릴레이 토큰을 읽지 못했습니다: {0}")]
     Token(SecretError),
     #[error("{0}")]
     Check(RelayCheckError),

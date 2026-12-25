@@ -44,16 +44,16 @@ afterEach(() => setLang("ko"));
 test("the history part always carries its cost sentence unless a hold explains it", () => {
   const off = scopeNote({ scope: "history", enabled: false, held: null });
   assert.equal(off?.tone, "info");
-  assert.ok(off?.text.includes("모든 기기에 모여요"));
+  assert.ok(off?.text.includes("모든 기기에 저장됩니다"));
   assert.deepEqual(scopeNote({ scope: "history", enabled: true, held: null }), off);
   const held = scopeNote({ scope: "history", enabled: true, held: { kind: "newer_schema", found: 2, supported: 1 } });
   assert.equal(held?.tone, "warn");
-  assert.ok(held?.text.includes("앱을 올리면"));
+  assert.ok(held?.text.includes("앱을 업데이트하세요"));
   assert.equal(scopeNote({ scope: "profiles", enabled: true, held: null }), null);
   const missing = scopeNote({ scope: "history", enabled: true, held: { kind: "rejected", messages: ["x"], missing_language_packs: [] } });
-  assert.ok(missing?.text.includes("연결을 끊고 다시 연결"));
+  assert.ok(missing?.text.includes("기록을 만든 기기에서 다시 연결"));
   assert.deepEqual(missing?.details, []);
-  assert.ok(scopeNote({ scope: "profiles", enabled: true, held: { kind: "rejected", messages: ["x"], missing_language_packs: [] } })?.text.includes("제공자 추가"));
+  assert.ok(scopeNote({ scope: "profiles", enabled: true, held: { kind: "rejected", messages: ["x"], missing_language_packs: [] } })?.text.includes("제공자를 추가"));
   setLang("en");
   assert.ok(scopeNote({ scope: "history", enabled: false, held: null })?.text.includes("every connected device"));
 });
@@ -61,29 +61,29 @@ test("the history part always carries its cost sentence unless a hold explains i
 test("picks a problem text by kind and falls back for unknown kinds", () => {
   assert.ok(syncProblemText("unauthorized").includes("해제된 기기"));
   assert.ok(syncProblemText("insecure_http").includes("https"));
-  assert.equal(syncProblemText("toString"), "동기화하지 못했어요");
+  assert.equal(syncProblemText("toString"), "동기화하지 못했습니다");
   setLang("en");
   assert.ok(syncProblemText("unreachable").includes("Could not reach"));
 });
 
 test("explains a hold and keeps the validation lines for a rejected scope", () => {
   const rejected = heldText({ kind: "rejected", messages: ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"], missing_language_packs: [] });
-  assert.ok(rejected.text.includes("이 기기 설정과 맞지 않아"));
+  assert.ok(rejected.text.includes("이 기기의 설정과 맞지 않아"));
   assert.deepEqual(rejected.details, ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"]);
-  assert.ok(heldText({ kind: "newer_schema", found: 3, supported: 2 }).text.includes("판 3"));
+  assert.ok(heldText({ kind: "newer_schema", found: 3, supported: 2 }).text.includes("버전 3"));
   assert.deepEqual(heldText({ kind: "unreadable" }).details, []);
 });
 
 test("a received value that picks a language pack missing here names only the pack id", () => {
   const only = heldText({ kind: "rejected", messages: [], missing_language_packs: ["ja"] });
-  assert.equal(only.text, "이 기기에 없는 언어 팩 ja를 가리키는 설정을 받았어요. 그 팩을 가져오면 적용돼요.");
+  assert.equal(only.text, "이 기기에 없는 언어 팩을 사용하는 설정을 받았습니다: ja. 언어 팩을 가져오면 적용됩니다.");
   assert.deepEqual(only.details, []);
   // 다른 문제가 함께 있으면 일반 문구와 진단 줄이 뒤따른다.
   const both = heldText({ kind: "rejected", messages: ["profiles.yaml: profiles[1].stt.remote: 없는 제공자"], missing_language_packs: ["ja", "zh"] });
-  assert.ok(both.text.startsWith("이 기기에 없는 언어 팩 ja, zh를"), both.text);
-  assert.ok(both.text.includes("제공자 추가"), both.text);
+  assert.ok(both.text.startsWith("이 기기에 없는 언어 팩을 사용하는 설정을 받았습니다: ja, zh."), both.text);
+  assert.ok(both.text.includes("제공자를 추가"), both.text);
   assert.deepEqual(both.details, ["profiles.yaml: profiles[1].stt.remote: 없는 제공자"]);
-  assert.ok(scopeNote({ scope: "dictionary", enabled: true, held: { kind: "rejected", messages: [], missing_language_packs: ["ja"] } })?.text.includes("언어 팩 ja"));
+  assert.ok(scopeNote({ scope: "dictionary", enabled: true, held: { kind: "rejected", messages: [], missing_language_packs: ["ja"] } })?.text.includes("받았습니다: ja."));
   setLang("en");
   assert.equal(
     heldText({ kind: "rejected", messages: [], missing_language_packs: ["ja"] }).text,
@@ -93,7 +93,7 @@ test("a received value that picks a language pack missing here names only the pa
 
 test("summarises status with a tone that only warns on holds and errors", () => {
   assert.equal(statusSummary(view()).tone, "ok");
-  assert.equal(statusSummary(view()).lastSynced, "아직 없음");
+  assert.equal(statusSummary(view()).lastSynced, "기록 없음");
   const held = view({ scopes: [{ scope: "profiles", enabled: true, held: { kind: "unreadable" } }] });
   assert.equal(statusSummary(held).held, 1);
   assert.equal(statusSummary(held).tone, "warn");
@@ -108,18 +108,18 @@ test("says which scopes lost local changes to another device", () => {
       { scope: "profiles", count: 2 },
       { scope: "dictionary", count: 1 },
     ]),
-    "다른 기기의 더 나중 값으로 바뀜: 프로필 2개, 사전 1개",
+    "다른 기기에서 나중에 변경한 값을 적용함: 프로필 2개, 사전 1개",
   );
 });
 
 test("lists first-sync counts per scope", () => {
   assert.equal(
     firstSyncLine({ scope: "profiles", from_server: 2, kept_local: 0, removed_local: 1 }),
-    "프로필: 서버 값으로 2개, 이 기기에서 1개 지움",
+    "프로필: 서버 값 2개 적용, 이 기기에서 1개 삭제",
   );
   assert.equal(
     firstSyncLine({ scope: "prompts", from_server: 0, kept_local: 0, removed_local: 0 }),
-    "프롬프트: 바뀌는 것 없음",
+    "프롬프트: 변경 없음",
   );
 });
 

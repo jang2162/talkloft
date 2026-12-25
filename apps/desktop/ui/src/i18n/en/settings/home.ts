@@ -10,7 +10,7 @@ export const home = {
   seeAll: "See all",
   readingHistory: "Reading history…",
   noHistory: "No dictations yet",
-  noHistoryHint: "Press the shortcut and speak. Your dictations show up here.",
+  noHistoryHint: "Press the shortcut and speak.",
   noText: "Nothing was transcribed",
   shortcuts: "Shortcuts",
   rerunWizard: "Run setup again",

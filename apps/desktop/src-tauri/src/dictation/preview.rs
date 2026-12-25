@@ -763,18 +763,18 @@ pub enum PreviewTarget {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PreviewError {
-    #[error("미리보기가 열려 있지 않다")]
+    #[error("미리보기가 열려 있지 않습니다")]
     NotOpen,
-    #[error("패널이 다시 정리·음성 수정 중이다")]
+    #[error("패널이 다시 정리·음성 수정 중입니다")]
     Busy,
-    #[error("그 번호의 프로필이 없다")]
+    #[error("그 번호의 프로필이 없습니다")]
     NoProfile,
-    #[error("그 번호의 정리 결과가 없다")]
+    #[error("그 번호의 정리 결과가 없습니다")]
     NoResult,
-    #[error("다시 실행할 말이 없다")]
+    #[error("다시 실행할 말이 없습니다")]
     NoWords,
     /// 명령 방식의 패널이라 다시 정리를 받지 않는다.
-    #[error("명령 방식의 미리보기는 그 조작을 받지 않는다")]
+    #[error("명령 방식의 미리보기는 그 조작을 받지 않습니다")]
     NotInCommand,
 }
 

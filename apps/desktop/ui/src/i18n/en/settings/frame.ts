@@ -40,7 +40,7 @@ export const frame = {
   unreadable: {
     title: "Couldn't read the settings, so dictation didn't start",
     lede: (reason: string) =>
-      `Reason: ${reason}. Your history, models, and logs are untouched. Choose one of the three options below.`,
+      `Reason: ${reason}. Your history, models, and logs are untouched. Choose how to recover below.`,
     resetTitle: "Reset to defaults",
     resetBefore: "The current settings file isn't deleted. It's moved aside as ",
     resetFileName: "settings.db.unreadable-<date>-<time>",

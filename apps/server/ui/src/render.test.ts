@@ -37,11 +37,13 @@ const overview = (props: { data?: Overview | null; busy?: boolean; failed?: stri
 
 test("개요: 값과 무엇의 수인지를 보인다", () => {
   const ko = render("ko", overview({}));
-  for (const text of ["버전", "9.8.7", "https://talk.example", "1,234", "추론 서버: 설정 2개, 동작 1개", "정상"])
+  for (const text of ["버전", "9.8.7", "https://talk.example", "1,234", "추론 서버 2개 중 1개 실행 중"])
     assert.ok(ko.includes(text), text);
   const en = render("en", overview({}));
-  for (const text of ["Version", "Inference servers: configured 2, running 1", "Ready"])
+  for (const text of ["Version", "1 of 2 inference servers running"])
     assert.ok(en.includes(text), text);
+  // 정상이면 배지를 달지 않는다.
+  assert.ok(!ko.includes("정상") && !en.includes("Ready"));
 });
 
 test("개요: 설정 오류면 안내와 서버의 까닭을 보인다", () => {
@@ -63,20 +65,20 @@ test("개요: 꺼진 역할은 꺼졌다고 보이고 릴레이 상태도 함께
     relay: { state: "off" as const, problems: [], configured: 0, running: 0 },
   };
   const html = render("ko", overview({ data: off }));
-  assert.match(html, /<dt[^>]*>릴레이<\/dt><dd[^>]*><span[^>]*>꺼짐<\/span>/);
-  assert.match(html, /<dt[^>]*>동기화<\/dt><dd[^>]*><span[^>]*>켜짐<\/span>/);
+  assert.match(html, /<dt[^>]*>릴레이<\/dt><dd[^>]*>꺼짐<\/dd>/);
+  assert.match(html, /<dt[^>]*>동기화<\/dt><dd[^>]*>켜짐<\/dd>/);
   assert.ok(html.includes(t("relay.hint.off")));
 });
 
 test("개요: 주소가 없으면 넣을 값을 알리고, 실패는 alert 로 보인다", () => {
   const html = render("ko", overview({ data: { ...data, public_url: null }, failed: "network" }));
   assert.ok(html.includes(t("overview.noPublicUrl")));
-  assert.match(html.slice(html.indexOf('role="alert"'), html.indexOf("<dl")), /서버에 닿지 못했습니다\./);
+  assert.match(html.slice(html.indexOf('role="alert"'), html.indexOf("<dl")), /서버에 연결하지 못했습니다\./);
 });
 
 test("개요: 읽는 동안 새로 고침은 초점을 잃지 않게 aria-disabled 다", () => {
   const html = render("ko", overview({ busy: true }));
-  assert.match(html, /<button[^>]*aria-disabled="true"[^>]*><span[^>]*>새로 고침/);
+  assert.match(html, /<button[^>]*aria-disabled="true"[^>]*><span[^>]*>새로고침/);
   assert.doesNotMatch(html, /<button[^>]* disabled=""/);
 });
 
@@ -139,17 +141,17 @@ const count = (html: string, text: string) => html.split(text).length - 1;
 
 test("계정: 목록, 복구 초대 이름, 태그처럼 생긴 이름", () => {
   const html = render("ko", accountsView());
-  for (const text of ["초대 만들기", "계정 만들기", "동생 복구", "7일 뒤 만료", "복구본 있음", "릴레이 끔"])
+  for (const text of ["초대 만들기", "계정 만들기", "동생 복구", "7일 후 만료", "복구본 없음", "릴레이 꺼짐"])
     assert.ok(html.includes(text), text);
   assert.ok(html.includes("&lt;img src=x"));
   assert.doesNotMatch(html, /<img/);
-  assert.ok(html.includes("<li>쓴 적 없음</li>"));
+  assert.ok(html.includes("<li>접속 기록 없음</li>"));
 });
 
 test("계정: full 기기에는 「옮기기」가 없고, 복구본이 없으면 복구 초대 단추가 없다", () => {
   const html = render("ko", accountsView());
   assert.equal(count(html, ">해제</span></button>"), 2);
-  assert.equal(count(html, ">옮기기</span></button>"), 1);
+  assert.equal(count(html, ">이동</span></button>"), 1);
   assert.equal(count(html, ">복구 초대</span></button>"), 1);
 });
 
@@ -178,14 +180,14 @@ const dialog = (open: DialogState, lang: "ko" | "en" = "ko", input = blank) => {
 test("확인 창: 무엇이 끊기는지 적고, 계정 삭제는 이름을 넣기 전에 꺼져 있다", () => {
   const remove: DialogState = { kind: "delete", account: home };
   assert.ok(dialog(remove).html.includes("되돌릴 수 없습니다"));
-  assert.ok(dialog(remove).html.includes("저장한 행 12개"));
+  assert.ok(dialog(remove).html.includes("동기화 데이터 12개"));
   assert.equal(dialog(remove).blocked, true);
   assert.equal(dialog(remove, "ko", { ...blank, name: longName }).blocked, false);
   const revoke = (at: number) => dialog({ kind: "revoke", account: home, device: home.devices[at] });
   assert.ok(revoke(0).html.includes(t("accounts.revokeFull")));
   assert.ok(revoke(1).html.includes(t("accounts.revokeRelay")));
   const off = dialog({ kind: "relayOff", account: home });
-  assert.ok(off.html.includes("기기 2대가 릴레이를 쓰지 못합니다"));
+  assert.ok(off.html.includes("기기 2대가 릴레이를 사용할 수 없게 됩니다"));
   const invite = dialog({ kind: "deleteInvite", invite: list.invites[0] });
   assert.ok(invite.html.includes("동생 복구"));
   for (const { danger } of [dialog(remove), revoke(0), off, invite]) assert.equal(danger, true);
@@ -240,8 +242,8 @@ test("계정: 알림은 초점을 받을 수 있는 status 다", () => {
 test("릴레이 켜기도 확인 창을 거치고 요금을 알린다", () => {
   const { html, description } = dialog({ kind: "relayOn", account: other });
   assert.ok(description, "description 이 있어야 확인 창이다");
-  assert.ok(html.includes("추론 서버를 쓰게 됩니다"));
-  assert.ok(html.includes("요금이 들 수 있습니다"));
+  assert.ok(html.includes("추론 서버를 사용합니다"));
+  assert.ok(html.includes("요금이 발생할 수 있습니다"));
 });
 
 test("창의 실패: problems 를 보이고, ApiError 가 아니어도 문구가 나온다", () => {

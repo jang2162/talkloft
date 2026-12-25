@@ -3,7 +3,7 @@ import { count } from "../plural.ts";
 
 export const playground = {
   title: "Playground",
-  lede: "Change settings stage by stage on a recording, a past dictation or text, and see the result. The app settings don't change.",
+  lede: "The app settings don't change.",
   loading: "Loading…",
   fields: {
     context: "Selected text context",
@@ -44,7 +44,7 @@ export const playground = {
   discardLeave: "Discard the experiment values and leave?",
   discardClose: "Discard the experiment values and close the window?",
   discardSwitch: "Discard the experiment values and change the starting profile?",
-  discardHint: "Every field you changed will be lost.",
+  discardHint: "All experiment values will be lost.",
   manyCalls: "That's a lot of calls",
   manyCallsBody: (calls: number, limit: number) =>
     `This calls the LLM ${count(calls, "time")}, more than the ${limit} allowed without asking. It may cost API fees.`,

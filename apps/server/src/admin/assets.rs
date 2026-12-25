@@ -18,7 +18,7 @@ const INDEX: &str = "/index.html";
 const NO_STORE: &str = "no-store";
 
 const NOT_BUILT: &str = "<!doctype html>\n<meta charset=\"utf-8\">\n<title>talkloft server</title>\n\
-<p>The console UI was not built into this server.</p>\n<p>콘솔 화면이 빌드되지 않았다.</p>\n";
+<p>The console UI was not built into this server.</p>\n<p>콘솔 화면이 빌드되지 않았습니다.</p>\n";
 
 /// 화면 파일의 경로인가.
 pub(super) fn is_screen_path(path: &str) -> bool {

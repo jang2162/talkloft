@@ -294,17 +294,19 @@ fn pipeline(args: RunArgs) -> Result<()> {
     let manifest = Manifest::load(&s.manifest)?;
     let Some(audio_dir) = &args.audio_dir else {
         bail!(
-            "평가 오디오 폴더가 없다. --audio-dir 이나 TALKLOFT_EVAL_AUDIO 로 지정한다. \
-             단계별 출력이 이미 있으면 `talkloft eval score <파일>` 로 채점한다"
+            "평가 오디오 폴더가 없습니다. --audio-dir이나 TALKLOFT_EVAL_AUDIO로 지정하세요. \
+             단계별 출력이 이미 있으면 `talkloft eval score <파일>`로 채점합니다"
         );
     };
     if args.pipeline.is_some() {
         if args.audio_codec != AudioCodec::Pcm {
-            bail!("--pipeline 은 --audio-codec 과 함께 쓰지 않는다 — 릴레이 업로드가 이미 Opus 다");
+            bail!(
+                "--pipeline은 --audio-codec과 함께 쓰지 않습니다. 릴레이 업로드가 이미 Opus입니다"
+            );
         }
         if args.guard.settings() != talkloft_core::GuardSettings::default() {
             bail!(
-                "--pipeline 은 출력 검사 기준 덮어쓰기와 함께 쓰지 않는다 — 릴레이는 앱 기본 기준으로 검사한다"
+                "--pipeline은 출력 검사 기준 덮어쓰기와 함께 쓰지 않습니다. 릴레이는 앱 기본 기준으로 검사합니다"
             );
         }
     }
@@ -315,7 +317,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
     }
     if inputs.is_empty() {
         bail!(
-            "고른 split·마이크에 돌릴 녹음이 없다(`{}` 에 없는 파일 {absent}개)",
+            "선택한 split·마이크에 돌릴 녹음이 없습니다(`{}`에 없는 파일 {absent}개)",
             audio_dir.display()
         );
     }
@@ -326,7 +328,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
     let run_dir = s.results_dir().join(&run_id);
     if run_dir.exists() {
         // 수 분 걸리는 실행을 끝낸 뒤에 쓰기에서 실패하지 않게 미리 본다.
-        bail!("실행 폴더 `{}`가 이미 있다", run_dir.display());
+        bail!("실행 폴더 `{}`가 이미 있습니다", run_dir.display());
     }
 
     // 팩은 runtime 보다 먼저 읽는다 — 사람이 고칠 파일이고, 틀린 팩으로 모델을 올리지 않는다.
@@ -376,7 +378,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
         for (profile, stt) in &language.stt_language {
             if *stt != chosen.as_ref().map_or("", |c| c.pack.stt.language.as_str()) {
                 eprintln!(
-                    "talkloft eval: 경고: 프로필 `{profile}` 의 STT 언어가 `{stt}` 다(설정의 `stt.language` 가 팩 `{}` 보다 앞선다)",
+                    "talkloft eval: 경고: 프로필 `{profile}`의 STT 언어가 `{stt}`입니다(설정의 `stt.language`가 팩 `{}`보다 우선합니다)",
                     language.id
                 );
             }
@@ -392,7 +394,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
     let cache_dir = args.cache_dir();
     let cache = pipeline::cache_for(&cache_dir, !args.no_cache);
     eprintln!(
-        "talkloft eval: {} 모드로 녹음 {}개를 돌린다(폴더에 없는 녹음 {absent}개)",
+        "talkloft eval: {} 모드로 녹음 {}개를 돌립니다(폴더에 없는 녹음 {absent}개)",
         mode.as_str(),
         inputs.len()
     );
@@ -596,7 +598,7 @@ fn checked_run_id(id: &str) -> Result<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !ok {
-        bail!("실행 이름 `{id}`는 영숫자와 `-` `_` `.` 만 쓸 수 있다");
+        bail!("실행 이름 `{id}`는 영숫자와 `-` `_` `.`만 쓸 수 있습니다");
     }
     Ok(id.to_owned())
 }

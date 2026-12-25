@@ -50,17 +50,19 @@ fn keyring_error(error: keyring::Error) -> StoreError {
     StoreError::new(match error {
         keyring::Error::PlatformFailure(source) => format!("보안 저장소 오류: {source}"),
         keyring::Error::NoStorageAccess(source) => {
-            format!("보안 저장소에 접근할 수 없다: {source}")
+            format!("보안 저장소에 접근할 수 없습니다: {source}")
         }
-        keyring::Error::NoEntry => "항목이 없다".to_owned(),
-        keyring::Error::BadEncoding(_) => "저장된 값이 UTF-8 이 아니다".to_owned(),
+        keyring::Error::NoEntry => "항목이 없습니다".to_owned(),
+        keyring::Error::BadEncoding(_) => "저장된 값이 UTF-8이 아닙니다".to_owned(),
         keyring::Error::TooLong(attribute, limit) => {
-            format!("`{attribute}` 가 저장소 한도({limit})보다 길다")
+            format!("`{attribute}`가 저장소 한도({limit})보다 깁니다")
         }
         keyring::Error::Invalid(attribute, reason) => {
-            format!("`{attribute}` 가 올바르지 않다: {reason}")
+            format!("`{attribute}`가 올바르지 않습니다: {reason}")
         }
-        keyring::Error::Ambiguous(found) => format!("같은 이름의 항목이 {}개 있다", found.len()),
+        keyring::Error::Ambiguous(found) => {
+            format!("같은 이름의 항목이 {}개 있습니다", found.len())
+        }
         _ => "알 수 없는 보안 저장소 오류".to_owned(),
     })
 }
@@ -84,7 +86,7 @@ mod tests {
         let as_numbers = as_numbers.trim_matches(|c| c == '[' || c == ']');
 
         let error = keyring_error(keyring::Error::BadEncoding(bytes));
-        assert_eq!(error, StoreError::new("저장된 값이 UTF-8 이 아니다"));
+        assert_eq!(error, StoreError::new("저장된 값이 UTF-8이 아닙니다"));
         let wrapped = SecretError::Store {
             name: "anthropic".into(),
             source: error.clone(),
@@ -96,15 +98,15 @@ mod tests {
         // 나머지 변종은 속성 이름·한도·사유만 드러낸다.
         assert_eq!(
             keyring_error(keyring::Error::TooLong("password".into(), 2560)),
-            StoreError::new("`password` 가 저장소 한도(2560)보다 길다")
+            StoreError::new("`password`가 저장소 한도(2560)보다 깁니다")
         );
         assert_eq!(
             keyring_error(keyring::Error::Invalid("user".into(), "empty".into())),
-            StoreError::new("`user` 가 올바르지 않다: empty")
+            StoreError::new("`user`가 올바르지 않습니다: empty")
         );
         assert_eq!(
             keyring_error(keyring::Error::NoEntry),
-            StoreError::new("항목이 없다")
+            StoreError::new("항목이 없습니다")
         );
     }
 

@@ -41,7 +41,7 @@ pub enum ModelsCommand {
 
 pub fn run(command: ModelsCommand) -> Result<()> {
     let data_dir = talkloft_runtime::paths::data_dir().context(
-        "이 OS 의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있다(config.md 「위치」)",
+        "이 OS의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있습니다(config.md ‘위치’)",
     )?;
     let store = ModelStore::new(&data_dir);
     match command {
@@ -145,8 +145,8 @@ fn list(store: &ModelStore, json: bool) -> Result<()> {
                 ""
             };
             let state = match file.state {
-                "downloaded" => "받음".to_string(),
-                "partial" => format!("받다 멈춤 {}", human_bytes(file.local_bytes)),
+                "downloaded" => "다운로드됨".to_string(),
+                "partial" => format!("다운로드 중단됨 {}", human_bytes(file.local_bytes)),
                 "unverified" => "검증 필요(talkloft models verify)".to_string(),
                 _ => "-".to_string(),
             };
@@ -192,7 +192,7 @@ fn mirrors(data_dir: &std::path::Path) -> Vec<String> {
         CliSettings::Missing => Vec::new(),
         CliSettings::Unreadable(unreadable) => {
             eprintln!(
-                "talkloft models: 설정 DB를 읽지 못해({}) 대체 주소(models.mirrors) 없이 받는다",
+                "talkloft models: 설정 DB를 읽지 못해({}) 대체 주소(models.mirrors) 없이 받습니다",
                 unreadable.kind.label()
             );
             Vec::new()
@@ -308,7 +308,7 @@ fn verify(store: &ModelStore, id: Option<&str>, json: bool) -> Result<()> {
     if json {
         print_json(&VerifyOutput { results })?;
     } else if results.is_empty() {
-        println!("받은 모델이 없습니다.");
+        println!("다운로드한 모델이 없습니다.");
     } else {
         for r in &results {
             match &r.reason {
@@ -375,7 +375,7 @@ impl Progress {
                         human_bytes(*total)
                     );
                 } else {
-                    let _ = writeln!(err, "받기: {} ({url})", human_bytes(*total));
+                    let _ = writeln!(err, "다운로드: {} ({url})", human_bytes(*total));
                 }
             }
             DownloadEvent::Progress { downloaded, total } => {
@@ -406,7 +406,7 @@ impl Progress {
             }
             DownloadEvent::Redownloading { reason } => {
                 self.end_line(&mut err);
-                let _ = writeln!(err, "검증 실패, 처음부터 다시 받음: {reason}");
+                let _ = writeln!(err, "검증 실패, 처음부터 다시 다운로드: {reason}");
             }
         }
     }

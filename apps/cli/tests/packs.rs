@@ -174,7 +174,7 @@ fn import_previews_the_full_layer_and_writes_only_with_yes() {
         out.contains("- Remove Testish fillers (erm).\n"),
         "언어 층 전문: {out}"
     );
-    assert!(out.contains("미리보기만 했다"), "{out}");
+    assert!(out.contains("미리보기만 했습니다"), "{out}");
     let listed = json_of(&run(&sandbox, &["list", "--json", "--data-dir", data_arg]));
     assert!(
         listed["packs"]
@@ -247,7 +247,7 @@ fn import_previews_the_full_layer_and_writes_only_with_yes() {
 
     let builtin = run(&sandbox, &["remove", "ko", "--data-dir", data_arg]);
     assert!(!builtin.status.success());
-    assert!(String::from_utf8_lossy(&builtin.stderr).contains("가져온 팩이 아니다"));
+    assert!(String::from_utf8_lossy(&builtin.stderr).contains("가져온 팩이 아닙니다"));
 
     let big = sandbox.path().join("big.yaml");
     fs::write(&big, format!("{PACK}# {}\n", "z".repeat(6_500_000))).unwrap();

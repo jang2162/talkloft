@@ -130,7 +130,7 @@ pub fn read_import_files(paths: &[PathBuf]) -> Result<Vec<ImportFile>, Diagnosti
                 }
             }
             if !found {
-                errors.push(error(path, "이 폴더에는 가져올 몫 파일이 없다"));
+                errors.push(error(path, "이 폴더에는 가져올 설정 파일이 없습니다"));
             }
             continue;
         }
@@ -140,7 +140,7 @@ pub fn read_import_files(paths: &[PathBuf]) -> Result<Vec<ImportFile>, Diagnosti
             None => errors.push(error(
                 path,
                 format!(
-                    "몫 파일 이름이 아니다. {} 중 하나여야 한다",
+                    "설정 파일 이름이 아닙니다. {} 중 하나여야 합니다",
                     Part::ALL.map(|part| part.file_name()).join(", ")
                 ),
             )),
@@ -161,7 +161,7 @@ fn read_one(part: Part, path: &Path, files: &mut Vec<ImportFile>, errors: &mut V
             path: path.to_path_buf(),
             text,
         }),
-        Err(source) => errors.push(error(path, format!("읽지 못했다: {source}"))),
+        Err(source) => errors.push(error(path, format!("읽지 못했습니다: {source}"))),
     }
 }
 
@@ -173,7 +173,10 @@ fn duplicate_parts(files: &[ImportFile]) -> Vec<Diagnostic> {
         .map(|file| {
             error(
                 &file.path,
-                format!("`{}` 몫의 파일을 둘 이상 골랐다", file.part.file_name()),
+                format!(
+                    "`{}` 항목의 파일을 둘 이상 선택했습니다",
+                    file.part.file_name()
+                ),
             )
         })
         .collect()
@@ -207,7 +210,7 @@ pub fn import(
         for file in files.iter().filter(|file| !file.part.can_merge()) {
             diagnostics.push(error(
                 &file.path,
-                "합치기는 프로필(profiles.yaml)과 사전(dictionary.yaml)만 쓸 수 있다. 이 몫은 바꾸기로 가져온다",
+                "병합은 프로필(profiles.yaml)과 사전(dictionary.yaml)만 쓸 수 있습니다. 이 항목은 덮어쓰기로 가져오세요",
             ));
         }
     }
@@ -546,7 +549,7 @@ fn expand_model_paths(
             None => out.push(context.at_value(
                 Severity::Error,
                 key,
-                "홈 폴더를 알 수 없어 `~`를 펼치지 못했다. 절대 경로로 쓴다".to_owned(),
+                "홈 폴더를 알 수 없어 `~`를 펼치지 못했습니다. 절대 경로를 사용하세요".to_owned(),
             )),
         }
     }

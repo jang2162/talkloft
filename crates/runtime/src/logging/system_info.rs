@@ -145,7 +145,7 @@ const BUILT_GPU_BACKEND: &str = if cfg!(target_os = "macos") {
 } else if cfg!(all(windows, target_arch = "x86_64")) {
     "vulkan"
 } else {
-    "없음(CPU 만)"
+    "없음(CPU만)"
 };
 
 fn device_name(device: SttDevice) -> &'static str {

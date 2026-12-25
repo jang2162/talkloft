@@ -21,7 +21,7 @@ use crate::summary::{
 pub const ITEMS_FILE: &str = "items.jsonl";
 
 /// `--split all` 로 채점한 표의 경고. 결정은 dev 로만 한다(evaluation.md 「평가 세트」).
-pub const MIXED_SPLITS_WARNING: &str = "dev 와 holdout 발화를 한 표에 섞었다(`--split all`). 프롬프트·기준값은 dev 로만 맞추고 holdout 은 최종 확인에 따로 채점한다";
+pub const MIXED_SPLITS_WARNING: &str = "dev와 holdout 발화를 한 표에 섞었습니다(`--split all`). 프롬프트·기준값은 dev로만 맞추고 holdout은 최종 확인에 따로 채점합니다";
 pub const SUMMARY_FILE: &str = "summary.md";
 
 /// 실행 하나의 조건. `summary.md` 머리에 쓴다.
@@ -163,13 +163,13 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
     };
     if !tone_applicable {
         md.push_str(
-            "- 말투 등급 유지율·말투 짝 없는 결과 문장·종결 어미 유지율은 이 팩의 말투 방식이 `none` 이라 해당 없음이다.\n",
+            "- 말투 등급 유지율·말투 짝 없는 결과 문장·종결 어미 유지율은 이 팩의 말투 방식이 `none`이라 해당 없음입니다.\n",
         );
     } else if !info.tone_classifier {
-        md.push_str("- 말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았다.\n");
+        md.push_str("- 말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았습니다.\n");
     }
     md.push_str(
-        "- 답변·요약 실패 건수와 출력 검사 오탐은 사람이 확인해 센다. 「답변·요약 확인 후보」를 본다.\n",
+        "- 답변·요약 실패 건수와 출력 검사 오탐은 사람이 확인해 셉니다. ‘답변·요약 확인 후보’를 확인하세요.\n",
     );
     for (&mic, mic_summary) in &summary.mics {
         render_mic_section(&mut md, mic, mic_summary);
@@ -283,7 +283,7 @@ fn render_mic_section(md: &mut String, mic: Mic, summary: &Summary) {
         md.push_str("\n### 지표\n\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |\n");
     } else {
         md.push_str(
-            "\n목표는 내장 마이크 결과로 판단한다. 이 절은 참고다.\n\n\
+            "\n목표는 내장 마이크 결과로 판단합니다. 이 절은 참고입니다.\n\n\
              ### 지표\n\n| 지표 | 값 | 발화 수 |\n| --- | --- | --- |\n",
         );
     }
@@ -326,7 +326,7 @@ fn render_mic_section(md: &mut String, mic: Mic, summary: &Summary) {
 
     let _ = writeln!(
         md,
-        "\n### 답변·요약 확인 후보\n\n최종 CER이 {:.0}%를 넘은 발화. 실제 답변·요약이었는지 사람이 확인한다.\n",
+        "\n### 답변·요약 확인 후보\n\n최종 CER이 {:.0}%를 넘은 발화. 실제 답변·요약이었는지 사람이 확인합니다.\n",
         REVIEW_CER_THRESHOLD * 100.0
     );
     if summary.review_candidates.is_empty() {

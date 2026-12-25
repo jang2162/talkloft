@@ -63,7 +63,7 @@ impl Recovery {
     fn device_id(&self) -> Result<talkloft_store::DeviceId, String> {
         device::read_device_id(&self.paths.data_dir)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "이 기기 ID 파일이 없다. 앱을 다시 시작한다".to_owned())
+            .ok_or_else(|| "이 기기 ID 파일이 없습니다. 앱을 다시 시작하세요".to_owned())
     }
 
     /// 「기본값으로 초기화」: 원래 DB를 `settings.db.unreadable-…` 로 옮겨 남기고 새 설정 DB를 처음 값으로 만든다.
@@ -323,7 +323,7 @@ mod tests {
             input
                 .system
                 .iter()
-                .any(|(k, v)| k == "settings" && v == "읽을 수 없음(더 새 판)")
+                .any(|(k, v)| k == "settings" && v == "읽을 수 없음(새 버전의 설정)")
         );
         assert!(input.system.iter().all(|(k, _)| !k.starts_with("stt.")));
         let plan = plan_diagnostics(&input).unwrap();

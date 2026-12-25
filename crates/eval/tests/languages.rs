@@ -144,7 +144,7 @@ fn the_summary_names_the_pack_and_writes_not_applicable_cells() {
             "ab".repeat(32)
         ),
         "- STT 언어(프로필별): ai_coding=en".to_owned(),
-        "- 말투 등급 유지율·말투 짝 없는 결과 문장·종결 어미 유지율은 이 팩의 말투 방식이 `none` 이라 해당 없음이다."
+        "- 말투 등급 유지율·말투 짝 없는 결과 문장·종결 어미 유지율은 이 팩의 말투 방식이 `none`이라 해당 없음입니다."
             .to_owned(),
         "| STT WER | 23.5% | 2 | 기록 |".to_owned(),
         "| 말투 등급 유지율 | 해당 없음 | 0 | 98% 이상 |".to_owned(),

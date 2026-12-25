@@ -141,7 +141,7 @@ fn every_subcommand_refuses_a_missing_db_without_creating_it() {
         let out = home.talkloft(&args);
         assert!(!out.status.success(), "{args:?}");
         assert!(
-            stderr(&out).contains("설정 DB가 없다"),
+            stderr(&out).contains("설정 DB가 없습니다"),
             "{args:?}: {}",
             stderr(&out)
         );
@@ -229,7 +229,7 @@ fn export_writes_stored_values_and_refuses_to_overwrite_anything() {
     let out = home.talkloft(&["export", "--output", "out"]);
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("아무것도 쓰지 않았다"),
+        stderr(&out).contains("아무것도 저장하지 않았습니다"),
         "{}",
         stderr(&out)
     );
@@ -297,7 +297,7 @@ fn schema_writes_files_the_exported_yaml_points_to_without_reading_settings() {
     let out = bare.talkloft(&["schema", "--output", "out"]);
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("아무것도 쓰지 않았다"),
+        stderr(&out).contains("아무것도 저장하지 않았습니다"),
         "{}",
         stderr(&out)
     );
@@ -353,8 +353,8 @@ fn import_without_yes_only_previews_and_with_yes_writes_one_change() {
 
     let preview = ok(&home.talkloft(&["import", file.to_str().unwrap()]));
     // 새 설정 DB 의 사용자 사전은 비어 있다(D-76) — 둘 다 새로 더한다.
-    assert!(preview.contains("dictionary.yaml: 더함 2"), "{preview}");
-    assert!(preview.contains("용어 더함: Tauri, React"), "{preview}");
+    assert!(preview.contains("dictionary.yaml: 추가 2"), "{preview}");
+    assert!(preview.contains("용어 추가: Tauri, React"), "{preview}");
     assert!(preview.contains("--yes"), "{preview}");
     assert_eq!(home.rows(), before, "미리보기는 쓰지 않는다");
 
@@ -379,11 +379,11 @@ fn import_preview_shows_a_reordered_list() {
     let preview = ok(&home.talkloft(&["import", file.to_str().unwrap()]));
     // 용어는 같고 순서만 바뀌었다(이 파일에 없는 치환 규칙은 지움으로 센다). 순서 바뀜은 수에 넣지 않고 따로 보인다.
     assert!(
-        preview.contains("dictionary.yaml: 더함 0, 바뀜 0,"),
+        preview.contains("dictionary.yaml: 추가 0, 변경됨 0,"),
         "{preview}"
     );
-    assert!(preview.contains(", 순서 바뀜\n"), "{preview}");
-    assert!(preview.contains("용어 순서 바뀜"), "{preview}");
+    assert!(preview.contains(", 순서 변경됨\n"), "{preview}");
+    assert!(preview.contains("용어 순서 변경됨"), "{preview}");
     let value = json_of(&home.talkloft(&["import", file.to_str().unwrap(), "--json"]));
     assert_eq!(value["preview"][0]["reordered"], true);
 }
@@ -454,8 +454,8 @@ fn import_refuses_a_new_relay_id_outside_the_shape_and_says_what_to_do() {
         assert!(!out.status.success(), "{args:?}");
         let err = stderr(&out);
         assert!(err.contains("error: pipeline.relays.Home:"), "{err}");
-        assert!(err.contains("아무것도 가져오지 않았다"), "{err}");
-        assert!(err.contains("다시 가져온다"), "{err}");
+        assert!(err.contains("가져온 설정이 없습니다"), "{err}");
+        assert!(err.contains("다시 가져오세요"), "{err}");
         assert_eq!(home.rows(), before);
     }
     let file = backup("fixed", "home");
@@ -581,7 +581,7 @@ fn undo_previews_then_restores_and_is_recorded() {
     );
 
     let preview = ok(&home.talkloft(&["undo", &id]));
-    assert!(preview.contains("용어 지움: OnlyThis"), "{preview}");
+    assert!(preview.contains("용어 삭제: OnlyThis"), "{preview}");
     assert_eq!(home.vocabulary(), ["OnlyThis"], "미리보기는 쓰지 않는다");
 
     let value = json_of(&home.talkloft(&["undo", &id, "--yes", "--json"]));
@@ -592,6 +592,6 @@ fn undo_previews_then_restores_and_is_recorded() {
 
     let out = home.talkloft(&["undo", "01JBBBBBBBBBBBBBBBBBBBBBBB"]);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("없다"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("없습니다"), "{}", stderr(&out));
     assert!(!home.talkloft(&["undo", "not-an-id"]).status.success());
 }

@@ -2,7 +2,7 @@ import type { Messages } from "../../ko/index.ts";
 
 export const keys = {
   title: "API Keys",
-  intro: "Keys for LLM cleanup and remote speech recognition. They're kept only in the OS secure storage.",
+  intro: "Keys are kept only in the OS secure storage.",
   emptyTitle: "No provider uses a key",
   emptyBefore: "Add ",
   emptyCode: "api_key: keychain:name",

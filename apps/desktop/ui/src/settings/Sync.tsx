@@ -408,7 +408,7 @@ function ConnectFlow({
   if (step === "scopes") {
     return (
       <>
-        <ScopeList view={view} onView={onView} title={text.scopes} hint={text.scopesHint} />
+        <ScopeList view={view} onView={onView} title={text.scopes} />
         <RelayOfferChoice offer={offer} checked={relayWanted(offer, choice)} onChange={setChoice} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={next}>

@@ -836,7 +836,7 @@ fn cli_reads_missing_unreadable_and_loaded_dbs_without_creating_or_upgrading() {
         .execute_batch("CREATE TABLE t (x);")
         .unwrap();
     let CliSettings::Unreadable(error) = read_for_cli(&path, PLATFORM) else {
-        panic!("옛 판");
+        panic!("이전 버전");
     };
     assert_eq!(error.kind, UnreadableKind::TooOld);
     std::fs::remove_file(&path).unwrap();

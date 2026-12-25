@@ -11,5 +11,5 @@ pub trait MainThread: Send + Sync + 'static {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("메인 스레드에 작업을 넘기지 못했다: {0}")]
+#[error("메인 스레드에 작업을 넘기지 못했습니다: {0}")]
 pub struct MainThreadError(pub String);

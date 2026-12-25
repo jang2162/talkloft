@@ -7,7 +7,7 @@ import { common } from "../common.ts";
 export const relay = {
   title: "Relay",
   intro:
-    "A relay you run handles each dictation from speech recognition to cleanup in one go. If it can\'t be reached, this device processes the dictation.",
+    "A relay you run handles each dictation from speech recognition to cleanup in one go. If it can't be reached, this device processes the dictation.",
   connect: {
     title: "Connect to a relay",
     hint: "Paste the connection link that the server operator created in the admin console or with `talkloft-server device create --account <account ID> --name <device name>` (a link is shown only if the server has a public address). The token stays only in the keychain.",

@@ -1,12 +1,20 @@
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+  Alert,
+  Button,
+  Code,
+  Dialog,
+  Field,
+  Heading,
+  IconButton as UiIconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  NativeSelect,
+  Stack,
+  TextInput,
+  Textarea,
+} from "@develma/ui";
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   commands,
   events,
@@ -71,10 +79,26 @@ import {
   remoteFieldsDimmed,
   sttDisclosureText,
 } from "./screen";
-import { Empty, ErrorState, isMac, Loading } from "./shared";
+import { isMac } from "./shared";
 import { ConnectionCheck } from "./SpeechInput";
-import { CommitInput, Group, Icon, IconButton, Row, RowNoteView, SavedCheck, Split, Switch, TabPanel, Tabs } from "./ui";
+import { Icon } from "./ui";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
+import {
+  Ask,
+  CommitInput,
+  Empty,
+  ErrorState,
+  Group,
+  IconButton,
+  Loading,
+  Row,
+  RowNoteView,
+  SavedCheck,
+  Split,
+  Switch,
+  TabPanel,
+  Tabs,
+} from "./uikit";
 
 type Save = (field: string, edit: ProfileEdit) => Promise<SaveResult>;
 
@@ -180,28 +204,28 @@ export function Profiles() {
             reread={read}
           />
         ) : (
-          <Empty title={px().emptyTitle}>
-            <p className="hint">{px().emptyHint}</p>
-          </Empty>
+          <Empty title={px().emptyTitle}>{px().emptyHint}</Empty>
         )}
       </div>
       {view.profiles.orphan_overrides.length > 0 && (
-        <div className="callout tone-warn" role="status">
-          <p>{px().orphan(view.profiles.orphan_overrides.join(", "))}</p>
-          <div className="actions">
-            {view.profiles.orphan_overrides.map((id) => (
-              <button
-                key={id}
-                type="button"
-                className="secondary"
-                onClick={() => void save("orphan", { kind: "clear_hotkey_override", id })}
-              >
-                {px().clearOrphan(id)}
-              </button>
-            ))}
-          </div>
-          {results.note("orphan") && <RowNoteView note={results.note("orphan")!} />}
-        </div>
+        <Alert color="warn" live="polite" className="kit-top">
+          <Stack gap="sm">
+            <span>{px().orphan(view.profiles.orphan_overrides.join(", "))}</span>
+            <Stack direction="row" gap="sm" wrap>
+              {view.profiles.orphan_overrides.map((id) => (
+                <Button
+                  key={id}
+
+                  color="neutral"
+                  onClick={() => void save("orphan", { kind: "clear_hotkey_override", id })}
+                >
+                  {px().clearOrphan(id)}
+                </Button>
+              ))}
+            </Stack>
+            {results.note("orphan") && <RowNoteView note={results.note("orphan")!} />}
+          </Stack>
+        </Alert>
       )}
       <CreateDialog
         state={dialog}
@@ -328,18 +352,19 @@ function ProfileList({
   return (
     <div className="profile-list">
       <div className="profile-list-head">
-        <h1>{px().title}</h1>
-        <button ref={newButton} type="button" className="profile-new" onClick={onNew}>
-          <Icon name="plus" />
+        <Heading level={1} size="md">
+          {px().title}
+        </Heading>
+        <Button ref={newButton} size="sm" onClick={onNew}>
           {px().list.new}
-        </button>
+        </Button>
       </div>
       <p className="profile-order-label" id={hint}>
         {px().list.order}
         <span className="visually-hidden">{px().list.orderHidden(profileOrderText())}</span>
       </p>
       {profiles.length > 0 && (
-        <ol className={drag ? "profile-rows group dragging" : "profile-rows group"} aria-label={px().list.label}>
+        <ol className={drag ? "profile-rows kit-box dragging" : "profile-rows kit-box"} aria-label={px().list.label}>
           {shown.map((p) => {
             const index = profiles.indexOf(p);
             return (
@@ -348,11 +373,7 @@ function ProfileList({
                 ref={(el) => {
                   rows.current.set(p.id, el);
                 }}
-                className={[
-                  p.id === current?.id ? "current" : "",
-                  p.enabled ? "" : "off",
-                  drag?.id === p.id ? "lifted" : "",
-                ]
+                className={[p.id === current?.id ? "current" : "", p.enabled ? "" : "off", drag?.id === p.id ? "lifted" : ""]
                   .filter(Boolean)
                   .join(" ")}
               >
@@ -457,22 +478,23 @@ function ProfileEditor({
           ),
         )}
       </p>
-      <Tabs tabs={tabs()} current={tab} onChange={onTab} label={px().tabsLabel(profileName(profile))} idPrefix="profile" />
-      <TabPanel idPrefix="profile" id={tab}>
-        {tab === "target" && (
-          <TargetTab
-            profiles={view.profiles.profiles}
-            profile={profile}
-            installed={installed}
-            save={save}
-            results={results}
-            onMoveUp={onMoveUp}
-          />
-        )}
-        {tab === "dictation" && <DictationTab view={view} profile={profile} save={save} results={results} reread={reread} />}
-        {tab === "cleanup" && <CleanupTab view={view} profile={profile} below={below} save={save} results={results} />}
-        {tab === "output" && <OutputTab profile={profile} save={save} results={results} />}
-      </TabPanel>
+      <Tabs tabs={tabs()} current={tab} onChange={onTab} label={px().tabsLabel(profileName(profile))}>
+        <TabPanel id={tab}>
+          {tab === "target" && (
+            <TargetTab
+              profiles={view.profiles.profiles}
+              profile={profile}
+              installed={installed}
+              save={save}
+              results={results}
+              onMoveUp={onMoveUp}
+            />
+          )}
+          {tab === "dictation" && <DictationTab view={view} profile={profile} save={save} results={results} reread={reread} />}
+          {tab === "cleanup" && <CleanupTab view={view} profile={profile} below={below} save={save} results={results} />}
+          {tab === "output" && <OutputTab profile={profile} save={save} results={results} />}
+        </TabPanel>
+      </Tabs>
     </div>
   );
 }
@@ -578,154 +600,61 @@ function ProfileMenu({
   save: Save;
 }) {
   const id = profile.id;
-  const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<"menu" | "icon" | "delete">("menu");
-  const box = useRef<HTMLDivElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
-  const menu = useId();
-  const close = (focus = true) => {
-    setOpen(false);
-    setStep("menu");
-    if (focus) toggle.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (box.current?.contains(e.target as Node)) return;
-      // 칸을 떼어 내기 전에 포커스를 풀어 아이콘 칸의 `onBlur`(저장)가 먼저 돌게 한다.
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && box.current?.contains(active)) active.blur();
-      close(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    // 열면 첫 항목에 포커스를 둔다.
-    box.current?.querySelector<HTMLElement>("[role=menuitem], [data-autofocus]")?.focus();
-    return () => window.removeEventListener("pointerdown", onDown);
-  }, [open, step]);
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (step !== "menu" || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
-    const items = [...(box.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-    e.preventDefault();
-    items[next]?.focus();
-  };
-  const run = (edit: ProfileEdit, field: string) => {
-    close();
-    void save(field, edit);
+  const [open, setOpen] = useState<"icon" | "delete" | null>(null);
+  // 메뉴가 닫힌 뒤에 창을 연다. 닫히는 메뉴가 포커스를 되가져가지 않게 한다.
+  const next = useRef<() => void>(undefined);
+  const after = (run: () => void) => () => {
+    next.current = run;
   };
   return (
-    <div
-      className="menu-box"
-      ref={box}
-      onKeyDown={onKeyDown}
-      onBlur={(e) => {
-        // `Tab` 으로 메뉴 밖의 요소로 나가면 닫는다. 단계가 바뀌며 포커스 요소가 떨어질 때(받는 쪽 없음)는 닫지 않는다.
-        const to = e.relatedTarget;
-        if (open && to instanceof Node && !e.currentTarget.contains(to)) close(false);
-      }}
-    >
-      <button
-        ref={toggle}
-        type="button"
-        className="icon-button"
-        aria-label={px().head.more}
-        title={px().head.moreTitle}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menu : undefined}
-        onClick={() => (open ? close() : setOpen(true))}
+    <>
+      <Menu
+        placement="bottom end"
+        trigger={<UiIconButton size="sm" icon={<Icon name="more" />} label={px().head.more} />}
+        onAfterClose={() => {
+          next.current?.();
+          next.current = undefined;
+        }}
       >
-        <Icon name="more" />
-      </button>
-      {open && step === "menu" && (
-        <div className="menu" role="menu" id={menu} aria-label={px().head.menu}>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              close(false);
-              onCopy();
+        <MenuItem onAction={after(onCopy)}>{px().head.copy}</MenuItem>
+        {profile.is_default ? (
+          <MenuItem onAction={() => void save("default", { kind: "clear_default" })}>{px().head.clearDefault}</MenuItem>
+        ) : (
+          <MenuItem onAction={() => void save("default", { kind: "make_default", id })}>{px().head.makeDefault}</MenuItem>
+        )}
+        <MenuItem onAction={after(() => setOpen("icon"))}>{px().head.icon(profile.icon)}</MenuItem>
+        {profile.color && (
+          <MenuItem onAction={() => void save("color", { kind: "set_color", id, color: null })}>
+            {px().head.defaultColor}
+          </MenuItem>
+        )}
+        <MenuSeparator />
+        <MenuItem color="danger" onAction={after(() => setOpen("delete"))}>
+          {px().head.delete}
+        </MenuItem>
+      </Menu>
+      <Dialog isOpen={open === "icon"} onOpenChange={(on) => !on && setOpen(null)} title={px().head.iconMenu} size="sm">
+        <Field label={px().head.iconLabel} description={px().head.iconHint}>
+          <CommitInput
+            autoFocus
+            placeholder={px().head.iconPlaceholder}
+            value={profile.icon}
+            onCommit={(draft) => {
+              const icon = profileTextCommit(draft, profile.icon);
+              if (icon != null) void save("icon", { kind: "set_icon", id, icon: icon || null });
+              setOpen(null);
             }}
-          >
-            <Icon name="copy" />
-            {px().head.copy}
-          </button>
-          {profile.is_default ? (
-            <button type="button" role="menuitem" onClick={() => run({ kind: "clear_default" }, "default")}>
-              <Icon name="x" />
-              {px().head.clearDefault}
-            </button>
-          ) : (
-            <button type="button" role="menuitem" onClick={() => run({ kind: "make_default", id }, "default")}>
-              <Icon name="check" />
-              {px().head.makeDefault}
-            </button>
-          )}
-          <button type="button" role="menuitem" onClick={() => setStep("icon")}>
-            <Icon name="pen" />
-            {px().head.icon(profile.icon)}
-          </button>
-          {profile.color && (
-            <button type="button" role="menuitem" onClick={() => run({ kind: "set_color", id, color: null }, "color")}>
-              <Icon name="reset" />
-              {px().head.defaultColor}
-            </button>
-          )}
-          <button type="button" role="menuitem" className="danger" onClick={() => setStep("delete")}>
-            <Icon name="x" />
-            {px().head.delete}
-          </button>
-        </div>
-      )}
-      {open && step === "icon" && (
-        <div className="menu menu-form" id={menu} role="group" aria-label={px().head.iconMenu}>
-          <label className="menu-field">
-            <span>{px().head.iconLabel}</span>
-            <CommitInput
-              data-autofocus
-              aria-label={px().head.iconMenu}
-              placeholder={px().head.iconPlaceholder}
-              value={profile.icon}
-              onCommit={(draft) => {
-                const icon = profileTextCommit(draft, profile.icon);
-                if (icon == null) return;
-                // `Enter` 면 `⋯` 로 포커스를 돌려주고, 칸을 떠나 저장할 때는 포커스가 이미 간 곳을 건드리지 않는다.
-                const entered = document.activeElement instanceof HTMLInputElement && box.current?.contains(document.activeElement);
-                close(Boolean(entered));
-                void save("icon", { kind: "set_icon", id, icon: icon || null });
-              }}
-            />
-          </label>
-          <p className="hint">{px().head.iconHint}</p>
-        </div>
-      )}
-      {open && step === "delete" && (
-        <div className="menu menu-form" id={menu} role="alertdialog" aria-label={px().head.deleteMenu}>
-          <p>{deleteConfirmText(profile)}</p>
-          <div className="actions">
-            <button
-              type="button"
-              className="danger"
-              onClick={() => {
-                close(false);
-                onDelete();
-              }}
-            >
-              {px().head.deleteConfirm}
-            </button>
-            <button type="button" className="secondary" data-autofocus onClick={() => setStep("menu")}>
-              {px().head.cancel}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+          />
+        </Field>
+      </Dialog>
+      <Ask
+        isOpen={open === "delete"}
+        message={deleteConfirmText(profile)}
+        confirm={px().head.deleteConfirm}
+        onConfirm={onDelete}
+        onClose={() => setOpen(null)}
+      />
+    </>
   );
 }
 
@@ -758,71 +687,62 @@ function TargetTab({
   return (
     <>
       {shadows.length > 0 && (
-        <div className="callout tone-warn" role="status">
-          {shadows.map((shadow) => (
-            <p key={shadow.id}>{shadowText(shadow, profile, profiles, installed)}</p>
-          ))}
-          <div className="actions">
-            {/* 가장 위의 가리는 프로필 자리로 옮긴다. 새 프로필을 저절로 위에 두지 않는다 — 매칭 순서는 사용자가 정한다. */}
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => onMoveUp(shadows[0].index)}
-            >
-              {px().target.moveAbove(profileName(profiles[shadows[0].index]))}
-            </button>
-          </div>
-        </div>
+        <Alert color="warn" live="polite">
+          <Stack gap="sm">
+            {shadows.map((shadow) => (
+              <p key={shadow.id}>{shadowText(shadow, profile, profiles, installed)}</p>
+            ))}
+            <Stack direction="row">
+              {/* 가장 위의 가리는 프로필 자리로 옮긴다. 새 프로필을 저절로 위에 두지 않는다 — 매칭 순서는 사용자가 정한다. */}
+              <Button color="neutral" onClick={() => onMoveUp(shadows[0].index)}>
+                {px().target.moveAbove(profileName(profiles[shadows[0].index]))}
+              </Button>
+            </Stack>
+          </Stack>
+        </Alert>
       )}
       <Group title={px().target.apps}>
         {profile.macos_bundle.map((bundle) => (
-          <div key={bundle} className="row app-row">
-            <Icon name="app" className="app-icon" />
-            <div className="row-label">
-              <span className="row-name">{appLabel(bundle, installed)}</span>
-              <small>{bundle}</small>
-            </div>
+          <Row key={bundle} label={appLabel(bundle, installed)} hint={bundle}>
             <IconButton
               icon="x"
               label={px().target.removeApp(appLabel(bundle, installed))}
               onClick={() => void save("apps", { kind: "remove_app", id, bundle_id: bundle })}
             />
-          </div>
+          </Row>
         ))}
         <Row
-          label={
-            <span className="add-label">
-              <Icon name="plus" />
-              {px().target.addApp}
-            </span>
-          }
+          label={px().target.addApp}
           saved={results.saved("apps")}
           note={results.note("apps")}
           below={
             (profile.windows_exe.length > 0 || profile.android_package.length > 0) && (
               <>
                 {profile.windows_exe.length > 0 && (
-                  <p className="hint">{px().target.windowsExe(profile.windows_exe.join(", "))}</p>
+                  <p className="kit-note">{px().target.windowsExe(profile.windows_exe.join(", "))}</p>
                 )}
                 {profile.android_package.length > 0 && (
-                  <p className="hint">{px().target.androidPackage(profile.android_package.join(", "))}</p>
+                  <p className="kit-note">{px().target.androidPackage(profile.android_package.join(", "))}</p>
                 )}
               </>
             )
           }
         >
           {choices.length > 0 && (
-            <select aria-label={px().target.fromInstalled} value="" onChange={(e) => e.target.value && addApp(e.target.value)}>
+            <NativeSelect
+              aria-label={px().target.fromInstalled}
+              value=""
+              onChange={(e) => e.target.value && addApp(e.target.value)}
+            >
               <option value="">{px().target.installed}</option>
               {choices.map((app) => (
                 <option key={app.bundle_id} value={app.bundle_id}>
                   {app.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           )}
-          <input
-            type="text"
+          <TextInput
             aria-label={px().target.bundle}
             placeholder={px().target.bundlePlaceholder}
             spellCheck={false}
@@ -840,14 +760,13 @@ function TargetTab({
 
       <Group title={px().target.titles} hint={px().target.titlesHint}>
         {profile.window_title.map((p, i) => (
-          <div key={`${i}:${p}`} className="row app-row">
-            <code className="row-label">{p}</code>
+          <Row key={`${i}:${p}`} label={<Code>{p}</Code>}>
             <IconButton
               icon="x"
               label={px().target.removeTitle(i + 1)}
               onClick={() => void save("titles", { kind: "remove_window_title", id, pattern: p })}
             />
-          </div>
+          </Row>
         ))}
         <Row
           label={px().target.addTitle}
@@ -855,8 +774,7 @@ function TargetTab({
           saved={results.saved("titles")}
           note={results.note("titles")}
         >
-          <input
-            type="text"
+          <TextInput
             aria-label={px().target.titleInput}
             placeholder={px().target.titlePlaceholder}
             spellCheck={false}
@@ -888,15 +806,11 @@ function TargetTab({
           note={results.note("hotkey")}
           below={
             profile.hotkey_override && (
-              <div className="row-error tone-text tone-warn">
+              <div className="kit-note tone-warn">
                 {hotkeyOverrideText(profile.hotkey_override, isMac)}{" "}
-                <button
-                  type="button"
-                  className="button-link"
-                  onClick={() => void save("hotkey", { kind: "clear_hotkey_override", id })}
-                >
+                <Button color="neutral" onClick={() => void save("hotkey", { kind: "clear_hotkey_override", id })}>
                   {px().target.clearOverride}
-                </button>
+                </Button>
               </div>
             )
           }
@@ -990,24 +904,27 @@ function DictationTab({
   return (
     <Group title={px().speech.title}>
       <PipelineModeRow profile={profile} save={save} results={results} />
-      <Row
-        label={px().speech.mode}
-        hint={transmission}
-        saved={results.saved("stt_mode")}
-        note={results.note("stt_mode")}
-      >
-        <Split
-          label={px().speech.mode}
-          options={profileSpeechModes().map((m) => ({ value: m.value ?? FOLLOW, label: m.label }))}
+      <Row label={px().speech.mode} hint={transmission} saved={results.saved("stt_mode")} note={results.note("stt_mode")}>
+        <NativeSelect
+          aria-label={px().speech.mode}
           value={speech}
-          onChange={(next) =>
+          onChange={(e) => {
+            const next = e.target.value;
             void save("stt_mode", {
               kind: "set_stt_mode",
               id,
               mode: next === FOLLOW ? null : (next as NonNullable<ReturnType<typeof profileSpeechModes>[number]["value"]>),
-            })
-          }
-        />
+            });
+          }}
+        >
+          {profileSpeechModes()
+            .map((m) => ({ value: m.value ?? FOLLOW, label: m.label }))
+            .map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+        </NativeSelect>
       </Row>
       <ProfileRemoteRow view={view} profile={profile} save={save} results={results} />
       <Row
@@ -1019,11 +936,11 @@ function DictationTab({
         below={
           <>
             {profileModelNeedsDownload(profile.stt) && (
-              <div className="row-error hint">
+              <div className="kit-note">
                 {px().speech.notDownloaded}{" "}
-                <button
-                  type="button"
-                  className="secondary"
+                <Button
+                  size="sm"
+                  color="neutral"
                   onClick={() =>
                     void commands.startProfileModelDownload(id).then((r) => {
                       setDownloadError(r.status === "error" ? commandErrorText(r.error) : null);
@@ -1031,15 +948,15 @@ function DictationTab({
                   }
                 >
                   {px().speech.download}
-                </button>
+                </Button>
               </div>
             )}
-            {download && <div className="row-error hint">{download}</div>}
-            {downloadError && <div className="row-error tone-text tone-error">{downloadError}</div>}
+            {download && <div className="kit-note">{download}</div>}
+            {downloadError && <div className="kit-note tone-error">{downloadError}</div>}
           </>
         }
       >
-        <select
+        <NativeSelect
           aria-label={px().speech.model}
           value={value}
           onChange={(e) => {
@@ -1053,8 +970,10 @@ function DictationTab({
               {m.name}
             </option>
           ))}
-          {value === PROFILE_MODEL_CUSTOM && <option value={PROFILE_MODEL_CUSTOM}>{px().speech.customModel(profile.stt.provider ?? "")}</option>}
-        </select>
+          {value === PROFILE_MODEL_CUSTOM && (
+            <option value={PROFILE_MODEL_CUSTOM}>{px().speech.customModel(profile.stt.provider ?? "")}</option>
+          )}
+        </NativeSelect>
       </Row>
       <Row
         label={px().speech.language}
@@ -1110,7 +1029,7 @@ function ProfileRemoteRow({
         )
       }
     >
-      <select
+      <NativeSelect
         aria-label={px().speech.remote}
         value={value}
         onChange={(e) =>
@@ -1124,7 +1043,7 @@ function ProfileRemoteRow({
           </option>
         ))}
         {value !== FOLLOW && !listed && <option value={value}>{value}</option>}
-      </select>
+      </NativeSelect>
     </Row>
   );
 }
@@ -1160,14 +1079,14 @@ function CleanupTab({
         below={
           <>
             {lowMemoryWarning(effective, below, localOnThisDevice(view.llm)) && (
-              <div className="row-error tone-text tone-warn">{lowMemoryText()}</div>
+              <div className="kit-note tone-warn">{lowMemoryText()}</div>
             )}
-            {localText && <div className="row-error hint">{localText}</div>}
-            {apiTransmissionNotice(effective) && <div className="row-error hint">{apiTransmissionText()}</div>}
+            {localText && <div className="kit-note">{localText}</div>}
+            {apiTransmissionNotice(effective) && <div className="kit-note">{apiTransmissionText()}</div>}
           </>
         }
       >
-        <select
+        <NativeSelect
           aria-label={px().cleanup.methodLabel}
           value={profile.llm_method ?? PROFILE_MODEL_CUSTOM}
           onChange={(e) => {
@@ -1183,7 +1102,7 @@ function CleanupTab({
           {profile.llm_method == null && (
             <option value={PROFILE_MODEL_CUSTOM}>{profileLlmMethodLabel(null, profile.llm_chain)}</option>
           )}
-        </select>
+        </NativeSelect>
       </Row>
       <Row
         label={px().cleanup.style}
@@ -1195,13 +1114,17 @@ function CleanupTab({
           field: px().cleanup.style,
         }}
       >
-        <select aria-label={px().cleanup.style} value={style} onChange={(e) => void save("style", { kind: "set_style", id, style: e.target.value })}>
+        <NativeSelect
+          aria-label={px().cleanup.style}
+          value={style}
+          onChange={(e) => void save("style", { kind: "set_style", id, style: e.target.value })}
+        >
           {styles.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </Row>
       <InstructionsRow profile={profile} save={save} results={results} />
       <Row
@@ -1242,18 +1165,19 @@ function InstructionsRow({ profile, save, results }: { profile: ProfileView; sav
       saved={results.saved("instructions")}
       note={results.note("instructions")}
       below={
-        <textarea
-          className="row-textarea"
-          aria-label={px().cleanup.instructions}
-          rows={3}
-          value={draft}
-          placeholder={px().cleanup.instructionsPlaceholder}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
-            const text = profileTextCommit(draft, profile.instructions);
-            if (text != null) void save("instructions", { kind: "set_instructions", id: profile.id, text });
-          }}
-        />
+        <div className="kit-below">
+          <Textarea
+            aria-label={px().cleanup.instructions}
+            rows={3}
+            value={draft}
+            placeholder={px().cleanup.instructionsPlaceholder}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+              const text = profileTextCommit(draft, profile.instructions);
+              if (text != null) void save("instructions", { kind: "set_instructions", id: profile.id, text });
+            }}
+          />
+        </div>
       }
     />
   );
@@ -1268,7 +1192,14 @@ function choices(table: Record<string, string>): { value: string; label: string 
 
 function OutputTab({ profile, save, results }: { profile: ProfileView; save: Save; results: RowResults }) {
   const id = profile.id;
-  const split = (field: string, label: string, options: { value: string; label: string }[], value: string, edit: (v: string) => ProfileEdit, hint?: ReactNode) => (
+  const split = (
+    field: string,
+    label: string,
+    options: { value: string; label: string }[],
+    value: string,
+    edit: (v: string) => ProfileEdit,
+    hint?: ReactNode,
+  ) => (
     <Row label={label} hint={hint} saved={results.saved(field)} note={results.note(field)}>
       <Split label={label} options={options} value={value} onChange={(v) => void save(field, edit(v))} />
     </Row>
@@ -1316,7 +1247,11 @@ function OutputTab({ profile, save, results }: { profile: ProfileView; save: Sav
           }}
         />
       </Row>
-      {split("restore", px().output.restore, choices(px().output.restores), profile.restore, (value) => ({ kind: "set_restore", id, value }))}
+      {split("restore", px().output.restore, choices(px().output.restores), profile.restore, (value) => ({
+        kind: "set_restore",
+        id,
+        value,
+      }))}
     </Group>
   );
 }
@@ -1336,7 +1271,6 @@ function CreateDialog({
   onClose: () => void;
   onCreate: (edit: ProfileEdit) => Promise<SaveResult>;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [id, setId] = useState("");
   const [idTouched, setIdTouched] = useState(false);
@@ -1346,24 +1280,17 @@ function CreateDialog({
   // 상태는 다음 그리기까지 바뀌지 않아 연달아 온 제출을 못 막으므로 막기는 ref 로, 단추 모양은 상태로 한다.
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
-  const nameError = useId();
-  const idError = useId();
+  const form = useId();
   const copyFrom = state?.copyFrom ?? null;
   useEffect(() => {
-    const el = dialog.current;
-    if (!el) return;
-    if (state && !el.open) {
-      setName(copyFrom ? copyName(copyFrom) : "");
-      setId("");
-      setIdTouched(false);
-      setDetails(false);
-      setErrors(null);
-      setPending(false);
-      sending.current = false;
-      el.showModal();
-    } else if (!state && el.open) {
-      el.close();
-    }
+    if (!state) return;
+    setName(copyFrom ? copyName(copyFrom) : "");
+    setId("");
+    setIdTouched(false);
+    setDetails(false);
+    setErrors(null);
+    setPending(false);
+    sending.current = false;
   }, [state, copyFrom]);
   // 「자세히」의 `id` 미리보기: 사용자가 고치기 전까지 이름을 따라간다. 늦게 온 답은 버린다.
   useEffect(() => {
@@ -1380,9 +1307,25 @@ function CreateDialog({
     };
   }, [state, name, idTouched]);
   return (
-    <dialog ref={dialog} className="small-dialog" aria-labelledby="profile-dialog-title" onClose={onClose}>
+    <Dialog
+      isOpen={state != null}
+      onOpenChange={(on) => !on && onClose()}
+      title={copyFrom ? px().dialog.copyTitle(profileName(copyFrom)) : px().dialog.newTitle}
+      size="sm"
+      showCloseButton={false}
+      footer={
+        <>
+          <Button color="neutral" onClick={onClose}>
+            {px().dialog.cancel}
+          </Button>
+          <Button type="submit" form={form} loading={pending}>
+            {copyFrom ? px().dialog.copy : px().dialog.create}
+          </Button>
+        </>
+      }
+    >
       <form
-        method="dialog"
+        id={form}
         onSubmit={(e) => {
           e.preventDefault();
           if (sending.current) return;
@@ -1402,59 +1345,33 @@ function CreateDialog({
           });
         }}
       >
-        <h2 id="profile-dialog-title">{copyFrom ? px().dialog.copyTitle(profileName(copyFrom)) : px().dialog.newTitle}</h2>
-        <label className="dialog-field">
-          <span>{px().dialog.name}</span>
-          <input
-            type="text"
-            autoFocus
-            value={name}
-            aria-invalid={errors?.name ? true : undefined}
-            aria-describedby={errors?.name ? nameError : undefined}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        {errors?.name && (
-          <p id={nameError} className="row-error tone-text tone-error" role="alert">
-            {errors.name}
-          </p>
-        )}
-        {copyFrom && <p className="hint">{px().dialog.copyHint}</p>}
-        <details open={details} onToggle={(e) => setDetails(e.currentTarget.open)}>
-          <summary>{px().dialog.details}</summary>
-          <label className="dialog-field">
-            <span>id</span>
-            <input
-              type="text"
-              spellCheck={false}
-              value={id}
-              aria-invalid={errors?.id ? true : undefined}
-              aria-describedby={errors?.id ? idError : undefined}
-              onChange={(e) => {
-                setId(e.target.value);
-                setIdTouched(true);
-              }}
-            />
-          </label>
-          {errors?.id && (
-            <p id={idError} className="row-error tone-text tone-error" role="alert">
-              {errors.id}
-            </p>
+        <Stack gap="sm">
+          <Field
+            label={px().dialog.name}
+            description={copyFrom ? px().dialog.copyHint : undefined}
+            isInvalid={!!errors?.name}
+            errorMessage={errors?.name}
+          >
+            <TextInput autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <details open={details} onToggle={(e) => setDetails(e.currentTarget.open)}>
+            <summary>{px().dialog.details}</summary>
+            <Field label="id" description={px().dialog.idHint} isInvalid={!!errors?.id} errorMessage={errors?.id}>
+              <TextInput
+                spellCheck={false}
+                value={id}
+                onChange={(e) => {
+                  setId(e.target.value);
+                  setIdTouched(true);
+                }}
+              />
+            </Field>
+          </details>
+          {errors && errors.other.length > 0 && (
+            <RowNoteView note={{ text: px().dialog.notSaved, tone: "error", details: errors.other }} />
           )}
-          <p className="hint">{px().dialog.idHint}</p>
-        </details>
-        {errors && errors.other.length > 0 && (
-          <RowNoteView note={{ text: px().dialog.notSaved, tone: "error", details: errors.other }} />
-        )}
-        <div className="actions dialog-actions">
-          <button type="button" className="secondary" onClick={onClose}>
-            {px().dialog.cancel}
-          </button>
-          <button type="submit" disabled={pending} aria-busy={pending || undefined}>
-            {copyFrom ? px().dialog.copy : px().dialog.create}
-          </button>
-        </div>
+        </Stack>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

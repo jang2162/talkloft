@@ -10,7 +10,7 @@
 <p align="center">말하면 다듬어진 글이 커서 자리에 들어갑니다. 어디서 처리할지는 직접 고릅니다: 내 기기, 내 서버, 또는 내 API 키.</p>
 
 <p align="center">
-  <img src="docs/manual/images/ko/preview-panel.png" width="700" alt="정리된 한국어 문장 네 개와 첫 문장에서 고친 낱말 하나를 표시한 미리보기 패널, 아래에 입력·고치기 키">
+  <img src="docs/manual/images/ko/preview-panel.png" width="700" alt="정리된 한국어 문장 네 개가 편집기에 있는 미리보기 패널, 위에 프로필 키, 아래에 전체 내용 수정 버튼과 입력·실행 취소 키">
 </p>
 
 ## 소개

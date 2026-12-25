@@ -9,7 +9,7 @@
 <p align="center">Speak, and polished text lands at your cursor. You choose where it runs: your device, your server, or your own API keys.</p>
 
 <p align="center">
-  <img src="docs/manual/images/preview-panel.png" width="700" alt="The preview panel with four cleaned-up Korean sentences, one corrected word highlighted in the first, and the Insert and Edit keys below">
+  <img src="docs/manual/images/preview-panel.png" width="700" alt="The preview panel with four cleaned-up Korean sentences in an editor, profile keys at the top, and the Edit all button and the Insert and Undo keys below">
 </p>
 
 ## Overview

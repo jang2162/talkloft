@@ -105,8 +105,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: scripts/check-pack-revisions.sh --range "$BEFORE" "$AFTER"
-      # 서버 이미지(D-91)가 빌드되는지 본다. 올리지는 않는다. 서버는 Linux 컨테이너로 도는 것이라 시험도 이 잡에서 함께 돈다.
-      - run: docker build -f apps/server/Dockerfile -t talkloft-server .
+      # 서버 이미지(D-91)를 Dockerfile 그대로 amd64 로 빌드해 띄운다. 올리지는 않는다. 서버는 Linux 컨테이너로 도는 것이라 시험도
+      # 이 잡에서 함께 돈다.
+      - run: scripts/check-server-image.sh
 
   # talkloft-ffi 의 생성 Kotlin 바인딩이 Rust 겉면과 같은지, 내용이 평범한 String 으로 새지 않는지 보고, 그 바인딩으로
   # 호스트 라이브러리를 JVM 에서 부른다(D-72 사용자 결정 5, ffi.md 「시험」). 바인딩이 다르면

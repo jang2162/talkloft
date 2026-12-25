@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { Badge, Button, Dialog, Radio, RadioGroup, TextInput } from "@develma/ui";
+import { useEffect, useState } from "react";
 import {
   commands,
   type FieldError,
@@ -30,6 +31,7 @@ import {
   savedGroups,
   warningText,
 } from "./playgroundSaveLogic";
+import { Callout, Check, Group, Hint, Row, Rows, ToneText } from "./uikit";
 
 // 「프로필로 저장」 창(D-69, playground.md 「프로필로 저장」, 시안 「2. 프로필로 저장」). 판단은 `playgroundSaveLogic.ts`.
 // 플레이그라운드에서 설정 DB 에 쓰는 것은 이 창의 저장 단추(`playgroundSave`)뿐이다. 저장 전 확인은 사람이 누를 때만 돈다
@@ -56,7 +58,6 @@ export function SaveDialogView({
   onClose: () => void;
   onSaved: (profileId: string, name: string, warnings: string[]) => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [d, setD] = useState<SaveDialog>(() => openDialog(start));
   const [plan, setPlan] = useState<PlaygroundSaveCheckPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -69,15 +70,11 @@ export function SaveDialogView({
   const [idRefresh, setIdRefresh] = useState(0);
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open && !el.open) {
-      setD(openDialog(start));
-      setDone(null);
-      setError(null);
-      setAskCalls(false);
-      el.showModal();
-    } else if (!open && el.open) el.close();
+    if (!open) return;
+    setD(openDialog(start));
+    setDone(null);
+    setError(null);
+    setAskCalls(false);
     // 열 때만 처음 값으로 둔다.
   }, [open]);
 
@@ -173,167 +170,162 @@ export function SaveDialogView({
   const choose = (mode: SaveDialog["mode"]) => setD((x) => ({ ...x, mode }));
 
   return (
-    <dialog ref={ref} className="pg-save" aria-labelledby="pg-save-title" onClose={onClose}>
-      <h2 id="pg-save-title">{sv().title}</h2>
-      <p className="hint pg-save-sub">
-        {sv().sub(startName, counterText(experimentCounts(changedFields(startExp, now))))}
-      </p>
-      {/* 네이티브 라디오: 화살표로 옮기며 고르고, 고른 것만 Tab 순서에 든다. 고르기는 저장이 아니라 화살표로 골라도 된다. */}
-      <div className="pg-save-choice" role="radiogroup" aria-label={sv().mode}>
-        <label className={d.mode === "new" ? "checked" : undefined}>
-          <input type="radio" name="pg-save-mode" className="visually-hidden" checked={d.mode === "new"} onChange={() => choose("new")} />
-          <strong>{sv().newTitle}</strong>
-          <small>{start.profile_id ? sv().newFrom(startName) : sv().newFromNone}</small>
-        </label>
-        <label className={[d.mode === "overwrite" && "checked", !canOverwrite(start.profile_id) && "disabled"].filter(Boolean).join(" ") || undefined}>
-          <input
-            type="radio"
-            name="pg-save-mode"
-            className="visually-hidden"
-            checked={d.mode === "overwrite"}
-            disabled={!canOverwrite(start.profile_id)}
-            onChange={() => choose("overwrite")}
-          />
-          <strong>{canOverwrite(start.profile_id) ? sv().overwriteTitle(startName) : sv().overwrite}</strong>
-          <small>{canOverwrite(start.profile_id) ? sv().overwriteHint(startName) : sv().overwriteNone}</small>
-        </label>
-      </div>
+    <Dialog
+      isOpen={open}
+      onOpenChange={(next) => !next && onClose()}
+      title={sv().title}
+      size="lg"
+      footer={
+        <>
+          <Button color="neutral" onClick={onClose}>
+            {t().playground.cancel}
+          </Button>
+          <Button disabled={blocked} onClick={save}>
+            {saving ? sv().saving : d.mode === "new" ? sv().createNew : sv().overwriteTitle(startName)}
+          </Button>
+        </>
+      }
+    >
+      <div className="pg-save">
+        <Hint>{sv().sub(startName, counterText(experimentCounts(changedFields(startExp, now))))}</Hint>
+        <RadioGroup aria-label={sv().mode} value={d.mode} onChange={(mode) => choose(mode as SaveDialog["mode"])}>
+          <Radio value="new">
+            {sv().newTitle}
+            <span className="kit-hint kit-sub">{start.profile_id ? sv().newFrom(startName) : sv().newFromNone}</span>
+          </Radio>
+          <Radio value="overwrite" isDisabled={!canOverwrite(start.profile_id)}>
+            {canOverwrite(start.profile_id) ? sv().overwriteTitle(startName) : sv().overwrite}
+            <span className="kit-hint kit-sub">
+              {canOverwrite(start.profile_id) ? sv().overwriteHint(startName) : sv().overwriteNone}
+            </span>
+          </Radio>
+        </RadioGroup>
 
-      {d.mode === "new" && (
-        <div className="group pg-save-group">
-          <label className="pg-save-item">
-            <span>{sv().name}</span>
-            <input type="text" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
-          </label>
-          <div className="pg-save-item">
-            <span>ID</span>
-            <span className="hint">{d.name.trim() === "" ? sv().idEmpty : (d.id ?? sv().idMaking)}</span>
-          </div>
-          <div className="pg-save-item">
-            <span>{sv().targets}</span>
-            <span className="hint">{sv().targetsHint}</span>
-          </div>
-        </div>
-      )}
-
-      <h3 className="pg-save-sec">{sv().profileSection}</h3>
-      <div className="group pg-save-group">
-        {diff.length === 0 ? (
-          <p className="pg-save-item hint">
-            {d.mode === "new" ? sv().noProfileChangeNew(startName) : sv().noProfileChange}
-          </p>
-        ) : (
-          diff.map((line) => (
-            <div key={line.key} className="pg-save-item pg-save-diff">
-              <span className="pg-save-key">{line.label}</span>
-              <span>
-                <del className="preview-del">{line.before}</del> → <ins className="preview-ins">{line.after}</ins>
-              </span>
-            </div>
-          ))
+        {d.mode === "new" && (
+          <Rows>
+            <Row label={<label htmlFor="pg-save-name">{sv().name}</label>}>
+              <TextInput id="pg-save-name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
+            </Row>
+            <Row label="ID">
+              <span className="kit-hint">{d.name.trim() === "" ? sv().idEmpty : (d.id ?? sv().idMaking)}</span>
+            </Row>
+            <Row label={sv().targets}>
+              <span className="kit-hint">{sv().targetsHint}</span>
+            </Row>
+          </Rows>
         )}
-      </div>
 
-      <h3 className="pg-save-sec">{sv().commonSection}</h3>
-      <div className="group pg-save-group">
-        <label className="pg-save-item pg-save-check">
-          <span>
-            <b>
-              {sv().includeCommon} <span className="pg-scope common">{t().playground.scope.common}</span>
-            </b>
-            <small>
-              {common.length === 0 ? sv().noCommonChange : common.join(" · ")}
-              {common.length > 0 && sv().commonOutside(startName)}
-            </small>
-          </span>
-          <input
-            type="checkbox"
+        <Group title={sv().profileSection}>
+          {diff.length === 0 ? (
+            <p className="kit-hint pg-empty">{d.mode === "new" ? sv().noProfileChangeNew(startName) : sv().noProfileChange}</p>
+          ) : (
+            diff.map((line) => (
+              <Row key={line.key} label={line.label}>
+                <span className="pg-save-diff">
+                  <del className="preview-del">{line.before}</del> → <ins className="preview-ins">{line.after}</ins>
+                </span>
+              </Row>
+            ))
+          )}
+        </Group>
+
+        <Group title={sv().commonSection} bare>
+          <Check
             checked={d.includeCommon}
             disabled={common.length === 0}
-            onChange={(e) => setD({ ...d, includeCommon: e.target.checked })}
-          />
-        </label>
-        <p className="pg-save-item hint">
-          {sv().deviceUnsaved}
-          {groups.unsaved.includes("context") && sv().contextUnsaved}
-        </p>
-      </div>
+            onChange={(includeCommon) => setD({ ...d, includeCommon })}
+            hint={
+              <>
+                {common.length === 0 ? sv().noCommonChange : common.join(" · ")}
+                {common.length > 0 && sv().commonOutside(startName)}
+              </>
+            }
+          >
+            {sv().includeCommon} <Badge color="warn">{t().playground.scope.common}</Badge>
+          </Check>
+          <Hint>
+            {sv().deviceUnsaved}
+            {groups.unsaved.includes("context") && sv().contextUnsaved}
+          </Hint>
+        </Group>
 
-      <h3 className="pg-save-sec">{sv().checkSection}</h3>
-      <div className="group pg-save-group">
-        <label className="pg-save-item pg-save-check">
-          <span>
-            <b>{sv().checkTitle}</b>
-            <small>{d.check ? checkPlanText(plan, planError) : sv().noCheck}</small>
-          </span>
-          <input type="checkbox" checked={d.check} onChange={(e) => setD({ ...d, check: e.target.checked })} />
-        </label>
-        {d.check && planError && (
-          <div className="pg-save-item pg-save-result" role="alert">
-            <span className="tone-text tone-error">{sv().planFailed}</span>
-            <button type="button" className="secondary" onClick={() => setPlanRetry((n) => n + 1)}>
-              {sv().retry}
-            </button>
-          </div>
-        )}
-        {d.check && plan && plan.traces > 0 && (
-          <div className="pg-save-item pg-save-result">
-            {shown ? (
-              <div className={state === "stale" ? "pg-save-chips stale" : "pg-save-chips"}>
-                {checkChips(shown).map((c) => (
-                  <span key={c.text} className={`chip tone-${c.tone}`}>
-                    {c.text}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <span className="hint">{running ? t().playground.running : sv().mustCheck}</span>
-            )}
-            <button type="button" className="secondary" disabled={running || saving} onClick={() => runCheck(false)}>
-              {running ? t().playground.running : shown ? sv().recheck : sv().runCheck}
-            </button>
-          </div>
-        )}
-        {askCalls && plan && (
-          <div className="pg-save-item callout tone-warn" role="alert">
-            {sv().manyCalls(plan.estimate.llm_calls, plan.estimate.limit)}
-            <button type="button" onClick={() => runCheck(true)}>
-              {t().playground.runAnyway}
-            </button>
-          </div>
-        )}
-        {state === "stale" && (
-          <p className="pg-save-item tone-text tone-warn" role="status">
-            {sv().staleCheck}
-          </p>
-        )}
-        {shown && state === "fresh" && warningText(shown) && (
-          <p className="pg-save-item tone-text tone-warn">{sv().warnedSave(warningText(shown) ?? "")}</p>
-        )}
-      </div>
+        <Group title={sv().checkSection} bare>
+          <Check
+            checked={d.check}
+            onChange={(check) => setD({ ...d, check })}
+            hint={d.check ? checkPlanText(plan, planError) : sv().noCheck}
+          >
+            {sv().checkTitle}
+          </Check>
+          {d.check && planError && (
+            <Callout
+              tone="error"
+              live
+              action={
+                <Button size="sm" color="neutral" onClick={() => setPlanRetry((n) => n + 1)}>
+                  {sv().retry}
+                </Button>
+              }
+            >
+              {sv().planFailed}
+            </Callout>
+          )}
+          {d.check && plan && plan.traces > 0 && (
+            <div className="pg-save-result">
+              {shown ? (
+                <div className={state === "stale" ? "pg-save-chips stale" : "pg-save-chips"}>
+                  {checkChips(shown).map((c) => (
+                    <Badge
+                      key={c.text}
+                      color={state === "stale" || c.tone === "muted" ? "default" : c.tone === "ok" ? "success" : "warn"}
+                    >
+                      {c.text}
+                    </Badge>
+                  ))}
+                </div>
+              ) : (
+                <span className="kit-hint">{running ? t().playground.running : sv().mustCheck}</span>
+              )}
+              <Button size="sm" color="neutral" disabled={running || saving} onClick={() => runCheck(false)}>
+                {running ? t().playground.running : shown ? sv().recheck : sv().runCheck}
+              </Button>
+            </div>
+          )}
+          {askCalls && plan && (
+            <Callout
+              tone="warn"
+              live
+              action={
+                <Button size="sm" onClick={() => runCheck(true)}>
+                  {t().playground.runAnyway}
+                </Button>
+              }
+            >
+              {sv().manyCalls(plan.estimate.llm_calls, plan.estimate.limit)}
+            </Callout>
+          )}
+          {state === "stale" && (
+            <ToneText tone="warn" live>
+              {sv().staleCheck}
+            </ToneText>
+          )}
+          {shown && state === "fresh" && warningText(shown) && (
+            <ToneText tone="warn">{sv().warnedSave(warningText(shown) ?? "")}</ToneText>
+          )}
+        </Group>
 
-      <p className="hint pg-save-foot">
-        {sv().foot}
-      </p>
-      {error && (
-        <div className="callout tone-error" role="alert">
-          {error.text}
-          {error.fields.length > 0 && <pre>{error.fields.map((f) => `${f.part} ${f.path}: ${fieldErrorMessage(f)}`).join("\n")}</pre>}
-        </div>
-      )}
-      {nothing && (
-        <p className="hint pg-save-foot" role="status">
-          {sv().nothing}
-        </p>
-      )}
-      <div className="actions dialog-actions">
-        <button type="button" className="secondary" onClick={onClose}>
-          {t().playground.cancel}
-        </button>
-        <button type="button" disabled={blocked} onClick={save}>
-          {saving ? sv().saving : d.mode === "new" ? sv().createNew : sv().overwriteTitle(startName)}
-        </button>
+        <Hint>{sv().foot}</Hint>
+        {error && (
+          <Callout tone="error" live details={error.fields.map((f) => `${f.part} ${f.path}: ${fieldErrorMessage(f)}`)}>
+            {error.text}
+          </Callout>
+        )}
+        {nothing && (
+          <ToneText tone="info" live>
+            {sv().nothing}
+          </ToneText>
+        )}
       </div>
-    </dialog>
+    </Dialog>
   );
 }

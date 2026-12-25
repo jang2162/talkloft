@@ -1,3 +1,4 @@
+import { Badge as Tag, Button, CodeBlock, ConfirmDialog, NativeSelect, Textarea, TextInput } from "@develma/ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -13,7 +14,7 @@ import {
   type ProfileLlmMethod,
   type SpeechMode,
 } from "../bindings";
-import { commandErrorText } from "../format";
+import { commandErrorText, type Tone } from "../format";
 import { formatDateTime, formatNumber, lookup, t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import type { DiffPart } from "../wordDiff";
@@ -60,7 +61,7 @@ import { SaveDialogView } from "./PlaygroundSave";
 import { profileLanguages, profileLlmMethods, speechModes } from "./screen";
 import type { Labels } from "./playgroundSaveLogic";
 import { Icon } from "../Icon";
-import { IconButton, Split } from "./ui";
+import { Badge, Callout, Header, IconButton, Loading, Split } from "./uikit";
 
 // 설정 창 「플레이그라운드」(D-69, playground.md 「데스크톱 화면」, 시안 2026-11-23-playground-mockup.html 「1.」). 판단은
 // `playgroundLogic.ts`. 실험 값은 설정 DB 에 쓰지 않는다 — 이 화면에는 저장 체크 표시·「바뀜」 점이 없고, 시작 프로필과 다른
@@ -422,7 +423,7 @@ export function Playground() {
     return (
       <>
         <PageHead />
-        <p className="callout tone-error">{loadError}</p>
+        <Callout tone="error">{loadError}</Callout>
       </>
     );
   }
@@ -430,7 +431,7 @@ export function Playground() {
     return (
       <>
         <PageHead />
-        <p className="hint">{pg().loading}</p>
+        <Loading label={pg().loading} />
       </>
     );
   }
@@ -450,7 +451,7 @@ export function Playground() {
       <PageHead>
         <label className="pg-start">
           {pg().startProfile}
-          <select
+          <NativeSelect
             value={startExp.profileId ?? ""}
             onChange={(e) => chooseProfile(e.target.value === "" ? null : e.target.value)}
           >
@@ -460,53 +461,51 @@ export function Playground() {
               </option>
             ))}
             <option value="">{pg().noProfile}</option>
-          </select>
+          </NativeSelect>
         </label>
-        <button type="button" disabled={!hasExperiment || busy} onClick={() => setSaveOpen(true)}>
+        <Button disabled={!hasExperiment || busy} onClick={() => setSaveOpen(true)}>
           {pg().saveAs}
-        </button>
+        </Button>
       </PageHead>
       {saved && (
-        <div className="callout tone-ok" role="status">
+        <Callout tone={saved.warnings.length > 0 ? "warn" : "ok"} live details={saved.warnings}>
           {pg().savedNotice(saved.name)}
-          {saved.warnings.length > 0 && <pre className="tone-text tone-warn">{saved.warnings.join("\n")}</pre>}
-        </div>
+        </Callout>
       )}
 
       <div className="pg-bar">
-        <span className="chip tone-accent">{counterText(experimentCounts(changed))}</span>
-        <span className="hint">{pg().changedHint}</span>
-        <button type="button" className="ghost" disabled={!hasExperiment} onClick={() => setNow(resetAll(startExp))}>
+        <Tag color="primary">{counterText(experimentCounts(changed))}</Tag>
+        <span className="kit-hint">{pg().changedHint}</span>
+        <Button buttonStyle="plain" color="neutral" disabled={!hasExperiment} onClick={() => setNow(resetAll(startExp))}>
           {pg().resetAll}
-        </button>
+        </Button>
         <span className="pg-spacer" />
-        <span className="hint" aria-live="polite">
+        <span className="kit-hint" aria-live="polite">
           {inputs ? callText(estimate) : ""}
         </span>
-        <button
-          type="button"
-          className="secondary"
+        <Button
+          color="neutral"
           disabled={!inputs || !estimate || busy || recording != null}
           onClick={() => run(false)}
         >
           {busy ? pg().running : !ran ? pg().run : dirty == null ? pg().nothingToRerun : pg().rerunChanged}
-        </button>
+        </Button>
         {/* 시안 「1.」의 주 단추. 행동 단추라 상태는 이름(「끝내고 돌리기」)이 들고, 걸린 시간은 이름 밖 글자다. */}
-        <button
-          type="button"
-          className={recording ? "pg-record pg-recording" : "pg-record"}
+        <Button
+          className="pg-record"
+          color={recording ? "danger" : "primary"}
           disabled={busy && !recording}
           onClick={() => void (recording ? finishRecording(recording.id) : startRecording())}
         >
           <Icon name="record" />
           {recordButtonText(recording != null)}
           {recording && <span aria-hidden="true"> · {recordElapsedText(recElapsed)}</span>}
-        </button>
+        </Button>
       </div>
       {runError && (
-        <p className="callout tone-error" role="alert">
+        <Callout tone="error" live>
           {runError}
-        </p>
+        </Callout>
       )}
 
       <section className="pg-canvas" aria-label={pg().canvas}>
@@ -516,6 +515,7 @@ export function Playground() {
               <div className="pg-col">
                 <Split
                   label={pg().input.source}
+                  size="sm"
                   value={sourceKind}
                   options={sourceOptions(recording != null)}
                   onChange={(v) => chooseKind(v)}
@@ -527,13 +527,13 @@ export function Playground() {
                 ) : (
                   <label className="pg-col">
                     <span>{pg().input.utterance}</span>
-                    <select value={traceId ?? ""} onChange={(e) => setTraceId(e.target.value)}>
+                    <NativeSelect size="sm" value={traceId ?? ""} onChange={(e) => setTraceId(e.target.value)}>
                       {(utterances ?? []).map((u) => (
                         <option key={u.id} value={u.id}>
                           {utteranceLabel(u)}
                         </option>
                       ))}
-                    </select>
+                    </NativeSelect>
                   </label>
                 )
               ) : sourceKind === "recording" ? (
@@ -545,27 +545,27 @@ export function Playground() {
               ) : (
                 <label className="pg-col">
                   <span>{pg().input.text}</span>
-                  <textarea rows={3} value={text} placeholder={pg().input.textPlaceholder} onChange={(e) => setText(e.target.value)} />
+                  <Textarea size="sm" rows={3} value={text} placeholder={pg().input.textPlaceholder} onChange={(e) => setText(e.target.value)} />
                 </label>
               )}
               <FieldRow label={pg().fields.context} changed={isChanged("context")} onReset={() => reset("context")}>
                 {sourceKind === "trace" ? (
-                  <select
+                  <NativeSelect size="sm"
                     value={now.context === RECORDED ? RECORDED : ""}
                     onChange={(e) => setNow({ ...now, context: e.target.value === RECORDED ? RECORDED : null })}
                   >
                     <option value={RECORDED}>{pg().input.contextRecorded}</option>
                     <option value="">{pg().input.contextOff}</option>
-                  </select>
+                  </NativeSelect>
                 ) : (
-                  <select value={now.context ?? ""} onChange={(e) => setNow({ ...now, context: e.target.value || null })}>
+                  <NativeSelect size="sm" value={now.context ?? ""} onChange={(e) => setNow({ ...now, context: e.target.value || null })}>
                     <option value="">{pg().input.contextNone}</option>
                     {(utterances ?? []).map((u) => (
                       <option key={u.id} value={u.id}>
                         {utteranceLabel(u)}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 )}
               </FieldRow>
             </Rows>
@@ -607,7 +607,7 @@ export function Playground() {
           <Node stage={2} stale={stale(2)} count={stageCount(2)} time={ms(result?.stt?.elapsed_ms)}>
             <Rows dimmed={sttDimmed}>
               <FieldRow label={pg().stt.mode} changed={isChanged("stt_mode")} onReset={() => reset("stt_mode")}>
-                <select
+                <NativeSelect size="sm"
                   value={now.fields.stt_mode ?? ""}
                   onChange={(e) => set({ stt_mode: e.target.value === "" ? null : (e.target.value as SpeechMode) })}
                 >
@@ -617,20 +617,20 @@ export function Playground() {
                       {m.label}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </FieldRow>
               <FieldRow label={pg().fields.stt_provider} changed={isChanged("stt_provider")} onReset={() => reset("stt_provider")}>
-                <select value={now.fields.stt_provider ?? ""} onChange={(e) => set({ stt_provider: e.target.value || null })}>
+                <NativeSelect size="sm" value={now.fields.stt_provider ?? ""} onChange={(e) => set({ stt_provider: e.target.value || null })}>
                   <option value="">{pg().stt.followModel(providerLabel(start, start.stt_default))}</option>
                   {start.stt_providers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </FieldRow>
               <FieldRow label={pg().fields.language} changed={isChanged("language")} onReset={() => reset("language")}>
-                <select
+                <NativeSelect size="sm"
                   value={languageValue(now.fields)}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -648,7 +648,7 @@ export function Playground() {
                   {!profileLanguages().some((l) => l.value === languageValue(now.fields)) && (
                     <option value={languageValue(now.fields)}>{languageValue(now.fields)}</option>
                   )}
-                </select>
+                </NativeSelect>
               </FieldRow>
               <FieldRow
                 label={pg().fields.weak_dbfs}
@@ -660,7 +660,8 @@ export function Playground() {
                 }}
               >
                 <span className="pg-number">
-                  <input
+                  <TextInput
+                    size="sm"
                     type="number"
                     step={1}
                     max={0}
@@ -691,7 +692,7 @@ export function Playground() {
               </p>
             )}
             <Out label={pg().stt.out} stale={stale(2)}>
-              {sttText != null ? <span>{sttText}</span> : <span className="hint">{source?.kind === "text" ? pg().stt.skipped : pg().notRun}</span>}
+              {sttText != null ? <span>{sttText}</span> : <span className="kit-hint">{source?.kind === "text" ? pg().stt.skipped : pg().notRun}</span>}
               {result?.stt && result.stt.status !== "complete" && (
                 <small className="tone-text tone-warn">{result.stt.status === "cancelled" ? pg().stt.cancelled : pg().stt.failed(result.stt.status)}</small>
               )}
@@ -702,7 +703,7 @@ export function Playground() {
           <Node stage={3} stale={stale(3)} count={stageCount(3)} scope={pg().scope.common} time={result?.replace ? `${(result.replace.elapsed_ms ?? 0).toFixed(1)} ms` : null}>
             <Rows>
               <FieldRow label={pg().replace.rules}>
-                <span className="hint">
+                <span className="kit-hint">
                   {pg().replace.ruleCount(start.dictionary_rules)}
                   {result?.replace ? pg().replace.hits(result.replace.hits.length) : ""}
                 </span>
@@ -719,16 +720,16 @@ export function Playground() {
               <div className={isChanged("replacements") ? "pg-col pg-changed" : "pg-col"}>
                 {now.common.replacements_add.map((r, i) => (
                   <div className="pg-rule" key={i}>
-                    <input
-                      type="text"
+                    <TextInput
+                      size="sm"
                       aria-label={pg().replace.match(i + 1)}
                       placeholder={pg().replace.matchPlaceholder}
                       value={r.pattern}
                       onChange={(e) => setNow(updateRule(now, i, { pattern: e.target.value }))}
                     />
                     →
-                    <input
-                      type="text"
+                    <TextInput
+                      size="sm"
                       aria-label={pg().replace.to(i + 1)}
                       placeholder={pg().replace.toPlaceholder}
                       value={r.to}
@@ -738,15 +739,16 @@ export function Playground() {
                   </div>
                 ))}
                 <span className="pg-inline">
-                  <button
-                    type="button"
-                    className="ghost"
+                  <Button
+                    size="sm"
+                    buttonStyle="plain"
+                    color="neutral"
                     onClick={() =>
                       setNow({ ...now, common: { ...now.common, replacements_add: [...now.common.replacements_add, { pattern: "", to: "" }] } })
                     }
                   >
                     {pg().replace.add}
-                  </button>
+                  </Button>
                   {isChanged("replacements") && (
                     <IconButton icon="reset" label={resetLabel(pg().fields.replacements)} onClick={() => reset("replacements")} />
                   )}
@@ -757,7 +759,7 @@ export function Playground() {
               {result?.replace ? (
                 <DiffText parts={stageDiff(sttText ?? (source?.kind === "text" ? source.text : null), result.replace.text)} />
               ) : (
-                <span className="hint">{result ? pg().replace.notReplaced : pg().notRun}</span>
+                <span className="kit-hint">{result ? pg().replace.notReplaced : pg().notRun}</span>
               )}
             </Out>
           </Node>
@@ -766,7 +768,7 @@ export function Playground() {
           <Node stage={4} stale={stale(4)} count={stageCount(4)} time={ms(result?.llm.elapsed_ms)} wide>
             <Rows>
               <FieldRow label={pg().fields.llm_method} changed={isChanged("llm_method")} onReset={() => reset("llm_method")}>
-                <select
+                <NativeSelect size="sm"
                   value={now.fields.llm_method ?? "custom"}
                   onChange={(e) => e.target.value !== "custom" && set({ llm_method: e.target.value as ProfileLlmMethod })}
                 >
@@ -776,17 +778,17 @@ export function Playground() {
                     </option>
                   ))}
                   {now.fields.llm_method == null && <option value="custom">{pg().llm.custom((now.fields.llm_chain ?? []).join(" → "))}</option>}
-                </select>
+                </NativeSelect>
               </FieldRow>
               <FieldRow label={pg().fields.style} changed={isChanged("style")} onReset={() => reset("style")}>
-                <select value={now.fields.style ?? ""} onChange={(e) => set({ style: e.target.value || null })}>
+                <NativeSelect size="sm" value={now.fields.style ?? ""} onChange={(e) => set({ style: e.target.value || null })}>
                   <option value="">{pg().llm.styleDefault}</option>
                   {start.styles.map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </FieldRow>
               <TextField
                 label={pg().llm.instructions}
@@ -804,9 +806,10 @@ export function Playground() {
                 onChange={(v) => setNow({ ...now, common: { ...now.common, rules: v } })}
               />
               <FieldRow label={pg().llm.examples(start.examples)}>
-                <button
-                  type="button"
-                  className="ghost"
+                <Button
+                  size="sm"
+                    buttonStyle="plain"
+                    color="neutral"
                   aria-expanded={prompt != null}
                   onClick={() => {
                     if (prompt != null) {
@@ -819,27 +822,27 @@ export function Playground() {
                   }}
                 >
                   {prompt != null ? pg().llm.closePrompt : pg().llm.showPrompt}
-                </button>
+                </Button>
               </FieldRow>
-              {prompt != null && <pre className="pg-prompt">{prompt}</pre>}
+              {prompt != null && <CodeBlock className="pg-prompt">{prompt}</CodeBlock>}
             </Rows>
             <Out label={pg().llm.out} stale={stale(4)}>
-              {result ? <LlmOut result={result} /> : <span className="hint">{pg().notRun}</span>}
+              {result ? <LlmOut result={result} /> : <span className="kit-hint">{pg().notRun}</span>}
             </Out>
           </Node>
 
           <Arrow />
           <Node stage={5} stale={stale(5)} count={stageCount(5)}>
             <Rows>
-              <div className="pg-col pg-chips">{result ? <GuardChips result={result} /> : <span className="hint">{pg().guard.afterRun}</span>}</div>
+              <div className="pg-col pg-chips">{result ? <GuardChips result={result} /> : <span className="kit-hint">{pg().guard.afterRun}</span>}</div>
               <FieldRow label={pg().fields.output_mode} changed={isChanged("output_mode")} onReset={() => reset("output_mode")}>
-                <select value={now.fields.output_mode} onChange={(e) => set({ output_mode: e.target.value })}>
+                <NativeSelect size="sm" value={now.fields.output_mode} onChange={(e) => set({ output_mode: e.target.value })}>
                   {outputModes().map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.label}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </FieldRow>
             </Rows>
             <Out label={`${pg().guard.final}${result ? totalText(result) : ""}`} stale={stale(5)}>
@@ -851,14 +854,14 @@ export function Playground() {
       </section>
 
       <div className="pg-two">
-        <section className="group pg-compare" aria-label={pg().compare.label}>
+        <section className="kit-box pg-compare" aria-label={pg().compare.label}>
           <div className="pg-gh">{pg().compare.title}</div>
           <Compare start={startCached ? (startResult?.result ?? null) : null} now={result} />
         </section>
-        <section className="group" aria-label={pg().entries.label}>
+        <section className="kit-box" aria-label={pg().entries.label}>
           <div className="pg-gh">{pg().entries.title}</div>
           {entries.length === 0 ? (
-            <p className="group-empty">{pg().entries.empty}</p>
+            <p className="kit-hint pg-empty">{pg().entries.empty}</p>
           ) : (
             <ul className="pg-entries">
               {entries.map((e, i) => (
@@ -866,7 +869,7 @@ export function Playground() {
                   <button type="button" onClick={() => restore(e)}>
                     <span className="pg-n">#{e.n}</span>
                     <span className="pg-sum">{experimentSummary(e.changed, e.result)}</span>
-                    {i === 0 ? <span className="chip tone-accent">{pg().entries.latest}</span> : <small>{agoText(e.at)}</small>}
+                    {i === 0 ? <Tag color="primary">{pg().entries.latest}</Tag> : <small>{agoText(e.at)}</small>}
                   </button>
                 </li>
               ))}
@@ -898,10 +901,7 @@ export function Playground() {
 function PageHead({ children }: { children?: ReactNode }) {
   return (
     <div className="page-head pg-head">
-      <div>
-        <h1>{pg().title}</h1>
-        <p className="lede">{pg().lede}</p>
-      </div>
+      <Header title={pg().title}>{pg().lede}</Header>
       {children}
     </div>
   );
@@ -930,9 +930,9 @@ function Node({
       <header>
         <span className="pg-num">{stage}</span>
         <strong>{pg().stages[stage]}</strong>
-        {scope && <span className="pg-scope common">{scope}</span>}
-        {count > 0 && <span className="chip tone-accent">{pg().experimentChip(count)}</span>}
-        {stale && <span className="chip tone-warn">{pg().staleChip}</span>}
+        {scope && <Tag color="warn">{scope}</Tag>}
+        {count > 0 && <Tag color="primary">{pg().experimentChip(count)}</Tag>}
+        {stale && <Tag color="warn">{pg().staleChip}</Tag>}
         {time && <span className="pg-time">{time}</span>}
       </header>
       {children}
@@ -961,7 +961,7 @@ function FieldRow({
     <label className={changed ? "pg-row pg-changed" : "pg-row"}>
       <span className="pg-label">
         {label}
-        {scope && <span className="pg-scope device">{scope}</span>}
+        {scope && <Tag color="info">{scope}</Tag>}
       </span>
       {children}
       {changed && onReset && <IconButton icon="reset" label={resetLabel(label)} onClick={onReset} />}
@@ -989,11 +989,11 @@ function TextField({
       <span className="pg-inline">
         <span className="pg-label">
           {label}
-          {scope && <span className="pg-scope common">{scope}</span>}
+          {scope && <Tag color="warn">{scope}</Tag>}
         </span>
         {changed && <IconButton icon="reset" label={resetLabel(label)} onClick={onReset} />}
       </span>
-      <textarea rows={2} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Textarea size="sm" rows={2} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
@@ -1040,7 +1040,7 @@ function DiffText({ parts }: { parts: DiffPart[] }) {
 function LlmOut({ result }: { result: PlaygroundVariantView }) {
   const llm = result.llm;
   if (llm.outcome === "cancelled") return <span className="tone-text tone-warn">{pg().llm.cancelled}</span>;
-  if (llm.outcome === "skipped") return <span className="hint">{lookup(pg().llm.reasons, llm.reason ?? "") ?? pg().llm.skipped(llm.reason ?? "")}</span>;
+  if (llm.outcome === "skipped") return <span className="kit-hint">{lookup(pg().llm.reasons, llm.reason ?? "") ?? pg().llm.skipped(llm.reason ?? "")}</span>;
   return (
     <>
       {llm.text != null && <DiffText parts={stageDiff(llm.input, llm.text)} />}
@@ -1058,17 +1058,17 @@ function LlmOut({ result }: { result: PlaygroundVariantView }) {
 function GuardChips({ result }: { result: PlaygroundVariantView }) {
   const llm = result.llm;
   const last = llm.guard[llm.guard.length - 1];
-  const chips: { tone: string; text: string }[] = [];
+  const chips: { tone: Tone; text: string }[] = [];
   const text = pg().guard;
-  if (!last) chips.push({ tone: "muted", text: text.notChecked });
+  if (!last) chips.push({ tone: "info", text: text.notChecked });
   else {
     chips.push(
       last.passed
         ? { tone: "ok", text: text.passed }
         : { tone: "warn", text: text.failed(lookup(text.names, last.failure ?? "") ?? last.failure ?? "") },
     );
-    if (last.length_ratio != null) chips.push({ tone: "muted", text: text.length(last.length_ratio.toFixed(2)) });
-    if (last.terms_total > 0) chips.push({ tone: "muted", text: text.terms(last.terms_total - last.terms_missing, last.terms_total) });
+    if (last.length_ratio != null) chips.push({ tone: "info", text: text.length(last.length_ratio.toFixed(2)) });
+    if (last.terms_total > 0) chips.push({ tone: "info", text: text.terms(last.terms_total - last.terms_missing, last.terms_total) });
   }
   if (llm.outcome === "llm") {
     const kept = llm.tone_shift == null && (llm.ending_changes ?? 0) === 0;
@@ -1077,16 +1077,16 @@ function GuardChips({ result }: { result: PlaygroundVariantView }) {
   return (
     <>
       {chips.map((c, i) => (
-        <span key={i} className={`chip tone-${c.tone}`}>
+        <Badge key={i} tone={c.tone}>
           {c.text}
-        </span>
+        </Badge>
       ))}
     </>
   );
 }
 
 function Compare({ start, now }: { start: PlaygroundVariantView | null; now: PlaygroundVariantView | null }) {
-  if (!start || !now) return <p className="group-empty">{pg().compare.empty}</p>;
+  if (!start || !now) return <p className="kit-hint pg-empty">{pg().compare.empty}</p>;
   const a = start.final_text ?? "";
   const b = now.final_text ?? "";
   const parts = stageDiff(a, b);
@@ -1120,46 +1120,29 @@ function Compare({ start, now }: { start: PlaygroundVariantView | null; now: Pla
           )}
         </span>
       </div>
-      {a === b && <p className="hint pg-same">{pg().compare.same}</p>}
+      {a === b && <p className="kit-hint pg-same">{pg().compare.same}</p>}
     </>
   );
 }
 
 function AskDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (ask && !el.open) el.showModal();
-    else if (!ask && el.open) el.close();
-  }, [ask]);
-  const title = ask?.kind === "discard" ? ask.title : pg().manyCalls;
+  // 닫히는 동안에도 마지막으로 물은 말을 그대로 보인다.
+  const last = useRef(ask);
+  if (ask) last.current = ask;
+  const shown = last.current;
   return (
-    <dialog ref={ref} className="small-dialog" aria-labelledby="pg-ask-title" onClose={onClose}>
-      <h2 id="pg-ask-title">{title}</h2>
-      {ask?.kind === "discard" && <p className="hint">{pg().discardHint}</p>}
-      {ask?.kind === "calls" && (
-        <p className="hint">
-          {pg().manyCallsBody(ask.estimate.llm_calls, ask.estimate.limit)}
-        </p>
-      )}
-      <div className="actions dialog-actions">
-        <button type="button" className="secondary" onClick={onClose}>
-          {pg().cancel}
-        </button>
-        <button
-          type="button"
-         
-          onClick={() => {
-            const yes = ask?.onYes;
-            onClose();
-            yes?.();
-          }}
-        >
-          {ask?.kind === "calls" ? pg().runAnyway : pg().discard}
-        </button>
-      </div>
-    </dialog>
+    <ConfirmDialog
+      isOpen={ask != null}
+      onOpenChange={(open) => !open && onClose()}
+      title={shown?.kind === "discard" ? shown.title : pg().manyCalls}
+      description={
+        shown?.kind === "calls" ? pg().manyCallsBody(shown.estimate.llm_calls, shown.estimate.limit) : pg().discardHint
+      }
+      tone={shown?.kind === "calls" ? "default" : "danger"}
+      confirmLabel={shown?.kind === "calls" ? pg().runAnyway : pg().discard}
+      cancelLabel={pg().cancel}
+      onConfirm={() => ask?.onYes()}
+    />
   );
 }
 

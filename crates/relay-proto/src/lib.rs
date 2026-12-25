@@ -344,6 +344,20 @@ pub enum ErrorCode {
     SttFailed,
     /// 릴레이 쪽 실패(500).
     Internal,
+    /// 계정의 한도를 다 썼다(402). 무엇인지는 머리말 [`limit::HEADER`], 언제 풀리는지는 `Retry-After` 다. 본문에 칸을
+    /// 더하지 않는다 — 옛 앱은 모르는 칸이 든 응답을 통째로 읽지 못한다(D-99).
+    LimitExceeded,
+    /// 요청이 너무 잦다(429). 기다리면 풀린다.
+    RateLimited,
+}
+
+/// 넘은 한도를 알리는 머리말과 그 값(D-99).
+pub mod limit {
+    pub const HEADER: &str = "talkloft-limit";
+    /// 이번 달 음성 시간.
+    pub const AUDIO: &str = "audio-month";
+    /// 이번 달 정리 토큰.
+    pub const TOKENS: &str = "tokens-month";
 }
 
 /// core 의 오류 분류 가운데 기기가 쓰는 것. 이 크레이트는 core 를 모르므로 이름만 둔다.
@@ -382,6 +396,12 @@ impl ErrorCode {
                 detail: "stt_failed",
             },
             Self::Internal => Unavailable { detail: "internal" },
+            Self::LimitExceeded => Unavailable {
+                detail: "limit_exceeded",
+            },
+            Self::RateLimited => Unavailable {
+                detail: "rate_limited",
+            },
         }
     }
 }

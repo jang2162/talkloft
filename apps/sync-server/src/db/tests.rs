@@ -1141,3 +1141,38 @@ fn authentication_does_not_wait_for_a_long_write() {
         .unwrap();
     assert_eq!(wait, i64::try_from(WRITE_WAIT.as_millis()).unwrap());
 }
+
+#[test]
+fn limits_are_none_until_set_and_leave_with_the_account() {
+    let (db, _dir) = db();
+    let (who, _) = account(&db, "D1");
+    let id = who.account_id.as_str();
+    assert_eq!(db.limits(id).unwrap(), AccountLimits::default());
+    db.set_limits(
+        id,
+        &[
+            (LimitKind::AudioMs, Some(5)),
+            (LimitKind::Tokens, Some(0)),
+            (LimitKind::Concurrent, Some(2)),
+        ],
+    )
+    .unwrap();
+    db.set_limits(
+        id,
+        &[(LimitKind::AudioMs, Some(7)), (LimitKind::Concurrent, None)],
+    )
+    .unwrap();
+    // 더 새 서버가 적은 종류는 읽지 않는다.
+    db.conn()
+        .execute("INSERT INTO account_limit VALUES (?1, 'later', 1)", [id])
+        .unwrap();
+    let expected = AccountLimits {
+        audio_ms: Some(7),
+        tokens: Some(0),
+        ..AccountLimits::default()
+    };
+    assert_eq!(db.limits(id).unwrap(), expected);
+    assert!(matches!(db.set_limits("nope", &[]), Err(Error::NotFound)));
+    db.delete_account(id).unwrap();
+    assert_eq!(db.limits(id).unwrap(), AccountLimits::default());
+}

@@ -12,7 +12,8 @@ use talkloft_core::{
 };
 use talkloft_relay_proto::UpstreamRole;
 
-use crate::auth::Caller;
+use crate::auth::{AuthError, Caller};
+use crate::limits::Allowance;
 use crate::upstream::{LlmUpstream, SttUpstream};
 
 /// 토큰 수. 업스트림이 알린 값과 추정한 값을 섞지 않는다.
@@ -50,8 +51,15 @@ pub struct UpstreamCall<'a> {
     pub tokens: Tokens,
 }
 
-/// 사용량을 받는 쪽. 받아쓰기의 길에서 부르므로 막지 않아야 한다(디스크를 기다리지 않는다).
+/// 사용량을 받고 한도를 아는 쪽. `delivered`·`called` 는 받아쓰기의 길에서 부르므로 막지 않아야 한다(디스크를 기다리지
+/// 않는다).
 pub trait UsageSink: Send + Sync + 'static {
+    /// 이 계정에 지금 허락된 것. 세션을 열거나 게이트웨이 요청을 받을 때 부른다. 막는 호출이다(릴레이가 spawn_blocking
+    /// 으로 부른다). 기본 구현은 한도 없음이다.
+    fn allowance(&self, who: &Caller) -> Result<Allowance, AuthError> {
+        let _ = who;
+        Ok(Allowance::default())
+    }
     fn delivered(&self, who: &Caller, used: Delivered);
     fn called(&self, who: &Caller, call: UpstreamCall<'_>);
 }
@@ -88,7 +96,7 @@ pub(crate) fn audio_ms(req: &SttRequest) -> u64 {
     req.pcm.len() as u64 * 1000 / u64::from(talkloft_opus::SAMPLE_RATE)
 }
 
-fn estimate_input(req: &LlmRequest) -> u64 {
+pub(crate) fn estimate_input(req: &LlmRequest) -> u64 {
     let messages: u64 = req
         .messages
         .iter()

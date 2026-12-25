@@ -1,6 +1,7 @@
 //! 서버 저장소: SQLite 파일 하나(D-71 「서버」). 푸시·풀의 규칙은 docs/guides/design/sync.md 「서버 규칙」이 원본이고,
 //! `talkloft_sync::MemoryServer` 가 같은 규칙의 시험용 구현이다.
 
+mod limits;
 mod usage;
 
 use std::fs::TryLockError;
@@ -18,6 +19,7 @@ use talkloft_sync_proto::{
 
 use crate::token;
 
+pub use limits::{AccountLimits, LimitKind};
 pub use usage::{
     DayKey, TokenCounts, UpstreamCounts, UpstreamKey, UpstreamRow, UsageBatch, UsageCounts,
     UsageOwner, UsageRange,
@@ -29,6 +31,7 @@ const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0003_unified_server.sql")),
     M::up(include_str!("migrations/0004_account_org.sql")),
     M::up(include_str!("migrations/0005_usage.sql")),
+    M::up(include_str!("migrations/0006_account_limit.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
@@ -59,6 +62,7 @@ const USED_COLUMNS: &[(&str, &str)] = &[
         "account_id, row_id, seq, collection, key_version, nonce, ciphertext",
     ),
     ("admin_key", "id, key_hash, created_at"),
+    ("account_limit", "account_id, kind, value"),
     (
         "usage_day",
         "account_id, device_id, day, utterances, gateway_requests, sync_requests, audio_ms, input_tokens, output_tokens, estimated_input_tokens, estimated_output_tokens",

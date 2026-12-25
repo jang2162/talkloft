@@ -213,6 +213,19 @@ fn error_codes_map_to_device_classes() {
         Unavailable { detail: "schema" }
     );
     assert_eq!(ErrorCode::Unauthorized.device_class(), Auth);
+    // 한도는 다시 연결할 일이 아니다: 토큰 거절(`Auth`)로 옮기지 않는다.
+    assert_eq!(
+        ErrorCode::LimitExceeded.device_class(),
+        Unavailable {
+            detail: "limit_exceeded"
+        }
+    );
+    assert_eq!(
+        ErrorCode::RateLimited.device_class(),
+        Unavailable {
+            detail: "rate_limited"
+        }
+    );
     assert_eq!(
         ErrorCode::BadRequest.device_class(),
         Unavailable {

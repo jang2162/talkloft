@@ -12,6 +12,7 @@ pub mod config;
 mod gateway;
 pub mod http;
 pub mod keys;
+pub mod limits;
 pub mod qr;
 pub mod session;
 #[cfg(feature = "test-support")]
@@ -23,6 +24,7 @@ mod wav;
 pub use auth::{AuthError, Caller, TokenAuth};
 pub use config::{RelayConfig, RelayDocument};
 pub use http::AppState;
+pub use limits::{Allowance, Budget};
 pub use session::SessionSettings;
 pub use upstream::{HealthTiming, Upstreams};
 pub use usage::{Delivered, NoUsage, Tokens, UpstreamCall, UsageSink};

@@ -15,6 +15,11 @@ pub struct TokenCounts {
 }
 
 impl TokenCounts {
+    /// 한도와 견줄 수. 추정값도 더한다.
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.estimated_input + self.estimated_output
+    }
+
     pub fn add(&mut self, more: &Self) {
         self.input += more.input;
         self.output += more.output;

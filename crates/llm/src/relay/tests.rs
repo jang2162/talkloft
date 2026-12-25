@@ -203,6 +203,15 @@ async fn relay_errors_map_to_device_classes() {
             ProviderError::unavailable("too_large"),
         ),
         (
+            error(402, "limit_exceeded"),
+            ProviderError::unavailable("limit_exceeded"),
+        ),
+        // 이 앱보다 새 서버의 분류. 옛 앱이 `limit_exceeded` 를 만날 때도 이 길이다.
+        (
+            error(402, "from_a_newer_server"),
+            ProviderError::unavailable("http 402"),
+        ),
+        (
             ResponseTemplate::new(502).set_body_string("<html>proxy</html>"),
             ProviderError::unavailable("http 502"),
         ),

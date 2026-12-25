@@ -20,6 +20,7 @@ use talkloft_sync_proto::path;
 use talkloft_sync_server::db::{Access, NewInvite, SCHEMA_VERSION, version_in};
 use talkloft_sync_server::{Db, now_ms};
 
+use crate::account_limit;
 use crate::settings::{self, Flags, PROCESS, Settings};
 use crate::usage_report;
 
@@ -232,6 +233,12 @@ enum AccountCommand {
     Rename { id: String, name: String },
     /// 계정의 릴레이 사용을 켜거나 끈다.
     Relay { id: String, state: Switch },
+    /// 계정의 한도를 보이거나 바꾼다. 도는 서버가 다음 요청부터 따른다. 저장된 것은 지우지 않는다.
+    Limit {
+        id: String,
+        #[command(flatten)]
+        limits: account_limit::Changes,
+    },
     /// 계정과 그 기기·봉투·복구본을 지운다. 되돌릴 수 없다.
     Delete {
         id: String,
@@ -304,6 +311,7 @@ impl Cli {
                         public_url: settings.public_url,
                         admin: settings.admin,
                         migrate_on_start: settings.migrate_on_start,
+                        max_sessions: settings.max_sessions,
                     },
                 )
             }
@@ -541,6 +549,7 @@ fn show_settings(settings: &Settings) {
         }
     }
     println!("migrate on start: {}", settings.migrate_on_start);
+    println!("relay sessions at once: {}", settings.max_sessions);
 }
 
 /// 주소에 적힌 사용자 이름과 비밀번호를 가린다.
@@ -729,6 +738,7 @@ fn account(db: &Db, command: AccountCommand) -> anyhow::Result<()> {
                 .with_context(|| format!("change account {id}"))?;
             println!("relay {} for account {id}", on_off(enabled));
         }
+        AccountCommand::Limit { id, limits } => account_limit::run(db, &id, &limits)?,
         AccountCommand::Delete { id, yes } => {
             if !yes {
                 bail!(

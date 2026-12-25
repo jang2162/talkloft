@@ -26,6 +26,7 @@ fn binary(data_dir: &Path) -> Command {
         "HOST",
         "PORT",
         "MIGRATE_ON_START",
+        "TALKLOFT_RELAY_MAX_SESSIONS",
     ] {
         command.env_remove(name);
     }
@@ -905,4 +906,29 @@ fn usage_shows_a_month_by_account_device_and_upstream() {
         assert!(error.contains("2026-12"), "{wrong}: {error}");
     }
     assert!(fails(dir.path(), &["usage", "--account", "nope"]).contains("no account nope"));
+}
+
+#[test]
+fn account_limits_are_shown_changed_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = ok(dir.path(), &["account", "create", "--name", "Home"]);
+    let id = field(&made, "account").to_owned();
+    let limit = |args: &[&str]| ok(dir.path(), &[&["account", "limit", &id], args].concat());
+    let shown = limit(&[]);
+    assert!(shown.lines().all(|l| l.ends_with(": no limit")), "{shown}");
+
+    let shown = limit(&["--audio-hours", "30", "--tokens", "0"]);
+    assert_eq!(field(&shown, "audio hours per month"), "30");
+    assert_eq!(field(&shown, "tokens per month"), "0");
+    let shown = limit(&["--audio-hours", "none", "--concurrent", "2"]);
+    assert_eq!(field(&shown, "audio hours per month"), "no limit");
+    assert_eq!(field(&shown, "tokens per month"), "0");
+    assert_eq!(field(&shown, "dictations at once"), "2");
+
+    let command = ["account", "limit", id.as_str(), "--tokens"];
+    for wrong in ["many", "1.5", "-1", "99999999999999"] {
+        fails(dir.path(), &[command.as_slice(), &[wrong]].concat());
+    }
+    let error = fails(dir.path(), &["account", "limit", "nope", "--tokens", "1"]);
+    assert!(error.contains("nope"), "{error}");
 }

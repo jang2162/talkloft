@@ -27,6 +27,7 @@ use tokio::time::Instant;
 use crate::auth::Caller;
 use crate::bundle::{Bundle, BundleError, WireBundle};
 use crate::http::ApiError;
+use crate::limits::{Allowance, Gate, Slot};
 use crate::upstream::{LlmUpstream, Upstreams};
 use crate::usage::{
     Delivered, LastTokens, Meter, MeteredLlm, MeteredStt, Tokens, UsageSink, audio_ms,
@@ -89,6 +90,7 @@ impl Default for SessionSettings {
 #[derive(Default)]
 pub struct Sessions {
     map: Mutex<HashMap<String, Arc<Session>>>,
+    pub(crate) gate: Gate,
 }
 
 pub struct Session {
@@ -103,6 +105,8 @@ pub struct Session {
     meter: Meter,
     /// 이용량을 적었거나, 적지 않기로 했다. 한 세션은 한 번만 적는다.
     settled: AtomicBool,
+    /// 계정의 동시 처리 한 자리.
+    _slot: Slot,
     inner: tokio::sync::Mutex<Inner>,
 }
 
@@ -288,6 +292,7 @@ impl Sessions {
         request: OpenSession,
         limits: &SessionSettings,
         usage: &Arc<dyn UsageSink>,
+        allowed: &Allowance,
     ) -> Result<SessionOpened, ApiError> {
         // 묶음을 풀고 전사를 띄우기 전에 한 번 본다. 넣을 때 잠근 채로 다시 본다(동시에 연 요청이 함께 지나가지 않게).
         self.check_room(&self.lock(), caller, limits)?;
@@ -302,6 +307,9 @@ impl Sessions {
         if llm_enabled && upstreams.all_llm_down() {
             return Err(ApiError::new(ErrorCode::NoUpstream, "no live LLM upstream"));
         }
+        let slot = self
+            .gate
+            .session(caller, allowed, llm_enabled && !upstreams.llm.is_empty())?;
         let progress = Arc::new(Progress::default());
         let meter = Meter::new(Arc::clone(usage), caller);
         let stt_order: Vec<(String, bool)> = upstreams
@@ -389,6 +397,7 @@ impl Sessions {
             progress,
             meter,
             settled: AtomicBool::new(false),
+            _slot: slot,
             inner: tokio::sync::Mutex::new(Inner {
                 transcriber: Some(transcriber),
                 acks: Vec::new(),
@@ -595,6 +604,7 @@ impl Sessions {
             Err(_) => {}
         }
         drop(inner);
+        self.gate.touch(&session.owner);
         self.remove(&session.id);
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match &result {

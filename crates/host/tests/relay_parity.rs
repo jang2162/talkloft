@@ -233,6 +233,7 @@ impl RunningRelay {
             public_url: None,
             admin: None,
             migrate_on_start: true,
+            max_sessions: 32,
         })
         .unwrap();
         assert_eq!(server.relay.as_ref().unwrap().state(), RelayState::Ready);

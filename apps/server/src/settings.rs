@@ -12,6 +12,7 @@ const PUBLIC_URL: &str = "PUBLIC_URL";
 const OLD_PUBLIC_URL: &str = "TALKLOFT_PUBLIC_URL";
 const LISTEN: &str = "TALKLOFT_LISTEN";
 const MIGRATE_ON_START: &str = "MIGRATE_ON_START";
+const MAX_SESSIONS: &str = "TALKLOFT_RELAY_MAX_SESSIONS";
 
 /// 환경 변수를 읽는 자리. 시험이 바꿔 넣는다.
 pub struct Env<'a>(&'a dyn Fn(&str) -> Option<String>);
@@ -47,6 +48,7 @@ pub struct Settings {
     pub roles: Roles,
     pub admin: Option<AdminOptions>,
     pub migrate_on_start: bool,
+    pub max_sessions: usize,
 }
 
 impl Settings {
@@ -73,13 +75,21 @@ impl Settings {
             .transpose();
         let admin = keep(admin, &mut problems);
         let migrate_on_start = keep(migrate_on_start(env), &mut problems);
-        match (listen, roles, admin, migrate_on_start) {
-            (Some(listen), Some(roles), Some(admin), Some(migrate_on_start)) => Ok(Self {
+        let max_sessions = keep(max_sessions(env), &mut problems);
+        match (listen, roles, admin, migrate_on_start, max_sessions) {
+            (
+                Some(listen),
+                Some(roles),
+                Some(admin),
+                Some(migrate_on_start),
+                Some(max_sessions),
+            ) => Ok(Self {
                 listen,
                 public_url: public_url(flags.public_url, env),
                 roles,
                 admin,
                 migrate_on_start,
+                max_sessions,
             }),
             _ => Err(problems),
         }
@@ -129,6 +139,18 @@ pub fn migrate_on_start(env: &Env<'_>) -> Result<bool, String> {
         Some("false") => Ok(false),
         Some(_) => Err(format!("{MIGRATE_ON_START}: use `true` or `false`")),
     }
+}
+
+/// 릴레이가 동시에 여는 세션 수.
+fn max_sessions(env: &Env<'_>) -> Result<usize, String> {
+    let Some(value) = env.get(MAX_SESSIONS) else {
+        return Ok(talkloft_relay::session::MAX_SESSIONS);
+    };
+    value
+        .parse()
+        .ok()
+        .filter(|n| (1..=10_000).contains(n))
+        .ok_or_else(|| format!("{MAX_SESSIONS}: use a number from 1 to 10000"))
 }
 
 /// 옛 이름을 쓰는 설정의 안내. 값은 싣지 않는다.
@@ -228,11 +250,12 @@ mod tests {
             ("TALKLOFT_ROLES", "both"),
             ("TALKLOFT_ADMIN_LISTEN", "8788"),
             ("MIGRATE_ON_START", "yes"),
+            ("TALKLOFT_RELAY_MAX_SESSIONS", "none"),
         ];
         let problems = with(&values, |env| Settings::resolve(Flags::default(), env))
             .err()
             .unwrap();
-        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert_eq!(problems.len(), 5, "{problems:?}");
         for (name, value) in values {
             assert!(problems.iter().any(|p| p.starts_with(name)), "{problems:?}");
             assert!(!problems.iter().any(|p| p.contains(value)), "{problems:?}");

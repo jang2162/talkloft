@@ -9,11 +9,11 @@
 
 use std::io::Read;
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{DefaultBodyLimit, FromRequest, MatchedPath, Multipart, Path, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -23,11 +23,12 @@ use serde::de::DeserializeOwned;
 use talkloft_relay_proto::{
     CHUNK_CONTENT_TYPE, ChunkAck, Empty, ErrorCode, ErrorResponse, FinishRequest,
     MAX_CHUNK_BODY_BYTES, MAX_OPEN_BODY_BYTES, OpenSession, PROTOCOL_HEADER, PROTOCOL_VERSION,
-    PipelineOutcome, RelayInfo, SessionOpened, path,
+    PipelineOutcome, RelayInfo, SessionOpened, limit, path,
 };
 
 use crate::auth::{Caller, TokenAuth};
 use crate::gateway;
+use crate::limits::{Allowance, Slot, Wants};
 use crate::session::{SessionSettings, Sessions};
 use crate::upstream::Upstreams;
 use crate::usage::{Meter, UsageSink};
@@ -106,6 +107,27 @@ impl AppState {
         Meter::new(Arc::clone(&self.inner.usage), who)
     }
 
+    /// 이 계정에 지금 허락된 것.
+    async fn allowance(&self, who: &Caller) -> Result<Allowance, ApiError> {
+        let usage = Arc::clone(&self.inner.usage);
+        let who = who.clone();
+        match tokio::task::spawn_blocking(move || usage.allowance(&who)).await {
+            Ok(Ok(allowed)) => Ok(allowed),
+            // 까닭은 구현하는 쪽이 남겼다.
+            Ok(Err(_)) => Err(ApiError::new(ErrorCode::Internal, "internal server error")),
+            Err(e) => {
+                tracing::error!(error = %e, "limit lookup task failed");
+                Err(ApiError::new(ErrorCode::Internal, "internal server error"))
+            }
+        }
+    }
+
+    /// 게이트웨이 요청 하나의 자리. 답을 만들 때까지 쥔다.
+    async fn admit(&self, who: &Caller, wants: Wants) -> Result<Slot, ApiError> {
+        let allowed = self.allowance(who).await?;
+        self.sessions().gate.gateway(who, &allowed, wants)
+    }
+
     pub fn sessions(&self) -> &Sessions {
         &self.inner.sessions
     }
@@ -165,6 +187,8 @@ pub struct ApiError {
     message: String,
     /// 분류의 기본 상태 대신 쓸 상태(429). 기기는 상태가 아니라 `error` 로 분류한다.
     status: Option<StatusCode>,
+    /// 넘은 한도와 풀릴 때까지의 시간. 머리말로 나간다.
+    over: Option<(&'static str, Duration)>,
 }
 
 impl ApiError {
@@ -174,6 +198,7 @@ impl ApiError {
             code,
             message: message.into(),
             status: None,
+            over: None,
         }
     }
 
@@ -183,6 +208,17 @@ impl ApiError {
         Self {
             status: Some(StatusCode::TOO_MANY_REQUESTS),
             ..Self::new(ErrorCode::TooLarge, message)
+        }
+    }
+
+    /// 달마다의 한도를 다 썼다(402). `which` 는 [`limit`] 의 값이다.
+    pub fn over_limit(which: &'static str, resets_in: Duration) -> Self {
+        Self {
+            over: Some((which, resets_in)),
+            ..Self::new(
+                ErrorCode::LimitExceeded,
+                format!("this account has used up its limit ({which})"),
+            )
         }
     }
 
@@ -207,6 +243,8 @@ impl IntoResponse for ApiError {
             ErrorCode::NoUpstream => StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::SttFailed => StatusCode::BAD_GATEWAY,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::LimitExceeded => StatusCode::PAYMENT_REQUIRED,
+            ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
         });
         let mut response = (
             status,
@@ -217,6 +255,14 @@ impl IntoResponse for ApiError {
             }),
         )
             .into_response();
+        if let Some((which, resets_in)) = self.over {
+            let headers = response.headers_mut();
+            headers.insert(limit::HEADER, HeaderValue::from_static(which));
+            headers.insert(
+                header::RETRY_AFTER,
+                HeaderValue::from(resets_in.as_secs().max(1)),
+            );
+        }
         response.extensions_mut().insert(self.code);
         response
     }
@@ -395,6 +441,10 @@ async fn open_session(
     Extension(who): Extension<Caller>,
     OpenBody(request): OpenBody,
 ) -> Response {
+    let allowed = match state.allowance(&who).await {
+        Ok(allowed) => allowed,
+        Err(e) => return e.into_response(),
+    };
     let result = state
         .sessions()
         .open(
@@ -403,6 +453,7 @@ async fn open_session(
             request,
             &state.inner.settings,
             &state.inner.usage,
+            &allowed,
         )
         .map(|opened: SessionOpened| {
             let note = LogNote {
@@ -525,6 +576,8 @@ async fn transcriptions(
     multipart: Result<Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Response {
     let result: Result<Response, ApiError> = async {
+        // 본문을 읽기 전에 본다.
+        let _slot = state.admit(&who, Wants::Audio).await?;
         let mut multipart = multipart.map_err(|_| ApiError::bad("expected a multipart form"))?;
         let mut file = None;
         let mut language = None;
@@ -585,8 +638,12 @@ async fn chat(
         let bytes = body_bytes(req).await?;
         let chat: gateway::ChatRequest =
             serde_json::from_slice(&bytes).map_err(|e| body_error(&e))?;
+        let request = gateway::to_request(chat)?;
+        let _slot = state
+            .admit(&who, Wants::Tokens(gateway::most_tokens(&request)))
+            .await?;
         let upstreams = state.upstreams();
-        let done = gateway::complete(&upstreams, &state.meter(&who), chat).await?;
+        let done = gateway::complete(&upstreams, &state.meter(&who), request).await?;
         let note = LogNote {
             upstream: Some(done.upstream),
             ..LogNote::default()

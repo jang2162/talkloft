@@ -42,4 +42,6 @@ jiff.workspace = true
 # 묶음 스키마 판이 설정 DB 스키마 판과 같은지만 본다(`bundle::BUNDLE_SCHEMA`). 실행 파일에는 링크되지 않는다.
 talkloft-store.workspace = true
 secrecy.workspace = true
+# 시계를 멈추고 앞당기는 시험(limits).
+tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true

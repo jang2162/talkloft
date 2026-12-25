@@ -16,6 +16,7 @@ pub fn options(data_dir: &Path, roles: &str) -> ServerOptions {
         public_url: None,
         admin: None,
         migrate_on_start: true,
+        max_sessions: talkloft_relay::session::MAX_SESSIONS,
     }
 }
 

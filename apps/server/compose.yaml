@@ -37,6 +37,8 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-${TALKLOFT_PUBLIC_URL:-}}
       # 켜는 쪽: `sync,relay`(비우면 이것), `sync`, `relay`.
       TALKLOFT_ROLES: ${TALKLOFT_ROLES:-}
+      # 릴레이가 동시에 여는 세션 수(모든 계정, 비우면 32). 세션 하나가 가장 나쁜 경우 메모리 약 38 MB 를 쥔다.
+      TALKLOFT_RELAY_MAX_SESSIONS: ${TALKLOFT_RELAY_MAX_SESSIONS:-}
       # 관리자 콘솔(D-91)은 기본이 꺼짐이다(빈 값). `.env` 에 `0.0.0.0:8788` 을 넣으면 켜진다. 키는 따로 만든다:
       #   docker compose exec server talkloft-server admin-key create
       TALKLOFT_ADMIN_LISTEN: ${TALKLOFT_ADMIN_LISTEN:-}

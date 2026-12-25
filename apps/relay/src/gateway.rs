@@ -24,7 +24,9 @@ use talkloft_relay_proto::ErrorCode;
 
 use crate::http::ApiError;
 use crate::upstream::Upstreams;
-use crate::usage::{Delivered, LastTokens, Meter, MeteredLlm, MeteredStt, audio_ms};
+use crate::usage::{
+    Delivered, LastTokens, Meter, MeteredLlm, MeteredStt, audio_ms, estimate_input,
+};
 
 /// 게이트웨이의 모델 이름.
 pub const MODEL_NAME: &str = "relay";
@@ -104,7 +106,7 @@ struct InMessage {
 }
 
 /// 받은 요청을 core 의 `LlmRequest` 로 옮긴다. system 메시지는 이어 붙여 system 칸으로, 나머지는 차례대로.
-fn to_request(chat: ChatRequest) -> Result<LlmRequest, ApiError> {
+pub(crate) fn to_request(chat: ChatRequest) -> Result<LlmRequest, ApiError> {
     let mut system = Vec::new();
     let mut messages = Vec::new();
     for message in chat.messages {
@@ -146,12 +148,16 @@ fn to_request(chat: ChatRequest) -> Result<LlmRequest, ApiError> {
     })
 }
 
+/// 이 요청이 가장 많이 쓸 토큰: 입력의 추정과 출력의 상한.
+pub(crate) fn most_tokens(req: &LlmRequest) -> u64 {
+    estimate_input(req).saturating_add(u64::from(req.max_output_tokens))
+}
+
 pub async fn complete(
     upstreams: &Upstreams,
     meter: &Meter,
-    chat: ChatRequest,
+    req: LlmRequest,
 ) -> Result<Completed, ApiError> {
-    let req = to_request(chat)?;
     let tokens = LastTokens::default();
     let mut last = None;
     for upstream in upstreams.llm.iter().filter(|u| !u.health.is_down()) {

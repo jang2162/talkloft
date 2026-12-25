@@ -8,11 +8,13 @@ use std::time::Duration;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
-use talkloft_relay::{Caller, Delivered, Tokens, UpstreamCall, UsageSink};
+use talkloft_relay::{
+    Allowance, AuthError, Budget, Caller, Delivered, Tokens, UpstreamCall, UsageSink,
+};
 use talkloft_relay_proto::UpstreamRole;
 use talkloft_sync_server::Db;
 use talkloft_sync_server::db::{
-    Authed, DayKey, TokenCounts, UpstreamCounts, UpstreamKey, UsageBatch, UsageCounts,
+    self, Authed, DayKey, TokenCounts, UpstreamCounts, UpstreamKey, UsageBatch, UsageCounts,
 };
 
 /// 모은 합계를 쓰는 간격. 서버가 갑자기 죽으면 이만큼을 잃는다.
@@ -124,7 +126,49 @@ impl UsageRecorder {
     }
 }
 
+impl UsageRecorder {
+    /// 이번 달의 한도와 쓴 양. 한도가 없는 계정은 쓴 양을 세지 않는다.
+    fn allowed(&self, account: &str, now: Timestamp) -> db::Result<Allowance> {
+        let limits = self.db.limits(account)?;
+        let mut allowed = Allowance {
+            concurrent: limits.concurrent,
+            ..Allowance::default()
+        };
+        if limits.audio_ms.is_none() && limits.tokens.is_none() {
+            return Ok(allowed);
+        }
+        let now = now.to_zoned(TimeZone::UTC);
+        let first = now.date().first_of_month();
+        let from = first.to_string();
+        // DB 를 먼저 읽는다. 그 사이에 쓰인 몫은 한 번 빠질 뿐 두 번 세지 않는다.
+        let (mut audio_ms, mut tokens) = self.db.used_since(account, &from)?;
+        for (key, counts) in &lock(&self.pending).days {
+            if key.account == account && key.day >= from {
+                audio_ms += counts.audio_ms;
+                tokens += counts.tokens.total();
+            }
+        }
+        let budget = |used, limit: Option<u64>| limit.map(|limit| Budget { used, limit });
+        allowed.audio_ms = budget(audio_ms, limits.audio_ms);
+        allowed.tokens = budget(tokens, limits.tokens);
+        allowed.resets_in = first
+            .saturating_add(1.month())
+            .to_zoned(TimeZone::UTC)
+            .ok()
+            .and_then(|next| Duration::try_from(next.timestamp() - now.timestamp()).ok())
+            .unwrap_or_default();
+        Ok(allowed)
+    }
+}
+
 impl UsageSink for UsageRecorder {
+    fn allowance(&self, who: &Caller) -> Result<Allowance, AuthError> {
+        self.allowed(&who.account, Timestamp::now()).map_err(|e| {
+            tracing::error!(error = %e, "limit lookup failed");
+            AuthError
+        })
+    }
+
     fn delivered(&self, who: &Caller, used: Delivered) {
         self.used(
             key(&who.account, &who.device),

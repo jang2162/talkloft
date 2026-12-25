@@ -59,6 +59,8 @@ pub struct ServerOptions {
     pub admin: Option<AdminOptions>,
     /// DB 를 열 때 판을 올린다. 거짓이면 옛 판의 DB 를 거절한다.
     pub migrate_on_start: bool,
+    /// 릴레이가 동시에 여는 세션 수(모든 계정). 세션 하나가 가장 나쁜 경우 약 38 MB 를 쥔다.
+    pub max_sessions: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -124,7 +126,10 @@ impl Server {
             Some(Arc::new(RelayStore::open(
                 &dir.join(relay_store::RELAY_DIR),
                 Arc::new(DbAuth(db.clone())),
-                SessionSettings::default(),
+                SessionSettings {
+                    max_sessions: options.max_sessions,
+                    ..SessionSettings::default()
+                },
                 HealthTiming::default(),
                 usage.clone(),
             )?))

@@ -49,7 +49,6 @@ export const dictionary = {
     empty: "이 팩에는 사전 항목이 없습니다",
     mixedChip: (language: string) => `${language} 섞어 쓰기`,
     states: { active: "사용 중", hidden: "꺼짐", overridden: "내 사전 우선", dictionary_off: "팩 사전 꺼짐" },
-    overriddenDiffers: (to: string) => `내 사전: → ${to}`,
     packChanged: "팩 값이 변경됨",
     packChangedHint: "언어 팩이 업데이트되어 값이 달라졌습니다. 내 항목을 삭제하면 팩 값을 사용합니다.",
     keepMine: "내 항목 유지",

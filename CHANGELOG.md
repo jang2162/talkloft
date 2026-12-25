@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The preview panel opens where the recording pill was, and the pill stays hidden while the panel is open.
 - If you start another dictation before the preview opens, the preview waits until that recording ends. Pressing Esc during that recording no longer discards the text that is waiting.
 - Korean text in the Mac app, the server admin console, the Android app, the command line, and server messages now uses one polite style and one word for each action. Some labels changed, such as **수정** for editing and **삭제** for deleting. English screens lost the same redundant sentences.
+- The settings window of the Mac app has a new look, shared with the server admin console. Actions that cannot be undone, such as deleting a key or disconnecting a device, now all ask in the same dialog. Fields that differ from the default show a reset button.
 - While the preview panel is open, the **Edit selected text** shortcut changes the part you selected in the panel.
 
 ### Fixed

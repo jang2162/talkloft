@@ -30,7 +30,7 @@ import {
 import { deviceOptions, hotkeyText, hotkeyTitles, yieldsToText } from "./screen";
 import { isMac } from "./shared";
 import { SpeechTab } from "./SpeechInput";
-import { Icon } from "./ui";
+import { Icon } from "../Icon";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
 import { ErrorState, Group, Header, Loading, Row, Split, TabPanel, Tabs } from "./uikit";
 

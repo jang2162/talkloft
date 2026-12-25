@@ -12,7 +12,6 @@ import {
   recordHotkey,
   reloadToast,
   SAVED_CHECK_MS,
-  tabKeyTarget,
 } from "./frame.ts";
 import { ICONS } from "../iconPaths.ts";
 import { hrefOf, parseRoute } from "./logic.ts";
@@ -113,17 +112,6 @@ test("창 안에서 저장한 것은 토스트를 띄우지 않는다(결과는 
 test("시간 값: 저장 체크 1.5초, 토스트 4초", () => {
   assert.equal(SAVED_CHECK_MS, 1500);
   assert.equal(RELOAD_TOAST_MS, 4000);
-});
-
-test("탭 키보드: 좌우로 옮기고 끝에서 돈다, Home·End 는 처음·끝", () => {
-  assert.equal(tabKeyTarget("ArrowRight", 0, 3), 1);
-  assert.equal(tabKeyTarget("ArrowRight", 2, 3), 0);
-  assert.equal(tabKeyTarget("ArrowLeft", 0, 3), 2);
-  assert.equal(tabKeyTarget("ArrowLeft", 2, 3), 1);
-  assert.equal(tabKeyTarget("Home", 2, 3), 0);
-  assert.equal(tabKeyTarget("End", 0, 3), 2);
-  assert.equal(tabKeyTarget("Enter", 1, 3), null);
-  assert.equal(tabKeyTarget("ArrowRight", 0, 0), null);
 });
 
 test("녹음 단축키: record 칸의 키, 없으면 null", () => {

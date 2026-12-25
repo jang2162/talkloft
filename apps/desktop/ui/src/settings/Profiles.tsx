@@ -81,7 +81,7 @@ import {
 } from "./screen";
 import { isMac } from "./shared";
 import { ConnectionCheck } from "./SpeechInput";
-import { Icon } from "./ui";
+import { Icon } from "../Icon";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
 import {
   Ask,

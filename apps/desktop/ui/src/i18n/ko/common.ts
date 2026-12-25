@@ -1,11 +1,10 @@
-// 설정 창 여러 화면이 같이 쓰는 부품의 문구(`shared.tsx`·`ui.tsx`·`useScreen.tsx`, `screen.ts` 의 칸 저장 결과).
+// 설정 창 여러 화면이 같이 쓰는 부품의 문구(`shared.tsx`·`uikit.tsx`·`useScreen.tsx`, `screen.ts` 의 칸 저장 결과).
 
 import { withParticle } from "./particle.ts";
 
 export const common = {
   loading: "불러오는 중",
   retry: "다시 시도",
-  defaultBadge: "기본값",
   none: "없음",
   inUse: "사용 중",
   readinessChecking: "준비 상태 확인 중",
@@ -20,11 +19,9 @@ export const common = {
   keyStateMissing: "키 상태를 찾지 못했습니다. ‘API 키’ 화면에서 확인하세요.",
   /** 내비 배지의 읽는 글자(「주의 필요 3개」). */
   navCount: (label: string, count: number) => `${label} ${count}개`,
-  changedTitle: "기본값에서 변경됨",
   changed: "변경됨",
   resetField: (field: string) => `${field} 기본값으로 되돌리기`,
   savedCheck: "저장됨",
-  closeNotice: "알림 닫기",
   /** 확인 단계(`ConfirmStep`)의 물러서는 단추. */
   cancel: "취소",
   /** 칸 하나의 저장 결과(`savedMessage`). */

@@ -17,7 +17,7 @@ import { lookup, t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import { fieldErrorText, vendorName } from "./screen.ts";
 import { syncProblemText } from "./syncLogic.ts";
-import type { Notice } from "./ui.tsx";
+import type { Notice } from "./uikit.tsx";
 
 // 「릴레이」 화면(D-74 「기기 쪽 설정과 화면」)의 상태 → 문구. `relayLogic.test.ts` 가 시험한다.
 

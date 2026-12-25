@@ -30,7 +30,6 @@ export const history = {
   loading: "Reading history…",
   clearFilters: "Clear Filters",
   noText: "Nothing was transcribed",
-  profileDot: (name: string) => `Profile ${name}`,
   correctedBadge: "Corrected",
   copy: "Copy",
   copied: "Copied",

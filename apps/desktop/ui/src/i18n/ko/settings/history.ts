@@ -29,7 +29,6 @@ export const history = {
   loading: "기록 불러오는 중",
   clearFilters: "필터 초기화",
   noText: "받아쓴 내용이 없습니다",
-  profileDot: (name: string) => `프로필 ${name}`,
   correctedBadge: "수정됨",
   copy: "복사",
   copied: "복사했습니다",

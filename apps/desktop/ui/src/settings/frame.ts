@@ -100,23 +100,6 @@ export function reloadToast(reloaded: ConfigReloaded): ReloadToast | null {
   return { tone: details.length ? "warn" : "ok", text: text.applied, details, sticky: details.length > 0 };
 }
 
-/** 탭 줄의 키보드 이동(WAI-ARIA 탭 꼴). 옮길 탭의 번호, 이 키가 탭 이동이 아니면 `null`. */
-export function tabKeyTarget(key: string, current: number, count: number): number | null {
-  if (count <= 0) return null;
-  switch (key) {
-    case "ArrowRight":
-      return (current + 1) % count;
-    case "ArrowLeft":
-      return (current - 1 + count) % count;
-    case "Home":
-      return 0;
-    case "End":
-      return count - 1;
-    default:
-      return null;
-  }
-}
-
 /** 내비 아래에 보일 녹음 단축키(설정 표기). 없으면 `null`. */
 export function recordHotkey(hotkeys: HotkeyField[]): string | null {
   return hotkeys.find((h) => h.action === "record")?.keys ?? null;

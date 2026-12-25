@@ -22,7 +22,7 @@ import { t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import { editRoute, fromResult, hrefOf, type Load } from "./logic";
 import { isMac } from "./shared";
-import { Icon } from "./ui";
+import { Icon } from "../Icon";
 import { Badge, Empty, ErrorState, Group, Loading, Split } from "./uikit";
 
 type ProfileInfo = { id: string; name: string | null; name_is_default: boolean; color: string | null };

@@ -54,7 +54,6 @@ export const prefs = {
   },
   modeSplit: { hybrid: "Both", push_to_talk: "Hold", toggle: "Toggle", double_tap: "Double-tap" },
   dictation: {
-    packLabel: "Language pack",
     experimental: "Experimental",
     imported: "Imported pack",
     importedHint: "Imported from a file. Its rule lines go into the cleanup prompt as they are.",

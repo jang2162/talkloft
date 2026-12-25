@@ -36,8 +36,7 @@ import type { IconName } from "../iconPaths";
 import { isChanged, navCountText, SAVED_CHECK_MS } from "./frame";
 import type { RowNote } from "./prefsLogic";
 
-// 설정 창의 부품을 @develma/ui 로 그린 것. 이름과 props 는 `ui.tsx`·`shared.tsx` 와 같아, 옮긴 화면은 불러오는 곳만 바꾼다.
-// 화면을 모두 옮기면 `ui.tsx` 의 같은 부품을 지운다. 저장 시점(고르면 바로, Enter·칸을 떠날 때)은 여기서도 앱이 갖는다.
+// 설정 창의 화면이 함께 쓰는 부품(D-101). 모양은 @develma/ui 가, 저장 시점(고르면 바로, Enter·칸을 떠날 때)은 앱이 갖는다.
 
 const COLOR = { ok: "success", info: "info", warn: "warn", error: "danger" } as const;
 

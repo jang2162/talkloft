@@ -46,7 +46,6 @@ export const dictionary = {
     empty: "This pack has no dictionary entries",
     mixedChip: (language: string) => `Mixed-in ${language}`,
     states: { active: "In use", hidden: "Off", overridden: "Overridden by my dictionary", dictionary_off: "Pack dictionary off" },
-    overriddenDiffers: (to: string) => `Mine: → ${to}`,
     packChanged: "Pack value changed",
     packChangedHint: "This entry changed in the pack's new revision. Remove your entry to use the pack value.",
     keepMine: "Keep mine",

@@ -15,7 +15,7 @@ import { t } from "../i18n/index.ts";
 import { PackDictionary } from "./PackDictionary";
 import { type RowNote, serialQueue } from "./prefsLogic";
 import { listenForStatsRefresh } from "./statsLogic";
-import { Icon } from "./ui";
+import { Icon } from "../Icon";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
 import { CommitInput, Empty, ErrorState, Group, Header, IconButton, Loading, RowNoteView, SavedCheck, Switch } from "./uikit";
 

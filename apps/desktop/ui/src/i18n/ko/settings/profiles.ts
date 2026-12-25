@@ -47,7 +47,6 @@ export const profiles = {
     on: "켜짐",
     off: "꺼짐",
     more: "프로필 더 보기",
-    moreTitle: "더 보기",
     menu: "프로필 메뉴",
     copy: "복제…",
     clearDefault: "기본 프로필 해제",
@@ -59,7 +58,6 @@ export const profiles = {
     iconLabel: "아이콘",
     iconPlaceholder: "이모지나 기호 한 글자",
     iconHint: "이 화면에만 표시됩니다. 비워 두면 아이콘이 삭제됩니다.",
-    deleteMenu: "프로필 삭제 확인",
     deleteConfirm: "삭제",
     cancel: "취소",
     /** 지우기 확인 문구(`deleteConfirmText`). */

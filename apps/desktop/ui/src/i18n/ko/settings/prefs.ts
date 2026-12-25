@@ -63,7 +63,6 @@ export const prefs = {
    * 알림. 팩 이름은 팩이 준 `name.ko`·`name.en` 을 화면 언어로 고른다.
    */
   dictation: {
-    packLabel: "언어 팩",
     experimental: "실험",
     imported: "가져온 팩",
     importedHint: "파일로 가져온 팩입니다. 팩의 규칙이 정리 프롬프트에 그대로 들어갑니다.",

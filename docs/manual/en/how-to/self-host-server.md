@@ -445,6 +445,7 @@ Run them with `docker compose exec server talkloft-server <command>`. `--help` l
 | --- | --- |
 | `invite create`, `invite list`, `invite delete <id>` | Manage invites. `--recover <account id>` creates a recovery invite. |
 | `account list`, `account create`, `account rename`, `account relay <id> on\|off`, `account delete <id> --yes` | Manage accounts. |
+| `usage` | Show this month's totals for each account: speaking time, tokens, and requests. Add `--by-device`, `--account <id>`, `--month 2026-12`, or `--json`. `--upstream` shows the calls to your inference servers instead, including failed ones. Days and months are in UTC. See [what these totals hold](../data-and-privacy.md#what-the-server-operator-can-see). |
 | `device list`, `device create`, `device move`, `device revoke` | Manage devices. |
 | `admin-key create` | Create the console key. |
 | `config check` | Check the settings and `relay.yaml`, and show the values in use. |

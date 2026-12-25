@@ -6,7 +6,7 @@ use std::time::Duration;
 use secrecy::SecretString;
 use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
 use talkloft_core::{
-    CancelToken, ChatMessage, ChatRole, LlmRequest, LlmResult, ProviderError, Sensitive,
+    CancelToken, ChatMessage, ChatRole, LlmRequest, LlmResult, ProviderError, Sensitive, TokenMeter,
 };
 
 use crate::http::Failure;
@@ -51,18 +51,29 @@ pub async fn check_llm(
         max_output_tokens: 32,
     };
     let cancel = CancelToken::new();
+    let meter = TokenMeter::default();
     match config.kind {
         LlmProviderType::OpenaiCompatible => {
             let Ok(llm) = OpenAiCompatibleLlm::from_config("check", config, api_key) else {
                 return LlmCheck::InvalidConfig;
             };
-            within(timeout, &cancel, llm.answer(request, cancel.clone())).await
+            within(
+                timeout,
+                &cancel,
+                llm.answer(request, cancel.clone(), &meter),
+            )
+            .await
         }
         LlmProviderType::Anthropic => {
             let Ok(llm) = AnthropicLlm::from_config("check", config, api_key) else {
                 return LlmCheck::InvalidConfig;
             };
-            within(timeout, &cancel, llm.answer(request, cancel.clone())).await
+            within(
+                timeout,
+                &cancel,
+                llm.answer(request, cancel.clone(), &meter),
+            )
+            .await
         }
     }
 }

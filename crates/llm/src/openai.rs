@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
 use talkloft_core::{
     CancelToken, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult, ProviderError,
-    Sensitive, async_trait,
+    Sensitive, TokenMeter, async_trait,
 };
 
 use crate::BuildError;
@@ -240,7 +240,17 @@ impl LlmProvider for OpenAiCompatibleLlm {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
-        self.answer(req, cancel).await.map_err(|f| f.error)
+        self.complete_metered(req, cancel, &TokenMeter::default())
+            .await
+    }
+
+    async fn complete_metered(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+        meter: &TokenMeter,
+    ) -> Result<LlmResult, ProviderError> {
+        self.answer(req, cancel, meter).await.map_err(|f| f.error)
     }
 
     /// 고정 내용에 `max_tokens: 1` 로 한 번 보낸다. 응답은 성공 상태이고 JSON 이면 되고, 내용·종료 사유(1토큰이라
@@ -269,6 +279,7 @@ impl OpenAiCompatibleLlm {
         &self,
         req: LlmRequest,
         cancel: CancelToken,
+        meter: &TokenMeter,
     ) -> Result<LlmResult, http::Failure> {
         let started = Instant::now();
         let system = req.system.expose();
@@ -294,6 +305,11 @@ impl OpenAiCompatibleLlm {
             request = request.header(AUTHORIZATION, http::secret_header("Bearer ", key)?);
         }
         let response: ChatResponse = http::send_answer(request, &cancel).await?;
+        // 쓸 수 없는 답도 요금이 드므로 종료 사유를 보기 전에 담는다.
+        let usage = response.usage.as_ref();
+        let input_tokens = usage.and_then(|u| u.prompt_tokens);
+        let output_tokens = usage.and_then(|u| u.completion_tokens);
+        meter.record(input_tokens, output_tokens);
 
         let choice = response.choices.into_iter().next();
         // 답의 꼴: 첫 `choices` 항목에 `message` 나 `finish_reason` 이 있다.
@@ -316,12 +332,11 @@ impl OpenAiCompatibleLlm {
                 unrecognized: !shaped,
             });
         }
-        let usage = response.usage;
         Ok(LlmResult {
             text: Sensitive::new(text),
             model: response.model.unwrap_or_else(|| self.model.clone()),
-            input_tokens: usage.as_ref().and_then(|u| u.prompt_tokens),
-            output_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
+            input_tokens,
+            output_tokens,
             elapsed: started.elapsed(),
         })
     }

@@ -15,9 +15,11 @@ use serde_json::json;
 use talkloft_relay::{AuthError, Caller, TokenAuth};
 use talkloft_relay_proto::path;
 use talkloft_sync_server::Db;
+use talkloft_sync_server::db::Authed;
 use tower::ServiceExt;
 
 use crate::relay_store::RelayStore;
+use crate::usage::UsageRecorder;
 
 /// 릴레이의 토큰 확인을 계정 DB 로 한다.
 pub struct DbAuth(pub Arc<Db>);
@@ -82,7 +84,12 @@ async fn ready(db: Arc<Db>) -> Response {
 }
 
 /// 한쪽이 꺼져 있으면 모든 요청을 켜진 쪽에 보내고 그 라우터의 404 가 답한다. `/healthz` 는 어느 쪽이든 답한다.
-pub(crate) fn router(sync: Option<Router>, relay: Option<Arc<RelayStore>>, db: Arc<Db>) -> Router {
+pub(crate) fn router(
+    sync: Option<Router>,
+    relay: Option<Arc<RelayStore>>,
+    db: Arc<Db>,
+    usage: Arc<UsageRecorder>,
+) -> Router {
     // 저장소를 함께 쥔다: 라우터가 사는 동안 세션 청소 작업도 산다.
     let relay = relay.map(|store| (talkloft_relay::http::router(store.app().clone()), store));
     let status = Router::new()
@@ -100,9 +107,17 @@ pub(crate) fn router(sync: Option<Router>, relay: Option<Arc<RelayStore>>, db: A
             (None, None) => None,
         }
         .cloned();
+        let usage = usage.clone();
         async move {
             match chosen {
-                Some(router) => router.oneshot(request).await.into_response(),
+                Some(router) => {
+                    let response = router.oneshot(request).await.into_response();
+                    // 동기화 라우터는 인증한 기기를 응답에 싣는다(그 라우터의 로그도 이것을 읽는다).
+                    if let Some(who) = response.extensions().get::<Authed>() {
+                        usage.sync_request(who);
+                    }
+                    response
+                }
                 None => StatusCode::NOT_FOUND.into_response(),
             }
         }

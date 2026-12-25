@@ -39,8 +39,11 @@ pub use chain::{
 pub use cleaner::{
     AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, COMMAND_PROMPT_VERSION, Checked, Cleaner,
     GuardFailure, GuardReport, GuardSettings, RatioRange, Removed, ResolvedStyle, SkipReason,
+    estimate_tokens,
 };
-pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
+pub use llm::{
+    ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult, TokenMeter,
+};
 pub use pipeline::{
     ChunkAck, IntegratedPipeline, PipelineAttempt, PipelineBundle, PipelineChunk, PipelineOutcome,
     PipelineProvider, PipelineResult, PipelineRun, PipelineSession, PipelineStart, PipelineStatus,

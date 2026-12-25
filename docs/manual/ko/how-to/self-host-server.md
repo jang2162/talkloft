@@ -446,6 +446,7 @@ docker compose up -d
 | --- | --- |
 | `invite create`, `invite list`, `invite delete <id>` | 초대 관리. `--recover <account id>` 는 복구 초대를 만듭니다. |
 | `account list`, `account create`, `account rename`, `account relay <id> on\|off`, `account delete <id> --yes` | 계정 관리 |
+| `usage` | 이번 달의 계정별 합계(말한 시간, 토큰, 요청 수). `--by-device`, `--account <id>`, `--month 2026-12`, `--json` 을 붙일 수 있습니다. `--upstream` 은 대신 추론 서버를 부른 횟수를 실패까지 보입니다. 날과 달은 UTC 입니다. [이 합계에 든 것](../data-and-privacy.md#서버-운영자가-보는-것)을 보세요. |
 | `device list`, `device create`, `device move`, `device revoke` | 기기 관리 |
 | `admin-key create` | 콘솔 키 만들기 |
 | `config check` | 설정과 `relay.yaml` 을 검사하고 쓰는 값을 보임 |

@@ -179,6 +179,23 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         assert_eq!(reply.status, 200, "{reply:?}");
     });
 
+    // 사용량은 적히고(아래에서 DB 파일을 본다), 명령의 출력에도 내용이 없다.
+    assert!(relay.usage.flush());
+    for args in [["--by-device", "--json"], ["--by-device", "--upstream"]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_talkloft-server"))
+            .arg("--data-dir")
+            .arg(relay.data_dir())
+            .arg("usage")
+            .args(args)
+            .output()
+            .unwrap();
+        let shown = String::from_utf8(output.stdout).unwrap();
+        assert!(shown.contains("canary-phone"), "{shown}");
+        for secret in CANARIES.iter().copied().chain([token.as_str()]) {
+            assert!(!shown.contains(secret), "usage prints {secret}");
+        }
+    }
+
     // 데이터 폴더에는 계정 DB 와 `relay.yaml` 만 있고(조각 오디오를 쓰지 않는다), 거기에 내용과 토큰이 없다.
     let (account, device) = relay.owner(&token);
     for file in files_under(relay.data_dir()) {

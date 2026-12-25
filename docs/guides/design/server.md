@@ -11,9 +11,9 @@
 
 | 크레이트 | 담는 것 |
 | --- | --- |
-| `apps/server`(`talkloft-server`) | 실행 파일. 두 라우터를 한 포트에 합치기, 릴레이의 토큰 확인을 계정 DB 로 하기, `relay.yaml` 읽기·쓰기, 명령, 옮기기, 콘솔(`src/admin/`) |
+| `apps/server`(`talkloft-server`) | 실행 파일. 두 라우터를 한 포트에 합치기, 릴레이의 토큰 확인을 계정 DB 로 하기, 사용량을 모아 쓰기, `relay.yaml` 읽기·쓰기, 명령, 옮기기, 콘솔(`src/admin/`) |
 | `apps/sync-server`(`talkloft-sync-server`) | 라이브러리. 동기화 HTTP 와 계정 DB |
-| `apps/relay`(`talkloft-relay`) | 라이브러리. 통합 처리·게이트웨이. 토큰 저장소가 없고 「토큰 → 계정 ID·기기 ID」를 trait `TokenAuth` 로 받는다 |
+| `apps/relay`(`talkloft-relay`) | 라이브러리. 통합 처리·게이트웨이. 토큰 저장소가 없고 「토큰 → 계정 ID·기기 ID」를 trait `TokenAuth` 로 받는다. 사용량은 trait `UsageSink` 로 넘긴다 |
 
 두 라이브러리를 함께 아는 것은 `apps/server` 뿐이다. 동기화 라이브러리는 talkloft 크레이트 가운데 `sync-proto` 만, 릴레이 라이브러리는 동기화를 모른다(`scripts/check-forbidden-deps.sh`). 서버에는 동기화 키를 다루는 암호 크레이트가 없다.
 
@@ -30,7 +30,7 @@
 | `GET /healthz` | 200 `ok`. 옛 이름이고 없애지 않는다. `talkloft-server health` 가 부른다 |
 
 - `/ready` 는 릴레이 설정을 보지 않는다. 틀린 `relay.yaml` 로도 동기화는 돈다.
-- `/ready` 는 자기 읽기 연결을 쓴다. 큰 푸시가 DB 를 쥔 동안에도 답한다. 실패할 때마다 로그 한 줄이 남는다.
+- `/ready` 는 읽기만 하는 연결을 쓴다. 큰 푸시가 DB 를 쥔 동안에도 답한다. 실패할 때마다 로그 한 줄이 남는다.
 
 `TALKLOFT_ROLES` 는 `sync,relay`(기본), `sync`, `relay` 를 글자 그대로만 받는다. 빈 값은 기본이다. 꺼진 쪽의 주소는 404다.
 
@@ -180,6 +180,7 @@
 | `device create --account <id> --name 이름 [--public-url URL]` | 릴레이만 쓰는 기기. 토큰을 보이고, 공개 주소(`--public-url` 또는 `PUBLIC_URL`)가 있으면 연결 링크 `talkloft-relay:` 와 터미널 QR 도 보인다. 데스크톱은 링크만 받으므로 기기를 연결하려면 공개 주소가 필요하다. 계정의 릴레이가 꺼져 있으면 경고한다 |
 | `device move <계정 ID> <기기 ID> --to <계정 ID>` | 릴레이 기기를 다른 계정으로. 토큰은 그대로다 |
 | `device revoke <계정 ID> <기기 ID>` | 기기 해제. 동기화와 릴레이가 함께 끊긴다 |
+| `usage [--account <id>] [--month 2026-12] [--by-device] [--upstream] [--json]` | 한 달(UTC, 기본 이번 달)의 사용량. 아래 「사용량」 |
 | `config check` | 환경 변수로 정해진 값, DB 의 판, `relay/relay.yaml`(키 참조까지 풀어 본다)을 보고 틀린 것을 모두 알린다. 키 값과 주소 속 비밀번호는 보이지 않는다. 옛 이름 `check-config` 도 된다 |
 | `admin-key create` | 콘솔의 관리자 키(256비트). 앞 키는 무효가 된다 |
 | `migrate` · `migrate status` | 아래 「판 올리기」 |
@@ -199,8 +200,12 @@
 | `link_token` | 연결 토큰 | `token_hash`, `account_id`, `created_by`, `expires_at`. 쓰면 지우고, 지난 것은 새 토큰을 만들 때 지운다 |
 | `envelope` | 행마다 마지막 봉투 | `account_id`·`row_id`(PK 둘), `seq`(계정 안에서 유일), `collection`, `key_version`, `nonce`, `ciphertext` |
 | `admin_key` | 한 행 | `key_hash`, `created_at` |
+| `usage_day` | 계정·기기·날짜의 이용량 | 아래 「사용량」 |
+| `upstream_day` | 계정·기기·날짜·역할·업스트림·모델의 원가 | 아래 「사용량」 |
 
-- 푸시 한 번은 트랜잭션 하나다(`BEGIN IMMEDIATE`). 연결 하나를 잠가 쓴다 — 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가 한 트랜잭션 안에서 끝난다. DB 일은 `spawn_blocking` 으로 돈다.
+- 푸시 한 번은 트랜잭션 하나다(`BEGIN IMMEDIATE`). 쓰는 연결 하나를 잠가 쓴다 — 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가 한 트랜잭션 안에서 끝난다. DB 일은 `spawn_blocking` 으로 돈다.
+- 토큰 확인과 `/ready` 는 읽기만 하는 연결을 따로 쓴다. 큰 푸시나 사용량 쓰기가 도는 동안에도 받아쓰기의 조각이 기다리지 않는다. 상한 크기(500행 × 256 KiB)의 푸시 1.7초 동안 다른 계정의 토큰 확인은 가장 길 때 46 ms 였다(디버그 빌드, Mac 의 SSD, 한 번 잼. 연결을 나누기 전에는 0.73초).
+- `last_seen_at` 은 쓰는 연결이 비어 있을 때만 고친다. 다른 쓰기가 도는 중이면 다음 요청이 고친다.
 - 계정을 지우면 기기·봉투·연결 토큰·복구본이 함께 지워진다(외래 키 `ON DELETE CASCADE`).
 
 ### 조직 자리
@@ -210,6 +215,47 @@
 - 고르거나 보이는 화면·명령·API 가 없다. 와이어에도 나가지 않는다.
 - 조직 테이블과 외래 키가 없다. 조직의 원본은 관리 서버에 둔다([D-100](../../adr/d-100-control-server-boundary.md)).
 - 열에 기본값이 있어 앞 판의 서버가 만든 계정도 기본 조직에 든다. 빠뜨린 코드를 DB 가 잡지 못하므로 계정을 만드는 함수가 조직을 인자로 받는다.
+
+### 사용량
+
+두 가지를 나눠 센다(D-99). 합치면 폴백이 잦은 날 고객의 이용량이 두 배로 보이거나, 실패한 호출의 요금이 보이지 않는다.
+
+| 테이블 | 한 행 | 칸 |
+| --- | --- | --- |
+| `usage_day`(이용량: 고객이 받은 것) | 계정·기기·날짜 | `utterances`, `gateway_requests`, `sync_requests`, `audio_ms`, 토큰 넷 |
+| `upstream_day`(원가: 업스트림을 부른 것) | 계정·기기·날짜·`role`(`stt`·`llm`)·`upstream`·`model` | `calls`, `failed_calls`, `unknown_token_calls`, `audio_ms`, 토큰 넷 |
+
+토큰 넷은 `input_tokens`·`output_tokens`(업스트림이 알린 값)와 `estimated_input_tokens`·`estimated_output_tokens`(알리지 않아 core `estimate_tokens` 로 어림한 값)다. 날짜는 UTC 의 `YYYY-MM-DD` 다.
+
+**남기지 않는 것:** 요청이나 발화마다의 행, 시각, 앱 이름, 프로필, 언어, 글자 수, 내용. 서버 밖으로 보내지 않는다.
+
+| 일 | 이용량 | 원가 |
+| --- | --- | --- |
+| 통합 처리가 결과를 냄(`raw` 로 끝난 것 포함) | 발화 1, 전사를 마친 조각의 길이, 결과로 쓴 정리 한 번의 토큰(`raw` 면 0) | 부른 업스트림마다 |
+| 취소, 60초 방치, 연결 끊김, 서버가 멈춤 | 이미 전사한 조각이 있으면 발화 1과 그 길이 | 부른 업스트림마다 |
+| 서버 쪽 실패(`stt_failed`·`internal`) | 없음. 기기가 그 발화를 처음부터 다시 한다 | 부른 업스트림마다 |
+| 게이트웨이 요청이 답을 냄 | 요청 1, 그 길이나 토큰. 다시 보낸 요청은 알아볼 수 없어 또 센다 | 부른 업스트림마다 |
+| 게이트웨이의 모든 칸이 실패 | 없음 | 부른 업스트림마다 |
+| 같은 순번의 조각을 다시 받음 | 더하지 않는다 | 부르지 않는다 |
+| 인증된 동기화 요청 | 동기화 요청 1(실패한 답 포함) | — |
+| 준비 운전, 콘솔의 시험 | 없음 | 없음 |
+
+원가에서 호출이 끝난 꼴에 따라 이렇게 적는다.
+
+| 끝 | `failed_calls` | 길이와 토큰 |
+| --- | --- | --- |
+| 답함. 출력 검사가 버린 답도 같다 | 0 | 알린 값. 없으면 추정 |
+| 답했지만 쓸 수 없음(잘림, 빈 답, 거절) | 1 | 알린 값. 없으면 아래 줄과 같다 |
+| 시간 초과, 취소, 읽지 못한 답 | 1 | 길이와, 입력 토큰의 추정. 요금이 매겨졌는지 모르므로 `unknown_token_calls` 1(정리만) |
+| 닿지 않음, HTTP 오류, 인증 거절 | 1 | 0. 요금이 없는 것으로 본다 |
+
+- **길이는 업스트림에 보낸 오디오의 길이다.** 통합 처리의 조각은 Opus 프레임에 맞춰 조각마다 20 ms 안쪽으로 길다.
+- **모델은 `relay.yaml` 에 적은 이름이다.** 답에 든 이름은 부를 때마다 다를 수 있어 행이 끝없이 는다.
+- **받아쓰기를 막지 않는다.** `UsageRecorder`(`apps/server/src/usage.rs`)가 메모리에 합계를 모아 5초마다 한 트랜잭션으로 더한다. 쓰지 못하면 메모리에 두고 다음에 다시 쓰며, 로그에 1분에 한 번 경고한다.
+- **잃는 것:** `SIGTERM` 이면 받던 요청을 마치고 열린 세션까지 적은 뒤 끝난다. 갑자기 죽으면 마지막 5초의 합계와 열린 세션의 이용량을 잃는다. 덜 세는 쪽이다.
+- 13개월이 지난 행은 하루 한 번 지운다. 계정을 지우면 함께 지워진다. 릴레이 기기를 다른 계정으로 옮기면 앞의 합계는 앞 계정에 남는다.
+- 한도는 없다. 이 값으로 요청을 거절하지 않는다.
+- `usage` 명령은 DB 만 읽으므로 도는 서버의 마지막 5초가 빠진다. 표는 탭으로 가르고 칸 이름은 열 이름과 같다. `--json` 은 `{"month", "rows": [...]}` 다. `--by-device` 에서 그 계정에 지금 없는 기기는 이름이 비어 있다.
 
 ### 판 올리기
 
@@ -271,7 +317,7 @@ DB 의 판은 SQLite 의 `user_version` 이고 마이그레이션의 수와 같�
 
 ## 배포
 
-이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). Node 단계가 콘솔 화면을 빌드해 실행 파일에 넣는다. `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
+이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). Node 단계가 콘솔 화면을 빌드해 실행 파일에 넣는다. `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. compose 는 멈출 때 40초를 기다린다(`stop_grace_period`) — `finish` 하나가 30초까지 걸릴 수 있다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
 
 `apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 콘솔의 `TALKLOFT_ADMIN_LISTEN`·`TALKLOFT_ADMIN_PUBLIC_URL` 도 `.env` 에서 받는다(빈 값이면 꺼짐). `TALKLOFT_ADMIN_BIND` 는 서버가 읽지 않는 compose 전용 값으로, 호스트에서 8788 을 여는 주소다(기본 `127.0.0.1`). 공개 주소 `PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
 
@@ -314,12 +360,13 @@ docker compose up -d
 
 ## 알려진 한계
 
-둘 다 초대한 사람끼리 쓰는 지금은 두고, 공개 가입을 받는 단계에서 푼다.
+초대한 사람끼리 쓰는 지금은 두고, 공개 가입을 받는 단계에서 푼다.
 
 - **한 계정이 릴레이 세션을 모두 쥘 수 있다.** 세션 상한은 전체 32개, 기기당 4개뿐이고 계정 단위 상한이 없다. 한 계정의 기기 8대가 4개씩 열면 다른 계정의 세션 열기는 429 `too_large` 다. 계정의 `full` 기기는 연결 링크로 기기를 스스로 늘릴 수 있고 기기 수에는 상한이 없다.
-- **큰 푸시 동안 다른 계정의 토큰 확인이 기다린다.** DB 연결 하나를 트랜잭션 내내 쥔다. 상한 크기(500행 × 256 KiB)를 푸시하는 동안 다른 계정의 토큰 확인이 0.73초 걸렸다(디버그 빌드, Mac 의 SSD, 한 번 잼). 디스크가 느리면 더 길다. 릴레이는 조각마다 이 확인을 거친다.
 
 ## 시험
+
+`scripts/check-server-image.sh` 는 이미지를 Dockerfile 그대로 빌드해 띄우고 상태 주소와 명령, 정상 종료를 본다. CI 의 Linux 잡이 amd64 로 돌린다.
 
 `apps/server/tests/` 가 띄운 서버로 본다. 옛 두 서버의 통합 시험이 여기 있다.
 
@@ -331,6 +378,7 @@ docker compose up -d
 | `device.rs` | 한 포트의 경로 가르기, 토큰 하나, 릴레이 기기의 동기화 401, 역할 |
 | `startup.rs` | 옛 데이터 폴더 거절, 틀린 `relay.yaml`, 다시 읽기 실패, 릴레이 폴더 권한 |
 | `cli.rs` | 명령, `SIGHUP` |
+| `usage.rs` | 이용량과 원가: 폴백, 잘림, 출력 검사, 시간 초과, 취소, 방치, 끊김, 다시 보내기, 토큰 없음, 게이트웨이. DB 를 쓰지 못하는 동안의 받아쓰기. 종료와 갑자기 죽음은 `cli.rs` |
 | `migrate.rs` | 옛 서버 둘에서 옮긴 뒤 옛 토큰, 거절 조건, 원본이 그대로인지 |
 | `sync_http.rs`·`sync_host.rs`·`sync_key_rotation.rs`·`sync_log.rs` | [동기화](sync.md) 「시험」 |
 | `relay_http.rs`·`relay_pipeline.rs`·`relay_log.rs`·`relay_config_log.rs` | [모델 릴레이](relay.md) 「릴레이 서버」 |

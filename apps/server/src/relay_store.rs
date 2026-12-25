@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use talkloft_relay::config::ConfigError;
-use talkloft_relay::{AppState, HealthTiming, RelayConfig, SessionSettings, TokenAuth, Upstreams};
+use talkloft_relay::{
+    AppState, HealthTiming, RelayConfig, SessionSettings, TokenAuth, Upstreams, UsageSink,
+};
 
 /// 데이터 폴더 안의 릴레이 폴더. API 키 파일이 함께 드는 자리라 0700 이다.
 pub const RELAY_DIR: &str = "relay";
@@ -53,13 +55,14 @@ impl RelayStore {
         auth: Arc<dyn TokenAuth>,
         settings: SessionSettings,
         timing: HealthTiming,
+        usage: Arc<dyn UsageSink>,
     ) -> anyhow::Result<Self> {
         // 폴더 일로는 멈추지 않는다: 동기화는 릴레이 설정과 상관없이 돌고, 설정은 읽을 수 있으면 쓴다.
         if let Err(e) = prepare_private_dir(dir) {
             tracing::error!(error = %e, dir = %dir.display(), "cannot prepare the relay folder");
         }
         let empty = Upstreams::build(&RelayConfig::empty())?;
-        let app = AppState::new(auth, empty, settings);
+        let app = AppState::new(auth, empty, settings, usage);
         let sweeper = app.spawn_sweeper();
         let store = Self {
             config: dir.join(CONFIG_FILE),

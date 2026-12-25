@@ -70,6 +70,7 @@ fn open(dir: &Path) -> RelayStore {
         Arc::new(NoAuth),
         SessionSettings::default(),
         HealthTiming::default(),
+        Arc::new(talkloft_relay::NoUsage),
     )
     .unwrap()
 }

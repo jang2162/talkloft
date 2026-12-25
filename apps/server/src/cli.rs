@@ -21,6 +21,7 @@ use talkloft_sync_server::db::{Access, NewInvite, SCHEMA_VERSION, version_in};
 use talkloft_sync_server::{Db, now_ms};
 
 use crate::settings::{self, Flags, PROCESS, Settings};
+use crate::usage_report;
 
 #[derive(Parser)]
 #[command(
@@ -93,6 +94,23 @@ enum Command {
     Device {
         #[command(subcommand)]
         command: DeviceCommand,
+    },
+    /// 한 달의 사용량 합계. 도는 서버의 마지막 5초는 아직 들어 있지 않다.
+    Usage {
+        /// 이 계정만.
+        #[arg(long, value_name = "ACCOUNT_ID")]
+        account: Option<String>,
+        /// 달(UTC), `2026-12` 꼴. 없으면 이번 달.
+        #[arg(long)]
+        month: Option<String>,
+        /// 기기마다 가른다.
+        #[arg(long)]
+        by_device: bool,
+        /// 계정이 받은 것 대신 추론 서버를 부른 것(실패와 버린 결과 포함)을 보인다.
+        #[arg(long)]
+        upstream: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// 데이터 폴더의 DB 를 이 서버의 판으로 올린다. `serve` 가 스스로 하므로 MIGRATE_ON_START=false 일 때만 필요하다.
     #[command(args_conflicts_with_subcommands = true)]
@@ -307,6 +325,22 @@ impl Cli {
             Command::Invite { command } => invite(&open(&self.data_dir)?, command),
             Command::Account { command } => account(&open(&self.data_dir)?, command),
             Command::Device { command } => device(&open(&self.data_dir)?, command),
+            Command::Usage {
+                account,
+                month,
+                by_device,
+                upstream,
+                json,
+            } => {
+                let shown = usage_report::Shown {
+                    account,
+                    month,
+                    by_device,
+                    upstream,
+                    json,
+                };
+                usage_report::print(&open(&self.data_dir)?, &shown)
+            }
             Command::Migrate {
                 command: Some(MigrateCommand::Status),
                 ..
@@ -349,43 +383,53 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
         tracing::warn!("{note}");
     }
     let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async move {
-        let server = Arc::new(Server::open(options)?);
-        reload_on_hangup(server.relay.clone())?;
-        let stop_devices = shutdown_signal()?;
-        let stop_admin = shutdown_signal()?;
-        let listener = tokio::net::TcpListener::bind(listen)
-            .await
-            .with_context(|| format!("listen on {listen}"))?;
-        let console = bind_admin(&server).await?;
-        if let Some(console) = &console {
-            let listen = console.local_addr()?;
-            tracing::info!(%listen, "admin console listening");
-            if server.db.admin_key_hash()?.is_none() {
-                tracing::warn!("no admin key yet; run `talkloft-server admin-key create`");
-            }
+    let server = runtime.block_on(async { Server::open(options) })?;
+    let usage = server.usage.clone();
+    let result = runtime.block_on(listen_until_stopped(listen, Arc::new(server)));
+    // 버려진 업스트림 호출은 런타임이 끝날 때 적히므로 그 뒤에 마지막 몫을 쓴다.
+    runtime.shutdown_timeout(Duration::from_secs(5));
+    if !usage.flush() {
+        tracing::error!("the last usage totals were not written");
+    }
+    result?;
+    tracing::info!("talkloft-server stopped");
+    Ok(())
+}
+
+async fn listen_until_stopped(listen: SocketAddr, server: Arc<Server>) -> anyhow::Result<()> {
+    reload_on_hangup(server.relay.clone())?;
+    let stop_devices = shutdown_signal()?;
+    let stop_admin = shutdown_signal()?;
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .with_context(|| format!("listen on {listen}"))?;
+    let console = bind_admin(&server).await?;
+    if let Some(console) = &console {
+        let listen = console.local_addr()?;
+        tracing::info!(%listen, "admin console listening");
+        if server.db.admin_key_hash()?.is_none() {
+            tracing::warn!("no admin key yet; run `talkloft-server admin-key create`");
         }
-        let roles = server.options.roles;
-        // 포트 0 으로 열었으면 실제 포트를 남긴다.
-        let listen = listener.local_addr()?;
-        tracing::info!(
-            %listen,
-            data_dir = %server.options.data_dir.display(),
-            sync = roles.sync,
-            relay = roles.relay,
-            "talkloft-server listening"
-        );
-        let devices = talkloft_server::run(&server, listener, stop_devices);
-        let admin = async {
-            match console {
-                Some(console) => run_admin(server.clone(), console, stop_admin).await,
-                None => Ok(()),
-            }
-        };
-        tokio::try_join!(devices, admin)?;
-        tracing::info!("talkloft-server stopped");
-        anyhow::Ok(())
-    })
+    }
+    let roles = server.options.roles;
+    // 포트 0 으로 열었으면 실제 포트를 남긴다.
+    let listen = listener.local_addr()?;
+    tracing::info!(
+        %listen,
+        data_dir = %server.options.data_dir.display(),
+        sync = roles.sync,
+        relay = roles.relay,
+        "talkloft-server listening"
+    );
+    let devices = talkloft_server::run(&server, listener, stop_devices);
+    let admin = async {
+        match console {
+            Some(console) => run_admin(server.clone(), console, stop_admin).await,
+            None => Ok(()),
+        }
+    };
+    tokio::try_join!(devices, admin)?;
+    Ok(())
 }
 
 /// `SIGHUP` 이면 `relay.yaml` 을 다시 읽는다. 릴레이가 꺼져 있어도 받는다 — 받지 않으면 신호의 기본 동작이

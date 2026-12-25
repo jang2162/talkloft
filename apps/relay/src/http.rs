@@ -30,6 +30,7 @@ use crate::auth::{Caller, TokenAuth};
 use crate::gateway;
 use crate::session::{SessionSettings, Sessions};
 use crate::upstream::Upstreams;
+use crate::usage::{Meter, UsageSink};
 
 /// 로그 한 줄의 target. 시험이 이 줄만 골라 본다.
 pub const REQUEST_LOG_TARGET: &str = "talkloft_relay::request";
@@ -60,16 +61,23 @@ struct StateInner {
     upstreams: RwLock<Arc<Upstreams>>,
     sessions: Sessions,
     settings: SessionSettings,
+    usage: Arc<dyn UsageSink>,
 }
 
 impl AppState {
-    pub fn new(auth: Arc<dyn TokenAuth>, upstreams: Upstreams, settings: SessionSettings) -> Self {
+    pub fn new(
+        auth: Arc<dyn TokenAuth>,
+        upstreams: Upstreams,
+        settings: SessionSettings,
+        usage: Arc<dyn UsageSink>,
+    ) -> Self {
         Self {
             inner: Arc::new(StateInner {
                 auth,
                 upstreams: RwLock::new(Arc::new(upstreams)),
                 sessions: Sessions::default(),
                 settings,
+                usage,
             }),
         }
     }
@@ -92,6 +100,10 @@ impl AppState {
             .upstreams
             .write()
             .unwrap_or_else(PoisonError::into_inner) = Arc::new(upstreams);
+    }
+
+    fn meter(&self, who: &Caller) -> Meter {
+        Meter::new(Arc::clone(&self.inner.usage), who)
     }
 
     pub fn sessions(&self) -> &Sessions {
@@ -385,7 +397,13 @@ async fn open_session(
 ) -> Response {
     let result = state
         .sessions()
-        .open(state.upstreams(), &who, request, &state.inner.settings)
+        .open(
+            state.upstreams(),
+            &who,
+            request,
+            &state.inner.settings,
+            &state.inner.usage,
+        )
         .map(|opened: SessionOpened| {
             let note = LogNote {
                 session: Some(opened.session_id.clone()),
@@ -503,6 +521,7 @@ async fn info(State(state): State<AppState>) -> Json<RelayInfo> {
 
 async fn transcriptions(
     State(state): State<AppState>,
+    Extension(who): Extension<Caller>,
     multipart: Result<Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Response {
     let result: Result<Response, ApiError> = async {
@@ -542,7 +561,8 @@ async fn transcriptions(
         let file = file.ok_or_else(|| ApiError::bad("the form has no `file`"))?;
         let pcm = crate::wav::decode(&file).map_err(|e| ApiError::bad(e.to_string()))?;
         let upstreams = state.upstreams();
-        let done = gateway::transcribe(&upstreams, pcm, language, prompt).await?;
+        let done =
+            gateway::transcribe(&upstreams, &state.meter(&who), pcm, language, prompt).await?;
         let note = LogNote {
             upstream: Some(done.upstream),
             ..LogNote::default()
@@ -556,13 +576,17 @@ async fn transcriptions(
     }
 }
 
-async fn chat(State(state): State<AppState>, req: Request) -> Response {
+async fn chat(
+    State(state): State<AppState>,
+    Extension(who): Extension<Caller>,
+    req: Request,
+) -> Response {
     let result: Result<Response, ApiError> = async {
         let bytes = body_bytes(req).await?;
         let chat: gateway::ChatRequest =
             serde_json::from_slice(&bytes).map_err(|e| body_error(&e))?;
         let upstreams = state.upstreams();
-        let done = gateway::complete(&upstreams, chat).await?;
+        let done = gateway::complete(&upstreams, &state.meter(&who), chat).await?;
         let note = LogNote {
             upstream: Some(done.upstream),
             ..LogNote::default()

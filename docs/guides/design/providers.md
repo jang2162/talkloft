@@ -192,6 +192,8 @@ pub trait LlmProvider: Send + Sync {
     /// `complete`가 요청 본문에 실을 매개변수(내용·`model` 제외). 요청을 보내지 않을 것이면(키 없음 등) None
     fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value>;
     async fn complete(&self, req: LlmRequest, cancel: CancelToken) -> Result<LlmResult, ProviderError>;
+    /// `complete`와 같고, 응답에서 읽은 토큰 수를 오류로 끝나도 `meter`에 남긴다(D-99). 기본 구현은 성공한 결과의 값만 담는다
+    async fn complete_metered(&self, req: LlmRequest, cancel: CancelToken, meter: &TokenMeter) -> Result<LlmResult, ProviderError>;
     /// 준비 운전(D-54). 기본 구현은 아무것도 보내지 않는다
     async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> { Ok(()) }
 }
@@ -232,6 +234,7 @@ pub struct LlmCapabilities {
 - 오류 응답 본문은 읽지 않는다. `detail`에는 고정 문자열과 HTTP 상태 코드만 넣는다.
 - 성공 응답 본문은 1 MiB까지만 읽는다. 넘으면 그 자리에서 읽기를 멈추고 `InvalidOutput`(`response too large`)이다. 고장 난 서버가 체인 타임아웃까지 메모리를 채우지 못하게 한다.
 - 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
+- 잘리거나 걸러진 답도 업스트림은 요금을 매긴다. 두 구현은 종료 사유를 보기 전에 토큰 수를 `TokenMeter`에 담는다. 부르는 쪽이 `TokenMeter`를 쥐므로 future를 버려도 담긴 값이 남는다. 지금 이것을 읽는 쪽은 릴레이뿐이다([통합 서버](server.md) 「사용량」).
 - 응답의 종료 사유는 허용 목록으로 본다. OpenAI 호환은 `stop`이나 사유 없음, Anthropic은 `end_turn`·`stop_sequence`나 사유 없음만 성공이다. 출력 한도에서 잘림(`length`, `max_tokens`, `model_context_window_exceeded`)은 `truncated`, 그 밖(`content_filter`, `refusal`, `tool_calls`, `pause_turn`, 모르는 값)은 내용이 있어도 `InvalidOutput`이다. 잘리거나 걸러진 텍스트를 붙여넣으면 말한 내용이 사라지기 때문이다.
 - 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로만 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29). `thinking`은 보내지 않는다. 끄는 방법이 모델마다 다르고 끌 수 없는 모델도 있어서다.
 - `temperature`는 받는 모델에만 보낸다. 표본 추출 매개변수를 거부하는 모델(Claude 4.7 이후, OpenAI 추론 모델 o·gpt-5 계열)에는 싣지 않는다. 판정은 `crates/llm/src/sampling.rs`가 모델 이름으로 한다. Anthropic은 `temperature`를 받는 모델의 목록, OpenAI 호환은 거부하는 모델의 규칙이고, 목록은 그 한 곳에서 고친다. 목록이 낡으면 Anthropic 쪽은 결정성만 잃고, OpenAI 쪽은 400으로 그 칸이 `Unavailable`이 되며 트레이스에 보낸 값이 남는다.

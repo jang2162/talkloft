@@ -254,9 +254,9 @@ impl Cleaner {
     }
 }
 
-/// `max_output_tokens` 를 정할 때 쓰는 입력 토큰 추정치. 모자라면 정리 결과가 잘리므로 넉넉히 잡는다 —
+/// `max_output_tokens` 를 정할 때와, 토큰 수를 알리지 않는 서버의 사용량을 어림할 때(릴레이) 쓰는 토큰 추정치. 모자라면 정리 결과가 잘리므로 넉넉히 잡는다 —
 /// 공백을 뺀 ASCII 는 4글자에 1토큰, 그 밖의 글자(한글 등)는 1글자에 2토큰.
-pub(crate) fn estimate_tokens(text: &str) -> u32 {
+pub fn estimate_tokens(text: &str) -> u32 {
     let (ascii, other) =
         text.chars()
             .filter(|c| !c.is_whitespace())

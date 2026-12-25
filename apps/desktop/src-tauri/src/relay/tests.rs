@@ -65,6 +65,7 @@ impl RunningRelay {
             auth,
             upstreams,
             talkloft_relay::SessionSettings::default(),
+            std::sync::Arc::new(talkloft_relay::NoUsage),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

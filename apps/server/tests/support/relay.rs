@@ -19,7 +19,7 @@ use talkloft_relay_proto::{
     CHUNK_CONTENT_TYPE, ConfigBundle, FinishRequest, OpenSession, PROTOCOL_HEADER,
     PROTOCOL_VERSION, UtteranceMeta, path,
 };
-use talkloft_server::{DbAuth, RelayState, RelayStore, Server};
+use talkloft_server::{DbAuth, RelayState, RelayStore, Server, UsageRecorder};
 use talkloft_sync_server::Db;
 use talkloft_sync_server::db::NewInvite;
 
@@ -90,6 +90,12 @@ pub struct FakeState {
     /// 참이면 준비 운전 요청(`max_tokens: 1`)이 `release_warm_up` 까지 멈춘다.
     pub hold_warm_up: AtomicBool,
     pub warm_up_released: tokio::sync::Notify,
+    /// 참이면 LLM 의 답이 길이에서 잘린다(`finish_reason: length`).
+    pub cut: AtomicBool,
+    /// 참이면 LLM 이 토큰 수를 알리지 않는다.
+    pub no_token_counts: AtomicBool,
+    /// 참이면 STT·LLM 이 1초 뒤에 답한다.
+    pub slow: AtomicBool,
     /// LLM 이 답에 붙일 꼬리. 비면 받은 글을 그대로 돌려준다.
     pub llm_suffix: Mutex<String>,
     /// 받은 STT 요청의 `prompt`(문맥)·`language`.
@@ -157,6 +163,7 @@ async fn fake_stt(State(state): State<Arc<FakeState>>, mut form: Multipart) -> R
     if state.fail.load(Ordering::SeqCst) {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    dawdle(&state).await;
     let text = state
         .stt_texts
         .lock()
@@ -196,7 +203,21 @@ async fn fake_llm(State(state): State<Arc<FakeState>>, body: axum::Json<Value>) 
         .trim_end_matches("</TRANSCRIPT>")
         .to_owned();
     let text = format!("{inner}{}", state.llm_suffix.lock().unwrap());
-    axum::Json(chat_reply(&text, &body)).into_response()
+    dawdle(&state).await;
+    let mut reply = chat_reply(&text, &body);
+    if state.cut.load(Ordering::SeqCst) {
+        reply["choices"][0]["finish_reason"] = json!("length");
+    }
+    if state.no_token_counts.load(Ordering::SeqCst) {
+        reply.as_object_mut().unwrap().remove("usage");
+    }
+    axum::Json(reply).into_response()
+}
+
+async fn dawdle(state: &FakeState) {
+    if state.slow.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 fn chat_reply(text: &str, body: &Value) -> Value {
@@ -222,6 +243,8 @@ pub struct TestRelay {
     pub url: String,
     pub db: Arc<Db>,
     pub state: AppState,
+    /// 저절로 쓰지 않는다. 시험이 `flush` 를 부른다.
+    pub usage: Arc<UsageRecorder>,
     /// `token` 이 기기를 만드는 계정.
     account: String,
     dir: tempfile::TempDir,
@@ -259,11 +282,13 @@ impl TestRelay {
         let served = Served::start(move || {
             // `Server::open` 은 세션 설정과 상태 확인 간격이 기본값이라, 시험의 값을 주려고 릴레이만 따로 연다.
             let db = Arc::new(Db::open_in(&data).unwrap());
+            let usage = Arc::new(UsageRecorder::new(db.clone()));
             let relay = RelayStore::open(
                 &data.join("relay"),
                 Arc::new(DbAuth(db.clone())),
                 options.settings,
                 options.timing,
+                usage.clone(),
             )
             .unwrap();
             let loaded = relay.state();
@@ -275,12 +300,13 @@ impl TestRelay {
             let server = Server {
                 db: db.clone(),
                 relay: Some(Arc::new(relay)),
+                usage: usage.clone(),
                 options: super::options(&data, "sync,relay"),
             };
-            tx.send((db, state)).unwrap();
+            tx.send((db, state, usage)).unwrap();
             server.device_router()
         });
-        let (db, state) = rx.recv().unwrap();
+        let (db, state, usage) = rx.recv().unwrap();
         let account = db
             .create_account("acct", true, talkloft_sync_server::now_ms())
             .unwrap();
@@ -288,6 +314,7 @@ impl TestRelay {
             url: served.url.clone(),
             db,
             state,
+            usage,
             account,
             dir,
             served,
@@ -486,6 +513,22 @@ impl Client {
                 .body(body),
         )
         .await
+    }
+
+    /// 게이트웨이로 1초를 전사한다.
+    pub async fn transcribe(&self) -> Reply {
+        let wav = talkloft_llm::encode_wav(&vec![0.1f32; 16_000]);
+        let file = reqwest::multipart::Part::bytes(wav).file_name("a.wav");
+        let form = reqwest::multipart::Form::new().part("file", file);
+        let url = format!("{}/v1/audio/transcriptions", self.url);
+        self.send(self.http.post(url).multipart(form)).await
+    }
+
+    /// 게이트웨이로 정리한다.
+    pub async fn chat(&self) -> Reply {
+        let messages = json!([{ "role": "user", "content": "<TRANSCRIPT>abcd</TRANSCRIPT>" }]);
+        self.post_json("/v1/chat/completions", &json!({ "messages": messages }))
+            .await
     }
 
     pub async fn finish(&self, session: &str, chunks: u32) -> Reply {

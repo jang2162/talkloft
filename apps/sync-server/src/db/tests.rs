@@ -1117,3 +1117,27 @@ fn a_failed_last_seen_write_does_not_fail_authentication() {
     db.authenticate(&token, later + 1).unwrap();
     assert_eq!(db.seen_warned_at.load(Ordering::Relaxed), later);
 }
+
+/// 토큰 확인은 큰 푸시나 사용량 쓰기를 기다리지 않는다. 마지막 접속은 다음 확인 때 적는다.
+#[test]
+fn authentication_does_not_wait_for_a_long_write() {
+    let (db, _dir) = db();
+    let (who, token) = account(&db, "D1");
+    let later = T0 + LAST_SEEN_GRANULARITY_MS;
+    let seen = |db: &Db| db.all_devices(None).unwrap()[0].last_seen_at;
+    let held = db.conn();
+    std::thread::scope(|s| {
+        let asked = s.spawn(|| db.authenticate(&token, later).unwrap());
+        assert_eq!(asked.join().unwrap(), Some(who.clone()));
+    });
+    drop(held);
+    assert_eq!(seen(&db), T0);
+    db.authenticate(&token, later).unwrap();
+    assert_eq!(seen(&db), later);
+    // 짧게 줄였던 기다림이 다른 쓰기에 남지 않는다.
+    let wait: i64 = db
+        .conn()
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(wait, i64::try_from(WRITE_WAIT.as_millis()).unwrap());
+}

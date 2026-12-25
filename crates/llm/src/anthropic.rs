@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
 use talkloft_core::{
     CancelToken, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult, ProviderError,
-    Sensitive, async_trait,
+    Sensitive, TokenMeter, async_trait,
 };
 
 use crate::BuildError;
@@ -210,7 +210,17 @@ impl LlmProvider for AnthropicLlm {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
-        self.answer(req, cancel).await.map_err(|f| f.error)
+        self.complete_metered(req, cancel, &TokenMeter::default())
+            .await
+    }
+
+    async fn complete_metered(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+        meter: &TokenMeter,
+    ) -> Result<LlmResult, ProviderError> {
+        self.answer(req, cancel, meter).await.map_err(|f| f.error)
     }
 }
 
@@ -219,6 +229,7 @@ impl AnthropicLlm {
         &self,
         req: LlmRequest,
         cancel: CancelToken,
+        meter: &TokenMeter,
     ) -> Result<LlmResult, http::Failure> {
         if cancel.is_cancelled() {
             return Err(ProviderError::Cancelled.into());
@@ -247,6 +258,11 @@ impl AnthropicLlm {
             .header("anthropic-version", API_VERSION)
             .json(&body);
         let response: MessagesResponse = http::send_answer(request, &cancel).await?;
+        // 쓸 수 없는 답도 요금이 드므로 종료 사유를 보기 전에 담는다.
+        let usage = response.usage.as_ref();
+        let input_tokens = usage.and_then(|u| u.input_tokens);
+        let output_tokens = usage.and_then(|u| u.output_tokens);
+        meter.record(input_tokens, output_tokens);
 
         // 거절·문맥 초과는 일부 내용과 함께 올 수 있다. 내용보다 종료 사유를 먼저 본다.
         if let Some(reason) = response.stop_reason.as_deref().and_then(abnormal_stop) {
@@ -268,12 +284,11 @@ impl AnthropicLlm {
                 unrecognized: !shaped,
             });
         }
-        let usage = response.usage;
         Ok(LlmResult {
             text: Sensitive::new(text),
             model: response.model.unwrap_or_else(|| self.model.clone()),
-            input_tokens: usage.as_ref().and_then(|u| u.input_tokens),
-            output_tokens: usage.as_ref().and_then(|u| u.output_tokens),
+            input_tokens,
+            output_tokens,
             elapsed: started.elapsed(),
         })
     }

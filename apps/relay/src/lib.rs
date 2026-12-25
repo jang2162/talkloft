@@ -17,6 +17,7 @@ pub mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod upstream;
+pub mod usage;
 mod wav;
 
 pub use auth::{AuthError, Caller, TokenAuth};
@@ -24,6 +25,7 @@ pub use config::{RelayConfig, RelayDocument};
 pub use http::AppState;
 pub use session::SessionSettings;
 pub use upstream::{HealthTiming, Upstreams};
+pub use usage::{Delivered, NoUsage, Tokens, UpstreamCall, UsageSink};
 
 /// 릴레이의 판(`/v1/info` 의 `relay_version`).
 pub const RELAY_VERSION: &str = env!("CARGO_PKG_VERSION");

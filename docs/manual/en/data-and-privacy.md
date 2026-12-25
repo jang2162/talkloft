@@ -47,6 +47,20 @@ The settings screens show the same information next to each choice. For example,
 
 API keys that a server operator enters on the server are a different matter: the operator, and anyone who holds a backup of the server's data volume, can read them. See [Run your own Talkloft server](how-to/self-host-server.md).
 
+## What the server operator can see
+
+Whoever runs the Talkloft server you connect to cannot see what you said or synced through this information, but can tell when and how much you use Talkloft. If you run the server yourself, that is you.
+
+- Account names, device names, when each device was connected, and when it was last seen.
+- How many items you sync, how large they are, and their type, such as profile or dictionary.
+- The time, type, size, and duration of each request, in the server log.
+- Which inference server handled each recording, when you use the relay.
+- Daily totals for each account and device: how long you spoke, how many tokens cleanup used, and how many requests you sent. For each inference server, the totals also show how often it was called and how often it failed. The server deletes them after 13 months, or when the account is deleted.
+
+The totals stay on the server. They hold no text, audio, app names, or times of day.
+
+The relay itself handles your audio and text unencrypted while it processes them. See the table above.
+
 ## What is never synced
 
 - Your voice and API keys.

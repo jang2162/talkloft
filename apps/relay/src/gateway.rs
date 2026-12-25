@@ -17,12 +17,14 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use talkloft_core::{
-    CancelToken, ChatMessage, ChatRole, LlmRequest, ProviderError, Sensitive, SttRequest,
+    CancelToken, ChatMessage, ChatRole, LlmProvider, LlmRequest, ProviderError, Sensitive,
+    SttProvider, SttRequest,
 };
 use talkloft_relay_proto::ErrorCode;
 
 use crate::http::ApiError;
 use crate::upstream::Upstreams;
+use crate::usage::{Delivered, LastTokens, Meter, MeteredLlm, MeteredStt, audio_ms};
 
 /// 게이트웨이의 모델 이름.
 pub const MODEL_NAME: &str = "relay";
@@ -38,6 +40,7 @@ pub struct Transcribed {
 /// 오디오 하나를 STT 업스트림 묶음으로 전사한다.
 pub async fn transcribe(
     upstreams: &Upstreams,
+    meter: &Meter,
     pcm: Vec<f32>,
     language: Option<String>,
     prompt: Option<String>,
@@ -55,11 +58,16 @@ pub async fn transcribe(
         match call(
             upstream.timeout,
             &cancel,
-            upstream.provider.transcribe(req.clone(), cancel.clone()),
+            MeteredStt::new(upstream, meter).transcribe(req.clone(), cancel.clone()),
         )
         .await
         {
             Ok(result) => {
+                meter.delivered(Delivered {
+                    gateway_requests: 1,
+                    audio_ms: audio_ms(&req),
+                    ..Delivered::default()
+                });
                 return Ok(Transcribed {
                     text: result.text.expose().clone(),
                     upstream: upstream.id.clone(),
@@ -138,15 +146,20 @@ fn to_request(chat: ChatRequest) -> Result<LlmRequest, ApiError> {
     })
 }
 
-pub async fn complete(upstreams: &Upstreams, chat: ChatRequest) -> Result<Completed, ApiError> {
+pub async fn complete(
+    upstreams: &Upstreams,
+    meter: &Meter,
+    chat: ChatRequest,
+) -> Result<Completed, ApiError> {
     let req = to_request(chat)?;
+    let tokens = LastTokens::default();
     let mut last = None;
     for upstream in upstreams.llm.iter().filter(|u| !u.health.is_down()) {
         let cancel = CancelToken::new();
         let result = call(
             upstream.timeout,
             &cancel,
-            upstream.provider.complete(req.clone(), cancel.clone()),
+            MeteredLlm::new(upstream, meter, &tokens).complete(req.clone(), cancel.clone()),
         )
         .await
         .and_then(|r| {
@@ -158,6 +171,11 @@ pub async fn complete(upstreams: &Upstreams, chat: ChatRequest) -> Result<Comple
         });
         match result {
             Ok(result) => {
+                meter.delivered(Delivered {
+                    gateway_requests: 1,
+                    tokens: tokens.get(),
+                    ..Delivered::default()
+                });
                 let body = json!({
                     "id": format!("relay-{}", ulid::Ulid::generate()),
                     "object": "chat.completion",

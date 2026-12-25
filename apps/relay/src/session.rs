@@ -7,16 +7,16 @@
 //! `Sensitive` 로만 지나고 로그에는 ID·수·시간만 남는다.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use talkloft_core::preview::clean_when_ready;
 use talkloft_core::{
     AttemptOutcome, AudioChunk, CancelToken, ChainEntry, Cleaner, ContextTerms, LlmChain,
-    LlmOutput, PromptVersionSource, ProviderError, Replacer, Sensitive, StreamingTranscriber,
-    SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, SttSettings, TranscriptStatus,
-    async_trait,
+    LlmOutput, LlmProvider, PromptVersionSource, ProviderError, Replacer, Sensitive,
+    StreamingTranscriber, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult,
+    SttSettings, TranscriptStatus, async_trait,
 };
 use talkloft_relay_proto::{
     AttemptRecord, ChunkAck, ChunkRecord, ErrorCode, FinishRequest, OpenSession, OutcomeStatus,
@@ -28,6 +28,9 @@ use crate::auth::Caller;
 use crate::bundle::{Bundle, BundleError, WireBundle};
 use crate::http::ApiError;
 use crate::upstream::{LlmUpstream, Upstreams};
+use crate::usage::{
+    Delivered, LastTokens, Meter, MeteredLlm, MeteredStt, Tokens, UsageSink, audio_ms,
+};
 
 /// 로그 target. 세션마다 열기·끝 두 줄(내용 없음).
 pub const SESSION_LOG_TARGET: &str = "talkloft_relay::session";
@@ -97,6 +100,9 @@ pub struct Session {
     /// 이 세션이 기다릴 준비 운전(정리 체인 맨 앞이 준비 운전 대상일 때).
     warm: Option<CancelToken>,
     progress: Arc<Progress>,
+    meter: Meter,
+    /// 이용량을 적었거나, 적지 않기로 했다. 한 세션은 한 번만 적는다.
+    settled: AtomicBool,
     inner: tokio::sync::Mutex<Inner>,
 }
 
@@ -109,17 +115,20 @@ struct Inner {
     replacer: Replacer,
     cleaner: Cleaner,
     llm_chain: LlmChain,
+    /// 정리 결과의 토큰 수(이용량).
+    llm_tokens: LastTokens,
     /// 연 때의 STT·LLM 업스트림 순서와 꺼졌는지(시도 목록의 `skipped_down`).
     stt_order: Vec<(String, bool)>,
     llm_order: Vec<(String, bool)>,
     finished: bool,
 }
 
-/// 전사를 마친 조각 수와 조각마다 실은 용어 수. STT 칸 하나가 성공할 때마다 한 번 센다(체인은 성공한 칸에서 멈추므로
+/// 전사를 마친 조각 수·길이와 조각마다 실은 용어 수. STT 칸 하나가 성공할 때마다 한 번 센다(체인은 성공한 칸에서 멈추므로
 /// 조각마다 한 번이다).
 #[derive(Default)]
 struct Progress {
     transcribed: AtomicU32,
+    audio_ms: AtomicU64,
     vocabulary_sent: Mutex<Vec<u32>>,
 }
 
@@ -128,7 +137,8 @@ impl Progress {
         self.transcribed.load(Ordering::SeqCst)
     }
 
-    fn record(&self, vocabulary_sent: usize) {
+    fn record(&self, vocabulary_sent: usize, audio_ms: u64) {
+        self.audio_ms.fetch_add(audio_ms, Ordering::SeqCst);
         self.vocabulary_sent
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -163,9 +173,10 @@ impl SttProvider for Counted {
             .vocabulary_sent(&req)
             .unwrap_or(req.vocabulary.len())
             .min(req.vocabulary.len());
+        let audio_ms = audio_ms(&req);
         let result = self.inner.transcribe(req, cancel).await;
         if result.is_ok() {
-            self.progress.record(sent);
+            self.progress.record(sent, audio_ms);
         }
         result
     }
@@ -192,6 +203,25 @@ impl Session {
 
     fn warming(&self) -> bool {
         self.warm.as_ref().is_some_and(|done| !done.is_cancelled())
+    }
+
+    /// 이용량을 적는다(D-99): 전사를 마친 조각의 길이와 결과로 쓴 정리 한 번의 토큰. 이미 적었으면 아무것도 하지 않는다.
+    fn settle(&self, tokens: Tokens) {
+        if !self.settled.swap(true, Ordering::SeqCst) {
+            self.meter.delivered(Delivered {
+                utterances: 1,
+                audio_ms: self.progress.audio_ms.load(Ordering::SeqCst),
+                tokens,
+                ..Delivered::default()
+            });
+        }
+    }
+
+    /// 끝까지 가지 않은 세션(취소, 방치, 서버 멈춤). 이미 전사한 만큼 적고, 전사한 것이 없으면 적지 않는다.
+    fn settle_abandoned(&self) {
+        if self.progress.transcribed() > 0 {
+            self.settle(Tokens::default());
+        }
     }
 }
 
@@ -221,8 +251,17 @@ impl Sessions {
         let session = self.lock().remove(id);
         if let Some(session) = &session {
             session.cancel.cancel();
+            session.settle_abandoned();
         }
         session
+    }
+
+    /// 열린 세션을 모두 버린다. 서버가 멈출 때 부른다.
+    pub fn close_all(&self) {
+        let open: Vec<String> = self.lock().keys().cloned().collect();
+        for id in &open {
+            self.remove(id);
+        }
     }
 
     /// 마지막 요청 뒤 `idle` 이 지난 세션을 버린다. 버린 수.
@@ -248,6 +287,7 @@ impl Sessions {
         caller: &Caller,
         request: OpenSession,
         limits: &SessionSettings,
+        usage: &Arc<dyn UsageSink>,
     ) -> Result<SessionOpened, ApiError> {
         // 묶음을 풀고 전사를 띄우기 전에 한 번 본다. 넣을 때 잠근 채로 다시 본다(동시에 연 요청이 함께 지나가지 않게).
         self.check_room(&self.lock(), caller, limits)?;
@@ -263,6 +303,7 @@ impl Sessions {
             return Err(ApiError::new(ErrorCode::NoUpstream, "no live LLM upstream"));
         }
         let progress = Arc::new(Progress::default());
+        let meter = Meter::new(Arc::clone(usage), caller);
         let stt_order: Vec<(String, bool)> = upstreams
             .stt
             .iter()
@@ -275,7 +316,7 @@ impl Sessions {
                 .filter(|u| !u.health.is_down())
                 .map(|u| {
                     let counted: Arc<dyn SttProvider> = Arc::new(Counted {
-                        inner: Arc::clone(&u.provider),
+                        inner: Arc::new(MeteredStt::new(u, &meter)),
                         progress: Arc::clone(&progress),
                     });
                     ChainEntry::new(counted, Some(u.timeout))
@@ -292,10 +333,15 @@ impl Sessions {
             .iter()
             .map(|u| (u.id.clone(), u.health.is_down()))
             .collect();
+        let llm_tokens = LastTokens::default();
         let llm_chain = LlmChain::new(
             live_llm
                 .iter()
-                .map(|u| ChainEntry::new(Arc::clone(&u.provider), Some(u.timeout)))
+                .map(|u| {
+                    let metered: Arc<dyn LlmProvider> =
+                        Arc::new(MeteredLlm::new(u, &meter, &llm_tokens));
+                    ChainEntry::new(metered, Some(u.timeout))
+                })
                 .collect(),
             Duration::from_millis(u64::from(bundle.llm.budget_ms)),
         );
@@ -341,6 +387,8 @@ impl Sessions {
             cancel,
             warm,
             progress,
+            meter,
+            settled: AtomicBool::new(false),
             inner: tokio::sync::Mutex::new(Inner {
                 transcriber: Some(transcriber),
                 acks: Vec::new(),
@@ -348,6 +396,7 @@ impl Sessions {
                 replacer,
                 cleaner,
                 llm_chain,
+                llm_tokens,
                 stt_order,
                 llm_order,
                 finished: false,
@@ -534,6 +583,17 @@ impl Sessions {
             .checked_sub(Duration::from_millis(request.release_age_ms))
             .unwrap_or(started);
         let result = self.process(session, &mut inner, budget_from).await;
+        match &result {
+            Ok(outcome) if outcome.trace.llm_upstream.is_some() => {
+                session.settle(inner.llm_tokens.get());
+            }
+            Ok(_) => session.settle(Tokens::default()),
+            // 서버 쪽 실패는 세지 않는다: 기기가 그 발화를 처음부터 다시 한다.
+            Err(e) if matches!(e.code(), ErrorCode::SttFailed | ErrorCode::Internal) => {
+                session.settled.store(true, Ordering::SeqCst);
+            }
+            Err(_) => {}
+        }
         drop(inner);
         self.remove(&session.id);
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);

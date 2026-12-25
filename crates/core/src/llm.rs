@@ -1,5 +1,6 @@
 //! LLM 제공자 trait (providers.md 「LLM 제공자」).
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -28,6 +29,22 @@ pub trait LlmProvider: Send + Sync {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError>;
+
+    /// [`complete`](Self::complete) 와 같고, 응답에서 읽은 토큰 수를 `meter` 에도 담는다. 응답이 왔지만 쓸 수 없어
+    /// 오류로 끝나도(잘림, 빈 답, 거절) 업스트림은 요금을 매기므로, 계량하는 쪽(릴레이)이 이것을 부른다. 기본 구현은
+    /// 성공한 결과의 값만 담는다.
+    async fn complete_metered(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+        meter: &TokenMeter,
+    ) -> Result<LlmResult, ProviderError> {
+        let result = self.complete(req, cancel).await;
+        if let Ok(result) = &result {
+            meter.record(result.input_tokens, result.output_tokens);
+        }
+        result
+    }
 
     /// 준비 운전(D-54): 서버가 모델을 올려 두도록 짧은 요청을 한 번 보낸다. 받아쓴 내용·사전·프롬프트를 담지 않는
     /// 고정 요청이고 응답은 버린다. 보낼지, 시간 제한, 겹침 방지는 부르는 쪽이 정한다. 기본 구현은 아무것도 보내지
@@ -69,6 +86,21 @@ pub struct LlmResult {
     pub input_tokens: Option<u32>,
     pub output_tokens: Option<u32>,
     pub elapsed: Duration,
+}
+
+/// 호출 하나의 토큰 수. 부르는 쪽이 쥐고 있어, 호출의 future 를 도중에 버려도 그때까지 담긴 값이 남는다.
+#[derive(Debug, Default)]
+pub struct TokenMeter(Mutex<(Option<u32>, Option<u32>)>);
+
+impl TokenMeter {
+    pub fn record(&self, input: Option<u32>, output: Option<u32>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = (input, output);
+    }
+
+    /// (입력, 출력). 업스트림이 알리지 않은 쪽은 `None` 이다.
+    pub fn get(&self) -> (Option<u32>, Option<u32>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// providers.md 는 이 구조체의 필드를 정하지 않았다. 지금은 설정 화면의 전송 표시에 쓸 값 하나만 둔다.

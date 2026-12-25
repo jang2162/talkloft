@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use serde_json::json;
-use talkloft_core::{CancelToken, ErrorKind, LlmProvider, ProviderError};
+use talkloft_core::{CancelToken, ErrorKind, LlmProvider, ProviderError, TokenMeter};
 use talkloft_llm::OpenAiCompatibleLlm;
 use wiremock::matchers::{bearer_token, body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -545,4 +545,19 @@ async fn warm_up_waits_for_a_slow_response_past_the_connect_timeout() {
     let llm =
         OpenAiCompatibleLlm::new("local", &format!("{}/v1", server.uri()), "m", None).unwrap();
     llm.warm_up(CancelToken::new()).await.unwrap();
+}
+
+/// 쓸 수 없는 답도 요금이 든다. 오류로 끝나도 업스트림이 알린 토큰 수가 남는다(D-99).
+#[tokio::test]
+async fn an_unusable_answer_still_tells_its_token_counts() {
+    for (text, reason) in [(REPLY_CANARY, "length"), ("", "stop")] {
+        let server = MockServer::start().await;
+        mount_ok(&server, ok_body(json!(text), reason)).await;
+        let meter = TokenMeter::default();
+        let result = provider(&server)
+            .complete_metered(request(), CancelToken::new(), &meter)
+            .await;
+        assert!(result.is_err(), "{reason}");
+        assert_eq!(meter.get(), (Some(42), Some(7)), "{reason}");
+    }
 }

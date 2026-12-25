@@ -4,6 +4,21 @@ All notable changes to Talkloft are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The server keeps daily totals for each account and device: speaking time, tokens, and requests, and the calls to each inference server. `talkloft-server usage` shows them by month. They hold no text, audio, or times of day, and the server deletes them after 13 months. There are no usage limits. See [What the server operator can see](docs/manual/en/data-and-privacy.md#what-the-server-operator-can-see).
+
+### Changed
+
+- Updating the server upgrades its database. You can still go back to 0.3.0 afterwards.
+- `docker compose stop` now waits up to 40 seconds, so the server can finish the dictations it is processing.
+
+### Fixed
+
+- Dictation through the relay no longer waits while another device uploads a large sync.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use serde_json::json;
-use talkloft_core::{CancelToken, ErrorKind, LlmProvider, ProviderError};
+use talkloft_core::{CancelToken, ErrorKind, LlmProvider, ProviderError, TokenMeter};
 use talkloft_llm::AnthropicLlm;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -476,4 +476,23 @@ async fn warm_up_sends_nothing() {
     let server = MockServer::start().await;
     provider(&server).warm_up(CancelToken::new()).await.unwrap();
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// 쓸 수 없는 답도 요금이 든다. 오류로 끝나도 업스트림이 알린 토큰 수가 남는다(D-99).
+#[tokio::test]
+async fn an_unusable_answer_still_tells_its_token_counts() {
+    for (text, reason) in [(REPLY_CANARY, "refusal"), ("", "end_turn")] {
+        let server = MockServer::start().await;
+        mount_ok(
+            &server,
+            ok_body(json!([{ "type": "text", "text": text }]), reason),
+        )
+        .await;
+        let meter = TokenMeter::default();
+        let result = provider(&server)
+            .complete_metered(request(), CancelToken::new(), &meter)
+            .await;
+        assert!(result.is_err(), "{reason}");
+        assert_eq!(meter.get(), (Some(51), Some(9)), "{reason}");
+    }
 }

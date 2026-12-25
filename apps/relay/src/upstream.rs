@@ -79,6 +79,8 @@ impl Health {
 
 pub struct SttUpstream {
     pub id: String,
+    /// 설정에 적은 모델 이름. 없으면 빈 글자(사용량 기록).
+    pub model: String,
     pub provider: Arc<dyn SttProvider>,
     pub timeout: Duration,
     pub place: Place,
@@ -87,6 +89,8 @@ pub struct SttUpstream {
 
 pub struct LlmUpstream {
     pub id: String,
+    /// 설정에 적은 모델 이름(사용량 기록).
+    pub model: String,
     pub provider: Arc<dyn LlmProvider>,
     pub timeout: Duration,
     pub place: Place,
@@ -133,6 +137,7 @@ impl Upstreams {
             match talkloft_llm::remote_stt_from_config(&entry.id, &entry.provider, key) {
                 Ok(provider) => stt.push(SttUpstream {
                     id: entry.id.clone(),
+                    model: entry.provider.model.clone().unwrap_or_default(),
                     provider,
                     timeout: entry.provider.timeout_ms.map_or(DEFAULT_STT_TIMEOUT, |ms| {
                         Duration::from_millis(u64::from(ms))
@@ -153,6 +158,7 @@ impl Upstreams {
             match talkloft_llm::provider_from_config(&entry.id, &entry.provider, key) {
                 Ok(provider) => llm.push(LlmUpstream {
                     id: entry.id.clone(),
+                    model: entry.provider.model.clone(),
                     provider,
                     timeout: Duration::from_millis(
                         entry

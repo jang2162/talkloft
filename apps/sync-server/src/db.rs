@@ -1,6 +1,8 @@
 //! 서버 저장소: SQLite 파일 하나(D-71 「서버」). 푸시·풀의 규칙은 docs/guides/design/sync.md 「서버 규칙」이 원본이고,
 //! `talkloft_sync::MemoryServer` 가 같은 규칙의 시험용 구현이다.
 
+mod usage;
+
 use std::fs::TryLockError;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -16,11 +18,17 @@ use talkloft_sync_proto::{
 
 use crate::token;
 
+pub use usage::{
+    DayKey, TokenCounts, UpstreamCounts, UpstreamKey, UpstreamRow, UsageBatch, UsageCounts,
+    UsageOwner, UsageRange,
+};
+
 const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_init.sql")),
     M::up(include_str!("migrations/0002_key_rotation.sql")),
     M::up(include_str!("migrations/0003_unified_server.sql")),
     M::up(include_str!("migrations/0004_account_org.sql")),
+    M::up(include_str!("migrations/0005_usage.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
@@ -51,10 +59,21 @@ const USED_COLUMNS: &[(&str, &str)] = &[
         "account_id, row_id, seq, collection, key_version, nonce, ciphertext",
     ),
     ("admin_key", "id, key_hash, created_at"),
+    (
+        "usage_day",
+        "account_id, device_id, day, utterances, gateway_requests, sync_requests, audio_ms, input_tokens, output_tokens, estimated_input_tokens, estimated_output_tokens",
+    ),
+    (
+        "upstream_day",
+        "account_id, device_id, day, role, upstream, model, calls, failed_calls, unknown_token_calls, audio_ms, input_tokens, output_tokens, estimated_input_tokens, estimated_output_tokens",
+    ),
 ];
 
 /// 조직 기능이 나오기 전의 하나뿐인 조직. 다른 서비스와 같은 값이다(D-99). 4판 마이그레이션의 기본값과 같다.
 pub const DEFAULT_ORG_ID: &str = "00000000-0000-7000-8000-000000000001";
+
+/// 다른 프로세스의 쓰기(관리 명령)를 기다리는 시간.
+const WRITE_WAIT: Duration = Duration::from_secs(5);
 
 /// `last_seen_at` 을 이보다 잦게 고쳐 쓰지 않는다. 요청마다 쓰기가 하나 더 생기지 않게 한다.
 const LAST_SEEN_GRANULARITY_MS: i64 = 60_000;
@@ -213,9 +232,10 @@ pub struct DeviceRow {
 /// 연결 하나를 잠가 쓴다. 서버는 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가
 /// 트랜잭션 하나 안에서 끝난다.
 pub struct Db {
-    /// [`readiness`](Self::readiness) 만 쓰는 읽기 연결. 큰 푸시가 `conn` 을 쥔 동안에도 답한다. `conn` 보다 먼저 닫혀야
-    /// 마지막 연결이 WAL 을 정리한다(칸 순서대로 버려진다).
-    probe: Mutex<Connection>,
+    /// 읽기만 하는 연결. 토큰 확인과 [`readiness`](Self::readiness) 가 쓴다 — 큰 푸시나 사용량 쓰기가 `conn` 을 쥔 동안에도
+    /// 받아쓰기의 조각과 상태 확인이 기다리지 않는다. `conn` 보다 먼저 닫혀야 마지막 연결이 WAL 을 정리한다(칸 순서대로
+    /// 버려진다).
+    reader: Mutex<Connection>,
     conn: Mutex<Connection>,
     /// `last_seen_at` 쓰기 실패를 마지막으로 경고한 때. 실패가 이어지면 요청마다 다시 쓰게 되므로 경고를 솎는다.
     seen_warned_at: AtomicI64,
@@ -249,7 +269,7 @@ impl Db {
         let mut conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.busy_timeout(WRITE_WAIT)?;
         let current = user_version(&conn)?;
         if current > SCHEMA_VERSION {
             check_newer(&conn)?;
@@ -263,11 +283,11 @@ impl Db {
         } else if current < SCHEMA_VERSION {
             return Err(Error::PendingMigrations { current });
         }
-        let probe = Connection::open(path)?;
-        probe.pragma_update(None, "query_only", true)?;
-        probe.busy_timeout(Duration::from_secs(1))?;
+        let reader = Connection::open(path)?;
+        reader.pragma_update(None, "query_only", true)?;
+        reader.busy_timeout(Duration::from_secs(1))?;
         Ok(Self {
-            probe: Mutex::new(probe),
+            reader: Mutex::new(reader),
             conn: Mutex::new(conn),
             seen_warned_at: AtomicI64::new(0),
         })
@@ -277,11 +297,15 @@ impl Db {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    fn reader(&self) -> MutexGuard<'_, Connection> {
+        self.reader.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     // ---- 판 ----
 
     /// 요청을 받을 수 있는가. 컨테이너의 `/ready` 가 되풀이해 묻는다.
     pub fn readiness(&self) -> Readiness {
-        let conn = self.probe.lock().unwrap_or_else(|p| p.into_inner());
+        let conn = self.reader();
         let read = || -> rusqlite::Result<u32> {
             conn.query_row(
                 "SELECT count(*) FROM (SELECT 1 FROM account LIMIT 1)",
@@ -560,8 +584,8 @@ impl Db {
     }
 
     fn find_device(&self, sql: &str, device_token: &str, now: i64) -> Result<Option<Authed>> {
-        let conn = self.conn();
-        let found: Option<(String, String, i64)> = conn
+        let found: Option<(String, String, i64)> = self
+            .reader()
             .query_row(sql, params![token::hash(device_token)], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
@@ -571,10 +595,7 @@ impl Db {
         };
         // 디스크가 차는 때처럼 쓰기만 안 되어도 받아쓰기와 동기화는 이어져야 한다.
         if now - last_seen >= LAST_SEEN_GRANULARITY_MS
-            && let Err(e) = conn.execute(
-                "UPDATE device SET last_seen_at = ?1 WHERE account_id = ?2 AND id = ?3",
-                params![now, account_id, device_id],
-            )
+            && let Err(e) = self.touch_device(&account_id, &device_id, now)
             && now - self.seen_warned_at.load(Ordering::Relaxed) >= LAST_SEEN_GRANULARITY_MS
         {
             self.seen_warned_at.store(now, Ordering::Relaxed);
@@ -584,6 +605,23 @@ impl Db {
             account_id,
             device_id,
         }))
+    }
+
+    /// 마지막 접속을 적는다. 다른 쓰기를 기다리지 않는다: 이 프로세스가 쓰는 중이면 건너뛰고(다음 요청이 다시 한다),
+    /// 다른 프로세스가 쥐고 있으면 곧바로 실패한다.
+    fn touch_device(&self, account_id: &str, device_id: &str, now: i64) -> rusqlite::Result<()> {
+        let conn = match self.conn.try_lock() {
+            Ok(conn) => conn,
+            Err(std::sync::TryLockError::Poisoned(conn)) => conn.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
+        };
+        conn.busy_timeout(Duration::ZERO)?;
+        let written = conn.execute(
+            "UPDATE device SET last_seen_at = ?1 WHERE account_id = ?2 AND id = ?3",
+            params![now, account_id, device_id],
+        );
+        conn.busy_timeout(WRITE_WAIT)?;
+        written.map(|_| ())
     }
 
     /// 계정의 해제하지 않은 기기(앱의 기기 목록). 릴레이 기기는 이름 뒤에 ` · relay` 를 붙인다.

@@ -2,6 +2,7 @@
 
 mod cli;
 mod settings;
+mod usage_report;
 
 use clap::Parser;
 

@@ -743,3 +743,166 @@ fn a_stop_signal_right_after_listening_stops_both_ports_cleanly() {
         }
     }
 }
+
+fn usage(data_dir: &Path, args: &[&str]) -> serde_json::Value {
+    let args = [&["usage", "--json"], args].concat();
+    serde_json::from_str(&ok(data_dir, &args)).unwrap()
+}
+
+/// 릴레이를 켠 서버와 거기에 붙은 기기. 업스트림은 하나다.
+#[cfg(unix)]
+fn serve_with_relay(
+    dir: &Path,
+    upstream: &support::relay::FakeUpstream,
+) -> (Serve, support::relay::Client) {
+    support::write_relay_yaml(
+        dir,
+        &support::relay::yaml(&[("whisper", upstream)], &[("ollama", upstream)]),
+    );
+    let account = field(
+        &ok(dir, &["account", "create", "--name", "Home"]),
+        "account",
+    )
+    .to_owned();
+    let made = ok(
+        dir,
+        &["device", "create", "--account", &account, "--name", "Phone"],
+    );
+    let server = Serve::start(dir, None);
+    let port = port_of(&server.wait_for("talkloft-server listening"));
+    let client = support::relay::Client {
+        url: format!("http://127.0.0.1:{port}"),
+        token: field(&made, "token").to_owned(),
+        http: reqwest::Client::new(),
+    };
+    (server, client)
+}
+
+/// `SIGTERM` 이면 방금 받은 것과 열려 있던 세션까지 적고 끝난다.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_server_writes_the_last_usage() {
+    use std::sync::atomic::Ordering;
+    let upstream = support::relay::FakeUpstream::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut server, client) = serve_with_relay(dir.path(), &upstream);
+    assert_eq!(client.transcribe().await.status, 200);
+    let session = client.open_ok(&support::relay::bundle()).await;
+    client
+        .chunk(&session, 0, support::relay::opus_chunk(0.5))
+        .await;
+    let started = Instant::now();
+    while upstream.state.stt_calls.load(Ordering::SeqCst) < 2 {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // 가짜 업스트림이 받은 뒤 답이 서버에 닿을 틈.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    server.signal("-TERM");
+    server.wait_for("talkloft-server stopped");
+    assert!(server.child.wait().unwrap().success());
+    let row = &usage(dir.path(), &[])["rows"][0];
+    assert_eq!(
+        (&row["utterances"], &row["gateway_requests"]),
+        (&1.into(), &1.into())
+    );
+    assert_eq!(row["audio_ms"], 1_513);
+}
+
+/// 갑자기 죽으면 마지막 몇 초만 잃는다. DB 는 멀쩡하다.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_killed_server_loses_only_the_last_seconds() {
+    let upstream = support::relay::FakeUpstream::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut server, client) = serve_with_relay(dir.path(), &upstream);
+    assert_eq!(client.transcribe().await.status, 200);
+    let started = Instant::now();
+    while usage(dir.path(), &[])["rows"]
+        .as_array()
+        .unwrap()
+        .is_empty()
+    {
+        assert!(started.elapsed() < Duration::from_secs(20), "never written");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(client.transcribe().await.status, 200);
+    server.signal("-KILL");
+    server.child.wait().unwrap();
+    assert_eq!(usage(dir.path(), &[])["rows"][0]["gateway_requests"], 1);
+}
+
+#[test]
+fn usage_shows_a_month_by_account_device_and_upstream() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = field(
+        &ok(dir.path(), &["account", "create", "--name", "Home"]),
+        "account",
+    )
+    .to_owned();
+    let work = field(
+        &ok(dir.path(), &["account", "create", "--name", "Work"]),
+        "account",
+    )
+    .to_owned();
+    let made = ok(
+        dir.path(),
+        &["device", "create", "--account", &home, "--name", "Phone"],
+    );
+    let phone = field(&made, "device").to_owned();
+    let db = rusqlite::Connection::open(dir.path().join("server.db")).unwrap();
+    for (account, device, day, audio) in [
+        (&home, phone.as_str(), "2026-11-30", 1),
+        (&home, phone.as_str(), "2026-12-01", 20),
+        (&home, "gone", "2026-12-31", 300),
+        (&work, "D", "2026-12-15", 4_000),
+    ] {
+        db.execute(
+            "INSERT INTO usage_day (account_id, device_id, day, audio_ms) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![account, device, day, audio],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO upstream_day (account_id, device_id, day, role, upstream, model, calls, failed_calls)
+         VALUES (?1, ?2, '2026-12-01', 'llm', 'claude', 'm', 5, 2)",
+        [&home, &phone],
+    )
+    .unwrap();
+
+    let table = ok(dir.path(), &["usage", "--month", "2026-12"]);
+    let lines: Vec<Vec<&str>> = table.lines().map(|l| l.split('\t').collect()).collect();
+    assert_eq!(lines.len(), 3, "{table}");
+    let audio = lines[0].iter().position(|c| *c == "audio_ms").unwrap();
+    assert_eq!((lines[1][1], lines[1][audio]), ("Home", "320"));
+    assert_eq!((lines[2][1], lines[2][audio]), ("Work", "4000"));
+
+    let by_device = usage(
+        dir.path(),
+        &["--month", "2026-12", "--by-device", "--account", &home],
+    );
+    let rows = by_device["rows"].as_array().unwrap();
+    assert_eq!(
+        (by_device["month"].as_str(), rows.len()),
+        (Some("2026-12"), 2)
+    );
+    let named = rows.iter().find(|r| r["device"] == phone.as_str()).unwrap();
+    assert_eq!(
+        (&named["device_name"], &named["audio_ms"]),
+        (&"Phone".into(), &20.into())
+    );
+    // 다른 계정으로 옮긴 기기는 이름이 없다.
+    let gone = rows.iter().find(|r| r["device"] == "gone").unwrap();
+    assert!(gone["device_name"].is_null());
+
+    let upstream = usage(dir.path(), &["--month", "2026-12", "--upstream"]);
+    assert_eq!(upstream["rows"][0]["upstream"], "claude");
+    assert_eq!(upstream["rows"][0]["failed_calls"], 2);
+
+    assert!(ok(dir.path(), &["usage", "--month", "2026-01"]).contains("no usage in 2026-01"));
+    for wrong in ["2026", "2026-13", "2026-12-01", "26-12-1"] {
+        let error = fails(dir.path(), &["usage", "--month", wrong]);
+        assert!(error.contains("2026-12"), "{wrong}: {error}");
+    }
+    assert!(fails(dir.path(), &["usage", "--account", "nope"]).contains("no account nope"));
+}

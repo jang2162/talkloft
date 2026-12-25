@@ -6,6 +6,7 @@ pub mod device;
 pub mod migrate;
 pub mod qr;
 pub mod relay_store;
+pub mod usage;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE, migrate_in};
 
 pub use device::DbAuth;
 pub use relay_store::{RelayState, RelayStore};
+pub use usage::UsageRecorder;
 
 /// 기기 주소의 기본 듣기 주소. 컨테이너는 `0.0.0.0:8787` 로 바꾼다.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
@@ -108,6 +110,7 @@ pub struct Server {
     pub db: Arc<Db>,
     /// 릴레이를 켜지 않았으면 `None`.
     pub relay: Option<Arc<RelayStore>>,
+    pub usage: Arc<UsageRecorder>,
     pub options: ServerOptions,
 }
 
@@ -116,17 +119,24 @@ impl Server {
     pub fn open(options: ServerOptions) -> anyhow::Result<Self> {
         let dir = &options.data_dir;
         let db = Arc::new(open_db(dir, options.migrate_on_start)?);
+        let usage = Arc::new(UsageRecorder::new(db.clone()));
         let relay = if options.roles.relay {
             Some(Arc::new(RelayStore::open(
                 &dir.join(relay_store::RELAY_DIR),
                 Arc::new(DbAuth(db.clone())),
                 SessionSettings::default(),
                 HealthTiming::default(),
+                usage.clone(),
             )?))
         } else {
             None
         };
-        Ok(Self { db, relay, options })
+        Ok(Self {
+            db,
+            relay,
+            usage,
+            options,
+        })
     }
 
     /// 기기 주소의 라우터.
@@ -136,7 +146,12 @@ impl Server {
             .roles
             .sync
             .then(|| talkloft_sync_server::http::router(self.db.clone()));
-        device::router(sync, self.relay.clone(), self.db.clone())
+        device::router(
+            sync,
+            self.relay.clone(),
+            self.db.clone(),
+            self.usage.clone(),
+        )
     }
 }
 
@@ -185,15 +200,23 @@ pub fn refuse_legacy_folder(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 기기 주소로 듣는다. `shutdown` 이 끝나면 받던 요청을 마치고 멈춘다.
+/// 기기 주소로 듣는다. 도는 동안 사용량을 5초마다 쓴다. `shutdown` 이 끝나면 받던 요청을 마치고, 열린 릴레이 세션을
+/// 버리고 멈춘다. 마지막 몫은 런타임을 끝낸 뒤 부르는 쪽이 [`UsageRecorder::flush`] 로 쓴다 — 버려진 업스트림 호출이
+/// 그때까지 적힌다.
 pub async fn run(
     server: &Server,
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, server.device_router())
+    let writer = usage::spawn_writer(&server.usage);
+    let result = axum::serve(listener, server.device_router())
         .with_graceful_shutdown(shutdown)
-        .await
+        .await;
+    writer.abort();
+    if let Some(relay) = &server.relay {
+        relay.app().sessions().close_all();
+    }
+    result
 }
 
 /// 콘솔을 켰으면 그 포트를 연다. 열지 못하면 오류다 — 기기 포트만 뜬 채로 넘어가지 않는다.

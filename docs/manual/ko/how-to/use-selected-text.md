@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/use-selected-text.md @ Unreleased -->
+<!-- source: docs/manual/en/how-to/use-selected-text.md @ v0.5.0 -->
 # 선택 텍스트 쓰기
 
 다른 앱에서 선택한 텍스트를 말의 맥락으로 쓰거나, 말로 다시 쓸 대상으로 씁니다. Talkloft 로 메시지에 답하거나 초안을 고치는 사람을 위한 문서입니다.

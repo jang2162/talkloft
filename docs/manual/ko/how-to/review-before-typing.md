@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/how-to/review-before-typing.md @ Unreleased -->
+<!-- source: docs/manual/en/how-to/review-before-typing.md @ v0.5.0 -->
 # 입력하기 전에 글 확인하기
 
 미리보기 패널에서 정리된 글을 확인하고, 직접 치거나 말로 고친 뒤 입력합니다. 낱말 하나하나가 중요한 프롬프트나 문서를 받아쓰는 사람을 위한 문서입니다.

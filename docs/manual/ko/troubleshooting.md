@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/troubleshooting.md @ v0.3.0 -->
+<!-- source: docs/manual/en/troubleshooting.md @ v0.5.0 -->
 # 문제 해결
 
 보이는 증상을 찾고 해결 방법을 따르세요. Mac 에서 받아쓰기가 생각대로 되지 않는 사람을 위한 문서입니다.
@@ -48,7 +48,7 @@
 
 **해결:** 기다리거나 <kbd>Esc</kbd> 로 취소하세요. 모델을 계속 올려 두려면 로컬 서버의 keep-alive 설정을 바꾸세요.
 
-## 「이 주소는 토큰을 받은 서버가 아니에요」
+## 「이 주소는 토큰을 받은 서버가 아닙니다」
 
 **원인:** Talkloft 서버의 주소가 바뀌었습니다. 예를 들어 IP 주소를 이름으로, `http` 를 `https` 로 바꾼 때입니다. Talkloft 는 릴레이 토큰을 받은 서버에만 보냅니다.
 

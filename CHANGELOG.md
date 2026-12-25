@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+**The keys in the preview panel changed. ⌘Enter now inserts the text and does not send it.** To insert and send, press **⌘⇧Enter**. **Enter** starts a new line. The single-key shortcuts, such as **E**, **R**, and **I**, are gone.
+
+The app and the server can be updated in either order. The 0.3.0 and 0.4.0 apps work with this server, and this app works with the 0.4.0 server.
+
+### If you run a server
+
+Coming from 0.3.0 or 0.4.0, in `apps/server` of your clone:
+
+1. Back up first: `docker compose stop`, then `docker compose cp server:/data "$HOME/talkloft-backup-before-0.5.0"`. Copy `.env` and `compose.override.yaml` separately, because the backup does not include them.
+2. Get the new version: `git fetch --tags` and `git checkout v0.5.0`.
+3. Build and start it: `docker compose up -d --build`.
+4. Check it: `docker compose exec server talkloft-server migrate status` says `version 7, up to date`.
+
+To go back, check out the version you had and run step 3 again. **Do not restore `server.db` from the backup**, or devices miss changes. Coming from 0.2.0 or earlier, follow [Move from the two old servers](docs/manual/en/how-to/self-host-server.md#move-from-the-two-old-servers) instead.
+
 ### Added
 
 - Edit the preview by voice. Say what to change, and Talkloft rewrites the whole text (**⌘K**) or only the part you selected (**⌘J**). You can also say the selected part again (**⌘R**), or press the record shortcut to add text at the cursor. If an edit fails, your text stays as it was, and you can run the same words again without speaking.
@@ -13,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Three shortcuts for the preview panel in **General > Input**: **Edit all**, **Edit selection**, and **Say again**. You can change or remove them. They work only inside the panel.
 - `llm.edit_timeout_ms` and `llm.edit_budget_ms` set how long a voice edit may take. The defaults are 15 and 30 seconds. If you use a relay, its own time limit can end a long edit sooner. See [If an edit takes too long](docs/manual/en/how-to/review-before-typing.md#if-an-edit-takes-too-long).
 - The server admin console shows this month's usage. **Accounts** shows speech, tokens, and storage for each account, and speech and tokens for each device. **Relay** shows the calls, failures, and tokens for each inference server. You can also set the limits of an account there with **Set limits**. See [See usage and set limits](docs/manual/en/how-to/self-host-server.md#see-usage-and-set-limits).
-- Talkloft now tells you when your account on a Talkloft server reaches a limit. For a monthly relay limit, it says once that the dictation was processed without the relay and when you can use the relay again. If the dictation failed, it always says why. For the storage and device limits, **Sync** says what to do. See [Talkloft says a limit is used up](docs/manual/en/troubleshooting.md#talkloft-says-a-limit-is-used-up).
+- Talkloft now tells you when your account on a Talkloft server reaches a limit. For a monthly relay limit, it says once that the dictation was processed without the relay and when you can use the relay again. If the dictation failed, it always says why. For the storage and device limits, **Sync** says what to do. **Before you set limits on an account in use, update the app to 0.5.0 on every device of the account.** Older apps do not say that a limit was reached. See [Talkloft says a limit is used up](docs/manual/en/troubleshooting.md#talkloft-says-a-limit-is-used-up).
 
 ### Changed
 
@@ -160,6 +177,7 @@ Built as a release draft on 2026-12-04 and not published. Everything here ships 
 - Opt-in update checks through GitHub Releases. Updates are signature-checked and applied when Talkloft restarts.
 - The `talkloft` command-line tool for settings, history, the dictionary, prompts, stats, and evaluation, and an MCP server for agents.
 
+[0.5.0]: https://github.com/jang2162/talkloft/releases/tag/v0.5.0
 [0.4.0]: https://github.com/jang2162/talkloft/releases/tag/v0.4.0
 [0.3.0]: https://github.com/jang2162/talkloft/releases/tag/v0.3.0
 [0.2.0]: https://github.com/jang2162/talkloft/releases/tag/v0.2.0

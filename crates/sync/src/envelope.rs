@@ -38,6 +38,42 @@ struct RowPlain {
     schema: u32,
 }
 
+/// 지운 행의 평문. [`RowPlain`] 과 같고 빈 칸을 적지 않는다. 읽는 쪽은 옛 앱도 없는 칸을 `null` 로 본다. 지운 때가 들어가는
+/// 만큼 다른 칸이 줄지 않으면, 본문이 없는 짧은 용어는 지울수록 저장량이 는다.
+#[derive(Serialize)]
+struct DeletedPlain<'a> {
+    collection: &'a str,
+    key: &'a str,
+    updated_at: i64,
+    updated_by: &'a str,
+    deleted_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<&'a str>,
+    schema: u32,
+}
+
+impl RowPlain {
+    fn to_json(&self) -> zeroize::Zeroizing<Vec<u8>> {
+        let json = if self.deleted_at.is_some() {
+            serde_json::to_vec(&DeletedPlain {
+                collection: &self.collection,
+                key: &self.key,
+                updated_at: self.updated_at,
+                updated_by: &self.updated_by,
+                deleted_at: self.deleted_at,
+                position: self.position.as_deref(),
+                body: self.body.as_deref(),
+                schema: self.schema,
+            })
+        } else {
+            serde_json::to_vec(self)
+        };
+        zeroize::Zeroizing::new(json.expect("row serializes"))
+    }
+}
+
 /// 기록 몫 행의 `body`(JSON). 동기화하는 열만 칸이 있다 — 트레이스 열과 선택 텍스트 열은 이 타입에 없어 실을 길이
 /// 없다(D-71 「무엇을 동기화하는가」). 행을 만든 기기는 평문의 `updated_by` 다(기록 행은 만든 기기만 쓴다).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -214,21 +250,23 @@ pub fn reseal(
 /// 지운 설정 행의 본문 자리에 두는 값. 본문이 있는 컬렉션은 봉투에 본문 칸이 있어야 옛 앱이 연다.
 const NO_CONTENT: &str = "{}";
 
-/// 지운 행에서 내용을 뺀 것. 내용이 이미 없거나 살아 있는 행이면 `None` 이다. 판(시각과 기기)은 그대로라, 이미 그 행을 지운
-/// 기기는 받아도 제 것을 그대로 둔다. 저장 한도를 넘은 계정이 자리를 비울 때만 쓴다.
+/// 지운 행에서 내용을 뺀 것. 살아 있는 행이면 `None` 이다. 판(시각과 기기)은 그대로라, 이미 그 행을 지운 기기는 받아도 제 것을
+/// 그대로 둔다. 저장 한도를 넘은 계정이 자리를 비울 때만 쓴다.
 pub(crate) fn without_content(row: &SettingsRow) -> Option<SettingsRow> {
-    let body = row.body.as_ref()?.expose();
-    (row.deleted_at.is_some() && body.len() > NO_CONTENT.len()).then(|| SettingsRow {
-        body: Some(SensitiveText::new(NO_CONTENT)),
+    row.deleted_at?;
+    let body = row.body.as_ref().map(|_| SensitiveText::new(NO_CONTENT));
+    Some(SettingsRow {
+        body,
         ..row.clone()
     })
 }
 
 /// [`without_content`] 와 같고 기록 몫이다. 받아쓴 글, 수정한 글, 앱과 프로필 이름을 뺀다.
 pub(crate) fn history_without_content(row: &HistoryRow) -> Option<HistoryRow> {
+    row.deleted_at?;
     let mut bare = row.clone();
     match &mut bare.values {
-        HistoryValues::Device { .. } => return None,
+        HistoryValues::Device { .. } => {}
         HistoryValues::Utterance(u) => {
             u.app_id = None;
             u.profile_id = None;
@@ -241,7 +279,7 @@ pub(crate) fn history_without_content(row: &HistoryRow) -> Option<HistoryRow> {
             c.edit_ops_json = None;
         }
     }
-    (row.deleted_at.is_some() && bare != *row).then_some(bare)
+    Some(bare)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -360,7 +398,7 @@ fn seal_plain(
     plain: &RowPlain,
     rng: &mut impl RandomSource,
 ) -> Result<Envelope, RandomUnavailable> {
-    let msg = zeroize::Zeroizing::new(serde_json::to_vec(plain).expect("row serializes"));
+    let msg = plain.to_json();
     let row_id = row_id(keys, collection, &plain.key);
     let mut nonce = [0u8; 24];
     rng.fill(&mut nonce)?;

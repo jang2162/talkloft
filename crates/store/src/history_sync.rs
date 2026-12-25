@@ -9,6 +9,7 @@
 //! 먼저 기록 DB 판을 올려 `updated_by` 를 두고 [`HISTORY_SYNC_SCHEMA_VERSION`] 을 올린다 — 그렇지 않으면 같은 밀리초의
 //! 두 판이 같은 판으로 보여 기기마다 다른 값으로 남는다.
 
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -161,6 +162,18 @@ impl Store {
             ))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 지운 발화와 수정, 그리고 지운 발화에 딸린 수정의 ID. 발화를 지워도 그 수정은 톰스톤이 되지 않는다.
+    pub fn deleted_history_ids(&self) -> Result<HashSet<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id FROM utterance WHERE deleted_at IS NOT NULL \
+             UNION ALL \
+             SELECT c.id FROM correction c JOIN utterance u ON u.id = c.utterance_id \
+             WHERE c.deleted_at IS NOT NULL OR u.deleted_at IS NOT NULL",
+        )?;
+        let ids = stmt.query_map([], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
     }
 
     /// 톰스톤까지 행 하나(동기화하는 열만).

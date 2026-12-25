@@ -905,3 +905,34 @@ fn a_full_account_sends_settings_apart_from_history_and_empties_deleted_history(
     };
     assert!(values.final_text.is_none() && values.raw_text.is_none());
 }
+
+/// 올라간 적 없는 기록을 지우면 거기 딸린 수정도 함께 둔다. 수정만 올라가면 다른 기기는 가리키는 기록이 없어 기록 몫을
+/// 통째로 보류한다.
+#[test]
+fn a_deleted_dictation_that_never_fit_keeps_its_correction_back_too() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.set_history(true);
+    b.set_history(true);
+    a.say("먼저");
+    a.sync();
+    b.sync();
+    let full: usize = (server.rows().into_values())
+        .map(|(_, e)| e.row_id.len() + e.nonce.len() + e.ciphertext.len())
+        .sum();
+    // 수정 하나는 들어가지만 기록까지는 들어가지 않는 자리.
+    server.set_storage_limit(Some(full + 700));
+    let long = a.say(&"긴 말 ".repeat(300));
+    a.correct(long, "고친 말");
+    a.history.delete_utterance(&long).unwrap();
+    server.set_storage_limit(Some(full + 620));
+    a.sync();
+    b.sync();
+    assert_eq!(b.held(), None);
+    assert_eq!(pending_count(&a.store, Some(&a.history)).unwrap(), 0);
+    server.set_storage_limit(None);
+    a.sync();
+    b.sync();
+    assert_eq!(b.held(), None);
+    assert!(b.history.get_utterance(&long).unwrap().is_none());
+}

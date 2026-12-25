@@ -922,6 +922,9 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
 
     /// 저장 한도에 막힌 푸시를 나눠서 다시 한다. 서버는 늘어나는 행이 하나라도 있으면 그 푸시를 통째로 거절하므로, 지우기를
     /// 먼저 올리고, 지운 행의 내용을 빼 자리를 비운 뒤, 설정과 기록을 따로 올린다. 한쪽이 막혀도 다른 쪽은 올린다.
+    ///
+    /// 서버에 없는 행의 지운 표시([`Outgoing::is_unsent_deletion`])는 맨 끝에 올리고, 자리가 없으면 오류 없이 이 기기에
+    /// 둔다. 이미 화면에서 사라져 사람이 할 수 있는 일이 없다.
     /// 한도가 없는 계정은 여기에 오지 않는다.
     async fn push_over_limit<T: Transport>(
         &mut self,
@@ -935,6 +938,8 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         let (deletions, rest): (Vec<_>, Vec<_>) = outgoing(store, history)?
             .into_iter()
             .partition(Outgoing::deletes_a_stored_row);
+        let (unsent, rest): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(Outgoing::is_unsent_deletion);
         let deletions: Vec<_> = deletions.into_iter().map(Outgoing::bare).collect();
         self.push_rows(store, &deletions, account_id, transport, &mut report)
             .await?;
@@ -955,10 +960,23 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 other => other?,
             }
         }
-        full.map_or(Ok(report), Err)
+        if let Some(error) = full {
+            return Err(error);
+        }
+        if !report.rewound {
+            let unsent: Vec<_> = unsent.into_iter().map(Outgoing::bare).collect();
+            match self
+                .push_rows(store, &unsent, account_id, transport, &mut report)
+                .await
+            {
+                Err(error) if is_storage_limit(&error) => {}
+                other => other?,
+            }
+        }
+        Ok(report)
     }
 
-    /// 서버에 내용을 품은 채 남은 지운 행을 내용 없이 다시 올린다. 앱은 지운 항목도 본문째 올려 두므로 이것 없이는 지워도
+    /// 서버에 내용을 품은 채 남은 지운 행을 내용 없이 다시 올린다. 봉투가 작아지는 것만 올린다. 앱은 지운 항목도 본문째 올려 두므로 이것 없이는 지워도
     /// 저장량이 줄지 않는다. 판은 그대로라 어느 기기의 값도 바뀌지 않는다. 열지 못하는 행은 그대로 둔다.
     async fn drop_deleted_content<T: Transport>(
         &mut self,
@@ -984,6 +1002,9 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 },
                 _ => continue,
             };
+            if bare.ciphertext.len() >= envelope.ciphertext.len() {
+                continue;
+            }
             rows.push(PushRow {
                 base_seq: Some(seq),
                 envelope: bare,
@@ -1064,7 +1085,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                                 server_seq: accepted.seq,
                                 synced: row.stamp(),
                             })?,
-                            Outgoing::History(row, _) => {
+                            Outgoing::History { row, .. } => {
                                 w.set_history_sync_row(&HistorySyncRow {
                                     table: row.table(),
                                     key: row.id.clone(),
@@ -1176,10 +1197,12 @@ fn outgoing(
         .collect();
     match history {
         Some(history) => {
+            let gone = history.deleted_history_ids()?;
             for (table, id, state) in pending_history(store, history)? {
                 // 목록을 만든 뒤 사라진 행은 올릴 것이 없다.
                 if let Some(row) = history.history_row(table, &id)? {
-                    rows.push(Outgoing::History(row, state));
+                    let gone = gone.contains(&id);
+                    rows.push(Outgoing::History { row, state, gone });
                 }
             }
         }
@@ -1194,7 +1217,12 @@ fn outgoing(
 /// 올릴 행 하나.
 enum Outgoing {
     Settings(SettingsRow, Option<SyncRowState>),
-    History(HistoryRow, Option<HistorySyncRow>),
+    History {
+        row: HistoryRow,
+        state: Option<HistorySyncRow>,
+        /// 지운 행이거나, 지운 발화의 수정이다([`Store::deleted_history_ids`]).
+        gone: bool,
+    },
 }
 
 impl Outgoing {
@@ -1202,9 +1230,22 @@ impl Outgoing {
     fn deletes_a_stored_row(&self) -> bool {
         let deleted = match self {
             Self::Settings(row, _) => row.deleted_at.is_some(),
-            Self::History(row, _) => row.deleted_at.is_some(),
+            Self::History { row, .. } => row.deleted_at.is_some(),
         };
         deleted && self.base_seq().is_some()
+    }
+
+    /// 서버에 없는 행을 지운 것인가(풀이 먼저라 서버에 있으면 순번을 안다). 지운 발화의 수정도 같다 — 수정만 올라가면 다른
+    /// 기기가 가리키는 발화가 없어 기록 몫을 보류한다.
+    ///
+    /// 이 행도 버리지는 않는다. 되감긴 서버에서는 전에 올렸던 행도 이 꼴이고, 다른 기기가 옛 값을 다시 올릴 수 있다. 이
+    /// 기기에 남아 있으면 그때 판을 견줘 이긴다.
+    fn is_unsent_deletion(&self) -> bool {
+        let gone = match self {
+            Self::Settings(row, _) => row.deleted_at.is_some(),
+            Self::History { gone, .. } => *gone,
+        };
+        gone && self.base_seq().is_none()
     }
 
     /// 지운 행이면 내용을 뺀다.
@@ -1213,16 +1254,18 @@ impl Outgoing {
             Self::Settings(row, state) => {
                 Self::Settings(without_content(&row).unwrap_or(row), state)
             }
-            Self::History(row, state) => {
-                Self::History(history_without_content(&row).unwrap_or(row), state)
-            }
+            Self::History { row, state, gone } => Self::History {
+                row: history_without_content(&row).unwrap_or(row),
+                state,
+                gone,
+            },
         }
     }
 
     fn base_seq(&self) -> Option<Seq> {
         match self {
             Self::Settings(_, state) => state.as_ref().map(|s| s.server_seq),
-            Self::History(_, state) => state.as_ref().map(|s| s.server_seq),
+            Self::History { state, .. } => state.as_ref().map(|s| s.server_seq),
         }
     }
 
@@ -1234,7 +1277,7 @@ impl Outgoing {
     ) -> Result<talkloft_sync_proto::Envelope, RandomUnavailable> {
         match self {
             Self::Settings(row, _) => seal(keys, account_id, row, rng),
-            Self::History(row, _) => seal_history(keys, account_id, row, rng),
+            Self::History { row, .. } => seal_history(keys, account_id, row, rng),
         }
     }
 }
@@ -1381,13 +1424,31 @@ pub fn pending_history(
     Ok(out)
 }
 
-/// 「동기화」 화면의 「올리지 못한 변경 수」: 설정 몫과 기록 몫(기록 DB 를 넘겼을 때)을 합친 수.
+/// 「동기화」 화면의 「업로드 대기」: 설정 몫과 기록 몫(기록 DB 를 넘겼을 때)을 합친 수. 서버에 없는 행을 지운 것은 세지
+/// 않는다 — 화면에서 이미 사라졌고, 저장 한도에 막힌 계정에서는 자리가 날 때까지 남는다.
 pub fn pending_count(store: &SettingsStore, history: Option<&Store>) -> Result<usize, SyncError> {
-    let mut count = pending(store)?.len();
+    let settings = pending(store)?;
+    let mut count = settings
+        .iter()
+        .filter(|(row, state)| row.deleted_at.is_none() || state.is_some())
+        .count();
     if let Some(history) = history {
-        count += pending_history(store, history)?.len();
+        let gone = history.deleted_history_ids()?;
+        count += pending_history(store, history)?
+            .iter()
+            .filter(|(_, id, state)| state.is_some() || !gone.contains(id))
+            .count();
     }
     Ok(count)
+}
+
+/// 올릴 행이 하나라도 있는가. [`pending_count`] 가 세지 않는 것도 든다.
+pub fn has_pending(store: &SettingsStore, history: Option<&Store>) -> Result<bool, SyncError> {
+    Ok(!pending(store)?.is_empty()
+        || match history {
+            Some(history) => !pending_history(store, history)?.is_empty(),
+            None => false,
+        })
 }
 
 /// 이 기기의 항목·문서 하나를 지운다(톰스톤, 첫 동기화의 바꾸기).

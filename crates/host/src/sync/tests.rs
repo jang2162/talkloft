@@ -1675,3 +1675,38 @@ async fn failing_uploads_become_a_todo_after_a_day_even_across_restarts() {
     assert!(!driver.status().unwrap().needs_attention);
     assert!(!since.exists());
 }
+
+/// 안내대로 하면 풀린다: 막힌 용어를 도로 삭제하면 동기화가 되고 할 일도 업로드 대기도 사라진다.
+#[tokio::test]
+async fn deleting_what_did_not_fit_clears_the_todo() {
+    let (server, a, _b) = two_devices();
+    let term = |t: &str| t.to_owned();
+    a.host
+        .write_settings(Edit::Screen(Change::AddTerm(term("온보딩"))))
+        .unwrap();
+    sync(&a, &server).await;
+    let stored: usize = (server.rows().into_values())
+        .map(|(_, e)| e.row_id.len() + e.nonce.len() + e.ciphertext.len())
+        .sum();
+    server.set_storage_limit(Some(stored + 50));
+    a.host
+        .write_settings(Edit::Screen(Change::AddTerm(term("새 용어"))))
+        .unwrap();
+    let driver = a.host.sync().unwrap();
+    let error = driver
+        .sync_now_with(&mut server.transport())
+        .await
+        .unwrap_err();
+    assert_eq!(error, SyncProblem::LimitExceeded);
+    for t in ["새 용어", "온보딩"] {
+        a.host
+            .write_settings(Edit::Screen(Change::RemoveTerm(term(t))))
+            .unwrap();
+    }
+    for _ in 0..2 {
+        sync(&a, &server).await;
+        let status = driver.status().unwrap();
+        assert!(status.last_error.is_none() && !status.needs_attention);
+        assert_eq!(status.pending, 0);
+    }
+}

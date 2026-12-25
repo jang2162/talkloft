@@ -66,7 +66,7 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 **Fix:**
 
 - **Speech or cleanup limit:** The limit is for each month, and the message shows when you can use the relay again. Until then, Talkloft works without the relay. If dictation fails, change speech recognition to run on this Mac, or ask your server operator to raise the limit.
-- **Storage limit:** Received changes still arrive, but new changes stay on this device. Delete dictionary entries or profiles you don't use, then sync again. In the Android app, you can also delete history.
+- **Storage limit:** Received changes still arrive, but new changes stay on this device. Ask your server operator to raise the limit. Most of the storage is dictation history. Deleting history in the Android app frees part of it. Deleting dictionary entries or profiles frees almost nothing, but if an item you just added does not fit, deleting it clears the message.
 - **Device limit:** On a connected device, open **Sync** and remove a device you don't use. Then connect again. The same link still works until it expires.
 
 ## The server shows no invite link or QR code

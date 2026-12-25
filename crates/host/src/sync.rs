@@ -28,8 +28,8 @@ use talkloft_store::{
 use talkloft_sync::{
     AccountLimit, ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom,
     RecoveryError, Refusal, ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey,
-    SyncReport, SystemClock, Transport, TransportError, check_server_url, parse_invite_link,
-    parse_recovery_link, pending_count,
+    SyncReport, SystemClock, Transport, TransportError, check_server_url, has_pending,
+    parse_invite_link, parse_recovery_link, pending_count,
 };
 use zeroize::Zeroizing;
 
@@ -422,7 +422,7 @@ pub enum SyncProblem {
     InvalidCode,
     /// 계정의 저장 한도를 넘어 올리지 못했다(D-99). 받기와 지우기는 된다.
     #[error(
-        "저장 용량 한도를 초과했습니다. 사용하지 않는 항목을 삭제하거나 서버 관리자에게 한도를 늘려 달라고 요청하세요"
+        "저장 용량 한도를 초과했습니다. 서버 관리자에게 한도를 늘려 달라고 요청하세요. 사전이나 프로필을 삭제해도 저장량은 거의 줄지 않습니다"
     )]
     LimitExceeded,
     /// 계정의 기기 수 한도를 넘어 붙지 못했다. 초대나 연결 코드는 그대로 남는다.
@@ -566,7 +566,7 @@ pub struct SyncStatus {
     pub connection: Option<SyncConnectionInfo>,
     /// 마지막으로 서버에서 받은 때(유닉스 밀리초).
     pub last_synced_at: Option<i64>,
-    /// 올리지 못한 변경 수(켜져 있고 보류가 아닌 몫). 기록 몫을 켰으면 올리지 못한 기록 행도 든다.
+    /// 올리지 못한 변경 수(켜져 있고 보류가 아닌 몫). 서버에 없는 행을 지운 것은 세지 않는다. 기록 몫을 켰으면 올리지 못한 기록 행도 든다.
     pub pending: usize,
     pub scopes: Vec<SyncScopeInfo>,
     /// 이번 실행의 마지막 동기화가 실패했으면 그 오류.
@@ -1492,9 +1492,9 @@ impl SyncDriver {
             .ok()
             .and_then(|store| {
                 store.sync_connection().ok().flatten()?;
-                pending_count(&store, self.history_store().as_ref()).ok()
+                has_pending(&store, self.history_store().as_ref()).ok()
             })
-            .is_some_and(|count| count > 0)
+            .unwrap_or(false)
     }
 
     /// 동기화 서버에 연결했는가(설정 DB 만 읽는다). 타이머가 서버에 묻기 전에 본다.

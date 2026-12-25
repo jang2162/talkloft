@@ -27,8 +27,8 @@ mod tests;
 pub use client::{
     AcceptAll, ApplyGate, ChangedRow, FirstSync, FirstSyncCounts, FirstSyncPreview,
     HISTORY_APPLY_CHUNK, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport, Refusal,
-    ResealReport, ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, pending,
-    pending_count, pending_history, reset_for_new_key, set_scope_enabled,
+    ResealReport, ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, has_pending,
+    pending, pending_count, pending_history, reset_for_new_key, set_scope_enabled,
 };
 pub use http::{HttpTransport, parse_invite_link, parse_recovery_link};
 pub use key::{

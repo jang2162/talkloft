@@ -990,3 +990,184 @@ fn an_item_added_again_survives_the_emptied_deletion() {
         assert_eq!(p.body.as_ref().unwrap().expose(), profile_body(300));
     }
 }
+
+/// 크기를 재는 시험은 실제 시각의 자릿수를 쓴다.
+const NOW: i64 = 1_800_000_000_000;
+
+fn term_state(r: &Rig, key: &str) -> Option<bool> {
+    let rows = r.store.rows(SettingsTable::VocabularyTerm).unwrap();
+    rows.iter()
+        .find(|t| t.key == key)
+        .map(|t| t.deleted_at.is_none())
+}
+
+/// 가득 찬 계정에서 추가했다가 막혀 도로 지운 용어. 서버에도 다른 기기에도 없던 것이라 자리를 요구하지 않는다.
+#[test]
+fn undoing_what_did_not_fit_clears_the_limit() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.edit(NOW + 10, |w| {
+        for term in ["분기 보고서", "온보딩", "스프린트"] {
+            w.put_vocabulary_term(term, "V")?;
+        }
+        Ok(true)
+    });
+    a.sync();
+    b.sync();
+    let full = stored(&server);
+    server.set_storage_limit(Some(full + 100));
+    a.edit(NOW + 20, |w| {
+        w.put_vocabulary_term("새 용어", "V")?;
+        w.put_vocabulary_term("다른 용어", "V")
+    });
+    assert!(storage_full(try_sync(&mut a)));
+    a.edit(NOW + 30, |w| {
+        for term in ["새 용어", "다른 용어", "분기 보고서", "온보딩"] {
+            w.delete_vocabulary_term(term)?;
+        }
+        Ok(true)
+    });
+    for _ in 0..3 {
+        a.sync();
+    }
+    assert!(stored(&server) <= full, "{} {full}", stored(&server));
+    assert_eq!(pending_count(&a.store, None).unwrap(), 0);
+    b.sync();
+    assert_eq!(term_state(&b, "온보딩"), Some(false));
+    assert_eq!(term_state(&b, "새 용어"), None);
+    // 자리가 나면 지운 표시도 올라간다.
+    server.set_storage_limit(None);
+    a.sync();
+    b.sync();
+    assert_eq!(term_state(&b, "새 용어"), Some(false));
+}
+
+/// 용어는 봉투에 본문이 없어, 지운 때가 더해지는 만큼 다른 칸을 줄이지 않으면 지울수록 저장량이 는다. 치환은 본문이 있어
+/// 한도에 막히기 전까지 내용을 지키고, 막히면 준다.
+#[test]
+fn deleting_short_items_does_not_take_more_room() {
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    let items: Vec<String> = (0..40)
+        .map(|n| "가".repeat(n % 8 + 1) + &n.to_string())
+        .collect();
+    a.edit(NOW + 10, |w| {
+        for item in &items {
+            w.put_vocabulary_term(item, "V")?;
+            w.put_replacement(item, "V", r#"{"to":"x"}"#)?;
+        }
+        Ok(true)
+    });
+    a.sync();
+    let before = stored(&server);
+    a.edit(NOW + 20, |w| {
+        for item in &items {
+            w.delete_vocabulary_term(item)?;
+        }
+        Ok(true)
+    });
+    a.sync();
+    let terms_gone = stored(&server);
+    assert!(terms_gone < before, "{before} -> {terms_gone}");
+
+    a.edit(NOW + 30, |w| {
+        for item in &items {
+            w.delete_replacement(item)?;
+        }
+        w.put_profile("큰 것", "V", &profile_body(5_000))
+    });
+    server.set_storage_limit(Some(terms_gone));
+    assert!(storage_full(try_sync(&mut a)));
+    let all_gone = stored(&server);
+    assert!(all_gone < terms_gone, "{terms_gone} -> {all_gone}");
+}
+
+/// 올리지 않고 둔 지운 표시도 이 기기에는 남아, 다른 기기가 같은 용어를 올리면 나중 쪽이 이긴다.
+#[test]
+fn a_deletion_kept_back_still_competes_when_the_term_arrives_later() {
+    for (theirs, survives) in [(15, false), (40, true)] {
+        let server = MemoryServer::new();
+        let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+        a.edit(10, |w| w.put_vocabulary_term("먼저", "V"));
+        a.sync();
+        b.sync();
+        server.set_storage_limit(Some(stored(&server)));
+        a.edit(20, |w| w.put_vocabulary_term("같은 말", "V"));
+        assert!(storage_full(try_sync(&mut a)));
+        a.edit(30, |w| w.delete_vocabulary_term("같은 말"));
+        a.sync();
+        server.set_storage_limit(Some(stored(&server) + 400));
+        b.edit(theirs, |w| w.put_vocabulary_term("같은 말", "V"));
+        b.sync();
+        a.sync();
+        b.sync();
+        for r in [&a, &b] {
+            assert_eq!(term_state(r, "같은 말"), Some(survives), "{theirs}");
+        }
+    }
+}
+
+/// 서버가 옛 사본으로 돌아가면 이미 올렸던 지운 표시도 올린 적 없는 것이 된다. 그것을 두고 있던 동안 다른 기기가 옛 값을
+/// 다시 올려도 되살아나지 않는다.
+#[test]
+fn a_deletion_kept_back_survives_a_rewound_server() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.edit(10, |w| w.put_vocabulary_term("먼저", "V"));
+    a.sync();
+    let old = server.snapshot();
+    a.edit(20, |w| w.put_vocabulary_term("지울 말", "V"));
+    a.sync();
+    b.sync();
+    a.edit(30, |w| w.delete_vocabulary_term("지울 말"));
+    a.sync();
+    server.restore(&old);
+    server.set_storage_limit(Some(stored(&server)));
+    a.sync();
+    assert_eq!(server.rows().len(), 1);
+    server.set_storage_limit(None);
+    b.sync();
+    a.sync();
+    b.sync();
+    for r in [&a, &b] {
+        assert_eq!(term_state(r, "지울 말"), Some(false));
+    }
+}
+
+/// 가득 찬 계정에서 지운 표시를 둔 채 동기화 키를 바꿔도 교체가 끝나고, 새 키를 받은 기기와 같아진다.
+#[test]
+fn a_deletion_kept_back_does_not_stop_a_key_change() {
+    let server = MemoryServer::new();
+    let (mut a, mut b) = (rig(&server, 1), rig(&server, 2));
+    a.edit(10, |w| w.put_vocabulary_term("먼저", "V"));
+    a.sync();
+    b.sync();
+    server.set_storage_limit(Some(stored(&server)));
+    a.edit(20, |w| w.put_vocabulary_term("취소한 말", "V"));
+    assert!(storage_full(try_sync(&mut a)));
+    a.edit(30, |w| w.delete_vocabulary_term("취소한 말"));
+    a.sync();
+
+    let next = key().next(&mut Counter(9)).unwrap();
+    block_on(
+        a.client
+            .announce_rotation(&mut a.transport, &next.derive(), None),
+    )
+    .unwrap();
+    a.client = SyncClient::new(next.derive(), a.device, Counter(500), Fixed(40))
+        .with_previous(key().derive());
+    reset_for_new_key(&mut a.store, a.device, UnixMillis(40)).unwrap();
+    assert_eq!(
+        a.sync().resealed.map(|r| (r.resealed, r.left)),
+        Some((1, 0))
+    );
+    b.client = SyncClient::new(next.derive(), b.device, Counter(600), Fixed(41));
+    reset_for_new_key(&mut b.store, b.device, UnixMillis(41)).unwrap();
+    b.sync();
+    assert_eq!(term_state(&b, "먼저"), Some(true));
+    server.set_storage_limit(None);
+    a.sync();
+    b.sync();
+    assert_eq!(term_state(&b, "취소한 말"), Some(false));
+    assert!(server.rows().values().all(|(_, e)| e.key_version == 2));
+}

@@ -1,9 +1,9 @@
+import { Button, Chip, Text } from "@develma/ui";
 import { commands, type PackChoiceView, type PackDictionaryView, type PackItemView, type ScreenEdit } from "../bindings";
 import { t } from "../i18n/index.ts";
 import { itemActions, itemDetail, itemStateText, packName, splitItems } from "./languageLogic";
-import { Badge } from "./shared";
-import { Group, Row, Switch } from "./ui";
 import type { RowResults, SaveResult } from "./useScreen";
+import { Badge, Empty, Group, Row, Switch } from "./uikit";
 
 type Save = (field: string, edit: ScreenEdit) => Promise<SaveResult>;
 
@@ -40,12 +40,13 @@ export function PackDictionary({
         {group.origin === "imported" && <Badge tone="info">{p.imported}</Badge>}
         {group.experimental && <Badge tone="warn">{p.experimental}</Badge>}
         <Switch
+          hideLabel
           label={p.dictionaryOn}
           checked={group.pack_dictionary}
           onChange={(on) => void store("pack_dictionary", { kind: "set_pack_dictionary", on })}
         />
       </Row>
-      {group.items.length === 0 && <p className="hint">{p.empty}</p>}
+      {group.items.length === 0 && <Empty title={p.empty} />}
       {[
         { title: p.terms, items: terms },
         { title: p.rules, items: rules },
@@ -68,17 +69,15 @@ export function PackDictionary({
         ))}
       {group.missing.length > 0 && (
         <Row label={p.missingTitle} hint={p.missingHint}>
-          <ul className="term-chips">
+          <ul className="kit-chips">
             {group.missing.map((m) => (
-              <li key={`${m.kind}:${m.key}`} className="term-chip">
-                <span>{m.key}</span>
-                <button
-                  type="button"
-                  aria-label={p.missingRemove(m.key)}
-                  onClick={() => void store("pack_missing", { kind: "unhide_pack_item", item: m.kind, key: m.key })}
+              <li key={`${m.kind}:${m.key}`}>
+                <Chip
+                  removeLabel={p.missingRemove(m.key)}
+                  onRemove={() => void store("pack_missing", { kind: "unhide_pack_item", item: m.kind, key: m.key })}
                 >
-                  ×
-                </button>
+                  {m.key}
+                </Chip>
               </li>
             ))}
           </ul>
@@ -115,25 +114,34 @@ function PackItemRow({
         hint={itemDetail(item, packs).join(" · ") || undefined}
         saved={results.saved(field)}
         note={
-          results.note(field) ??
-          (item.pack_changed ? { text: p.packChanged, tone: "warn", details: [p.packChangedHint] } : null)
+          results.note(field) ?? (item.pack_changed ? { text: p.packChanged, tone: "warn", details: [p.packChangedHint] } : null)
         }
       >
-        <span className={`chip tone-${state.tone}`}>{state.text}</span>
+        {item.state !== "active" && (
+          <Text size="sm" color="muted">
+            {state.text}
+          </Text>
+        )}
         {item.pack_changed && (
           <>
-            <button type="button" onClick={() => void commands.keepPackOverride(packId, item.kind, item.key).then(onView)}>
+            <Button
+              size="sm"
+              color="neutral"
+              onClick={() => void commands.keepPackOverride(packId, item.kind, item.key).then(onView)}
+            >
               {p.keepMine}
-            </button>
-            <button type="button" onClick={() => void store(field, removeMine)}>
+            </Button>
+            <Button size="sm" color="neutral" onClick={() => void store(field, removeMine)}>
               {p.removeMine}
-            </button>
+            </Button>
           </>
         )}
         {itemActions(item).map((action) => (
-          <button
+          <Button
             key={action}
-            type="button"
+            size="sm"
+            color="neutral"
+
             aria-label={
               action === "hide" ? p.hideLabel(item.key) : action === "unhide" ? p.unhideLabel(item.key) : p.copyLabel(item.key)
             }
@@ -146,7 +154,7 @@ function PackItemRow({
             }
           >
             {action === "hide" ? p.hide : action === "unhide" ? p.unhide : p.copy}
-          </button>
+          </Button>
         ))}
       </Row>
     </li>

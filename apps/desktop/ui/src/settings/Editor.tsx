@@ -1,9 +1,11 @@
+import { Button, Field, Kbd, Link, Textarea } from "@develma/ui";
 import { useCallback, useEffect, useState } from "react";
 import { commands, type EditSource, type HistoryDetail, ROUTES } from "../bindings";
 import { formatWhen, historyStatus, saveMessage, type Tone } from "../format";
 import { t } from "../i18n/index.ts";
 import { fromResult, hrefOf, type Load } from "./logic";
-import { Badge, Empty, ErrorState, Header, isMac, Loading } from "./shared";
+import { isMac } from "./shared";
+import { Badge, Callout, Empty, ErrorState, Header, Loading } from "./uikit";
 
 /** 결과 편집 창. 기록 화면과 `fix_last` 가 같은 창을 쓰고 `source` 만 다르다. */
 export function Editor({ id, source }: { id: string; source: EditSource }) {
@@ -38,9 +40,8 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
   if (detail.state === "error") return <ErrorState message={detail.message} onRetry={load} />;
   if (!detail.data) {
     return (
-      <Empty title={t().history.editor.notFound}>
-        <p>{t().history.editor.notFoundBody}</p>
-        <a href={hrefOf(ROUTES.history)}>{t().history.editor.back}</a>
+      <Empty title={t().history.editor.notFound} action={<Link href={hrefOf(ROUTES.history)}>{t().history.editor.back}</Link>}>
+        {t().history.editor.notFoundBody}
       </Empty>
     );
   }
@@ -49,25 +50,23 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
   return (
     <section>
       <p className="crumb">
-        <a href={hrefOf(ROUTES.history)}>{t().history.editor.breadcrumb}</a>
+        <Link href={hrefOf(ROUTES.history)}>{t().history.editor.breadcrumb}</Link>
       </p>
       <Header title={source === "fix_last" ? t().history.editor.titleLast : t().history.editor.title}>
         {t().history.editor.intro}
       </Header>
-      <p className="history-meta">
+      <p className="kit-meta kit-hint">
         <time>{formatWhen(d.item.created_at_ms, Date.now())}</time>
         <Badge tone={status.tone}>{status.label}</Badge>
-        {d.item.app_id && <span className="app">{d.item.app_id}</span>}
-        {d.stt_model && <span className="app">{d.stt_model}</span>}
-        {d.latency_ms != null && <span className="app">{d.latency_ms} ms</span>}
+        {d.item.app_id && <span>{d.item.app_id}</span>}
+        {d.stt_model && <span>{d.stt_model}</span>}
+        {d.latency_ms != null && <span>{d.latency_ms} ms</span>}
       </p>
-      <label className="field">
-        <span>{t().history.editor.raw}</span>
-        <textarea readOnly value={d.raw_text ?? ""} rows={3} />
-      </label>
-      <label className="field">
-        <span>{t().history.editor.wanted}</span>
-        <textarea
+      <Field label={t().history.editor.raw} className="kit-top">
+        <Textarea readOnly value={d.raw_text ?? ""} rows={3} />
+      </Field>
+      <Field label={t().history.editor.wanted} className="kit-top">
+        <Textarea
           autoFocus
           value={text}
           rows={5}
@@ -82,17 +81,17 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
             }
           }}
         />
-      </label>
-      <div className="actions">
-        <button type="button" disabled={saving} onClick={save}>
+      </Field>
+      <div className="kit-form kit-actions kit-top">
+        <Button disabled={saving} onClick={save}>
           {saving ? t().history.editor.saving : t().history.editor.save}
-        </button>
-        <span className="hint">{isMac ? "⌘" : "Ctrl"}+Enter</span>
+        </Button>
+        <Kbd>{isMac ? "⌘" : "Ctrl"}+Enter</Kbd>
       </div>
       {message && (
-        <p className={`callout tone-${message.tone}`} role="status">
+        <Callout tone={message.tone} live>
           {message.text}
-        </p>
+        </Callout>
       )}
     </section>
   );

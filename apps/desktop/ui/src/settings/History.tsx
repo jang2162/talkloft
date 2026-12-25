@@ -1,3 +1,4 @@
+import { Button, Heading, IconButton as UiIconButton, List, ListItem, NativeSelect, SearchInput, Text } from "@develma/ui";
 import { useCallback, useEffect, useState } from "react";
 import { commands, events, type HistoryItem, type HistoryKeysView, type HistoryShowChoice, type KeyChoice } from "../bindings";
 import { appLabel, appNameMap } from "../format";
@@ -20,8 +21,9 @@ import {
 import { t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import { editRoute, fromResult, hrefOf, type Load } from "./logic";
-import { Empty, ErrorState, isMac, Loading } from "./shared";
-import { Group, Icon, Split } from "./ui";
+import { isMac } from "./shared";
+import { Icon } from "./ui";
+import { Badge, Empty, ErrorState, Group, Loading, Split } from "./uikit";
 
 type ProfileInfo = { id: string; name: string | null; name_is_default: boolean; color: string | null };
 
@@ -38,13 +40,7 @@ const ANY: KeyChoice = { kind: "any" };
  * 하나라 다음 발화의 알림에 밀린 것도 여기서는 7일 동안 남는다(text-insertion.md 「붙여넣을 수 없는 경우」).
  * `attention` 은 설정 창이 센 값이라 내비 배지와 칩의 수가 같다.
  */
-export function History({
-  filter,
-  attention,
-}: {
-  filter?: { app: KeyChoice; profile: KeyChoice };
-  attention: number | null;
-}) {
+export function History({ filter, attention }: { filter?: { app: KeyChoice; profile: KeyChoice }; attention: number | null }) {
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [show, setShow] = useState<HistoryShowChoice>("all");
@@ -106,22 +102,21 @@ export function History({
   return (
     <section className="history-screen">
       <div className="page-head">
-        <h1>{t().history.title}</h1>
-        <label className="search-field">
-          <Icon name="search" />
-          <input
-            type="search"
-            aria-label={t().history.search}
-            placeholder={t().history.search}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") setSearch(draft);
-            }}
-          />
-        </label>
+        <Heading level={1} size="md">
+          {t().history.title}
+        </Heading>
+        <SearchInput
+          className="kit-search"
+          aria-label={t().history.search}
+          placeholder={t().history.search}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") setSearch(draft);
+          }}
+        />
       </div>
-      <div className="history-filters" role="group" aria-label={t().history.filters}>
+      <div className="kit-filters" role="group" aria-label={t().history.filters}>
         <Split
           label={t().history.show}
           value={show}
@@ -132,7 +127,14 @@ export function History({
             { value: "corrected", label: t().history.corrected },
           ]}
         />
-        <KeySelect label={t().history.app} anyLabel={t().history.anyApp} keys={keys.apps} value={app} onChange={setApp} labelOf={appLabelOf} />
+        <KeySelect
+          label={t().history.app}
+          anyLabel={t().history.anyApp}
+          keys={keys.apps}
+          value={app}
+          onChange={setApp}
+          labelOf={appLabelOf}
+        />
         <KeySelect
           label={t().history.profile}
           anyLabel={t().history.anyProfile}
@@ -150,14 +152,18 @@ export function History({
         <>
           {dayGroups(items.data, now).map((group) => (
             <Group key={group.key} title={group.title}>
-              <ul className="history-list">
+              <List divider className="kit-list">
                 {group.items.map((item) => (
                   <HistoryRow key={item.id} item={item} appName={appLabel(item.app_id, appNames)} profiles={profiles} now={now} />
                 ))}
-              </ul>
+              </List>
             </Group>
           ))}
-          {limitText(items.data.length) && <p className="hint">{limitText(items.data.length)}</p>}
+          {limitText(items.data.length) && (
+            <Text as="p" size="sm" color="muted">
+              {limitText(items.data.length)}
+            </Text>
+          )}
         </>
       )}
     </section>
@@ -181,26 +187,30 @@ function KeySelect({
 }) {
   const options = keyOptions(keys, value, labelOf, anyLabel);
   return (
-    <select aria-label={label} value={keyChoiceValue(value)} onChange={(e) => onChange(keyChoiceOf(e.target.value))}>
+    <NativeSelect aria-label={label} value={keyChoiceValue(value)} onChange={(e) => onChange(keyChoiceOf(e.target.value))}>
       {options.map((o) => (
         <option key={keyChoiceValue(o.choice)} value={keyChoiceValue(o.choice)}>
           {o.label}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 
 function EmptyList({ query, onClear }: { query: ReturnType<typeof historyFilter>; onClear: () => void }) {
   const text = emptyText(query);
   return (
-    <Empty title={text.title}>
-      {text.body && <p>{text.body}</p>}
-      {text.canClear && (
-        <button type="button" className="secondary" onClick={onClear}>
-          {t().history.clearFilters}
-        </button>
-      )}
+    <Empty
+      title={text.title}
+      action={
+        text.canClear && (
+          <Button color="neutral" onClick={onClear}>
+            {t().history.clearFilters}
+          </Button>
+        )
+      }
+    >
+      {text.body}
     </Empty>
   );
 }
@@ -237,55 +247,38 @@ export function HistoryRow({
   const edit = hrefOf(editRoute(item.id, "history_edit"));
   const at = item.created_at_ms;
   return (
-    <li className={chip && highlighted(item, now) ? `history-row attention tone-${chip.tone}` : "history-row"}>
-      <a className="history-row-main" href={edit}>
-        <time className="history-time" dateTime={at == null ? undefined : new Date(at).toISOString()}>
-          {at == null ? "" : clockText(at)}
-        </time>
-        <span className="history-body">
-          <span className={item.text ? "history-text" : "history-text none"}>{item.text ?? t().history.noText}</span>
-          <span className="history-meta">
-            {chip && (
-              <span className={`chip tone-${chip.tone}`}>
-                <Icon name={chip.icon} />
-                {chip.text}
-              </span>
-            )}
-            {dot && (
-              <span className="history-dot" style={dot.color ? { background: dot.color } : undefined} title={dot.name}>
-                <span className="visually-hidden">{t().history.profileDot(dot.name)}</span>
-              </span>
-            )}
-            {appName && <span>{appName}</span>}
-            {item.corrected && (
-              <span className="history-corrected">
-                <Icon name="pen" />
-                {t().history.correctedBadge}
-              </span>
-            )}
+    <ListItem
+      href={edit}
+      // 받아쓴 내용은 다른 속성에 싣지 않는다.
+      title={
+        <Text className="kit-text-2" color={item.text ? undefined : "muted"}>
+          {item.text ?? t().history.noText}
+        </Text>
+      }
+      action={
+        <>
+          {item.text && (
+            <UiIconButton
+              size="sm"
+              icon={<Icon name={copied === "ok" ? "check" : copied === "failed" ? "alert" : "copy"} />}
+              label={copyLabel}
+              onClick={copy}
+            />
+          )}
+          <span className="visually-hidden" role="status">
+            {copied === "ok" ? t().history.copied : copied === "failed" ? t().history.copyFailed : ""}
           </span>
-        </span>
-      </a>
-      <span className="history-actions hover-action">
-        {item.text && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={copyLabel}
-            title={copyLabel}
-            onClick={copy}
-          >
-            <Icon name={copied === "ok" ? "check" : copied === "failed" ? "alert" : "copy"} />
-          </button>
-        )}
-        <a className="icon-button" href={edit} aria-label={t().history.edit} title={t().history.edit}>
-          <Icon name="pen" />
-        </a>
+        </>
+      }
+    >
+      <span className="kit-meta">
+        <time dateTime={at == null ? undefined : new Date(at).toISOString()}>{at == null ? "" : clockText(at)}</time>
+        {appName && <span>{appName}</span>}
+        {dot && <span>{dot.name}</span>}
+        {item.corrected && <span>{t().history.correctedBadge}</span>}
+        {chip && (highlighted(item, now) ? <Badge tone={chip.tone}>{chip.text}</Badge> : <span>{chip.text}</span>)}
       </span>
-      <span className="visually-hidden" role="status">
-        {copied === "ok" ? t().history.copied : copied === "failed" ? t().history.copyFailed : ""}
-      </span>
-    </li>
+    </ListItem>
   );
 }
 

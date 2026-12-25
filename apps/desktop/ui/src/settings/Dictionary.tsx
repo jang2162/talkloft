@@ -1,3 +1,4 @@
+import { Button, Chip, SearchInput, Text, TextInput } from "@develma/ui";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, type ReplacementView, type RuleHitsView, type ScreenEdit } from "../bindings";
 import {
@@ -13,10 +14,10 @@ import {
 import { t } from "../i18n/index.ts";
 import { PackDictionary } from "./PackDictionary";
 import { type RowNote, serialQueue } from "./prefsLogic";
-import { Empty, ErrorState, Header, Loading } from "./shared";
 import { listenForStatsRefresh } from "./statsLogic";
-import { CommitInput, Group, Icon, IconButton, RowNoteView, SavedCheck, Switch } from "./ui";
+import { Icon } from "./ui";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
+import { CommitInput, Empty, ErrorState, Group, Header, IconButton, Loading, RowNoteView, SavedCheck, Switch } from "./uikit";
 
 type Save = (field: string, edit: ScreenEdit) => Promise<SaveResult>;
 
@@ -59,7 +60,6 @@ export function Dictionary() {
           onView={(r) => r.status === "ok" && setView(r.data)}
         />
       )}
-      <p className="hint dictionary-foot">{d().foot}</p>
     </section>
   );
 }
@@ -91,23 +91,20 @@ export function Terms({ terms, store, results }: { terms: string[]; store: Save;
   const note = results.note("term-add") ?? results.note("term-remove");
   return (
     <Group title={d().terms.title} count={terms.length} hint={d().terms.hint}>
-      <div className="term-box">
-        <ul className="term-chips" aria-label={d().terms.list}>
+      <div className="kit-pad">
+        <ul className="kit-chips" aria-label={d().terms.list}>
           {terms.map((t) => (
-            <li key={t} className="term-chip">
-              <span>{t}</span>
-              <IconButton
-                icon="x"
-                className="hover-action"
-                label={d().terms.remove(t)}
-                onClick={() => void store("term-remove", { kind: "remove_term", term: t })}
-              />
+            <li key={t}>
+              <Chip
+                removeLabel={d().terms.remove(t)}
+                onRemove={() => void store("term-remove", { kind: "remove_term", term: t })}
+              >
+                {t}
+              </Chip>
             </li>
           ))}
         </ul>
-        <input
-          type="text"
-          className="term-input"
+        <TextInput
           spellCheck={false}
           aria-label={d().terms.add}
           placeholder={terms.length === 0 ? d().terms.placeholderEmpty : d().terms.placeholder}
@@ -159,9 +156,7 @@ export function Rules({
     button?.focus();
   });
   const editingRule =
-    editing == null
-      ? undefined
-      : (rules.find((r) => r.match === editing) ?? rules.find((r) => r.match === renamed.current));
+    editing == null ? undefined : (rules.find((r) => r.match === editing) ?? rules.find((r) => r.match === renamed.current));
   // 고치는 규칙은 검색어와 맞지 않게 바뀌어도 보인다.
   const matched = filterRules(rules, query);
   const shown = rules.filter((r) => r === editingRule || matched.includes(r));
@@ -181,18 +176,17 @@ export function Rules({
     <Group
       title={d().rules.title}
       count={rules.length}
+      hint={d().foot}
       action={
-        <label className="rule-search">
-          <Icon name="search" />
-          <input
-            type="search"
-            spellCheck={false}
-            aria-label={d().rules.search}
-            placeholder={d().rules.search}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <SearchInput
+          size="sm"
+          className="kit-search"
+          spellCheck={false}
+          aria-label={d().rules.search}
+          placeholder={d().rules.search}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       }
     >
       <AddRule rules={rules} store={store} results={results} />
@@ -254,16 +248,15 @@ function AddRule({ rules, store, results }: { rules: ReplacementView[]; store: S
   };
   return (
     <form
-      className="rule-add"
+      className="kit-pad"
       onSubmit={(e) => {
         e.preventDefault();
         add();
       }}
     >
-      <div className="rule-add-main">
-        <input
+      <div className="kit-pair">
+        <TextInput
           ref={first}
-          type="text"
           spellCheck={false}
           aria-label={d().rules.match}
           placeholder={d().rules.match}
@@ -271,22 +264,19 @@ function AddRule({ rules, store, results }: { rules: ReplacementView[]; store: S
           onChange={(e) => setMatch(e.target.value)}
         />
         <Icon name="chev" className="rule-arrow" />
-        <input
-          type="text"
+        <TextInput
           spellCheck={false}
           aria-label={d().rules.to}
           placeholder={d().rules.to}
           value={to}
           onChange={(e) => setTo(e.target.value)}
         />
-        <SavedCheck at={results.saved("rule-add")} />
-        <button type="submit" disabled={!match.trim()}>
-          <Icon name="plus" />
+        <Button type="submit" color="neutral" disabled={!match.trim()}>
           {d().rules.add}
-        </button>
+        </Button>
       </div>
       {existing && (
-        <p className="hint rule-add-note" role="status">
+        <p className="kit-hint" role="status">
           {d().rules.existing(existing.to)}
         </p>
       )}
@@ -319,9 +309,9 @@ function RuleRow({
         <Icon name="chev" className="rule-arrow" />
         <span className="rule-to">{rule.to}</span>
         {ruleChips(rule).map((c) => (
-          <span key={c} className="chip tone-muted">
+          <Text key={c} size="sm" color="muted">
             {c}
-          </span>
+          </Text>
         ))}
       </button>
       {hits && <span className="rule-hits">{hits.text}</span>}
@@ -393,8 +383,9 @@ function RuleEditor({
     closing.current = true;
     onClose();
   };
-  const note: RowNote | null =
-    emptyMatch ? { tone: "error", text: d().rules.emptyMatch, details: [] } : results.note("rule-edit");
+  const note: RowNote | null = emptyMatch
+    ? { tone: "error", text: d().rules.emptyMatch, details: [] }
+    : results.note("rule-edit");
   return (
     <li className="rule-row editing" onKeyDown={onKeyDown}>
       <div className="rule-edit" ref={box}>
@@ -412,9 +403,9 @@ function RuleEditor({
             label={d().rules.particles}
             onChange={() => commit({ particles: !session.base().particles })}
           />
-          <button type="button" className="secondary rule-close" onClick={onClose}>
+          <Button size="sm" color="neutral" className="kit-end" onClick={onClose}>
             {d().rules.close}
-          </button>
+          </Button>
         </div>
         {note && <RowNoteView note={note} />}
       </div>

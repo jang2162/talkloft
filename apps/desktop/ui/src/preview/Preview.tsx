@@ -570,7 +570,7 @@ export function Preview() {
         <span className="preview-head-text">
           {head.target && head.before}
           {head.target && <b>{head.target}</b>}
-          <span className="preview-head-rest">{head.target ? ` ${head.rest}` : head.rest}</span>
+          <span className="preview-head-rest">{head.rest}</span>
         </span>
         {head.warning && <span className="preview-head-warning">{head.warning}</span>}
         {chips.chips.length > 0 && (

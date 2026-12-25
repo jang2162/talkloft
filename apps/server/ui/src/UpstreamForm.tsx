@@ -35,6 +35,7 @@ import { testLine } from "./relayRequests";
 import { problemsAt, testOf, type Tested } from "./relayState";
 import type { ScreenProps } from "./Relay";
 import type { RelayEntry, RelayView } from "./types";
+import { upstreamText } from "./usageLogic";
 
 const KIND_NAMES: Record<string, string> = {
   openai_compatible: "OpenAI compatible",
@@ -76,6 +77,10 @@ export function UpstreamRow(props: RowProps) {
   const list = draft[role];
   const expanded = open === item.uid;
   const tested = testOf(state, item);
+  // 저장한 ID 로 찾는다. 고치는 중인 ID 로는 아직 부른 적이 없다.
+  const called = Array.isArray(props.usage)
+    ? props.usage.find((row) => row.role === role && row.upstream === saved?.id)
+    : undefined;
   const running = tested !== undefined && !tested.reply && !tested.failure;
   const issues = issuesOf(saved, item);
   const noTest = running || issues.includes("reenterKey");
@@ -193,6 +198,7 @@ export function UpstreamRow(props: RowProps) {
       {[KIND_NAMES[kindOf(item.settings)] ?? kindOf(item.settings), hostOf(item.settings), model]
         .filter(Boolean)
         .join(" · ")}
+      {called && <span className="used">{upstreamText(called)}</span>}
       <span className="badges">
         {tone !== "ok" && status !== "relayScreen.notChecked" && <Badge color={badgeColor[tone]}>{t(status)}</Badge>}
         {isCloud(item.settings) && <Badge color="warn">{t("relayScreen.cloud")}</Badge>}

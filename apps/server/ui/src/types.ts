@@ -21,7 +21,32 @@ export type OverviewRelay = {
   running: number;
 };
 
-export type Accounts = { accounts: Account[]; invites: Invite[] };
+/** `resets_at` 은 이번 달(UTC)이 끝나는 때다. */
+export type Accounts = { accounts: Account[]; invites: Invite[]; resets_at: number };
+
+export type LimitKind = "audio_ms" | "tokens" | "concurrent" | "storage_bytes" | "devices" | "requests_per_minute";
+
+/** 없는 종류는 제한 없음이다. */
+export type Limits = Partial<Record<LimitKind, number>>;
+
+/** 이번 달의 이용량. `tokens` 는 한도와 비교하는 값이라 추정값까지 더한 것이다. */
+export type MonthUsage = { audio_ms: number; tokens: number; estimated_tokens: number };
+
+/** `gone` 은 그 가운데 해제했거나 다른 계정으로 옮긴 기기의 몫이다. */
+export type AccountUsage = MonthUsage & { gone: MonthUsage };
+
+/** 추론 서버를 부른 것의 이번 달 합계. 토큰은 추정값까지 더한 것이다. */
+export type UpstreamUsage = {
+  role: "stt" | "llm";
+  upstream: string;
+  calls: number;
+  failed_calls: number;
+  unknown_token_calls: number;
+  audio_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_tokens: number;
+};
 
 export type Account = {
   id: string;
@@ -30,6 +55,9 @@ export type Account = {
   relay_enabled: boolean;
   has_recovery_key: boolean;
   rows: number;
+  storage_bytes: number;
+  usage: AccountUsage;
+  limits: Limits;
   last_seen_at: number | null;
   devices: Device[];
 };
@@ -40,6 +68,7 @@ export type Device = {
   access: "full" | "relay";
   connected_at: number;
   last_seen_at: number | null;
+  usage: MonthUsage;
 };
 
 export type Invite = {

@@ -37,7 +37,10 @@ import { errorText } from "./format";
 import { t } from "./i18n/index.ts";
 import { LinkDialog } from "./LinkDialog";
 import { Hint, Loading, PageHead } from "./Page";
+import { AccountUsage, LimitDialog } from "./Usage";
+import { monthText } from "./usageLogic";
 import type {
+  Account,
   Accounts as Data,
   InviteReply,
   LinkReply,
@@ -45,6 +48,9 @@ import type {
   RelayDeviceReply,
   RevokeReply,
 } from "./types";
+
+/** 한도 창은 입력이 여섯이라 다른 창과 따로 둔다. */
+type Open = DialogState | { kind: "limits"; account: Account };
 
 type Link = { title: string; reply: LinkReply; note: string | null };
 
@@ -55,7 +61,7 @@ export function Accounts() {
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [open, setOpen] = useState<DialogState | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
   const [link, setLink] = useState<Link | null>(null);
   const latest = useRef(0);
 
@@ -109,7 +115,18 @@ export function Accounts() {
           setOpen(next);
         }}
       />
-      {open && list && (
+      {open?.kind === "limits" && list && (
+        <LimitDialog
+          account={open.account}
+          resetsAt={list.resets_at}
+          onClose={() => setOpen(null)}
+          onDone={async () => {
+            setNotice(afterChangeNotice(await load(true)));
+            setOpen(null);
+          }}
+        />
+      )}
+      {open && open.kind !== "limits" && list && (
         <AccountDialog
           open={open}
           list={list}
@@ -138,7 +155,7 @@ type ViewProps = {
   failed: string | null;
   notice: string | null;
   onRefresh: () => void;
-  onOpen: (dialog: DialogState) => void;
+  onOpen: (dialog: Open) => void;
 };
 
 export function AccountsView(props: ViewProps) {
@@ -155,7 +172,7 @@ export function AccountsView(props: ViewProps) {
   /** `of` 는 같은 이름의 단추가 여럿일 때 화면 낭독기가 가르는 대상이다. */
   const button = (
     label: string,
-    dialog: DialogState,
+    dialog: Open,
     { of, blocked, danger }: { of?: string; blocked?: string | null; danger?: boolean } = {},
   ) => (
     <Button
@@ -217,6 +234,7 @@ export function AccountsView(props: ViewProps) {
                     {!account.relay_enabled && <li>{t("accounts.relayBlocked")}</li>}
                     {!account.has_recovery_key && <li>{t("accounts.noRecovery")}</li>}
                   </ul>
+                  <AccountUsage account={account} resetsAt={list.resets_at} />
                   {account.devices.length === 0 ? (
                     <Hint>{t("accounts.noDevices")}</Hint>
                   ) : (
@@ -239,12 +257,17 @@ export function AccountsView(props: ViewProps) {
                         >
                           {t(device.access === "full" ? "accounts.full" : "accounts.relayOnly")} ·{" "}
                           {seen(device.last_seen_at)}
+                          {monthText(device.usage) && <span className="used">{monthText(device.usage)}</span>}
                         </ListItem>
                       ))}
                     </List>
                   )}
+                  {monthText(account.usage.gone) && (
+                    <Hint>{t("usage.goneDevices", { used: monthText(account.usage.gone)! })}</Hint>
+                  )}
                   <Stack direction="row" gap="sm" wrap>
                     {button(t("accounts.rename"), { kind: "rename", account }, { of: account.name })}
+                    {button(t("limits.title"), { kind: "limits", account }, { of: account.name })}
                     {account.relay_enabled
                       ? button(t("accounts.relayOff"), { kind: "relayOff", account }, { of: account.name })
                       : button(t("accounts.relayOn"), { kind: "relayOn", account }, { of: account.name })}

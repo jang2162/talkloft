@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Undo and redo (**⌘Z**, **⌘⇧Z**) in the preview cover typing, voice edits, and cleaning up again with another profile.
 - Three shortcuts for the preview panel in **General > Input**: **Edit all**, **Edit selection**, and **Say again**. You can change or remove them. They work only inside the panel.
 - `llm.edit_timeout_ms` and `llm.edit_budget_ms` set how long a voice edit may take. The defaults are 15 and 30 seconds. If you use a relay, its own time limit can end a long edit sooner. See [If an edit takes too long](docs/manual/en/how-to/review-before-typing.md#if-an-edit-takes-too-long).
+- The server admin console shows this month's usage. **Accounts** shows speech, tokens, and storage for each account, and speech and tokens for each device. **Relay** shows the calls, failures, and tokens for each inference server. You can also set the limits of an account there with **Set limits**. See [See usage and set limits](docs/manual/en/how-to/self-host-server.md#see-usage-and-set-limits).
 
 ### Changed
 

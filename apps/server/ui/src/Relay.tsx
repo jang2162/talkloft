@@ -35,7 +35,8 @@ import {
 } from "./relayLogic";
 import { placeName, restoreRelay, saveRelay, testUpstream } from "./relayRequests";
 import { initial, locate, reduceRelay, type State } from "./relayState";
-import type { RelayView } from "./types";
+import type { RelayView, UpstreamUsage } from "./types";
+import { upstreamText } from "./usageLogic";
 import { UpstreamRow } from "./UpstreamForm";
 
 /** 열 때, 「새로 고침」을 누를 때만 읽는다. 편집이 있으면 읽거나 되돌리기 전에 묻는다. */
@@ -45,6 +46,7 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const [goto, setGoto] = useState<string | null>(null);
   const [asking, setAsking] = useState<"reload" | "restore" | null>(null);
   const [once] = useState(oneAtATime);
+  const [usage, setUsage] = useState<UpstreamUsage[] | "failed" | null>(null);
   const latest = useRef(0);
   const { view, draft, announced } = state;
   const dirty = view !== null && draft !== null && isDirty(view, draft);
@@ -57,6 +59,11 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const load = useCallback(async () => {
     const turn = ++latest.current;
     dispatch({ type: "loading" });
+    // 사용량을 읽지 못해도 설정은 고칠 수 있다.
+    api
+      .get<{ upstreams: UpstreamUsage[] }>("/api/relay/usage")
+      .then((found) => turn === latest.current && setUsage(found.upstreams))
+      .catch(() => turn === latest.current && setUsage("failed"));
     try {
       const next = await api.get<RelayView>("/api/relay");
       if (turn !== latest.current) return;
@@ -109,6 +116,7 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     <>
       <RelayScreen
         state={state}
+        usage={usage}
         open={open}
         onOpen={setOpen}
         onEdit={(next: Draft) => dispatch({ type: "edit", draft: next })}
@@ -163,6 +171,8 @@ export function Relay({ onDirty }: { onDirty: (dirty: boolean) => void }) {
 
 export type ScreenProps = {
   state: State;
+  /** 이번 달에 부른 것. 읽는 중이면 없다. */
+  usage?: UpstreamUsage[] | "failed" | null;
   /** 폼이 열린 항목. */
   open: string | null;
   onOpen: (uid: string | null) => void;
@@ -312,6 +322,7 @@ export function RelayScreen(props: ScreenProps) {
               </ul>
             </Alert>
           )}
+          {props.usage === "failed" && <Hint>{t("usage.loadFailed")}</Hint>}
           {checking && <Hint>{t("relayScreen.checkingHint")}</Hint>}
           {view.editable && (
             // `inert`: 읽거나 저장하는 동안의 편집은 답이 덮는다.
@@ -337,6 +348,7 @@ export function RelayScreen(props: ScreenProps) {
                           ))}
                         </List>
                       )}
+                      <Gone usage={props.usage} role={role} ids={view[role].map((entry) => entry.id)} />
                       <Stack direction="row">
                         <Button
                           size="sm"
@@ -360,5 +372,21 @@ export function RelayScreen(props: ScreenProps) {
         </>
       )}
     </Stack>
+  );
+}
+
+/** 이번 달에 불렀지만 지금 설정에 없는 추론 서버. 빼면 합계가 말없이 줄어든다. */
+function Gone({ usage, role, ids }: { usage: ScreenProps["usage"]; role: Role; ids: string[] }) {
+  const rows = Array.isArray(usage) ? usage.filter((row) => row.role === role && !ids.includes(row.upstream)) : [];
+  if (rows.length === 0) return null;
+  return (
+    <div>
+      <Hint>{t("usage.gone")}</Hint>
+      {rows.map((row) => (
+        <Hint key={row.upstream}>
+          <bdi>{row.upstream}</bdi>: {upstreamText(row)}
+        </Hint>
+      ))}
+    </div>
   );
 }

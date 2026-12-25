@@ -68,7 +68,15 @@ export function ConfirmDialog({
 }
 
 /** 입력 창. 처음 초점은 `autoFocus` 를 준 첫 입력이다. 브라우저의 입력 검사를 거친 뒤에만 `onConfirm` 을 부른다. */
-export function FormDialog({ title, confirmLabel, blocked, onConfirm, onClose, children }: Props) {
+export function FormDialog({
+  title,
+  confirmLabel,
+  blocked,
+  size = "sm",
+  onConfirm,
+  onClose,
+  children,
+}: Props & { size?: "sm" | "lg" }) {
   const form = useId();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failed | null>(null);
@@ -95,7 +103,7 @@ export function FormDialog({ title, confirmLabel, blocked, onConfirm, onClose, c
       onOpenChange={(open) => !open && onClose()}
       onRequestClose={() => !busy}
       title={title}
-      size="sm"
+      size={size}
       showCloseButton={false}
       fallbackFocusRef={pageTitle}
       footer={

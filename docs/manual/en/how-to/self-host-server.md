@@ -201,6 +201,23 @@ Use this for a device that does not sync, or for Talkloft 0.2.0 and earlier. It 
 
 2. In Talkloft, open **Relay**. Under **Connect to a relay**, paste the link and press **Connect**.
 
+## See usage and set limits
+
+In the console, **Accounts** shows this month's speech and cleanup tokens for each account and device, and how much sync data the account stores. **Relay** shows the calls to each inference server, including failed ones. Months are in UTC. "Partly estimated" means that an inference server did not report its token counts.
+
+There are no limits until you set one:
+
+1. On the account, press **Set limits**.
+2. Fill in only what you want to limit. An empty field means no limit, and `0` blocks all use.
+3. Press **Save**. The server follows the new limits from the next request.
+
+If you lower a limit below what the account already uses, the dialog says what will happen. A dictation that has started always finishes, and stored data is never deleted.
+
+> [!WARNING]
+> Do not set limits on accounts in use yet. Talkloft 0.4.0 and earlier do not say when a limit is reached. They process the dictation on the device, or fail if speech recognition is set to remote only.
+
+You can do the same with the `usage` and `account limit` [commands](#commands).
+
 ## When a server address changes
 
 The app sends a relay token only to the server that issued it. **If the server address changes, connect to the relay again**, even when it is the same machine, for example after you switch from an IP address to a name or from `http` to `https`.

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { keepSaved, newItem, setField, typeKey } from "./relayLogic.ts";
 import { initial, locate, reduceRelay, type State } from "./relayState.ts";
 import { entry, view } from "./test/relay.ts";
-import type { RelayTestReply, RelayView } from "./types.ts";
+import type { RelayTestReply, RelayView, UpstreamUsage } from "./types.ts";
 
 register("./test/tsx-hooks.mjs", import.meta.url);
 
@@ -18,12 +18,18 @@ const { Login } = await import("./Login.tsx");
 const nothing = () => {};
 const loaded = (more: Partial<RelayView> = {}) => reduceRelay(initial, { type: "loaded", view: view(more) });
 
-function render(state: State, open: string | null = null, lang: "ko" | "en" = "ko"): string {
+function render(
+  state: State,
+  open: string | null = null,
+  lang: "ko" | "en" = "ko",
+  usage?: UpstreamUsage[] | "failed" | null,
+): string {
   setLang(lang);
   try {
     return renderToStaticMarkup(
       createElement(RelayScreen, {
         state,
+        usage,
         open,
         onOpen: nothing,
         onEdit: nothing,
@@ -262,4 +268,47 @@ test("자리만 있는 시험 거절은 빈 code 를 그리지 않는다", () =>
     s = reduceRelay(s, { type: "tested", item, failure: { code, places: locate(["llm[0]"], { stt: [item], llm: [item] }) } });
     assert.doesNotMatch(render(s), /<code[^>]*><\/code>/, code);
   }
+});
+
+const called = (role: "stt" | "llm", upstream: string, more: Partial<UpstreamUsage> = {}): UpstreamUsage => ({
+  role,
+  upstream,
+  calls: 1380,
+  failed_calls: 0,
+  unknown_token_calls: 0,
+  audio_ms: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  estimated_tokens: 0,
+  ...more,
+});
+
+test("사용량: 부른 추론 서버에만 적고, 설정에 없는 것도 남긴다", () => {
+  const usage = [
+    called("llm", "claude", { failed_calls: 3, input_tokens: 64_100, output_tokens: 15_800, estimated_tokens: 9 }),
+    called("llm", "old-claude"),
+    // 역할이 다르면 같은 이름이어도 다른 서버다.
+    called("stt", "ollama-home", { audio_ms: 3_600_000 }),
+  ];
+  const html = render(loaded(), null, "ko", usage);
+  assert.ok(html.includes("이번 달 호출 1,380회 · 실패 3회 · 토큰 입력 64,100, 출력 15,800(추정 포함)"));
+  assert.equal(count(html, "이번 달 호출"), 3);
+  assert.equal(count(html, t("usage.gone")), 2, "음성 인식과 정리에 하나씩");
+  assert.ok(html.includes("old-claude") && html.includes("음성 1시간"));
+  assert.ok(render(loaded(), null, "en", usage).includes("1,380 calls · 3 failed"));
+});
+
+test("사용량: 고치는 중인 ID 로도 저장한 항목의 것을 보인다", () => {
+  const html = render(editFirst(loaded(), "model", "m2"), null, "ko", [called("llm", "ollama-home")]);
+  assert.equal(count(html, "이번 달 호출"), 1);
+  assert.equal(count(html, t("usage.gone")), 0);
+});
+
+test("사용량: 읽지 못해도 설정은 고칠 수 있고, 릴레이가 꺼졌으면 말하지 않는다", () => {
+  const failed = render(loaded(), null, "ko", "failed");
+  assert.ok(failed.includes(t("usage.loadFailed")));
+  assert.ok(button(failed, "추가"));
+  const off = render(reduceRelay(initial, { type: "loadFailed", code: "relay_off" }), null, "ko", "failed");
+  assert.ok(off.includes(t("error.relay_off")));
+  assert.ok(!off.includes(t("usage.loadFailed")) && !off.includes("이번 달"));
 });

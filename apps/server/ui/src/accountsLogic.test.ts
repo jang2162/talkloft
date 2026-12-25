@@ -77,6 +77,9 @@ const account: Account = {
   relay_enabled: true,
   has_recovery_key: true,
   rows: 3,
+  storage_bytes: 0,
+  usage: { audio_ms: 0, tokens: 0, estimated_tokens: 0, gone: { audio_ms: 0, tokens: 0, estimated_tokens: 0 } },
+  limits: {},
   last_seen_at: null,
   devices: [],
 };
@@ -98,7 +101,7 @@ test("삭제는 이름이 똑같을 때만 켜진다", () => {
 });
 
 test("full 기기와 갈 곳이 없는 릴레이 기기에는 「옮기기」가 없다", () => {
-  const device: Device = { id: "d", name: "n", access: "relay", connected_at: 0, last_seen_at: null };
+  const device: Device = { id: "d", name: "n", access: "relay", connected_at: 0, last_seen_at: null, usage: { audio_ms: 0, tokens: 0, estimated_tokens: 0 } };
   const two = [account, { ...account, id: "a2" }];
   assert.equal(canMove(device, two), true);
   assert.equal(canMove({ ...device, access: "full" }, two), false);
@@ -181,7 +184,7 @@ test("처리 중에 다시 눌러도 일은 한 번이고, 끝나면 다시 할 
 
 const input = { name: "우리 집", relay: true, days: "7", target: "a2" };
 const two = { ...account, devices: [] };
-const phone: Device = { id: "d/1", name: "폰", access: "relay", connected_at: 0, last_seen_at: null };
+const phone: Device = { id: "d/1", name: "폰", access: "relay", connected_at: 0, last_seen_at: null, usage: { audio_ms: 0, tokens: 0, estimated_tokens: 0 } };
 
 test("창마다의 요청: 경로와 본문", () => {
   const of = (open: Parameters<typeof requestFor>[0]) => requestFor(open, input);

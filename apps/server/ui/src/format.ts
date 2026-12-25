@@ -39,6 +39,7 @@ const ERRORS: Record<string, Key> = {
   bad_name: "error.bad_name",
   not_relay_device: "error.not_relay_device",
   bad_expiry: "error.bad_expiry",
+  bad_limit: "error.bad_limit",
   no_public_url: "error.no_public_url",
   role_off: "error.role_off",
   no_recovery_key: "error.no_recovery_key",

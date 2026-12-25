@@ -36,6 +36,21 @@ body {
   padding-left: 20px;
 }
 
+/* 한도가 있으면 줄마다 하나씩 읽는다. */
+.stacked {
+  display: grid;
+}
+
+.used {
+  display: block;
+}
+
+.limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px 16px;
+}
+
 .badges {
   display: flex;
   flex-wrap: wrap;

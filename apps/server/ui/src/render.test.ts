@@ -13,6 +13,8 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { setLang, t } = await import("./i18n/index.ts");
 const { OverviewView } = await import("./Overview.tsx");
 const { Login } = await import("./Login.tsx");
+const { LimitFields } = await import("./Usage.tsx");
+const { inputOf } = await import("./usageLogic.ts");
 
 function render(lang: "ko" | "en", element: unknown): string {
   setLang(lang);
@@ -94,7 +96,7 @@ const { Failure, failureOf } = await import("./ConfirmDialog.tsx");
 const { ApiError } = await import("./api.ts");
 
 const longName = `<img src=x onerror=alert(1)>${"가".repeat(30)}`;
-const device = { connected_at: 0, last_seen_at: null };
+const device = { connected_at: 0, last_seen_at: null, usage: { audio_ms: 0, tokens: 0, estimated_tokens: 0 } };
 const home: Account = {
   id: "a1",
   name: longName,
@@ -102,6 +104,9 @@ const home: Account = {
   relay_enabled: true,
   has_recovery_key: true,
   rows: 12,
+  storage_bytes: 0,
+  usage: { audio_ms: 0, tokens: 0, estimated_tokens: 0, gone: { audio_ms: 0, tokens: 0, estimated_tokens: 0 } },
+  limits: {},
   last_seen_at: null,
   devices: [
     { ...device, id: "d1", name: "맥북", access: "full" },
@@ -110,6 +115,7 @@ const home: Account = {
 };
 const other: Account = { ...home, id: "a2", name: "동생", relay_enabled: false, has_recovery_key: false, devices: [] };
 const list: Accounts = {
+  resets_at: Date.UTC(2027, 0, 1),
   accounts: [home, other],
   invites: [
     {
@@ -125,7 +131,7 @@ const list: Accounts = {
   ],
 };
 
-const accountsView = (props: { overview?: Overview; notice?: string | null } = {}) =>
+const accountsView = (props: { list?: Accounts; overview?: Overview; notice?: string | null } = {}) =>
   createElement(AccountsView, {
     list,
     overview: data,
@@ -257,4 +263,68 @@ test("창의 실패: problems 를 보이고, ApiError 가 아니어도 문구가
   assert.match(other, /role="alert"/);
   assert.ok(other.includes(t("error.unexpected")));
   assert.ok(!other.includes("boom") && !other.includes("undefined"));
+});
+
+const month = (audio_ms: number, tokens: number, estimated_tokens = 0) => ({ audio_ms, tokens, estimated_tokens });
+const HOUR = 3_600_000;
+const withAccount = (more: Partial<Account>): Accounts => ({ ...list, invites: [], accounts: [{ ...home, name: "가", ...more }] });
+
+test("계정: 한도도 쓴 것도 없으면 사용량을 말하지 않는다", () => {
+  const html = render("ko", accountsView());
+  for (const text of ["이번 달", "저장량", "한도 초과"]) assert.ok(!html.includes(text), text);
+  assert.ok(html.includes(`한도 설정: ${other.name}`));
+});
+
+test("계정: 쓴 것은 계정과 기기의 줄에, 지금 없는 기기의 몫은 따로 보인다", () => {
+  const devices = [{ ...home.devices[0], usage: month(HOUR, 1200, 5) }, home.devices[1]];
+  const usage = { ...month(1.5 * HOUR, 1200, 5), gone: month(HOUR / 2, 0) };
+  const html = render("ko", accountsView({ list: withAccount({ devices, usage, storage_bytes: 1_240_000 }) }));
+  for (const text of [
+    "이번 달 음성 1시간 30분, 토큰 1,200(추정 포함)",
+    "저장량 1.2 MB",
+    "이번 달 음성 1시간, 토큰 1,200(추정 포함)",
+    "해제하거나 이동한 기기: 이번 달 음성 30분",
+  ])
+    assert.ok(html.includes(text), text);
+  assert.equal(html.split("이번 달").length - 1, 3, "쓰지 않은 기기에는 적지 않는다");
+});
+
+test("계정: 가까운 한도와 넘은 한도, 넘으면 생기는 일", () => {
+  const limited = {
+    usage: { ...month(27 * HOUR, 0), gone: month(0, 0) },
+    storage_bytes: 200_000_000,
+    limits: { audio_ms: 30 * HOUR, storage_bytes: 200_000_000, devices: 2 },
+  };
+  const html = render("ko", accountsView({ list: withAccount(limited) }));
+  assert.ok(html.includes("이번 달 음성 27시간 / 30시간, 3시간 남음"));
+  assert.ok(html.includes("90% 사용"));
+  assert.equal(html.split("한도 초과").length - 1, 1, "기기 수는 한도와 같으면 정상이다");
+  assert.ok(html.includes(t("usage.result.storage_bytes")));
+  setLang("en");
+  const text = t("usage.result.storage_bytes");
+  setLang("ko");
+  const en = render("en", accountsView({ list: withAccount(limited) }));
+  assert.ok(en.includes("90% used") && en.includes("Over limit") && en.includes(text));
+});
+
+test("한도 창: 빈 칸은 제한 없음이고, 이미 넘은 값은 저장하기 전에 알린다", () => {
+  const account = { ...home, usage: { ...month(27 * HOUR, 0), gone: month(0, 0) }, limits: { audio_ms: 30 * HOUR } };
+  const fields = (hours: string) =>
+    render(
+      "ko",
+      createElement(LimitFields, {
+        account,
+        resetsAt: list.resets_at,
+        input: { ...inputOf(account.limits), audio_ms: hours },
+        onChange: () => {},
+      }),
+    );
+  const html = fields("30");
+  for (const key of ["audio_ms", "tokens", "storage_bytes", "devices", "concurrent", "requests_per_minute"] as const)
+    assert.ok(html.includes(t(`limits.${key}`)), key);
+  assert.equal(html.split('placeholder="제한 없음"').length - 1, 6);
+  assert.ok(html.includes("현재 27시간"));
+  assert.ok(html.includes(t("limits.oldApp")));
+  assert.ok(!html.includes(t("limits.already")));
+  assert.ok(fields("20").includes(t("limits.already")));
 });

@@ -1,6 +1,8 @@
 //! 계정·초대·기기 API(D-91 「관리자 콘솔」). 링크·코드·토큰은 만든 응답에 한 번만 싣고, 감사 로그에는 한 일·대상
 //! ID·결과만 남긴다. 기기는 늘 계정 ID 와 함께 찾는다 — 다른 계정의 기기 ID 는 없는 것이다.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
@@ -9,9 +11,12 @@ use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use talkloft_sync_proto::path;
-use talkloft_sync_server::db::{Access, AccountInfo, Error, InviteInfo, NewInvite};
+use talkloft_sync_server::db::{
+    Access, AccountInfo, AccountLimits, DeviceRow, Error, InviteInfo, NewInvite, UsageCounts,
+};
 use talkloft_sync_server::{Db, now_ms};
 
+use super::usage::{Month, Used, limits_json, usage_json};
 use super::{AdminError, AdminJson, Shared, audited, blocking};
 use crate::qr::qr_path;
 use crate::{invite_link, invite_ttl_ms, is_link_base, link_base, relay_link};
@@ -82,31 +87,45 @@ fn account(db: &Db, id: &str) -> Result<AccountInfo, AdminError> {
         .ok_or_else(|| AdminError::new(StatusCode::NOT_FOUND, "not_found"))
 }
 
-fn account_json(db: &Db, a: AccountInfo) -> Result<Value, AdminError> {
-    let devices: Vec<Value> = db
-        .all_devices(Some(&a.id))
-        .map_err(refused)?
+/// `devices` 는 해제하지 않은 기기다.
+fn account_json(
+    a: AccountInfo,
+    devices: Vec<DeviceRow>,
+    mut used: Used,
+    limits: &AccountLimits,
+) -> Value {
+    let mut sum = UsageCounts::default();
+    let devices: Vec<Value> = devices
         .into_iter()
-        .filter(|d| d.revoked_at.is_none())
         .map(|d| {
             let access = match d.access {
                 Access::Full => "full",
                 Access::Relay => "relay",
             };
+            let used = used.take(&d.id);
+            sum.add(&used);
             json!({ "id": d.id, "name": d.name, "access": access,
-                "connected_at": d.connected_at, "last_seen_at": d.last_seen_at })
+                "connected_at": d.connected_at, "last_seen_at": d.last_seen_at,
+                "usage": usage_json(&used) })
         })
         .collect();
-    Ok(json!({
+    let gone = used.rest();
+    sum.add(&gone);
+    let mut usage = usage_json(&sum);
+    usage["gone"] = usage_json(&gone);
+    json!({
         "id": a.id,
         "name": a.name,
         "created_at": a.created_at,
         "relay_enabled": a.relay_enabled,
         "has_recovery_key": a.has_recovery_key,
         "rows": a.rows,
+        "storage_bytes": a.storage_bytes,
         "last_seen_at": a.last_seen_at,
+        "usage": usage,
+        "limits": limits_json(limits),
         "devices": devices,
-    }))
+    })
 }
 
 fn invite_json(i: InviteInfo, now: i64) -> Value {
@@ -130,12 +149,27 @@ fn invite_json(i: InviteInfo, now: i64) -> Value {
 async fn list(State(console): State<Shared>) -> Result<Json<Value>, AdminError> {
     blocking(move || {
         let db = &console.server.db;
-        let accounts = db
+        let month = Month::now();
+        let mut used = Used::by_account(db, &month).map_err(refused)?;
+        let mut limits = db.all_limits().map_err(refused)?;
+        let mut devices: HashMap<String, Vec<DeviceRow>> = HashMap::new();
+        for device in db.all_devices(None).map_err(refused)? {
+            if device.revoked_at.is_none() {
+                let of = devices.entry(device.account_id.clone()).or_default();
+                of.push(device);
+            }
+        }
+        let accounts: Vec<Value> = db
             .accounts()
             .map_err(refused)?
             .into_iter()
-            .map(|a| account_json(db, a))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|a| {
+                let devices = devices.remove(&a.id).unwrap_or_default();
+                let used = used.remove(&a.id).unwrap_or_default();
+                let limits = limits.remove(&a.id).unwrap_or_default();
+                account_json(a, devices, used, &limits)
+            })
+            .collect();
         let now = now_ms();
         let invites: Vec<Value> = db
             .invites()
@@ -144,7 +178,9 @@ async fn list(State(console): State<Shared>) -> Result<Json<Value>, AdminError> 
             .filter(|i| i.used_at.is_none())
             .map(|i| invite_json(i, now))
             .collect();
-        Ok(Json(json!({ "accounts": accounts, "invites": invites })))
+        Ok(Json(
+            json!({ "accounts": accounts, "invites": invites, "resets_at": month.resets_at }),
+        ))
     })
     .await
 }

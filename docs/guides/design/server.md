@@ -107,11 +107,12 @@
 
 | API | 답 |
 | --- | --- |
-| `GET /api/accounts` | `accounts`(해제하지 않은 기기 포함), `invites`(쓰지 않은 것, 지난 것은 `expired`) |
+| `GET /api/accounts` | `accounts`(해제하지 않은 기기, 이번 달 사용량, 한도 포함), `invites`(쓰지 않은 것, 지난 것은 `expired`), `resets_at` |
 | `POST /api/invites` `{"account_name","relay_enabled","expires_in_days"}` | 초대 링크 `link`, `qr{size,path}`, `id`, `expires_at` |
 | `POST /api/invites/<초대 id>/delete` `{}` | 204 |
 | `POST /api/accounts` `{"name","relay_enabled"}` | `id` |
 | `POST /api/accounts/<id>/update` `{"name"?,"relay_enabled"?}` | 204 |
+| `POST /api/accounts/<id>/limits` `{"audio_ms","tokens","storage_bytes","devices","concurrent","requests_per_minute"}` | 204. 값은 0 이상의 정수나 `null`(제한 없음)이고, 틀리면 422 `bad_limit` |
 | `POST /api/accounts/<id>/recovery-invite` `{"expires_in_days"}` | 복구 링크 `link`, `qr`. 복구본이 없으면 409 `no_recovery_key` |
 | `POST /api/accounts/<id>/delete` `{"confirm_name"}` | 204. 계정 이름과 다르면 422 `name_mismatch` |
 | `POST /api/accounts/<id>/relay-devices` `{"name"}` | 연결 링크 `link`, `qr`, `device_id`. 계정의 릴레이가 꺼져 있어도 만든다(`GET /api/accounts` 의 `relay_enabled` 로 안다) |
@@ -121,7 +122,9 @@
 - **링크:** 만든 응답에 한 번만 싣는다. `PUBLIC_URL` 이 없거나 `http(s)` 주소가 아니면 링크를 만드는 셋은 409 `no_public_url` 이고 아무것도 만들지 않는다.
 - **입력:** 이름이 규칙에 어긋나면 422 `bad_name`, `expires_in_days` 가 1~90 밖이면 422 `bad_expiry` 다. 초대의 `account_name` 은 비울 수 없다. 모든 요청 본문은 모르는 칸이 있으면 400 `bad_request` 다.
 - **꺼진 역할:** `TALKLOFT_ROLES` 로 동기화를 끈 서버에서 초대·복구 초대, 릴레이를 끈 서버에서 릴레이 기기 만들기는 409 `role_off` 이고 아무것도 만들지 않는다. 그 링크가 가리키는 주소가 404 이기 때문이다. 명령 줄은 만든다.
-- **감사 로그:** 바꾸는 요청마다 한 일, 대상 ID, 결과를 남긴다. 기기의 대상은 `<계정 ID>/<기기 ID>` 이고 옮기기에 성공하면 뒤에 `><새 계정 ID>` 를 붙인다. 요청이 끊겨도 시작한 일의 줄은 남는다. 본문을 읽지 못한 요청은 남기지 않는다.
+- **사용량:** 계정과 기기마다 `usage{audio_ms, tokens, estimated_tokens}` 를 싣는다. 이번 달(UTC)의 이용량이고, `tokens` 는 한도가 보는 수라 추정까지 더한 값이다. 계정의 `usage.gone` 은 해제했거나 다른 계정으로 옮긴 기기의 몫이며 계정의 합에 들어 있다. `resets_at` 은 다음 달이 시작하는 때(유닉스 밀리초)다. DB 만 읽으므로 마지막 5초가 빠진다.
+- **한도:** 이름과 단위는 `account_limit.kind` 와 같다. 읽을 때 정하지 않은 한도는 칸이 없다. 바꿀 때는 여섯 칸을 모두 보내고, 빠진 칸이 있으면 400 `bad_request` 다. 빠진 칸을 제한 없음으로 읽으면 그 한도가 지워지기 때문이다. 이미 쓴 양보다 낮은 값도 받는다.
+- **감사 로그:** 바꾸는 요청마다 한 일, 대상 ID, 결과를 남긴다. 한도는 `account_limits` 이고 바꾼 종류와 값은 남기지 않는다. 기기의 대상은 `<계정 ID>/<기기 ID>` 이고 옮기기에 성공하면 뒤에 `><새 계정 ID>` 를 붙인다. 요청이 끊겨도 시작한 일의 줄은 남는다. 본문을 읽지 못한 요청은 남기지 않는다.
 
 ### 화면
 
@@ -149,11 +152,12 @@
 
 ### 릴레이 API
 
-`relay.yaml` 을 콘솔에서 읽고 고친다. 저장·되돌리기의 규칙은 위 「릴레이 설정의 저장」이다. 릴레이를 끈 서버는 넷 모두 404 `relay_off` 다.
+`relay.yaml` 을 콘솔에서 읽고 고친다. 저장·되돌리기의 규칙은 위 「릴레이 설정의 저장」이다. 릴레이를 끈 서버는 다섯 모두 404 `relay_off` 다.
 
 | API | 답 |
 | --- | --- |
 | `GET /api/relay` | `revision`, `state`, `problems`, `editable`, `previous`, `stt`, `llm` |
+| `GET /api/relay/usage` | `resets_at`, `upstreams`(역할과 업스트림마다 이번 달의 원가 합계. 지금 설정에 없는 것도 든다) |
 | `POST /api/relay/save` `{"revision","stt","llm"}` | 저장하고 `GET` 과 같은 답 |
 | `POST /api/relay/restore` `{"revision"}` | 직전 판과 맞바꾸고 `GET` 과 같은 답 |
 | `POST /api/relay/test` `{"role","entry"}` | `ok`, `code`, `elapsed_ms`. 아무것도 저장하지 않는다 |
@@ -209,6 +213,7 @@
 
 - 푸시 한 번은 트랜잭션 하나다(`BEGIN IMMEDIATE`). 쓰는 연결 하나를 잠가 쓴다 — 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가 한 트랜잭션 안에서 끝난다. DB 일은 `spawn_blocking` 으로 돈다.
 - 토큰 확인과 `/ready` 는 읽기만 하는 연결을 따로 쓴다. 큰 푸시나 사용량 쓰기가 도는 동안에도 받아쓰기의 조각이 기다리지 않는다. 상한 크기(500행 × 256 KiB)의 푸시 1.7초 동안 다른 계정의 토큰 확인은 가장 길 때 46 ms 였다(디버그 빌드, Mac 의 SSD, 한 번 잼. 연결을 나누기 전에는 0.73초).
+- 콘솔의 목록과 사용량, `usage` 명령의 집계는 셋째 연결(`reports`, 읽기만)을 쓴다. 한 달을 더하는 동안 푸시도 토큰 확인도 기다리지 않는다.
 - `last_seen_at` 은 쓰는 연결이 비어 있을 때만 고친다. 다른 쓰기가 도는 중이면 다음 요청이 고친다.
 - 계정을 지우면 기기·봉투·연결 토큰·복구본이 함께 지워진다(외래 키 `ON DELETE CASCADE`).
 
@@ -262,7 +267,7 @@
 
 ### 한도
 
-계정마다 정한다(D-99). **정하지 않은 한도는 보지 않는다.** 셀프호스트의 기본은 모두 「없음」이고, 그때의 동작과 응답은 한도가 생기기 전과 같다.
+계정마다 명령이나 콘솔의 「한도 설정」으로 정한다(D-99). **정하지 않은 한도는 보지 않는다.** 셀프호스트의 기본은 모두 「없음」이고, 그때의 동작과 응답은 한도가 생기기 전과 같다.
 
 | 한도 | `kind`(단위) | 보는 때 | 넘으면 |
 | --- | --- | --- | --- |

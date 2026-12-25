@@ -14,7 +14,9 @@ use talkloft_relay_proto::ConnectUri;
 use talkloft_server::{AdminOptions, Server, admin};
 use talkloft_sync::{HttpTransport, parse_invite_link, parse_recovery_link};
 use talkloft_sync_proto::{WrappedKey, path};
-use talkloft_sync_server::db::{Access, Authed, NewInvite};
+use talkloft_sync_server::db::{
+    Access, Authed, DayKey, LimitKind, NewInvite, TokenCounts, UsageBatch, UsageCounts,
+};
 use talkloft_sync_server::{Db, now_ms};
 use tower::ServiceExt;
 
@@ -191,7 +193,8 @@ impl Console {
     /// 콘솔이 바꿀 수 있는 것 전부. 거절한 요청 뒤에 그대로인지 본다.
     fn snapshot(&self) -> String {
         format!(
-            "{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}",
+            self.db().all_limits().unwrap(),
             self.db().accounts().unwrap(),
             self.db().all_devices(None).unwrap(),
             self.db().invites().unwrap()
@@ -209,6 +212,18 @@ fn wrapped() -> WrappedKey {
         "ciphertext": "Y2lwaGVy",
     }))
     .unwrap()
+}
+
+/// 한도 여섯 칸이 모두 「제한 없음」인 본문.
+fn no_limits() -> Value {
+    json!({ "audio_ms": null, "tokens": null, "concurrent": null, "storage_bytes": null,
+        "devices": null, "requests_per_minute": null })
+}
+
+fn with_limit(kind: &str, value: Value) -> Value {
+    let mut body = no_limits();
+    body[kind] = value;
+    body
 }
 
 fn text(value: &Value) -> &str {
@@ -242,6 +257,7 @@ async fn every_path_needs_a_login() {
         format!("/api/accounts/{account}/update"),
         format!("/api/accounts/{account}/recovery-invite"),
         format!("/api/accounts/{account}/delete"),
+        format!("/api/accounts/{account}/limits"),
         format!("/api/accounts/{account}/relay-devices"),
         format!("/api/accounts/{account}/devices/{device}/move"),
         format!("/api/accounts/{account}/devices/{device}/revoke"),
@@ -825,6 +841,9 @@ async fn changes_are_audited_with_ids_and_results() {
             json!({ "expires_in_days": 1 }),
         )
         .await;
+    let bad = with_limit("tokens", json!(-1));
+    console.refused(&format!("{base}/limits"), bad).await;
+    console.ok(&format!("{base}/limits"), no_limits()).await;
     let device = console
         .ok(&format!("{base}/relay-devices"), json!({ "name": "p" }))
         .await;
@@ -861,6 +880,8 @@ async fn changes_are_audited_with_ids_and_results() {
         ("account_create", &made, true),
         ("account_update", &account, true),
         ("recovery_invite_create", &account, true),
+        ("account_limits", &account, false),
+        ("account_limits", &account, true),
         ("relay_device_create", &created, true),
         ("device_move", &moved, true),
         ("device_revoke", &revoked, true),
@@ -928,6 +949,12 @@ async fn a_dropped_request_is_still_audited() {
             json!({ "expires_in_days": 1 }),
             "recovery_invite_create",
             Some(synced.clone()),
+        ),
+        (
+            format!("{base}/limits"),
+            no_limits(),
+            "account_limits",
+            Some(account.clone()),
         ),
         (
             format!("{base}/relay-devices"),
@@ -1025,6 +1052,7 @@ async fn unknown_fields_are_refused() {
             json!({ "expires_in_days": 1 }),
         ),
         (format!("{base}/delete"), json!({ "confirm_name": "a" })),
+        (format!("{base}/limits"), no_limits()),
         (format!("{base}/relay-devices"), json!({ "name": "p" })),
         (
             format!("{base}/devices/{device}/move"),
@@ -1105,4 +1133,198 @@ fn the_command_takes_the_same_expiry_range() {
             .is_empty()
     );
     assert!(run("90").status.success());
+}
+
+/// `(계정, 기기, 날, 음성 ms, 알린 토큰, 추정 토큰)` 을 적는다.
+fn record(db: &Db, rows: &[(&str, &str, &str, u64, u64, u64)]) {
+    let mut batch = UsageBatch::default();
+    for (account, device, day, audio_ms, told, estimated) in rows {
+        let key = DayKey {
+            account: (*account).to_owned(),
+            device: (*device).to_owned(),
+            day: (*day).to_owned(),
+        };
+        let counts = UsageCounts {
+            audio_ms: *audio_ms,
+            tokens: TokenCounts {
+                input: *told,
+                output: 1,
+                estimated_input: *estimated,
+                estimated_output: 0,
+            },
+            ..UsageCounts::default()
+        };
+        batch.days.insert(key, counts);
+    }
+    db.add_usage(&batch).unwrap();
+}
+
+#[tokio::test]
+async fn usage_is_told_by_device_and_account_for_this_month() {
+    let console = console().await;
+    let (account, _) = console.synced("devfull");
+    let other = console.account("other");
+    let idle = console.account("idle");
+    let (relay, _) = console.relay_device(&account);
+    let (revoked, _) = console.relay_device(&account);
+    let (moved, _) = console.relay_device(&account);
+    let first = talkloft_server::usage::today().first_of_month();
+    let day = first.to_string();
+    let today = talkloft_server::usage::today().to_string();
+    let last_month = first.yesterday().unwrap().to_string();
+    record(
+        console.db(),
+        &[
+            (&account, "devfull", &day, 1_000, 10, 0),
+            (&account, "devfull", &last_month, 500_000, 9_000, 0),
+            (&account, &relay, &today, 200, 20, 5),
+            (&account, &revoked, &day, 30, 0, 0),
+            (&account, &moved, &day, 4, 0, 0),
+        ],
+    );
+    console.db().revoke(&account, &revoked, now_ms()).unwrap();
+    console
+        .db()
+        .move_relay_device(&account, &moved, &other)
+        .unwrap();
+    record(console.db(), &[(&other, &moved, &day, 7, 0, 0)]);
+
+    let list = console.list().await;
+    let next = first.last_of_month().tomorrow().unwrap();
+    let next = next.to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    assert_eq!(list["resets_at"], next.timestamp().as_millisecond());
+    let find = |id: &str| {
+        let accounts = list["accounts"].as_array().unwrap();
+        accounts.iter().find(|a| a["id"] == id).unwrap()
+    };
+    let used = |audio_ms: u64, tokens: u64, estimated: u64| json!({ "audio_ms": audio_ms, "tokens": tokens, "estimated_tokens": estimated });
+    let device = |account: &str, id: &str| {
+        let devices = find(account)["devices"].as_array().unwrap();
+        devices.iter().find(|d| d["id"] == id).unwrap()["usage"].clone()
+    };
+    assert_eq!(device(&account, "devfull"), used(1_000, 11, 0));
+    assert_eq!(device(&account, &relay), used(200, 26, 5));
+    let mut whole = used(1_234, 39, 5);
+    whole["gone"] = used(34, 2, 0);
+    assert_eq!(find(&account)["usage"], whole);
+    // 옮긴 기기의 새 몫은 새 계정의 것이다.
+    assert_eq!(device(&other, &moved), used(7, 1, 0));
+    assert_eq!(find(&other)["usage"]["gone"], used(0, 0, 0));
+    let mut nothing = used(0, 0, 0);
+    nothing["gone"] = used(0, 0, 0);
+    assert_eq!(find(&idle)["usage"], nothing);
+    assert_eq!(find(&idle)["limits"], json!({}));
+}
+
+#[tokio::test]
+async fn limits_are_set_and_removed() {
+    let console = console().await;
+    let account = console.account("a");
+    let path = format!("/api/accounts/{account}/limits");
+    let limits = async || console.list().await["accounts"][0]["limits"].clone();
+    assert_eq!(limits().await, json!({}));
+
+    let all = json!({ "audio_ms": 108_000_000, "tokens": 0, "concurrent": 2,
+        "storage_bytes": 200_000_000, "devices": 5, "requests_per_minute": 300 });
+    console.ok(&path, all.clone()).await;
+    assert_eq!(limits().await, all);
+    // 명령과 받아쓰기의 길이 같은 값을 본다.
+    let seen = console.db().limits(&account).unwrap();
+    assert_eq!(seen.audio_ms, Some(108_000_000));
+    assert_eq!(seen.get(LimitKind::Tokens), Some(0));
+
+    console.ok(&path, with_limit("devices", json!(3))).await;
+    assert_eq!(limits().await, json!({ "devices": 3 }));
+
+    let missing = console.refused("/api/accounts/nope/limits", no_limits());
+    assert_eq!(missing.await, (404, "not_found".to_owned()));
+}
+
+/// 빠진 칸을 제한 없음으로 읽으면 그 한도가 지워진다.
+#[tokio::test]
+async fn a_missing_or_bad_limit_changes_nothing() {
+    let console = console().await;
+    let account = console.account("a");
+    let path = format!("/api/accounts/{account}/limits");
+    console.ok(&path, with_limit("tokens", json!(7))).await;
+    let before = console.snapshot();
+    for kind in LimitKind::ALL {
+        let mut body = no_limits();
+        body.as_object_mut().unwrap().remove(kind.name()).unwrap();
+        assert_eq!(
+            console.refused(&path, body).await,
+            (400, "bad_request".to_owned()),
+            "{}",
+            kind.name()
+        );
+        for bad in [
+            json!(-1),
+            json!(1.5),
+            json!("7"),
+            json!(true),
+            json!(u64::MAX),
+        ] {
+            assert_eq!(
+                console
+                    .refused(&path, with_limit(kind.name(), bad.clone()))
+                    .await,
+                (422, "bad_limit".to_owned()),
+                "{} {bad}",
+                kind.name()
+            );
+        }
+    }
+    assert_eq!(console.refused(&path, json!({})).await.0, 400);
+    assert_eq!(console.snapshot(), before);
+}
+
+/// 이미 쓴 양보다 낮춰도 받고, 저장된 것은 그대로다.
+#[tokio::test]
+async fn lowering_a_limit_keeps_what_is_stored() {
+    let console = console().await;
+    let (account, _) = console.synced("devfull");
+    let who = Authed {
+        account_id: account.clone(),
+        device_id: "devfull".to_owned(),
+    };
+    let push: Vec<talkloft_sync_proto::PushRow> =
+        serde_json::from_value(json!([{ "base_seq": null, "envelope": {
+        "row_id": "r1", "collection": "profile", "key_version": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ciphertext": "Y2lwaGVy" } }]))
+        .unwrap();
+    console.db().push(&who, push).unwrap();
+    let read = async || {
+        let account = console.list().await["accounts"][0].clone();
+        (
+            account["rows"].clone(),
+            account["storage_bytes"].as_u64().unwrap(),
+        )
+    };
+    let before = read().await;
+    assert_eq!(before.0, 1);
+    assert!(before.1 > 1, "{before:?}");
+    let path = format!("/api/accounts/{account}/limits");
+    console
+        .ok(&path, with_limit("storage_bytes", json!(1)))
+        .await;
+    assert_eq!(read().await, before);
+}
+
+/// 한도의 값은 감사 줄에도 다른 로그에도 없다.
+#[tokio::test]
+async fn limit_values_do_not_reach_the_log() {
+    let console = console().await;
+    let account = console.account("a");
+    let path = format!("/api/accounts/{account}/limits");
+    let body = with_limit("tokens", json!(918_273_645_u64));
+    console.ok(&path, body).await;
+    let bad = with_limit("tokens", json!(-918_273_646_i64));
+    assert_eq!(console.refused(&path, bad).await.0, 422);
+    // 모르는 칸 때문에 본문을 읽지 못한 요청도 값을 되읊지 않는다.
+    let mut unknown = with_limit("tokens", json!(918_273_647_u64));
+    unknown["x"] = json!(1);
+    assert_eq!(console.refused(&path, unknown).await.0, 400);
+    console.list().await;
+    let log = log_text();
+    assert!(!log.contains("91827364"), "{log}");
 }

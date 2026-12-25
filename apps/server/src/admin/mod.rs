@@ -6,6 +6,7 @@ mod assets;
 mod guard;
 mod login;
 mod relay;
+mod usage;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -151,6 +152,7 @@ fn routes() -> Router<Shared> {
         .merge(accounts::routes())
         .merge(assets::routes())
         .merge(relay::routes())
+        .merge(usage::routes())
         .fallback(async || AdminError::new(StatusCode::NOT_FOUND, "not_found"))
         .method_not_allowed_fallback(async || {
             AdminError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")

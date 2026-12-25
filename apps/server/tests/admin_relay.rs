@@ -11,6 +11,7 @@ use axum::body::{Body, Bytes};
 use axum::http::Request;
 use serde_json::{Value, json};
 use talkloft_server::{AdminOptions, Server, admin};
+use talkloft_sync_server::db::{DayKey, TokenCounts, UpstreamCounts, UpstreamKey, UsageBatch};
 use tower::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -515,6 +516,7 @@ async fn a_relay_that_is_off_answers_relay_off() {
     let console = console_of("sync", None, None).await;
     let replies = [
         console.send("GET", "/api/relay", Value::Null).await,
+        console.send("GET", "/api/relay/usage", Value::Null).await,
         console
             .send(
                 "POST",
@@ -708,6 +710,7 @@ async fn no_response_error_or_log_carries_a_key_or_reference() {
         )
         .await;
     console.relay().await;
+    console.send("GET", "/api/relay/usage", Value::Null).await;
     console.restore().await;
 
     let replies = console.replies.lock().unwrap().clone();
@@ -780,4 +783,80 @@ async fn saving_and_testing_log_no_reference() {
     for secret in [KEY, "env:", "file:", "operator-key"] {
         assert!(!log.contains(secret), "{secret}: {log}");
     }
+}
+
+/// 이번 달에 부른 것을 계정, 기기, 모델을 합쳐 추론 서버마다 하나로 낸다. 설정에 없는 것도 남긴다.
+#[tokio::test]
+async fn usage_is_summed_by_inference_server() {
+    let console = console().await;
+    let empty = console.send("GET", "/api/relay/usage", Value::Null).await;
+    assert_eq!((empty.0, &empty.1["upstreams"]), (200, &json!([])));
+    console.saved(json!([]), json!([home(none())])).await;
+
+    let first = talkloft_server::usage::today().first_of_month();
+    let last_month = first.yesterday().unwrap().to_string();
+    let (a, b) = (
+        console.server.db.create_account("a", true, 1).unwrap(),
+        console.server.db.create_account("b", true, 2).unwrap(),
+    );
+    let mut batch = UsageBatch::default();
+    let mut add = |account: &str, day: &str, role, upstream: &str, model: &str| {
+        let key = UpstreamKey {
+            day: DayKey {
+                account: account.to_owned(),
+                device: "d".to_owned(),
+                day: day.to_owned(),
+            },
+            role,
+            upstream: upstream.to_owned(),
+            model: model.to_owned(),
+        };
+        let counts = UpstreamCounts {
+            calls: 10,
+            failed_calls: 2,
+            unknown_token_calls: 1,
+            audio_ms: 100,
+            tokens: TokenCounts {
+                input: 1_000,
+                output: 100,
+                estimated_input: 10,
+                estimated_output: 1,
+            },
+        };
+        batch.upstreams.insert(key, counts);
+    };
+    let day = first.to_string();
+    add(&a, &day, "llm", "home", "m1");
+    add(&a, &day, "llm", "home", "m2");
+    add(&b, &day, "llm", "home", "m1");
+    add(&b, &last_month, "llm", "home", "m1");
+    add(&b, &day, "llm", "removed", "m");
+    // 역할이 다르면 이름이 같아도 다른 서버다.
+    add(&b, &day, "stt", "home", "w");
+    console.server.db.add_usage(&batch).unwrap();
+
+    let (status, reply) = console.send("GET", "/api/relay/usage", Value::Null).await;
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply["resets_at"].as_i64().unwrap() > 0);
+    let row = |role: &str, upstream: &str, n: u64| {
+        json!({ "role": role, "upstream": upstream, "calls": 10 * n, "failed_calls": 2 * n,
+            "unknown_token_calls": n, "audio_ms": 100 * n, "input_tokens": 1_010 * n,
+            "output_tokens": 101 * n, "estimated_tokens": 11 * n })
+    };
+    assert_eq!(
+        reply["upstreams"],
+        json!([
+            row("llm", "home", 3),
+            row("llm", "removed", 1),
+            row("stt", "home", 1)
+        ])
+    );
+}
+
+#[tokio::test]
+async fn relay_usage_needs_a_login() {
+    let mut console = console().await;
+    console.cookie.clear();
+    let reply = console.send("GET", "/api/relay/usage", Value::Null).await;
+    assert_eq!(reply.0, 401, "{reply:?}");
 }

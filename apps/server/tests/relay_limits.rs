@@ -190,3 +190,43 @@ async fn one_account_cannot_take_every_session() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     home.client.open_ok(&bundle()).await;
 }
+
+/// 콘솔에서 이미 쓴 양보다 낮춘 한도를, 도는 릴레이가 다음 발화부터 지킨다. 콘솔과 릴레이는 같은 DB 를 연다.
+#[tokio::test]
+async fn a_limit_lowered_in_the_console_holds_from_the_next_dictation() {
+    let home = home();
+    assert_eq!(home.dictate().await.status, 200);
+    let mut options = support::options(home.relay.data_dir(), "sync");
+    options.admin = Some(talkloft_server::AdminOptions {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        public_url: None,
+    });
+    let server = std::sync::Arc::new(talkloft_server::Server::open(options).unwrap());
+    let key = server.db.set_admin_key(1).unwrap();
+    let console = Served::start(move || talkloft_server::admin::router(server));
+    let at = |path: &str| format!("http://localhost:{}{path}", console.addr.port());
+    let http = reqwest::Client::new();
+    let login = http
+        .post(at("/api/login"))
+        .header("origin", at(""))
+        .json(&json!({ "key": key }));
+    let login = login.send().await.unwrap();
+    assert_eq!(login.status(), 204);
+    let set = login.headers()["set-cookie"].to_str().unwrap();
+    let cookie = set.split(';').next().unwrap().to_owned();
+    let limit = async |audio_ms: Option<u64>| {
+        let body = json!({ "audio_ms": audio_ms, "tokens": null, "concurrent": null,
+            "storage_bytes": null, "devices": null, "requests_per_minute": null });
+        let sent = http
+            .post(at(&format!("/api/accounts/{}/limits", home.account)))
+            .header("origin", at(""))
+            .header("cookie", &cookie)
+            .json(&body);
+        assert_eq!(sent.send().await.unwrap().status(), 204);
+    };
+    limit(Some(1)).await;
+    let (status, _, which, _) = refused(&home.client).await;
+    assert_eq!((status, which.as_deref()), (402, Some(limit::AUDIO)));
+    limit(None).await;
+    assert_eq!(home.dictate().await.status, 200);
+}

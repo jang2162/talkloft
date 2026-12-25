@@ -13,7 +13,7 @@ export function Login({ onLogin, lost = false }: { onLogin: () => void; lost?: b
   const wrongKey = failed === "bad_key";
 
   // `autoFocus` 는 너무 이르다. 창에서 로그인이 끊기면 그때까지 화면이 `inert` 라 초점을 받지 못한다.
-  // TODO(develma-ui): 창이 치워지며 그린 화면에서도 `autoFocus` 가 들으면 지운다. 0.10.1 에서는 듣지 않는다.
+  // TODO(develma-ui): 창이 치워지며 그린 화면에서도 `autoFocus` 가 들으면 지운다. 0.12.0 에서도 듣지 않는다(그 README).
   useEffect(() => input.current?.focus(), []);
 
   const submit = async (event: FormEvent) => {

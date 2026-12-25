@@ -11,7 +11,7 @@
     "brand": "develma-ui theme --accent '#00708c' --accent-dark '#2dc2e0' > src/brand.css"
   },
   "dependencies": {
-    "@develma/ui": "0.11.0",
+    "@develma/ui": "0.12.0",
     "react": "19.3.0",
     "react-aria": "3.54.0",
     "react-aria-components": "1.23.0",

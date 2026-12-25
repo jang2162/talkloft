@@ -1235,3 +1235,26 @@ fn a_recovery_invite_works_at_the_device_limit() {
         .unwrap();
     db.redeem_recovery(&code, "D2", "New Mac", T0).unwrap();
 }
+
+/// 콘솔의 집계는 푸시(`conn`)와 토큰 확인(`reader`)이 쥔 연결을 기다리지 않는다. 기다리면 이 시험은 끝나지 않는다.
+#[test]
+fn reports_wait_for_neither_writes_nor_token_checks() {
+    let (db, _dir) = db();
+    let (who, _) = account(&db, "D1");
+    db.set_limits(&who.account_id, &[(LimitKind::Tokens, Some(5))])
+        .unwrap();
+    let _writing = db.conn();
+    let _checking = db.reader();
+    let range = UsageRange {
+        from: "0000-01-01",
+        to: "9999-12-31",
+        account: None,
+        by_device: true,
+    };
+    assert_eq!(db.accounts().unwrap().len(), 1);
+    assert_eq!(db.all_devices(None).unwrap().len(), 1);
+    assert_eq!(db.all_limits().unwrap()[&who.account_id].tokens, Some(5));
+    assert_eq!(db.usage(&range).unwrap(), []);
+    assert_eq!(db.upstream_usage(&range).unwrap(), []);
+    assert_eq!(db.upstream_totals(range.from, range.to).unwrap(), []);
+}

@@ -233,6 +233,8 @@ pub struct AccountInfo {
     pub relay_enabled: bool,
     /// 해제하지 않은 기기 가운데 가장 늦게 접속한 때. 기기가 없으면 `None`.
     pub last_seen_at: Option<i64>,
+    /// 저장 한도가 보는 바이트.
+    pub storage_bytes: u64,
 }
 
 /// 관리 명령의 기기 목록 한 줄(해제한 기기 포함).
@@ -250,6 +252,8 @@ pub struct DeviceRow {
 /// 연결 하나를 잠가 쓴다. 서버는 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가
 /// 트랜잭션 하나 안에서 끝난다.
 pub struct Db {
+    /// 콘솔과 명령의 집계만 쓰는 읽기 연결. 한 달을 더하는 동안 푸시(`conn`)도 토큰 확인(`reader`)도 기다리지 않는다.
+    reports: Mutex<Connection>,
     /// 읽기만 하는 연결. 토큰 확인과 [`readiness`](Self::readiness) 가 쓴다 — 큰 푸시나 사용량 쓰기가 `conn` 을 쥔 동안에도
     /// 받아쓰기의 조각과 상태 확인이 기다리지 않는다. `conn` 보다 먼저 닫혀야 마지막 연결이 WAL 을 정리한다(칸 순서대로
     /// 버려진다).
@@ -301,11 +305,15 @@ impl Db {
         } else if current < SCHEMA_VERSION {
             return Err(Error::PendingMigrations { current });
         }
-        let reader = Connection::open(path)?;
-        reader.pragma_update(None, "query_only", true)?;
-        reader.busy_timeout(Duration::from_secs(1))?;
+        let read_only = || -> Result<Mutex<Connection>> {
+            let reader = Connection::open(path)?;
+            reader.pragma_update(None, "query_only", true)?;
+            reader.busy_timeout(Duration::from_secs(1))?;
+            Ok(Mutex::new(reader))
+        };
         Ok(Self {
-            reader: Mutex::new(reader),
+            reports: read_only()?,
+            reader: read_only()?,
             conn: Mutex::new(conn),
             seen_warned_at: AtomicI64::new(0),
         })
@@ -317,6 +325,10 @@ impl Db {
 
     fn reader(&self) -> MutexGuard<'_, Connection> {
         self.reader.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn reports(&self) -> MutexGuard<'_, Connection> {
+        self.reports.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     // ---- 판 ----
@@ -1090,13 +1102,14 @@ impl Db {
     }
 
     pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
-        let conn = self.conn();
+        let conn = self.reports();
         let mut stmt = conn.prepare(
             "SELECT a.id, a.created_at, a.last_seq, a.recovery_key IS NOT NULL, a.key_version,
                (SELECT count(*) FROM device d WHERE d.account_id = a.id AND d.revoked_at IS NULL),
                (SELECT count(*) FROM envelope e WHERE e.account_id = a.id),
                a.name, a.relay_enabled,
-               (SELECT max(d.last_seen_at) FROM device d WHERE d.account_id = a.id AND d.revoked_at IS NULL)
+               (SELECT max(d.last_seen_at) FROM device d WHERE d.account_id = a.id AND d.revoked_at IS NULL),
+               a.storage_bytes
              FROM account a ORDER BY a.created_at, a.id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1111,6 +1124,7 @@ impl Db {
                 name: r.get(7)?,
                 relay_enabled: r.get(8)?,
                 last_seen_at: r.get(9)?,
+                storage_bytes: u64::try_from(r.get::<_, i64>(10)?).unwrap_or(0),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1118,7 +1132,7 @@ impl Db {
 
     /// 기기 목록(해제한 기기 포함). `account` 를 주면 그 계정만.
     pub fn all_devices(&self, account: Option<&str>) -> Result<Vec<DeviceRow>> {
-        let conn = self.conn();
+        let conn = self.reports();
         let mut stmt = conn.prepare(
             "SELECT account_id, id, name, connected_at, last_seen_at, revoked_at, access FROM device
              WHERE ?1 IS NULL OR account_id = ?1 ORDER BY account_id, connected_at, id",

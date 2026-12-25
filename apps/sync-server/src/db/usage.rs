@@ -271,7 +271,7 @@ impl Db {
     }
 
     pub fn usage(&self, range: &UsageRange<'_>) -> Result<Vec<(UsageOwner, UsageCounts)>> {
-        let conn = self.conn();
+        let conn = self.reports();
         let mut stmt = conn.prepare(&summed(
             "usage_day",
             "",
@@ -294,7 +294,7 @@ impl Db {
     }
 
     pub fn upstream_usage(&self, range: &UsageRange<'_>) -> Result<Vec<UpstreamRow>> {
-        let conn = self.conn();
+        let conn = self.reports();
         let mut stmt = conn.prepare(&summed(
             "upstream_day",
             ", u.role, u.upstream, u.model",
@@ -315,6 +315,35 @@ impl Db {
                     tokens: tokens(r, 11)?,
                 },
             })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// 모든 계정이 부른 것을 역할과 업스트림마다 더한다: (역할, 업스트림, 합계).
+    pub fn upstream_totals(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<(String, String, UpstreamCounts)>> {
+        let conn = self.reports();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT u.role, u.upstream, sum(u.calls), sum(u.failed_calls), sum(u.unknown_token_calls),
+               sum(u.audio_ms), {TOKEN_SUMS}
+             FROM upstream_day u WHERE u.day BETWEEN ?1 AND ?2
+             GROUP BY u.role, u.upstream ORDER BY u.role, u.upstream"
+        ))?;
+        let rows = stmt.query_map(params![from, to], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                UpstreamCounts {
+                    calls: count(r, 2)?,
+                    failed_calls: count(r, 3)?,
+                    unknown_token_calls: count(r, 4)?,
+                    audio_ms: count(r, 5)?,
+                    tokens: tokens(r, 6)?,
+                },
+            ))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

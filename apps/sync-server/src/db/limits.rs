@@ -1,5 +1,7 @@
 //! 계정의 한도(D-99). 여기에는 숫자만 있다. 넘었는지는 쓰는 자리마다 본다.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{Db, Error, Result};
@@ -77,12 +79,34 @@ impl AccountLimits {
         };
         *slot = Some(value);
     }
+
+    /// DB 의 한 행을 담는다. 더 새 서버가 적은 종류는 이 서버가 지키지 못하므로 건너뛴다.
+    fn set_named(&mut self, name: &str, value: i64) {
+        if let Some(kind) = LimitKind::ALL.into_iter().find(|k| k.name() == name) {
+            self.set(kind, u64::try_from(value).unwrap_or(0));
+        }
+    }
 }
 
 impl Db {
     /// 계정의 한도. 모르는 계정도 한도가 없는 것으로 답한다. 받아쓰기의 길에서 부르므로 읽기 연결을 쓴다.
     pub fn limits(&self, account_id: &str) -> Result<AccountLimits> {
         read_limits(&self.reader(), account_id)
+    }
+
+    /// 한도를 정한 계정과 그 한도. 콘솔의 목록이 쓴다.
+    pub fn all_limits(&self) -> Result<HashMap<String, AccountLimits>> {
+        let conn = self.reports();
+        let mut stmt = conn.prepare("SELECT account_id, kind, value FROM account_limit")?;
+        let mut rows = stmt.query([])?;
+        let mut all: HashMap<String, AccountLimits> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let kind: String = row.get(1)?;
+            all.entry(row.get(0)?)
+                .or_default()
+                .set_named(&kind, row.get(2)?);
+        }
+        Ok(all)
     }
 
     /// 한도를 바꾼다. `None` 은 한도 없음이다. 주지 않은 종류는 그대로다.
@@ -142,10 +166,7 @@ pub(super) fn read_limits(conn: &Connection, account_id: &str) -> Result<Account
     let mut limits = AccountLimits::default();
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
-        // 더 새 서버가 적은 종류는 이 서버가 지키지 못하므로 건너뛴다.
-        if let Some(kind) = LimitKind::ALL.into_iter().find(|k| k.name() == name) {
-            limits.set(kind, u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0));
-        }
+        limits.set_named(&name, row.get(1)?);
     }
     Ok(limits)
 }

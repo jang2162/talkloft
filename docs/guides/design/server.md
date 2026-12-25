@@ -1,7 +1,7 @@
 # 통합 서버 (D-91)
 
 - 상태: 확정 (2026-12-20)
-- 관련 결정: [D-91](../../adr/d-91-unified-server-admin-console.md)(이 문서의 결정), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화), [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(모델 릴레이), [D-79](../../adr/d-79-sync-key-rotation-handover.md)(키 교체)
+- 관련 결정: [D-91](../../adr/d-91-unified-server-admin-console.md)(이 문서의 결정), [D-99](../../adr/d-99-account-usage-limits-and-org.md)(운영 약속), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화), [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(모델 릴레이), [D-79](../../adr/d-79-sync-key-rotation-handover.md)(키 교체)
 
 `talkloft-server` 는 동기화 서버와 모델 릴레이를 한 프로세스, 한 주소로 연다. 이 문서는 실행·명령·계정 DB·역할·옮기기·배포의 원본이다. 동기화의 규칙과 와이어는 [동기화](sync.md), 통합 처리·게이트웨이·`relay.yaml` 은 [모델 릴레이와 통합 처리](relay.md)가 원본이다. 운영하는 사람이 따라 하는 순서는 [내 Talkloft 서버 띄우기](../../manual/ko/how-to/self-host-server.md)(영어 원본은 `docs/manual/en/`)다.
 
@@ -19,7 +19,18 @@
 
 ## 주소와 역할
 
-기기 주소(기본 8787) 하나에 두 라우터를 연다. 경로가 `/v1/info`·`/v1/models` 이거나 `/v1/pipeline/`·`/v1/audio/`·`/v1/chat/` 로 시작하면 릴레이, 나머지는 동기화다. 요청을 통째로 넘기므로 본문 상한·인증 순서·로그·오류 본문은 각 문서의 규칙 그대로다. `GET /healthz` 는 어느 역할이든 답한다.
+기기 주소(기본 8787) 하나에 두 라우터를 연다. 경로가 `/v1/info`·`/v1/models` 이거나 `/v1/pipeline/`·`/v1/audio/`·`/v1/chat/` 로 시작하면 릴레이, 나머지는 동기화다. 요청을 통째로 넘기므로 본문 상한·인증 순서·로그·오류 본문은 각 문서의 규칙 그대로다.
+
+상태를 묻는 주소는 라우터를 가르기 전에 답해 어느 역할이든 같다. 인증이 없다.
+
+| 주소 | 답 |
+| --- | --- |
+| `GET /health` | 살아 있으면 200 `{"status":"ok"}`. DB 를 보지 않는다 |
+| `GET /ready` | DB 를 읽을 수 있고 남은 마이그레이션이 없으면 200 `{"status":"ready","checks":{"database":"ok","migrations":"ok"}}`. 아니면 503 `application/problem+json` 이고 `checks` 의 그 칸이 `failed` 다. 2초 안에 답이 없어도 503 |
+| `GET /healthz` | 200 `ok`. 옛 이름이고 없애지 않는다. `talkloft-server health` 가 부른다 |
+
+- `/ready` 는 릴레이 설정을 보지 않는다. 틀린 `relay.yaml` 로도 동기화는 돈다.
+- `/ready` 는 자기 읽기 연결을 쓴다. 큰 푸시가 DB 를 쥔 동안에도 답한다. 실패할 때마다 로그 한 줄이 남는다.
 
 `TALKLOFT_ROLES` 는 `sync,relay`(기본), `sync`, `relay` 를 글자 그대로만 받는다. 빈 값은 기본이다. 꺼진 쪽의 주소는 404다.
 
@@ -30,17 +41,22 @@
 | 옵션 | 환경 변수 | 기본 | 뜻 |
 | --- | --- | --- | --- |
 | `--data-dir`(모든 명령) | `TALKLOFT_DATA_DIR` | `./data` | 계정 DB `server.db` 와 릴레이 폴더 `relay/` |
-| `--listen` | `TALKLOFT_LISTEN` | `127.0.0.1:8787` | 기기 주소의 듣기 주소 |
-| `--public-url` | `TALKLOFT_PUBLIC_URL` | 없음 | 기기가 이 서버에 닿는 주소. 초대·연결 링크의 앞부분 |
+| `--listen` | `TALKLOFT_LISTEN`, `HOST`, `PORT` | `127.0.0.1:8787` | 기기 주소의 듣기 주소. `HOST`(IP)와 `PORT` 가 있으면 `TALKLOFT_LISTEN` 의 그 반쪽을 바꾼다 |
+| `--public-url` | `PUBLIC_URL` | 없음 | 기기가 이 서버에 닿는 주소. 초대·연결 링크의 앞부분 |
 | `--roles` | `TALKLOFT_ROLES` | `sync,relay` | 위 「주소와 역할」 |
 | `--admin-listen` | `TALKLOFT_ADMIN_LISTEN` | 없음(콘솔 꺼짐) | 콘솔의 듣기 주소. 보통 8788. 아래 「콘솔 접근」 |
 | `--admin-public-url` | `TALKLOFT_ADMIN_PUBLIC_URL` | 없음 | 브라우저가 콘솔에 닿는 주소 |
+| 없음(DB 를 여는 모든 명령) | `MIGRATE_ON_START` | `true` | 거짓이면 판을 올리지 않는다. 아래 「판 올리기」 |
+
+- 옵션이 환경 변수를 이긴다. 빈 환경 변수는 없는 것이다.
+- `TALKLOFT_PUBLIC_URL` 은 `PUBLIC_URL` 의 옛 이름이다. 다음 메이저 전까지 받고 시작 로그가 새 이름을 알린다. 둘 다 있으면 `PUBLIC_URL` 이다.
+- 값이 틀리면 시작하지 않고 틀린 것을 모두 알린다. 값은 되읊지 않는다.
 
 - `SIGHUP` 이면 `relay/relay.yaml` 을 다시 읽는다. 릴레이를 끈 서버도 신호를 받고 계속 돈다.
 - **`relay.yaml` 이 틀리거나 키를 읽지 못해도 서버는 뜬다.** 처음이면 릴레이에 추론 서버가 없는 상태가 되고, 다시 읽기였으면 앞 업스트림을 계속 쓴다. 까닭은 자리(`llm[0].api_key`)와 함께 로그에 줄마다 남고 주소·비밀은 싣지 않는다. 파일이 없거나 업스트림이 없는 것은 오류가 아니다.
 - 릴레이 폴더는 0700 으로 만든다. 만들거나 권한을 바꾸지 못하면(root 소유, 읽기 전용 마운트) 로그에 남기고 이어서 설정을 읽는다 — 동기화는 릴레이 폴더와 상관없이 돈다.
 - **데이터 폴더에 `server.db` 가 없고 옛 `sync.db`·`relay.db` 나 끝나지 않은 옮기기(`.migrate-*`)가 있으면 시작하지 않는다.** 그냥 열면 빈 서버로 떠 모든 기기가 401 이 된다. DB 를 여는 명령도 같다.
-- `talkloft-server health` 는 `TALKLOFT_LISTEN` 의 `/healthz` 를 부른다(`0.0.0.0` 은 `127.0.0.1` 로).
+- `talkloft-server health` 는 `serve` 와 같은 함수로 정한 듣기 주소의 `/healthz` 를 부른다(`0.0.0.0` 은 `127.0.0.1` 로). 둘이 다른 주소를 보면 멀쩡한 컨테이너가 죽은 것으로 보인다.
 
 ## 릴레이 설정의 저장
 
@@ -100,7 +116,7 @@
 | `POST /api/accounts/<id>/devices/<기기>/move` `{"to_account"}` | 204. 동기화 기기면 422 `not_relay_device` |
 | `POST /api/accounts/<id>/devices/<기기>/revoke` `{}` | `key_rotation_advised`(동기화 기기였으면 참) |
 
-- **링크:** 만든 응답에 한 번만 싣는다. `TALKLOFT_PUBLIC_URL` 이 없거나 `http(s)` 주소가 아니면 링크를 만드는 셋은 409 `no_public_url` 이고 아무것도 만들지 않는다.
+- **링크:** 만든 응답에 한 번만 싣는다. `PUBLIC_URL` 이 없거나 `http(s)` 주소가 아니면 링크를 만드는 셋은 409 `no_public_url` 이고 아무것도 만들지 않는다.
 - **입력:** 이름이 규칙에 어긋나면 422 `bad_name`, `expires_in_days` 가 1~90 밖이면 422 `bad_expiry` 다. 초대의 `account_name` 은 비울 수 없다. 모든 요청 본문은 모르는 칸이 있으면 400 `bad_request` 다.
 - **꺼진 역할:** `TALKLOFT_ROLES` 로 동기화를 끈 서버에서 초대·복구 초대, 릴레이를 끈 서버에서 릴레이 기기 만들기는 409 `role_off` 이고 아무것도 만들지 않는다. 그 링크가 가리키는 주소가 404 이기 때문이다. 명령 줄은 만든다.
 - **감사 로그:** 바꾸는 요청마다 한 일, 대상 ID, 결과를 남긴다. 기기의 대상은 `<계정 ID>/<기기 ID>` 이고 옮기기에 성공하면 뒤에 `><새 계정 ID>` 를 붙인다. 요청이 끊겨도 시작한 일의 줄은 남는다. 본문을 읽지 못한 요청은 남기지 않는다.
@@ -153,7 +169,7 @@
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `invite create [--name 이름] [--note 글] [--no-relay] [--expires-in-days N] [--public-url URL]` | 새 계정 초대(기본 7일, 1~90, 한 번 쓴다). `--name` 이 없으면 메모가 계정 이름이 된다. 릴레이 허용이 기본이고 `--no-relay` 로 끈다. 공개 주소(`--public-url` 또는 `TALKLOFT_PUBLIC_URL`)가 있으면 초대 링크를, 없으면 코드만 보인다 |
+| `invite create [--name 이름] [--note 글] [--no-relay] [--expires-in-days N] [--public-url URL]` | 새 계정 초대(기본 7일, 1~90, 한 번 쓴다). `--name` 이 없으면 메모가 계정 이름이 된다. 릴레이 허용이 기본이고 `--no-relay` 로 끈다. 공개 주소(`--public-url` 또는 `PUBLIC_URL`)가 있으면 초대 링크를, 없으면 코드만 보인다 |
 | `invite create --recover <계정 ID>` | 복구 초대 `…/recover/<코드>`([동기화](sync.md) 「복구」). 그 계정에 복구본이 없으면 경고한다 |
 | `invite list` · `invite delete <id>` | 초대 목록·지우기 |
 | `account list` | 이름, 기기 수, 릴레이 허용, 마지막 접속, 행 수, 순번, 키 판, 복구본 유무 |
@@ -161,12 +177,13 @@
 | `account rename <id> 이름` · `account relay <id> on\|off` | 이름 바꾸기, 릴레이 허용 |
 | `account delete <id> --yes` | 계정과 기기·봉투·복구본을 지운다 |
 | `device list [--account <id>]` | 해제한 기기 포함, 종류(`full`·`relay`) |
-| `device create --account <id> --name 이름 [--public-url URL]` | 릴레이만 쓰는 기기. 토큰을 보이고, 공개 주소(`--public-url` 또는 `TALKLOFT_PUBLIC_URL`)가 있으면 연결 링크 `talkloft-relay:` 와 터미널 QR 도 보인다. 데스크톱은 링크만 받으므로 기기를 연결하려면 공개 주소가 필요하다. 계정의 릴레이가 꺼져 있으면 경고한다 |
+| `device create --account <id> --name 이름 [--public-url URL]` | 릴레이만 쓰는 기기. 토큰을 보이고, 공개 주소(`--public-url` 또는 `PUBLIC_URL`)가 있으면 연결 링크 `talkloft-relay:` 와 터미널 QR 도 보인다. 데스크톱은 링크만 받으므로 기기를 연결하려면 공개 주소가 필요하다. 계정의 릴레이가 꺼져 있으면 경고한다 |
 | `device move <계정 ID> <기기 ID> --to <계정 ID>` | 릴레이 기기를 다른 계정으로. 토큰은 그대로다 |
 | `device revoke <계정 ID> <기기 ID>` | 기기 해제. 동기화와 릴레이가 함께 끊긴다 |
-| `check-config` | `relay/relay.yaml` 을 읽고 키 참조까지 풀어 본다 |
+| `config check` | 환경 변수로 정해진 값, DB 의 판, `relay/relay.yaml`(키 참조까지 풀어 본다)을 보고 틀린 것을 모두 알린다. 키 값과 주소 속 비밀번호는 보이지 않는다. 옛 이름 `check-config` 도 된다 |
 | `admin-key create` | 콘솔의 관리자 키(256비트). 앞 키는 무효가 된다 |
-| `migrate` | 아래 「옛 서버 둘에서 옮기기」 |
+| `migrate` · `migrate status` | 아래 「판 올리기」 |
+| `import-legacy` | 아래 「옛 서버 둘에서 옮기기」 |
 
 계정·기기 이름은 앞뒤 공백을 뺀 64자 이하이고 제어 문자가 없어야 한다.
 
@@ -186,6 +203,22 @@
 - 푸시 한 번은 트랜잭션 하나다(`BEGIN IMMEDIATE`). 연결 하나를 잠가 쓴다 — 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가 한 트랜잭션 안에서 끝난다. DB 일은 `spawn_blocking` 으로 돈다.
 - 계정을 지우면 기기·봉투·연결 토큰·복구본이 함께 지워진다(외래 키 `ON DELETE CASCADE`).
 
+### 판 올리기
+
+DB 의 판은 SQLite 의 `user_version` 이고 마이그레이션의 수와 같다.
+
+| 부르는 것 | 옛 판이나 없는 DB | 같은 판 | 더 새 판 |
+| --- | --- | --- | --- |
+| `serve` 와 관리 명령 | 판을 올린다 | 연다 | 경고를 남기고 그대로 쓴다 |
+| 위에서 `MIGRATE_ON_START=false` | 거절하고 `migrate` 를 알린다. 파일을 만들지 않는다 | 연다 | 위와 같다 |
+| `migrate` | 판을 올린다 | 할 일이 없다고 알린다 | 거절한다 |
+| `migrate status` | 남은 수를 보인다 | 보인다 | 보인다 |
+
+- **더 새 판의 DB 를 쓰는 까닭:** 이미지를 바로 앞 릴리스로 되돌릴 수 있어야 한다. `server.db` 는 백업에서 되돌리지 않으므로(아래 「백업과 되돌리기」) 이 길뿐이다. 두 릴리스 넘게 되돌리는 것은 약속하지 않는다.
+- **마이그레이션은 더하기만 한다.** 새 열은 기본값이 있거나 비울 수 있어야 한다. 앞 릴리스의 서버가 그 열을 모른 채 행을 만든다.
+- 서버가 쓰는 테이블과 열이 새 DB 에 모두 있는지 열 때 본다(`USED_COLUMNS`). 하나라도 없으면 시작하지 않는다.
+- 이 규칙이 없던 서버(통합 서버의 첫 개발판)는 더 새 판의 DB 로 뜨지 못한다.
+
 ### 기기의 종류와 릴레이
 
 - **기기 토큰 하나로 동기화와 릴레이를 모두 쓴다.** 릴레이는 해제하지 않은 기기이고 계정의 `relay_enabled` 가 참일 때만 받는다. 아니면 401이다.
@@ -197,7 +230,7 @@
 
 ## 옛 서버 둘에서 옮기기
 
-`talkloft-server migrate --sync-data <폴더> --relay-data <폴더> --relay-config <파일>` 이 빈 데이터 폴더(`--data-dir`)로 옮긴다. 셋은 저마다 선택이고 하나는 있어야 한다. 원본은 읽기만 한다.
+`talkloft-server import-legacy --sync-data <폴더> --relay-data <폴더> --relay-config <파일>` 이 빈 데이터 폴더(`--data-dir`)로 옮긴다. 옛 이름 `migrate --sync-data …` 도 같은 일을 한다. 셋은 저마다 선택이고 하나는 있어야 한다. 원본은 읽기만 한다.
 
 | 원본 | 옮긴 뒤 |
 | --- | --- |
@@ -208,7 +241,7 @@
 - **옛 서버를 멈춘 뒤 옮기고, 새 서버를 쓴 뒤에는 옛 서버로 돌아가지 않는다.** 순번이 되감긴다(아래 「백업과 되돌리기」).
 - **옮긴 동기화 계정의 릴레이는 꺼져 있다.** `account relay <id> on` 으로 켠다. 운영자의 클라우드 요금이 드는 길을 말없이 열지 않는다.
 - **옮기기 전에 만들고 쓰지 않은 초대는 릴레이가 꺼진 계정을 만든다.** 새 초대를 만들거나 연결 뒤에 `account relay <id> on` 을 한다.
-- 모든 일은 대상 안의 임시 폴더 `.migrate-*`(0700)에서 하고 끝까지 성공한 뒤에만 이름을 바꿔 놓는다. 프로세스가 죽으면 그 폴더(토큰 해시·봉투의 사본)가 남는다. `server.db` 가 없으면 서버가 뜨지 않으니 다른 `migrate` 가 돌지 않는지 보고 폴더를 비운 뒤 다시 옮긴다. 앞선 실행이 남긴 폴더가 있는 대상에 옮기기가 성공하면 `migrate` 가 그 폴더를 알려 주므로 지운다.
+- 모든 일은 대상 안의 임시 폴더 `.migrate-*`(0700)에서 하고 끝까지 성공한 뒤에만 이름을 바꿔 놓는다. 프로세스가 죽으면 그 폴더(토큰 해시·봉투의 사본)가 남는다. `server.db` 가 없으면 서버가 뜨지 않으니 다른 `import-legacy` 가 돌지 않는지 보고 폴더를 비운 뒤 다시 옮긴다. 앞선 실행이 남긴 폴더가 있는 대상에 옮기기가 성공하면 `import-legacy` 가 그 폴더를 알려 주므로 지운다.
 
 ### 거절하는 것
 
@@ -232,7 +265,7 @@
 
 이미지는 `talkloft-server` 하나다(`apps/server/Dockerfile`, 빌드 맥락은 저장소 뿌리). Node 단계가 콘솔 화면을 빌드해 실행 파일에 넣는다. `debian:trixie-slim` 위의 glibc 동적 링크 실행 파일이고, 비루트 사용자(uid 10001), `/data` 볼륨, 루트 인증서(클라우드 업스트림의 https), 포트 8787(8788 은 콘솔 몫), `HEALTHCHECK` 는 `talkloft-server health` 다. GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
 
-`apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 콘솔의 `TALKLOFT_ADMIN_LISTEN`·`TALKLOFT_ADMIN_PUBLIC_URL` 도 `.env` 에서 받는다(빈 값이면 꺼짐). `TALKLOFT_ADMIN_BIND` 는 서버가 읽지 않는 compose 전용 값으로, 호스트에서 8788 을 여는 주소다(기본 `127.0.0.1`). 공개 주소 `TALKLOFT_PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
+`apps/server/compose.yaml` 이 예시다(서비스 `server`, 볼륨 `data`). 서버마다 다른 값은 `.env` 에 넣는다(`apps/server/.env.example`). 콘솔의 `TALKLOFT_ADMIN_LISTEN`·`TALKLOFT_ADMIN_PUBLIC_URL` 도 `.env` 에서 받는다(빈 값이면 꺼짐). `TALKLOFT_ADMIN_BIND` 는 서버가 읽지 않는 compose 전용 값으로, 호스트에서 8788 을 여는 주소다(기본 `127.0.0.1`). 공개 주소 `PUBLIC_URL` 은 기본이 빈 값이라, 넣지 않으면 초대 링크와 릴레이 기기의 연결 링크·QR 이 나오지 않는다. `relay.yaml` 을 볼륨에 넣는 명령은 compose 파일 머리에 있다. 넣은 파일은 호스트의 권한과 소유자를 그대로 가지므로 uid 10001 이 읽을 수 있어야 한다(0644). 호스트 파일을 `/data/relay/relay.yaml` 에 읽기 전용으로 붙여도 되는데, 그때 도커가 만드는 `/data/relay` 는 root 소유라 서버는 권한을 바꾸지 못했다고 로그에 남기고 설정을 읽는다.
 
 **TLS:** 서버는 HTTP 로만 듣는다. compose 예시는 포트를 `127.0.0.1` 에만 연다. 다른 기기에 직접 열 때는 `TALKLOFT_BIND` 에 이 기계의 사설망(Tailscale) 주소를 넣거나, 앞에 리버스 프록시 + HTTPS 를 둔다.
 
@@ -247,13 +280,13 @@ docker compose run --rm --build \
   -v <옛 동기화 볼륨>:/old/sync:ro \
   -v <옛 릴레이 볼륨>:/old/relay:ro \
   -v <relay.yaml 의 절대 경로>:/old/relay.yaml:ro \
-  server migrate --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
+  server import-legacy --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
 docker compose up -d
 ```
 
 `sync-server` 는 옛 compose 의 프로젝트 이름(그 파일이 있던 폴더 이름)이다. 다른 이름으로 올렸으면 `docker compose ls -a` 에서 보고 `-p` 를 바꾼다.
 
-옛 서버 컨테이너가 도는 동안 `migrate` 를 돌리면 다른 컨테이너에서도 잠금이 보여 거절한다. 리눅스 VM 의 도커(colima, virtiofs)에서 이름 있는 볼륨과 호스트 폴더 마운트 둘 다, 원본을 읽기·쓰기와 `:ro` 어느 쪽으로 붙여도 그렇다. 다시 재는 방법: 한 컨테이너가 2판 `sync.db` 를 WAL 로 연 채 두고, 같은 자리를 붙인 이미지 컨테이너에서 `migrate --sync-data` 를 돌려 `is in use` 가 나오는지 본다. 그 밖의 조합(Docker Desktop, NFS 같은 네트워크 파일 시스템)은 확인하지 않았다.
+옛 서버 컨테이너가 도는 동안 `import-legacy` 를 돌리면 다른 컨테이너에서도 잠금이 보여 거절한다. 리눅스 VM 의 도커(colima, virtiofs)에서 이름 있는 볼륨과 호스트 폴더 마운트 둘 다, 원본을 읽기·쓰기와 `:ro` 어느 쪽으로 붙여도 그렇다. 다시 재는 방법: 한 컨테이너가 2판 `sync.db` 를 WAL 로 연 채 두고, 같은 자리를 붙인 이미지 컨테이너에서 `import-legacy --sync-data` 를 돌려 `is in use` 가 나오는지 본다. 그 밖의 조합(Docker Desktop, NFS 같은 네트워크 파일 시스템)은 확인하지 않았다.
 
 ## 로그
 
@@ -290,6 +323,6 @@ docker compose up -d
 | `device.rs` | 한 포트의 경로 가르기, 토큰 하나, 릴레이 기기의 동기화 401, 역할 |
 | `startup.rs` | 옛 데이터 폴더 거절, 틀린 `relay.yaml`, 다시 읽기 실패, 릴레이 폴더 권한 |
 | `cli.rs` | 명령, `SIGHUP` |
-| `migrate.rs` | 옮긴 뒤 옛 토큰, 거절 조건, 원본이 그대로인지 |
+| `migrate.rs` | 옛 서버 둘에서 옮긴 뒤 옛 토큰, 거절 조건, 원본이 그대로인지 |
 | `sync_http.rs`·`sync_host.rs`·`sync_key_rotation.rs`·`sync_log.rs` | [동기화](sync.md) 「시험」 |
 | `relay_http.rs`·`relay_pipeline.rs`·`relay_log.rs`·`relay_config_log.rs` | [모델 릴레이](relay.md) 「릴레이 서버」 |

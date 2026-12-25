@@ -1,6 +1,7 @@
 //! `talkloft-server` 실행 파일(D-91).
 
 mod cli;
+mod settings;
 
 use clap::Parser;
 

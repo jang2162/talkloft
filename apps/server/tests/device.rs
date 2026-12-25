@@ -158,6 +158,69 @@ async fn a_role_that_is_off_is_404() {
     }
 }
 
+#[tokio::test]
+async fn health_and_ready_answer_for_every_role() {
+    for roles in ["sync,relay", "sync", "relay"] {
+        let running = start(roles);
+        for (path, status, checks) in [
+            ("/health", "ok", Value::Null),
+            (
+                "/ready",
+                "ready",
+                json!({ "database": "ok", "migrations": "ok" }),
+            ),
+        ] {
+            let (code, body) = get(&running, path, None).await;
+            assert_eq!(code, 200, "{roles} {path}: {body}");
+            let body: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["status"], status);
+            assert_eq!(body["checks"], checks);
+        }
+        assert_eq!(post(&running, "/health", None, empty()).await.0, 405);
+    }
+}
+
+/// 릴레이 설정이 틀려도 동기화는 돌므로 준비된 것이다. DB 가 옛 판이거나 읽히지 않으면 아니다.
+#[tokio::test]
+async fn ready_follows_the_database_and_not_the_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    support::write_relay_yaml(dir.path(), "stt: [");
+    let data = dir.path().to_owned();
+    let served = Served::start(move || support::open(&data, "sync,relay").device_router());
+    let ready = || async {
+        let response = reqwest::get(format!("{}/ready", served.url)).await.unwrap();
+        let kind = response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let code = response.status().as_u16();
+        let body: Value = response.json().await.unwrap();
+        (code, kind, body)
+    };
+    assert_eq!(ready().await.0, 200);
+
+    let path = dir.path().join("server.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", 1).unwrap();
+    let (code, kind, body) = ready().await;
+    assert_eq!((code, kind.as_str()), (503, "application/problem+json"));
+    assert_eq!(body["code"], "unavailable");
+    let checks = json!({ "database": "ok", "migrations": "failed" });
+    assert_eq!(body["checks"], checks);
+
+    db.execute_batch("ALTER TABLE account RENAME TO gone")
+        .unwrap();
+    let (code, _, body) = ready().await;
+    assert_eq!(code, 503);
+    assert_eq!(body["checks"]["database"], "failed");
+    // 까닭은 이름만이다. SQL 이나 경로를 싣지 않는다.
+    assert!(!body.to_string().contains("account"), "{body}");
+    let health = reqwest::get(format!("{}/health", served.url))
+        .await
+        .unwrap();
+    assert_eq!(health.status(), 200);
+}
+
 /// 본문 길이를 `declared` 로 알리고 `sent` 만 보낸 요청의 답. 서버가 읽지 않는 본문을 보내면 서버가 먼저 닫아
 /// 보내기가 끊길 수 있어, 서버가 읽는 만큼만 보낸다.
 fn status_of(

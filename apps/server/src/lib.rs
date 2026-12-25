@@ -16,7 +16,7 @@ use anyhow::{Context, bail};
 use talkloft_relay::{HealthTiming, SessionSettings};
 use talkloft_relay_proto::ConnectUri;
 use talkloft_sync_server::Db;
-use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE};
+use talkloft_sync_server::db::{DB_FILE, LEGACY_DB_FILE, migrate_in};
 
 pub use device::DbAuth;
 pub use relay_store::{RelayState, RelayStore};
@@ -55,6 +55,8 @@ pub struct ServerOptions {
     /// 기기가 이 서버에 닿는 주소. 초대·연결 링크의 앞부분이다.
     pub public_url: Option<String>,
     pub admin: Option<AdminOptions>,
+    /// DB 를 열 때 판을 올린다. 거짓이면 옛 판의 DB 를 거절한다.
+    pub migrate_on_start: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -113,7 +115,7 @@ impl Server {
     /// 데이터 폴더를 열고 릴레이 설정을 읽는다. 릴레이의 작업을 띄우므로 tokio 런타임 안에서 부른다.
     pub fn open(options: ServerOptions) -> anyhow::Result<Self> {
         let dir = &options.data_dir;
-        let db = Arc::new(open_db(dir)?);
+        let db = Arc::new(open_db(dir, options.migrate_on_start)?);
         let relay = if options.roles.relay {
             Some(Arc::new(RelayStore::open(
                 &dir.join(relay_store::RELAY_DIR),
@@ -134,35 +136,48 @@ impl Server {
             .roles
             .sync
             .then(|| talkloft_sync_server::http::router(self.db.clone()));
-        device::router(sync, self.relay.clone())
+        device::router(sync, self.relay.clone(), self.db.clone())
     }
 }
 
-/// 데이터 폴더의 계정 DB 를 연다. 서버와 관리 명령이 함께 쓴다.
-pub fn open_db(dir: &Path) -> anyhow::Result<Db> {
+/// 데이터 폴더의 계정 DB 를 연다. 서버와 관리 명령이 함께 쓴다. `migrate` 가 거짓이면 판을 올리지 않고,
+/// 옛 판이거나 없는 DB 는 거절한다.
+pub fn open_db(dir: &Path, migrate: bool) -> anyhow::Result<Db> {
     refuse_legacy_folder(dir)?;
-    Db::open_in(dir).with_context(|| format!("open the database in {}", dir.display()))
+    let db = if migrate {
+        Db::open_in(dir)
+    } else {
+        Db::open_migrated_in(dir)
+    };
+    db.with_context(|| format!("open the database in {}", dir.display()))
+}
+
+/// 데이터 폴더의 DB 판을 올린다(`migrate`). 돌려주는 값은 올리기 전의 판이다.
+pub fn migrate_db(dir: &Path) -> anyhow::Result<u32> {
+    refuse_legacy_folder(dir)?;
+    migrate_in(dir).with_context(|| format!("migrate the database in {}", dir.display()))
 }
 
 /// 옛 서버의 데이터만 있는 폴더나 옮기기가 끝나지 않은 폴더를 그냥 열면 빈 서버로 떠서 기기가 모두 401 이 된다.
 /// `server.db` 를 만들기 전에 거절한다.
-fn refuse_legacy_folder(dir: &Path) -> anyhow::Result<()> {
+pub fn refuse_legacy_folder(dir: &Path) -> anyhow::Result<()> {
     if dir.join(DB_FILE).try_exists()? {
         return Ok(());
     }
     if !migrate::unfinished(dir)?.is_empty() {
         bail!(
-            "a move into {} did not finish or is still running. If no `talkloft-server migrate` is \
-             running, stop the server, remove only the leftover `.migrate-*` folders there, and \
-             migrate again",
+            "a move into {} did not finish or is still running. If no `talkloft-server \
+             import-legacy` is running, stop the server, remove only the leftover `.migrate-*` \
+             folders there, and move again",
             dir.display()
         );
     }
     for old in [LEGACY_DB_FILE, LEGACY_RELAY_DB_FILE] {
         if dir.join(old).try_exists()? {
             bail!(
-                "{} has `{old}` from an old server. Move its data into an empty folder with \
-                 `talkloft-server migrate` first",
+                "{} has `{old}` from an old server. Move its data into an empty folder first with \
+                 `talkloft-server import-legacy` (or its old form `talkloft-server migrate \
+                 --sync-data ...`)",
                 dir.display()
             );
         }

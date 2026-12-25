@@ -62,7 +62,7 @@
 
 ## 서버가 초대 링크나 QR 을 보이지 않습니다
 
-**원인:** 서버에 `TALKLOFT_PUBLIC_URL` 이 없습니다.
+**원인:** 서버에 `PUBLIC_URL` 이 없습니다.
 
 **해결:** `apps/server/.env` 에 기기가 서버에 닿는 주소를 넣고 `docker compose up -d` 를 실행한 뒤 링크를 다시 만드세요.
 

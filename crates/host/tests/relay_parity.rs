@@ -232,6 +232,7 @@ impl RunningRelay {
             roles: "relay".parse::<Roles>().unwrap(),
             public_url: None,
             admin: None,
+            migrate_on_start: true,
         })
         .unwrap();
         assert_eq!(server.relay.as_ref().unwrap().state(), RelayState::Ready);

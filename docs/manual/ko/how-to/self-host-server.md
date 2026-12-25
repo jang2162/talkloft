@@ -40,12 +40,12 @@
 
    | 변수 | 기본값 | 정하는 것 |
    | --- | --- | --- |
-   | `TALKLOFT_PUBLIC_URL` | 빈 값 | 기기가 서버에 닿는 주소. 예: `https://talk.example.ts.net`. 앱은 리디렉션을 따라가지 않으므로, 다른 주소로 넘기지 않는 최종 주소를 넣습니다. |
+   | `PUBLIC_URL` | 빈 값 | 기기가 서버에 닿는 주소. 예: `https://talk.example.ts.net`. 앱은 리디렉션을 따라가지 않으므로, 다른 주소로 넘기지 않는 최종 주소를 넣습니다. |
    | `TALKLOFT_BIND` | `127.0.0.1` | `8787` 포트를 열 이 기계의 주소. 프록시 없이 다른 기계에서 닿게 하려면 사설망 주소를 넣습니다. |
    | `TALKLOFT_ROLES` | `sync,relay` | `sync`, `relay`, 또는 둘 다 |
 
    > [!IMPORTANT]
-   > `TALKLOFT_PUBLIC_URL` 이 비어 있으면 서버는 **초대 링크, 연결 링크, QR 을 만들지 않습니다**. 명령은 코드나 토큰만 보이고, Mac 앱은 **링크로만** 릴레이에 붙습니다.
+   > `PUBLIC_URL` 이 비어 있으면 서버는 **초대 링크, 연결 링크, QR 을 만들지 않습니다**. 명령은 코드나 토큰만 보이고, Mac 앱은 **링크로만** 릴레이에 붙습니다.
 
 3. 서버를 띄우고 확인합니다.
 
@@ -55,6 +55,8 @@
    ```
 
    두 번째 명령은 `ok` 를 출력합니다.
+
+   모니터링 도구나 로드 밸런서에는 `8787` 포트의 `GET /health`(서버가 살아 있음)와 `GET /ready`(데이터베이스까지 쓸 수 있음)를 씁니다.
 
 ## 관리자 콘솔 켜고 로그인하기
 
@@ -130,7 +132,7 @@ chmod 644 relay.yaml
 
 ```bash
 docker compose cp relay.yaml server:/data/relay/relay.yaml
-docker compose exec server talkloft-server check-config
+docker compose exec server talkloft-server config check
 docker compose kill -s HUP server
 ```
 
@@ -187,7 +189,7 @@ Talkloft 0.2.0 이하에는 이 단추가 없습니다. 그 앱은 [링크로](#
 
 ## 기기에 릴레이만 주기
 
-동기화하지 않는 기기나 Talkloft 0.2.0 이하에 씁니다. `TALKLOFT_PUBLIC_URL` 이 있어야 합니다.
+동기화하지 않는 기기나 Talkloft 0.2.0 이하에 씁니다. `PUBLIC_URL` 이 있어야 합니다.
 
 1. 콘솔의 **계정** 화면에서 계정의 **릴레이 기기 만들기** 를 누릅니다. 계정이 없으면 **계정 만들기** 를 먼저 누릅니다. 또는 아래를 실행합니다.
 
@@ -219,7 +221,7 @@ Talkloft 가 **이 주소는 토큰을 받은 서버가 아니에요. 릴레이�
 
 동기화는 연결할 때의 주소를 계속 쓰며, 앱에서 그 주소를 고칠 수 없습니다. 되도록 그 주소가 계속 통하게 두세요. 바꾸려면 Mac 마다 다시 연결합니다.
 
-1. `TALKLOFT_PUBLIC_URL` 에 새 주소를 넣고 `docker compose up -d` 를 실행합니다.
+1. `PUBLIC_URL` 에 새 주소를 넣고 `docker compose up -d` 를 실행합니다.
 2. Mac 하나에서 복구 암호문구를 확실히 알고 있는지 확인합니다. 확실하지 않으면 **동기화** 화면의 **복구 암호문구 바꾸기** 에서 새로 정합니다.
 3. 그 Mac 의 **동기화** 화면에서 **연결 끊기** 를 누릅니다. 같은 기기 토큰을 쓰는 릴레이도 함께 끊깁니다.
 4. 같은 계정의 [복구 초대](#모든-기기를-잃었을-때)를 만들어 그 Mac 에서 씁니다. 값을 어떻게 합칠지 물으면 **합치기** 를 고릅니다.
@@ -230,7 +232,7 @@ Talkloft 가 **이 주소는 토큰을 받은 서버가 아니에요. 릴레이�
 
 옛 주소가 이미 죽었고 암호문구**도** 모르면, 새 계정으로 다시 시작합니다.
 
-1. `TALKLOFT_PUBLIC_URL` 에 새 주소를 넣고 `docker compose up -d` 를 실행한 뒤 [새 초대를 만듭니다](#초대를-만들고-mac-연결하기).
+1. `PUBLIC_URL` 에 새 주소를 넣고 `docker compose up -d` 를 실행한 뒤 [새 초대를 만듭니다](#초대를-만들고-mac-연결하기).
 2. Mac 하나에서 **연결 끊기** 를 누르고, 그 초대로 연결한 뒤 복구 암호문구를 정합니다.
 3. 다른 Mac 은 저마다 **연결 끊기** 를 누른 뒤 [연결 코드로 연결](#다른-mac-연결)하고 **합치기** 를 고릅니다.
 
@@ -276,7 +278,7 @@ Mac 마다 자기 값이 남아 있으므로 그 값들이 합쳐집니다. 서�
 
    | 0.2.0 의 `.env` | 지금 |
    | --- | --- |
-   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `TALKLOFT_PUBLIC_URL`(주소 하나. 동기화 주소를 쓰고, 릴레이만 돌렸으면 릴레이 주소를 씁니다) |
+   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `PUBLIC_URL`(주소 하나. 동기화 주소를 쓰고, 릴레이만 돌렸으면 릴레이 주소를 씁니다) |
    | `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND` | `TALKLOFT_BIND` |
    | `TALKLOFT_RELAY_CONFIG_FILE` | 없음. `relay.yaml` 은 데이터 볼륨에 있습니다. 옛 파일을 옮기기 명령(3단계)에 붙이고, `--relay-config` 에는 컨테이너 안의 경로를 줍니다. |
 
@@ -296,7 +298,7 @@ Mac 마다 자기 값이 남아 있으므로 그 값들이 합쳐집니다. 서�
      -v sync-server_sync-data:/old/sync:ro \
      -v sync-server_relay-data:/old/relay:ro \
      -v "$PWD/../sync-server/relay.yaml":/old/relay.yaml:ro \
-     server migrate --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
+     server import-legacy --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
    ```
 
    - `TALKLOFT_RELAY_CONFIG_FILE` 을 두었다면 그 파일을 대신 붙입니다.
@@ -346,7 +348,7 @@ Talkloft 0.2.0 이하도 새 서버와 계속 동작합니다. 앱과 서버 사
 ### 옮기기가 실패하면
 
 - **`the old server is still running`**: 옛 컨테이너를 멈추고 다시 실행합니다.
-- **새 데이터 폴더가 이미 쓰이고 있다며 거절**: 앞선 `migrate` 가 성공했거나 어떤 기기든 이 서버를 쓴 적이 있으면 **아무것도 하지 마세요**. 데이터는 이미 옮겨져 있습니다. 옛 볼륨에서 다시 옮기면 서버가 되돌아가, 기기는 변경을 놓치고 해제한 기기가 되살아납니다.
+- **새 데이터 폴더가 이미 쓰이고 있다며 거절**: 앞선 `import-legacy` 가 성공했거나 어떤 기기든 이 서버를 쓴 적이 있으면 **아무것도 하지 마세요**. 데이터는 이미 옮겨져 있습니다. 옛 볼륨에서 다시 옮기면 서버가 되돌아가, 기기는 변경을 놓치고 해제한 기기가 되살아납니다.
 
   옮기기를 한 번도 마친 적이 없고 어떤 기기도 이 서버를 쓰지 않았을 때만(옮기기 전에 새 서버를 띄운 경우) `docker compose down` 뒤 `docker volume rm server_data` 를 실행하고 다시 옮깁니다. 콘솔에서 넣은 API 키, `relay.yaml`, 관리자 키, 초대도 함께 지워집니다. 이름은 `docker volume ls` 로 확인하고, `sync-server_` 볼륨은 지우지 마세요.
 - **서버가 뜨지 않고 `docker compose logs server` 에 `did not finish or is still running` 이 보임**: 앞선 옮기기가 중간에 멈췄습니다. 볼륨을 비우지 마세요. 다른 옮기기가 돌고 있지 않은지 확인합니다. 먼저 서버를 멈추세요. 서버가 계속 다시 뜨고 있어, 남은 것이 지워지면 빈 `server.db` 를 만들고 옮기기가 거절됩니다.
@@ -446,8 +448,9 @@ docker compose up -d
 | `account list`, `account create`, `account rename`, `account relay <id> on\|off`, `account delete <id> --yes` | 계정 관리 |
 | `device list`, `device create`, `device move`, `device revoke` | 기기 관리 |
 | `admin-key create` | 콘솔 키 만들기 |
-| `check-config` | `relay.yaml` 검사 |
-| `migrate` | 옛 서버 둘에서 데이터 옮기기 |
+| `config check` | 설정과 `relay.yaml` 을 검사하고 쓰는 값을 보임 |
+| `import-legacy` | 옛 서버 둘에서 데이터 옮기기 |
+| `migrate`, `migrate status` | 데이터베이스 판 올리기, 지금 판 보기. 서버가 시작할 때 스스로 올리므로 `MIGRATE_ON_START=false` 로 두었을 때만 씁니다. |
 | `health` | 서버가 응답하는지 확인 |
 
 ## 다음 문서

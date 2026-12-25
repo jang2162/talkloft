@@ -13,7 +13,7 @@
 #
 #   cp relay.example.yaml relay.yaml                      # 업스트림(추론 서버) 주소를 고친다
 #   docker compose cp relay.yaml server:/data/relay/relay.yaml
-#   docker compose exec server talkloft-server check-config
+#   docker compose exec server talkloft-server config check
 #   docker compose kill -s HUP server                     # 다시 읽기
 #
 # 릴레이는 평문(오디오·받아쓴 글·사전)을 메모리에서 다루고 디스크에 쓰지 않는다. GPU 가 필요 없지만 오디오가 오가는
@@ -31,7 +31,8 @@ services:
     environment:
       # 기기가 이 서버에 닿는 주소(예: https://talk.home.ts.net). 초대 링크와 릴레이 기기의 연결 링크·QR 이 된다.
       # 비워 두면 코드·토큰만 보인다 — 컨테이너 안의 localhost 는 다른 기기에서 닿지 않으므로 기본값을 두지 않는다.
-      TALKLOFT_PUBLIC_URL: ${TALKLOFT_PUBLIC_URL:-}
+      # 옛 이름 TALKLOFT_PUBLIC_URL 만 있는 `.env` 도 그대로 된다.
+      PUBLIC_URL: ${PUBLIC_URL:-${TALKLOFT_PUBLIC_URL:-}}
       # 켜는 쪽: `sync,relay`(비우면 이것), `sync`, `relay`.
       TALKLOFT_ROLES: ${TALKLOFT_ROLES:-}
       # 관리자 콘솔(D-91)은 기본이 꺼짐이다(빈 값). `.env` 에 `0.0.0.0:8788` 을 넣으면 켜진다. 키는 따로 만든다:

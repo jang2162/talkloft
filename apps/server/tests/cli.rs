@@ -22,6 +22,10 @@ fn binary(data_dir: &Path) -> Command {
         "TALKLOFT_ROLES",
         "TALKLOFT_ADMIN_LISTEN",
         "TALKLOFT_ADMIN_PUBLIC_URL",
+        "PUBLIC_URL",
+        "HOST",
+        "PORT",
+        "MIGRATE_ON_START",
     ] {
         command.env_remove(name);
     }
@@ -346,6 +350,220 @@ fn migrate_names_leftover_temporary_folders() {
     assert!(target.join(".migrate-left").is_dir());
 }
 
+/// 옛 이름 `migrate --…` 과 새 이름이 같은 일을 한다.
+#[test]
+fn import_legacy_is_the_new_name_of_the_move() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("relay.yaml");
+    std::fs::write(&config, "llm: []\n").unwrap();
+    let moved = |name: &str| {
+        let target = root.path().join(name);
+        let args = [name, "--relay-config", config.to_str().unwrap()];
+        ok(&target, &args).replace(name, "")
+    };
+    assert_eq!(moved("import-legacy"), moved("migrate"));
+}
+
+/// 판 하나가 앞선 DB. 다음 서버가 열을 더한 것이다.
+fn next_version(data_dir: &Path) {
+    let conn = rusqlite::Connection::open(data_dir.join("server.db")).unwrap();
+    conn.execute_batch("ALTER TABLE account ADD COLUMN later TEXT")
+        .unwrap();
+    let next = talkloft_sync_server::db::SCHEMA_VERSION + 1;
+    conn.pragma_update(None, "user_version", next).unwrap();
+}
+
+#[test]
+fn migrate_creates_and_upgrades_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let status = || ok(dir.path(), &["migrate", "status"]);
+    assert!(status().contains("none yet"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    assert!(ok(dir.path(), &["migrate"]).contains("from version 0"));
+    assert!(ok(dir.path(), &["migrate"]).contains("nothing to do"));
+    assert!(status().contains("up to date"), "{}", status());
+
+    next_version(dir.path());
+    let before = std::fs::read(dir.path().join("server.db")).unwrap();
+    assert!(status().contains("newer than this server"), "{}", status());
+    let error = fails(dir.path(), &["migrate"]);
+    assert!(error.contains("newer"), "{error}");
+    assert_eq!(std::fs::read(dir.path().join("server.db")).unwrap(), before);
+    ok(dir.path(), &["account", "list"]);
+}
+
+#[test]
+fn migrate_refuses_an_old_data_folder_and_names_the_move() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("sync.db"), b"old").unwrap();
+    for args in [["migrate"].as_slice(), &["migrate", "status"]] {
+        let error = fails(dir.path(), args);
+        assert!(error.contains("import-legacy"), "{error}");
+    }
+    assert!(!dir.path().join("server.db").exists());
+}
+
+/// 판을 올리지 않기로 한 서버와 명령은 옛 판의 DB 를 건드리지 않고 할 일을 알린다.
+#[test]
+fn without_migrate_on_start_an_old_database_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let refused = |args: &[&str]| {
+        let mut command = binary(dir.path());
+        command.env("MIGRATE_ON_START", "false").args(args);
+        let output = command.output().unwrap();
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("talkloft-server migrate`"), "{error}");
+    };
+    refused(&["serve", "--listen", "127.0.0.1:0"]);
+    refused(&["account", "list"]);
+    assert!(!dir.path().join("server.db").exists());
+
+    ok(dir.path(), &["migrate"]);
+    let conn = rusqlite::Connection::open(dir.path().join("server.db")).unwrap();
+    conn.pragma_update(None, "user_version", 2).unwrap();
+    refused(&["serve", "--listen", "127.0.0.1:0"]);
+    let version: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+
+    conn.pragma_update(
+        None,
+        "user_version",
+        talkloft_sync_server::db::SCHEMA_VERSION,
+    )
+    .unwrap();
+    let off = [("MIGRATE_ON_START", "false")];
+    let server = Serve::start_with(dir.path(), None, &off);
+    server.wait_for("talkloft-server listening");
+}
+
+/// 앞 판으로 되돌린 서버. 새 판이 올린 DB 로도 뜨고 준비됐다고 답한다.
+#[test]
+fn serve_starts_on_a_newer_database() {
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["migrate"]);
+    next_version(dir.path());
+    let server = Serve::start(dir.path(), None);
+    server.wait_for("migrated by a newer server");
+    let line = server.wait_for("talkloft-server listening");
+    let port = port_of(&line);
+    assert!(answer(port, "/ready").starts_with("HTTP/1.1 200"));
+}
+
+fn port_of(line: &str) -> u16 {
+    let listen = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("listen="))
+        .unwrap();
+    listen.rsplit(':').next().unwrap().parse().unwrap()
+}
+
+fn answer(port: u16, path: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+/// 이미지는 `TALKLOFT_LISTEN` 을 스스로 넣는다. `PORT` 로 바꾼 서버를 `health` 가 같은 자리에서 찾아야 컨테이너가
+/// 죽은 것으로 보이지 않는다.
+#[test]
+fn health_looks_where_serve_listens() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    let envs = [
+        ("TALKLOFT_LISTEN", "127.0.0.1:1"),
+        ("HOST", "0.0.0.0"),
+        ("PORT", port.as_str()),
+    ];
+    let mut command = binary(dir.path());
+    let mut child = command
+        .envs(envs)
+        .arg("serve")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let healthy = loop {
+        let mut health = binary(dir.path());
+        let output = health.envs(envs).arg("health").output().unwrap();
+        if output.status.success() || Instant::now() > deadline {
+            break output;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(healthy.status.success(), "{healthy:?}");
+}
+
+#[test]
+fn config_check_shows_the_values_and_every_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = binary(dir.path())
+        .args(["config", "check"])
+        .env("PORT", "3000")
+        .env(
+            "TALKLOFT_PUBLIC_URL",
+            "https://me:SECRETCANARY@talk.example.com/x@y",
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    for expected in [
+        "listen: 127.0.0.1:3000\n",
+        "public address: https://****@talk.example.com/x@y\n",
+        "sync: on\nrelay: on\nadmin console: off\n",
+        "migrate on start: true\n",
+        "database: none yet",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    let note = String::from_utf8(output.stderr).unwrap();
+    assert!(note.contains("is now called PUBLIC_URL"), "{note}");
+    assert!(!format!("{text}{note}").contains("SECRETCANARY"));
+
+    support::write_relay_yaml(dir.path(), "stt: [");
+    let output = binary(dir.path())
+        .args(["config", "check"])
+        .env("PORT", "http")
+        .env("TALKLOFT_ROLES", "all")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    for name in ["PORT", "TALKLOFT_ROLES", "relay.yaml"] {
+        assert!(error.contains(name), "{name}: {error}");
+    }
+}
+
+/// 옛 이름만 쓰는 지금의 compose 도 그대로 돌고, 로그가 새 이름을 알린다.
+#[test]
+fn serve_announces_the_new_name_of_the_public_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = [("TALKLOFT_PUBLIC_URL", "https://talk.example.com")];
+    let server = Serve::start_with(dir.path(), None, &old);
+    let line = server.wait_for("is now called PUBLIC_URL");
+    assert!(!line.contains("talk.example.com"), "{line}");
+    server.wait_for("talkloft-server listening");
+}
+
 #[test]
 fn check_config_reads_the_file_in_the_data_folder() {
     let dir = tempfile::tempdir().unwrap();
@@ -377,7 +595,7 @@ fn check_config_reads_the_file_in_the_data_folder() {
 fn migrate_prints_the_counts_and_the_warnings() {
     let root = tempfile::tempdir().unwrap();
     let target = root.path().join("data");
-    let error = fails(&target, &["migrate"]);
+    let error = fails(&target, &["import-legacy"]);
     assert!(error.contains("--sync-data"), "{error}");
 
     let config = root.path().join("relay.yaml");

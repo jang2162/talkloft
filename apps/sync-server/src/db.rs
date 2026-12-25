@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
 use talkloft_sync_proto::{
     Accepted, DeviceInfo, Envelope, LINK_TOKEN_TTL_MS, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION,
@@ -22,6 +22,35 @@ const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0003_unified_server.sql")),
 ];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
+
+/// 이 서버가 아는 DB 판(`user_version`).
+pub const SCHEMA_VERSION: u32 = MIGRATION_SLICE.len() as u32;
+
+/// 이 서버가 읽고 쓰는 테이블과 열. 더 새 판의 DB 를 열 때 이것이 모두 남아 있는지 본다([`check_newer`]).
+/// 마이그레이션으로 열을 더하면 여기에도 더한다(시험이 견준다).
+const USED_COLUMNS: &[(&str, &str)] = &[
+    (
+        "account",
+        "id, created_at, last_seq, recovery_key, key_version, key_check, key_changed_at, name, relay_enabled",
+    ),
+    (
+        "device",
+        "account_id, id, name, token_hash, connected_at, last_seen_at, revoked_at, access",
+    ),
+    (
+        "invite",
+        "id, code_hash, note, created_at, expires_at, used_at, account_id, recover_account_id, account_name, relay_enabled",
+    ),
+    (
+        "link_token",
+        "token_hash, account_id, created_by, expires_at",
+    ),
+    (
+        "envelope",
+        "account_id, row_id, seq, collection, key_version, nonce, ciphertext",
+    ),
+    ("admin_key", "id, key_hash, created_at"),
+];
 
 /// `last_seen_at` 을 이보다 잦게 고쳐 쓰지 않는다. 요청마다 쓰기가 하나 더 생기지 않게 한다.
 const LAST_SEEN_GRANULARITY_MS: i64 = 60_000;
@@ -66,6 +95,18 @@ pub enum Error {
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Migration(#[from] rusqlite_migration::Error),
+    /// 판을 올리지 않고 열려 했는데 DB 가 옛 판이다(없는 DB 는 0판).
+    #[error(
+        "the database is at version {current} and this server needs version {}; run `talkloft-server migrate`",
+        SCHEMA_VERSION
+    )]
+    PendingMigrations { current: u32 },
+    /// 더 새 서버가 판을 올린 DB 다. 여는 것은 되지만 판을 올리지는 않는다.
+    #[error(
+        "the database is at version {current}, newer than this server's version {}; use the newer server to migrate it",
+        SCHEMA_VERSION
+    )]
+    NewerDatabase { current: u32 },
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("cannot create the data directory: {0}")]
@@ -168,6 +209,9 @@ pub struct DeviceRow {
 /// 연결 하나를 잠가 쓴다. 서버는 계정이 소수라 쓰기를 한 줄로 세워도 충분하고, 그래야 한 계정의 순번 매기기가
 /// 트랜잭션 하나 안에서 끝난다.
 pub struct Db {
+    /// [`readiness`](Self::readiness) 만 쓰는 읽기 연결. 큰 푸시가 `conn` 을 쥔 동안에도 답한다. `conn` 보다 먼저 닫혀야
+    /// 마지막 연결이 WAL 을 정리한다(칸 순서대로 버려진다).
+    probe: Mutex<Connection>,
     conn: Mutex<Connection>,
     /// `last_seen_at` 쓰기 실패를 마지막으로 경고한 때. 실패가 이어지면 요청마다 다시 쓰게 되므로 경고를 솎는다.
     seen_warned_at: AtomicI64,
@@ -181,6 +225,20 @@ impl Db {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_as(path, true)
+    }
+
+    /// 데이터 폴더의 DB 를 판을 올리지 않고 연다. 옛 판이거나 없으면 [`Error::PendingMigrations`] 이고 아무것도 만들지
+    /// 않는다.
+    pub fn open_migrated_in(data_dir: &Path) -> Result<Self> {
+        let path = data_dir.join(DB_FILE);
+        if !path.try_exists()? {
+            return Err(Error::PendingMigrations { current: 0 });
+        }
+        Self::open_as(&path, false)
+    }
+
+    fn open_as(path: &Path, migrate: bool) -> Result<Self> {
         // WAL 전환과 판 올리기는 `busy_timeout` 으로 겹침을 견디지 못한다. 전환은 기다리지 않고 「database is locked」
         // 를 내고, `to_latest` 는 판 번호를 트랜잭션 밖에서 읽어 둘이 같은 마이그레이션을 돈다. 돌려줄 때 푼다.
         let _opening = lock_for_opening(path, OPEN_WAIT)?;
@@ -188,8 +246,24 @@ impl Db {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        MIGRATIONS.to_latest(&mut conn)?;
+        let current = user_version(&conn)?;
+        if current > SCHEMA_VERSION {
+            check_newer(&conn)?;
+            tracing::warn!(
+                database = current,
+                server = SCHEMA_VERSION,
+                "the database was migrated by a newer server; using it as it is"
+            );
+        } else if migrate {
+            MIGRATIONS.to_latest(&mut conn)?;
+        } else if current < SCHEMA_VERSION {
+            return Err(Error::PendingMigrations { current });
+        }
+        let probe = Connection::open(path)?;
+        probe.pragma_update(None, "query_only", true)?;
+        probe.busy_timeout(Duration::from_secs(1))?;
         Ok(Self {
+            probe: Mutex::new(probe),
             conn: Mutex::new(conn),
             seen_warned_at: AtomicI64::new(0),
         })
@@ -197,6 +271,26 @@ impl Db {
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    // ---- 판 ----
+
+    /// 요청을 받을 수 있는가. 컨테이너의 `/ready` 가 되풀이해 묻는다.
+    pub fn readiness(&self) -> Readiness {
+        let conn = self.probe.lock().unwrap_or_else(|p| p.into_inner());
+        let read = || -> rusqlite::Result<u32> {
+            conn.query_row(
+                "SELECT count(*) FROM (SELECT 1 FROM account LIMIT 1)",
+                [],
+                |_| Ok(()),
+            )?;
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        };
+        let version = read();
+        Readiness {
+            database: version.is_ok(),
+            migrations: version.is_ok_and(|v| v >= SCHEMA_VERSION),
+        }
     }
 
     // ---- 초대 ----
@@ -947,6 +1041,62 @@ impl Db {
         }
         Ok(())
     }
+}
+
+/// [`Db::readiness`] 의 답.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Readiness {
+    /// DB 를 읽을 수 있다.
+    pub database: bool,
+    /// 남은 마이그레이션이 없다.
+    pub migrations: bool,
+}
+
+/// 데이터 폴더의 DB 를 이 서버의 판으로 올린다. 돌려주는 값은 올리기 전의 판(없었으면 0)이다. 더 새 판은 고치지 않고
+/// [`Error::NewerDatabase`] 다.
+pub fn migrate_in(data_dir: &Path) -> Result<u32> {
+    let before = version_in(data_dir)?.unwrap_or(0);
+    if before > SCHEMA_VERSION {
+        return Err(Error::NewerDatabase { current: before });
+    }
+    Db::open_in(data_dir)?;
+    Ok(before)
+}
+
+/// 데이터 폴더의 DB 판. DB 가 없으면 `None`. 판을 올리거나 파일을 만들지 않는다.
+pub fn version_in(data_dir: &Path) -> Result<Option<u32>> {
+    let path = data_dir.join(DB_FILE);
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.pragma_update(None, "query_only", true)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(Some(user_version(&conn)?))
+}
+
+fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+}
+
+/// 더 새 서버가 올린 DB 를 이 서버가 쓸 수 있는가. 스키마는 바로 앞 판의 서버가 그대로 돌게 더하기만 한다(D-99
+/// 「운영 약속」). 이 서버가 쓰는 테이블이나 열이 없으면(두 판 넘게 앞섰거나 다른 DB) 열지 않는다.
+fn check_newer(conn: &Connection) -> Result<()> {
+    for (table, columns) in USED_COLUMNS {
+        if conn
+            .prepare(&format!("SELECT {columns} FROM {table}"))
+            .is_err()
+        {
+            return Err(rusqlite_migration::Error::MigrationDefinition(
+                rusqlite_migration::MigrationDefinitionError::DatabaseTooFarAhead,
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// 다른 쪽이 DB 를 여는 동안 기다리는 시간.

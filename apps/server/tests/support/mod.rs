@@ -15,6 +15,7 @@ pub fn options(data_dir: &Path, roles: &str) -> ServerOptions {
         roles: roles.parse::<Roles>().unwrap(),
         public_url: None,
         admin: None,
+        migrate_on_start: true,
     }
 }
 

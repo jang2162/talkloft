@@ -799,6 +799,147 @@ fn a_broken_or_newer_database_is_refused_at_once() {
     }
 }
 
+/// 다음 판의 서버가 열과 테이블을 더한 DB. 지금 서버의 마이그레이션 수와 상관없이 하나 앞선다.
+fn migrate_as_the_next_server(path: &std::path::Path) {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE account ADD COLUMN later TEXT NOT NULL DEFAULT 'x';
+         CREATE TABLE later (id TEXT PRIMARY KEY) STRICT;",
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+}
+
+/// 이미지를 바로 앞 판으로 되돌려도 서버가 뜨고 쓴다. 판은 내리지 않는다.
+#[test]
+fn a_database_from_the_next_server_is_used_but_not_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (who, token) = {
+        let db = Db::open(&path).unwrap();
+        account(&db, "D1")
+    };
+    migrate_as_the_next_server(&path);
+
+    for db in [Db::open(&path), Db::open_migrated_in(dir.path())] {
+        let db = db.unwrap();
+        assert_eq!(db.authenticate(&token, T0).unwrap(), Some(who.clone()));
+        let base = db.pull(&who, 0, 10).unwrap().rows.first().map(|r| r.seq);
+        let pushed = db.push(&who, vec![row("r1", base, "QUFBQQ==")]).unwrap();
+        assert_eq!(pushed.accepted.len(), 1);
+        db.create_account("new", true, T0).unwrap();
+        let ready = db.readiness();
+        assert!(ready.database && ready.migrations, "{ready:?}");
+    }
+    let next = SCHEMA_VERSION + 1;
+    assert!(matches!(
+        migrate_in(dir.path()),
+        Err(Error::NewerDatabase { current }) if current == next
+    ));
+    assert_eq!(version_in(dir.path()).unwrap(), Some(next));
+}
+
+/// 이 서버가 쓰는 열이 사라진 새 DB 는 열지 않는다. 떠서 요청마다 실패하는 것보다 낫다.
+#[test]
+fn a_newer_database_without_a_used_column_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    drop(Db::open(&path).unwrap());
+    migrate_as_the_next_server(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE account DROP COLUMN key_check")
+        .unwrap();
+    let error = Db::open(&path).err().unwrap();
+    assert!(
+        format!("{error:?}").contains("DatabaseTooFarAhead"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn the_used_columns_are_the_whole_schema() {
+    let (db, _dir) = db();
+    let conn = db.conn();
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+        .unwrap();
+    let tables: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut listed: Vec<&str> = USED_COLUMNS.iter().map(|(table, _)| *table).collect();
+    listed.sort_unstable();
+    assert_eq!(tables, listed);
+    for (table, columns) in USED_COLUMNS {
+        let all = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let mut all = all.column_names();
+        let mut used: Vec<&str> = columns.split(", ").collect();
+        all.sort_unstable();
+        used.sort_unstable();
+        assert_eq!(all, used, "{table}");
+    }
+}
+
+#[test]
+fn an_old_database_is_left_alone_until_it_is_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let open = || Db::open_migrated_in(dir.path()).err();
+    assert!(matches!(
+        open(),
+        Some(Error::PendingMigrations { current: 0 })
+    ));
+    assert_eq!(version_in(dir.path()).unwrap(), None);
+    // 빈 `server.db` 를 남기면 옛 서버의 폴더를 알아보지 못한다.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let token = version_2(&path);
+    let error = open().unwrap();
+    assert!(matches!(error, Error::PendingMigrations { current: 2 }));
+    assert!(
+        error.to_string().contains("talkloft-server migrate"),
+        "{error}"
+    );
+    assert_eq!(version_in(dir.path()).unwrap(), Some(2));
+
+    assert_eq!(migrate_in(dir.path()).unwrap(), 2);
+    assert_eq!(migrate_in(dir.path()).unwrap(), SCHEMA_VERSION);
+    let db = Db::open_migrated_in(dir.path()).unwrap();
+    assert!(db.authenticate(&token, 6).unwrap().is_some());
+}
+
+#[test]
+fn readiness_does_not_wait_for_a_long_write() {
+    let (db, dir) = db();
+    let held = db.conn();
+    assert_eq!(
+        db.readiness(),
+        Readiness {
+            database: true,
+            migrations: true
+        }
+    );
+    drop(held);
+    // 도는 동안 옛 판의 파일로 바뀐 것처럼 판을 내린다.
+    let other = Connection::open(dir.path().join(DB_FILE)).unwrap();
+    other
+        .pragma_update(None, "user_version", SCHEMA_VERSION - 1)
+        .unwrap();
+    assert_eq!(
+        db.readiness(),
+        Readiness {
+            database: true,
+            migrations: false
+        }
+    );
+    other
+        .execute_batch("DROP TABLE admin_key; ALTER TABLE account RENAME TO gone")
+        .unwrap();
+    assert!(!db.readiness().database);
+}
+
 #[test]
 fn waiting_for_another_opener_gives_up_in_time() {
     let dir = tempfile::tempdir().unwrap();

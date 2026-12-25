@@ -124,8 +124,8 @@ test("링크를 못 만드는 까닭: 꺼진 역할, 없는 공개 주소", () =
   assert.equal(blockedReason({ ...overview, roles: { sync: false, relay: true } }, "sync"), errorText("role_off"));
   assert.equal(blockedReason({ ...overview, roles: { sync: false, relay: true } }, "relay"), null);
   for (const public_url of [null, "", "  "])
-    assert.match(blockedReason({ ...overview, public_url }, "relay") ?? "", /TALKLOFT_PUBLIC_URL/);
-  assert.match(errorText("no_public_url"), /TALKLOFT_PUBLIC_URL/);
+    assert.match(blockedReason({ ...overview, public_url }, "relay") ?? "", /PUBLIC_URL/);
+  assert.match(errorText("no_public_url"), /PUBLIC_URL/);
   // 개요를 아직 모르면 서버가 거른다.
   assert.equal(blockedReason(null, "sync"), null);
 });

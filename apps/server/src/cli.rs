@@ -2,7 +2,7 @@
 //! 관리자 키는 표준 출력에 만든 때 한 번만 찍고 로그에 남기지 않는다.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,17 +10,17 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use talkloft_relay::{RelayConfig, Upstreams};
-use talkloft_server::admin::check_public_url;
 use talkloft_server::migrate::{MigrateSources, migrate, unfinished};
 use talkloft_server::relay_store::RELAY_DIR;
 use talkloft_server::{
-    AdminOptions, DEFAULT_LISTEN, INVITE_DAYS, RelayStore, Roles, Server, ServerOptions,
-    bind_admin, invite_link, invite_ttl_ms, is_link_base, link_base, open_db, relay_link,
-    run_admin,
+    INVITE_DAYS, RelayStore, Server, ServerOptions, bind_admin, invite_link, invite_ttl_ms,
+    is_link_base, link_base, migrate_db, open_db, refuse_legacy_folder, relay_link, run_admin,
 };
 use talkloft_sync_proto::path;
-use talkloft_sync_server::db::{Access, NewInvite};
+use talkloft_sync_server::db::{Access, NewInvite, SCHEMA_VERSION, version_in};
 use talkloft_sync_server::{Db, now_ms};
+
+use crate::settings::{self, Flags, PROCESS, Settings};
 
 #[derive(Parser)]
 #[command(
@@ -45,27 +45,34 @@ pub struct Cli {
 enum Command {
     /// HTTP 로 듣는다. TLS 는 앞단(Tailscale, 리버스 프록시)이 맡는다. `SIGHUP` 이면 `relay.yaml` 을 다시 읽는다.
     Serve {
-        #[arg(long, env = "TALKLOFT_LISTEN", default_value = DEFAULT_LISTEN)]
-        listen: SocketAddr,
-        /// 기기가 이 서버에 닿는 주소.
-        #[arg(long, env = "TALKLOFT_PUBLIC_URL")]
+        /// 듣는 주소(기본 127.0.0.1:8787). 환경 변수 TALKLOFT_LISTEN, 또는 HOST 와 PORT.
+        #[arg(long)]
+        listen: Option<SocketAddr>,
+        /// 기기가 이 서버에 닿는 주소. 환경 변수 PUBLIC_URL.
+        #[arg(long)]
         public_url: Option<String>,
-        /// 켜는 쪽: `sync,relay`(기본), `sync`, `relay`.
-        #[arg(long, env = "TALKLOFT_ROLES")]
+        /// 켜는 쪽: `sync,relay`(기본), `sync`, `relay`. 환경 변수 TALKLOFT_ROLES.
+        #[arg(long)]
         roles: Option<String>,
-        /// 관리자 콘솔의 듣기 주소. 없으면 콘솔을 열지 않는다.
-        #[arg(long, env = "TALKLOFT_ADMIN_LISTEN")]
+        /// 관리자 콘솔의 듣기 주소. 없으면 콘솔을 열지 않는다. 환경 변수 TALKLOFT_ADMIN_LISTEN.
+        #[arg(long)]
         admin_listen: Option<String>,
-        /// 브라우저가 콘솔에 닿는 주소. `https` 이거나 루프백·Tailscale 의 `http`.
-        #[arg(long, env = "TALKLOFT_ADMIN_PUBLIC_URL")]
+        /// 브라우저가 콘솔에 닿는 주소. `https` 이거나 루프백·Tailscale 의 `http`. 환경 변수 TALKLOFT_ADMIN_PUBLIC_URL.
+        #[arg(long)]
         admin_public_url: Option<String>,
     },
     /// 서버가 응답하는지 본다(컨테이너 상태 확인). 0.0.0.0 은 127.0.0.1 로 묻는다.
     Health {
-        #[arg(long, env = "TALKLOFT_LISTEN", default_value = DEFAULT_LISTEN)]
-        listen: SocketAddr,
+        #[arg(long)]
+        listen: Option<SocketAddr>,
     },
-    /// `relay/relay.yaml` 을 읽고 검증만 한다(키 참조도 읽어 본다). 서버를 띄우지 않는다.
+    /// 설정을 본다. 서버를 띄우지 않는다.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// `config check` 의 옛 이름.
+    #[command(hide = true)]
     CheckConfig,
     /// 관리자 콘솔의 키.
     AdminKey {
@@ -87,18 +94,59 @@ enum Command {
         #[command(subcommand)]
         command: DeviceCommand,
     },
-    /// 옛 동기화 서버와 릴레이의 데이터를 빈 데이터 폴더로 옮긴다. 원본은 고치지 않는다.
+    /// 데이터 폴더의 DB 를 이 서버의 판으로 올린다. `serve` 가 스스로 하므로 MIGRATE_ON_START=false 일 때만 필요하다.
+    #[command(args_conflicts_with_subcommands = true)]
     Migrate {
-        /// 옛 동기화 서버의 데이터 폴더(`sync.db`).
-        #[arg(long, value_name = "DIR")]
-        sync_data: Option<PathBuf>,
-        /// 옛 릴레이의 데이터 폴더(`relay.db`).
-        #[arg(long, value_name = "DIR")]
-        relay_data: Option<PathBuf>,
-        /// 옛 릴레이의 `relay.yaml`.
-        #[arg(long, value_name = "FILE")]
-        relay_config: Option<PathBuf>,
+        /// `import-legacy` 의 옛 이름. 이 옵션이 하나라도 있으면 옛 서버의 데이터를 옮긴다.
+        #[command(flatten)]
+        legacy: LegacySources,
+        #[command(subcommand)]
+        command: Option<MigrateCommand>,
     },
+    /// 옛 동기화 서버와 릴레이의 데이터를 빈 데이터 폴더로 옮긴다. 원본은 고치지 않는다.
+    ImportLegacy {
+        #[command(flatten)]
+        legacy: LegacySources,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCommand {
+    /// 환경 변수와 `relay/relay.yaml` 을 검증하고(키 참조도 읽어 본다) 정해진 값을 보인다. 키 값은 보이지 않는다.
+    Check,
+}
+
+#[derive(Subcommand)]
+enum MigrateCommand {
+    /// DB 의 판과 남은 마이그레이션을 보인다. 아무것도 고치지 않는다.
+    Status,
+}
+
+#[derive(Args)]
+struct LegacySources {
+    /// 옛 동기화 서버의 데이터 폴더(`sync.db`).
+    #[arg(long, value_name = "DIR")]
+    sync_data: Option<PathBuf>,
+    /// 옛 릴레이의 데이터 폴더(`relay.db`).
+    #[arg(long, value_name = "DIR")]
+    relay_data: Option<PathBuf>,
+    /// 옛 릴레이의 `relay.yaml`.
+    #[arg(long, value_name = "FILE")]
+    relay_config: Option<PathBuf>,
+}
+
+impl LegacySources {
+    fn is_empty(&self) -> bool {
+        self.sync_data.is_none() && self.relay_data.is_none() && self.relay_config.is_none()
+    }
+
+    fn sources(self) -> MigrateSources {
+        MigrateSources {
+            sync_data: self.sync_data,
+            relay_data: self.relay_data,
+            relay_config: self.relay_config,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -109,14 +157,15 @@ enum AdminKeyCommand {
 
 #[derive(Args)]
 struct PublicUrl {
-    /// 기기가 이 서버에 닿는 주소(예: `https://talk.example.ts.net`). 링크의 앞부분이 된다.
-    #[arg(long, env = "TALKLOFT_PUBLIC_URL")]
+    /// 기기가 이 서버에 닿는 주소(예: `https://talk.example.ts.net`). 링크의 앞부분이 된다. 환경 변수 PUBLIC_URL.
+    #[arg(long)]
     public_url: Option<String>,
 }
 
 impl PublicUrl {
-    fn get(&self) -> Option<&str> {
-        link_base(self.public_url.as_deref())
+    fn get(self) -> Option<String> {
+        let url = settings::public_url(self.public_url, &PROCESS);
+        link_base(url.as_deref()).map(str::to_owned)
     }
 }
 
@@ -221,54 +270,63 @@ impl Cli {
                 admin_listen,
                 admin_public_url,
             } => {
-                // compose 는 정하지 않은 값을 빈 값으로 넘긴다.
-                let given = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
-                let roles = given(roles)
-                    .as_deref()
-                    .unwrap_or("sync,relay")
-                    .parse::<Roles>()
-                    .map_err(anyhow::Error::msg)
-                    .context("TALKLOFT_ROLES")?;
-                let admin = given(admin_listen)
-                    .map(|listen| admin_options(&listen, given(admin_public_url)))
-                    .transpose()?;
-                serve(
+                let flags = Flags {
                     listen,
+                    public_url,
+                    roles,
+                    admin_listen,
+                    admin_public_url,
+                };
+                let settings = Settings::resolve(flags, &PROCESS).map_err(wrong_settings)?;
+                serve(
+                    settings.listen,
                     ServerOptions {
                         data_dir: self.data_dir,
-                        roles,
-                        public_url: given(public_url),
-                        admin,
+                        roles: settings.roles,
+                        public_url: settings.public_url,
+                        admin: settings.admin,
+                        migrate_on_start: settings.migrate_on_start,
                     },
                 )
             }
-            Command::Health { listen } => health(listen),
-            Command::CheckConfig => check_config(&self.data_dir),
+            Command::Health { listen } => {
+                health(settings::listen(listen, &PROCESS).map_err(anyhow::Error::msg)?)
+            }
+            Command::Config {
+                command: ConfigCommand::Check,
+            }
+            | Command::CheckConfig => check_config(&self.data_dir),
             Command::AdminKey {
                 command: AdminKeyCommand::Create,
             } => {
-                let key = open_db(&self.data_dir)?.set_admin_key(now_ms())?;
+                let key = open(&self.data_dir)?.set_admin_key(now_ms())?;
                 println!("admin key: {key}");
                 println!("It is shown only now. Any earlier key no longer works.");
                 Ok(())
             }
-            Command::Invite { command } => invite(&open_db(&self.data_dir)?, command),
-            Command::Account { command } => account(&open_db(&self.data_dir)?, command),
-            Command::Device { command } => device(&open_db(&self.data_dir)?, command),
+            Command::Invite { command } => invite(&open(&self.data_dir)?, command),
+            Command::Account { command } => account(&open(&self.data_dir)?, command),
+            Command::Device { command } => device(&open(&self.data_dir)?, command),
             Command::Migrate {
-                sync_data,
-                relay_data,
-                relay_config,
-            } => move_old(
-                &self.data_dir,
-                &MigrateSources {
-                    sync_data,
-                    relay_data,
-                    relay_config,
-                },
-            ),
+                command: Some(MigrateCommand::Status),
+                ..
+            } => migrate_status(&self.data_dir),
+            Command::Migrate { legacy, .. } if legacy.is_empty() => upgrade(&self.data_dir),
+            Command::Migrate { legacy, .. } | Command::ImportLegacy { legacy } => {
+                move_old(&self.data_dir, &legacy.sources())
+            }
         }
     }
+}
+
+fn wrong_settings(problems: Vec<String>) -> anyhow::Error {
+    anyhow::anyhow!("wrong settings:\n  {}", problems.join("\n  "))
+}
+
+/// 관리 명령이 DB 를 연다. `serve` 처럼 `MIGRATE_ON_START` 를 따른다.
+fn open(data_dir: &Path) -> anyhow::Result<Db> {
+    let migrate = settings::migrate_on_start(&PROCESS).map_err(anyhow::Error::msg)?;
+    open_db(data_dir, migrate)
 }
 
 /// 명령의 경고(잠금 없이 연 DB, 잠금을 기다림)는 표준 오류로 낸다. 표준 출력은 키·링크를 파이프로 받는 쪽의 것이다.
@@ -280,16 +338,6 @@ fn show_warnings() {
         .init();
 }
 
-fn admin_options(listen: &str, public_url: Option<String>) -> anyhow::Result<AdminOptions> {
-    Ok(AdminOptions {
-        listen: listen.trim().parse().context("TALKLOFT_ADMIN_LISTEN")?,
-        public_url: public_url
-            .map(|url| check_public_url(url.trim()))
-            .transpose()
-            .context("TALKLOFT_ADMIN_PUBLIC_URL")?,
-    })
-}
-
 fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -297,6 +345,9 @@ fn serve(listen: SocketAddr, options: ServerOptions) -> anyhow::Result<()> {
         // 컨테이너 로그(파일·수집기)에 색 코드가 섞이지 않게 터미널일 때만 색을 쓴다.
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
+    if let Some(note) = settings::renamed(&PROCESS) {
+        tracing::warn!("{note}");
+    }
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async move {
         let server = Arc::new(Server::open(options)?);
@@ -385,10 +436,6 @@ fn health(listen: SocketAddr) -> anyhow::Result<()> {
     if addr.ip().is_unspecified() {
         addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
     }
-    let addr = addr
-        .to_socket_addrs()?
-        .next()
-        .context("no address to check")?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     write!(
@@ -409,7 +456,64 @@ fn health(listen: SocketAddr) -> anyhow::Result<()> {
     }
 }
 
+/// 환경 변수, 데이터 폴더, `relay.yaml` 을 모두 보고 틀린 것을 한 번에 낸다.
 fn check_config(data_dir: &Path) -> anyhow::Result<()> {
+    let mut problems = Vec::new();
+    println!("data folder: {}", data_dir.display());
+    match Settings::resolve(Flags::default(), &PROCESS) {
+        Ok(settings) => show_settings(&settings),
+        Err(wrong) => problems.extend(wrong),
+    }
+    if let Some(note) = settings::renamed(&PROCESS) {
+        eprintln!("note: {note}");
+    }
+    match refuse_legacy_folder(data_dir).and_then(|()| Ok(version_in(data_dir)?)) {
+        Ok(version) => println!("database: {}", describe_version(version)),
+        Err(e) => problems.push(format!("database: {e:#}")),
+    }
+    if let Err(e) = check_relay(data_dir) {
+        problems.push(format!("{e:#}"));
+    }
+    if !problems.is_empty() {
+        bail!("{}", problems.join("\n"));
+    }
+    println!("ok");
+    Ok(())
+}
+
+fn show_settings(settings: &Settings) {
+    let or_none = |url: Option<String>| url.unwrap_or_else(|| "not set".to_owned());
+    println!("listen: {}", settings.listen);
+    let public_url = settings.public_url.as_deref().map(without_login);
+    println!("public address: {}", or_none(public_url));
+    println!("sync: {}", on_off(settings.roles.sync));
+    println!("relay: {}", on_off(settings.roles.relay));
+    match &settings.admin {
+        None => println!("admin console: off"),
+        Some(admin) => {
+            println!("admin console: {}", admin.listen);
+            let url = admin.public_url.as_ref().map(ToString::to_string);
+            println!("admin public address: {}", or_none(url));
+        }
+    }
+    println!("migrate on start: {}", settings.migrate_on_start);
+}
+
+/// 주소에 적힌 사용자 이름과 비밀번호를 가린다.
+fn without_login(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            match rest[..host_end].rfind('@') {
+                Some(at) => format!("{scheme}://****{}", &rest[at..]),
+                None => url.to_owned(),
+            }
+        }
+        None => url.to_owned(),
+    }
+}
+
+fn check_relay(data_dir: &Path) -> anyhow::Result<()> {
     let config = RelayConfig::load(&data_dir.join(RELAY_DIR).join("relay.yaml"))?;
     let missing = config.missing_keys();
     if !missing.is_empty() {
@@ -425,7 +529,35 @@ fn check_config(data_dir: &Path) -> anyhow::Result<()> {
             row.role, row.id, row.host, row.destination
         );
     }
-    println!("ok");
+    Ok(())
+}
+
+fn describe_version(version: Option<u32>) -> String {
+    match version {
+        None => "none yet; it is created when the server starts or migrates".to_owned(),
+        Some(v) if v < SCHEMA_VERSION => {
+            format!("version {v}, {} to apply", SCHEMA_VERSION - v)
+        }
+        Some(v) if v > SCHEMA_VERSION => {
+            format!("version {v}, newer than this server's version {SCHEMA_VERSION}")
+        }
+        Some(v) => format!("version {v}, up to date"),
+    }
+}
+
+fn migrate_status(data_dir: &Path) -> anyhow::Result<()> {
+    refuse_legacy_folder(data_dir)?;
+    println!("database: {}", describe_version(version_in(data_dir)?));
+    Ok(())
+}
+
+fn upgrade(data_dir: &Path) -> anyhow::Result<()> {
+    let before = migrate_db(data_dir)?;
+    if before == SCHEMA_VERSION {
+        println!("nothing to do; the database is at version {SCHEMA_VERSION}");
+    } else {
+        println!("migrated the database from version {before} to {SCHEMA_VERSION}");
+    }
     Ok(())
 }
 
@@ -475,14 +607,15 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
                     (info, code, path::RECOVER_LINK_PREFIX)
                 }
             };
+            let url = url.get();
             println!("invite: {}", info.id);
             println!("expires: {}", time(info.expires_at));
-            match url.get() {
+            match &url {
                 Some(url) => println!("link: {}", invite_link(url, prefix, &code)),
                 None => {
                     println!("code: {code}");
                     eprintln!(
-                        "note: pass --public-url (or TALKLOFT_PUBLIC_URL) to print the full invite link: \
+                        "note: pass --public-url (or PUBLIC_URL) to print the full invite link: \
                          <server url>{prefix}<code>"
                     );
                 }
@@ -588,7 +721,8 @@ fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
         }
         DeviceCommand::Create { account, name, url } => {
             // 기기가 읽지 못할 주소면 기기를 만들기 전에 거절한다 — 만든 뒤에 실패하면 토큰을 볼 길이 없다.
-            if url.get().is_some_and(|url| !is_link_base(url)) {
+            let url = url.get();
+            if url.as_deref().is_some_and(|url| !is_link_base(url)) {
                 bail!("--public-url is not an http(s) address");
             }
             let (id, token) = db
@@ -596,7 +730,7 @@ fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
                 .with_context(|| format!("create a device in account {account}"))?;
             println!("device: {id}");
             println!("token: {token}");
-            match url.get() {
+            match &url {
                 Some(url) => {
                     let uri = relay_link(url, &token)
                         .context("--public-url is not an http(s) address")?;
@@ -607,7 +741,7 @@ fn device(db: &Db, command: DeviceCommand) -> anyhow::Result<()> {
                     print!("{}", talkloft_relay::qr::render(&uri)?);
                 }
                 None => println!(
-                    "no --public-url (TALKLOFT_PUBLIC_URL); the device takes the server address and this token separately"
+                    "no --public-url (PUBLIC_URL); the device takes the server address and this token separately"
                 ),
             }
             println!("The token is shown only now.");

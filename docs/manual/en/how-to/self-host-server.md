@@ -39,12 +39,12 @@ Run every command in this guide in `apps/server`.
 
    | Variable | Default | What it sets |
    | --- | --- | --- |
-   | `TALKLOFT_PUBLIC_URL` | empty | The address your devices use to reach the server, for example `https://talk.example.ts.net`. Use the final address, not one that redirects, because the app does not follow redirects. |
+   | `PUBLIC_URL` | empty | The address your devices use to reach the server, for example `https://talk.example.ts.net`. Use the final address, not one that redirects, because the app does not follow redirects. |
    | `TALKLOFT_BIND` | `127.0.0.1` | The address of this machine that port `8787` opens on. To reach it from other machines without a proxy, use the private network address. |
    | `TALKLOFT_ROLES` | `sync,relay` | `sync`, `relay`, or both. |
 
    > [!IMPORTANT]
-   > If `TALKLOFT_PUBLIC_URL` is empty, the server creates **no invite links, connection links, or QR codes**. The commands print only a code or a token, and the Mac app connects to the relay **only with a link**.
+   > If `PUBLIC_URL` is empty, the server creates **no invite links, connection links, or QR codes**. The commands print only a code or a token, and the Mac app connects to the relay **only with a link**.
 
 3. Start the server and check it:
 
@@ -54,6 +54,8 @@ Run every command in this guide in `apps/server`.
    ```
 
    The second command prints `ok`.
+
+   For a monitor or a load balancer, use `GET /health` (the server is running) and `GET /ready` (it can also use its database) on port `8787`.
 
 ## Turn on the admin console and log in
 
@@ -129,7 +131,7 @@ Edit `relay.yaml`, then copy it into the server, check it, and reload:
 
 ```bash
 docker compose cp relay.yaml server:/data/relay/relay.yaml
-docker compose exec server talkloft-server check-config
+docker compose exec server talkloft-server config check
 docker compose kill -s HUP server
 ```
 
@@ -186,7 +188,7 @@ Talkloft 0.2.0 and earlier do not have the button. Connect them to the relay [wi
 
 ## Give a device only the relay
 
-Use this for a device that does not sync, or for Talkloft 0.2.0 and earlier. It needs `TALKLOFT_PUBLIC_URL`.
+Use this for a device that does not sync, or for Talkloft 0.2.0 and earlier. It needs `PUBLIC_URL`.
 
 1. In the console, open **Accounts** and press **Add relay device** on an account, or **Create account** first. Or run:
 
@@ -218,7 +220,7 @@ Keep in mind:
 
 Sync keeps using the address you connected with, and the app cannot edit it. Keep that address working if you can. To change it, connect each Mac again:
 
-1. Set `TALKLOFT_PUBLIC_URL` to the new address and run `docker compose up -d`.
+1. Set `PUBLIC_URL` to the new address and run `docker compose up -d`.
 2. On one Mac, make sure you know the recovery passphrase. If you are not sure, set a new one under **Change recovery passphrase** on the **Sync** screen.
 3. On that Mac, press **Disconnect** on the **Sync** screen. A relay that uses the same device token is disconnected too.
 4. Create a [recovery invite](#if-you-lose-every-device) for the same account and use it on that Mac. If Talkloft asks how to combine the values, choose **Merge**.
@@ -229,7 +231,7 @@ A **new** invite would create a new, empty account, so use the recovery invite.
 
 If the old address is already dead **and** you do not know the passphrase, start over with a new account:
 
-1. Set `TALKLOFT_PUBLIC_URL` to the new address, run `docker compose up -d`, and [create a new invite](#invite-yourself-and-connect-your-mac).
+1. Set `PUBLIC_URL` to the new address, run `docker compose up -d`, and [create a new invite](#invite-yourself-and-connect-your-mac).
 2. On one Mac, press **Disconnect**, connect with the invite, and set a recovery passphrase.
 3. On each other Mac, press **Disconnect**, then [connect it with a link code](#connect-another-mac) and choose **Merge**.
 
@@ -275,7 +277,7 @@ The sync server (`sync-server`, port `8787`) and the model relay (`relay`, port 
 
    | 0.2.0 `.env` | Now |
    | --- | --- |
-   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `TALKLOFT_PUBLIC_URL` (one address; use the sync address, or the relay address if you ran only the relay) |
+   | `TALKLOFT_SYNC_PUBLIC_URL`, `TALKLOFT_RELAY_PUBLIC_URL` | `PUBLIC_URL` (one address; use the sync address, or the relay address if you ran only the relay) |
    | `TALKLOFT_SYNC_BIND`, `TALKLOFT_RELAY_BIND` | `TALKLOFT_BIND` |
    | `TALKLOFT_RELAY_CONFIG_FILE` | None. `relay.yaml` lives in the data volume. Mount your old file into the move command (step 3) and pass its path inside the container to `--relay-config`. |
 
@@ -295,7 +297,7 @@ The sync server (`sync-server`, port `8787`) and the model relay (`relay`, port 
      -v sync-server_sync-data:/old/sync:ro \
      -v sync-server_relay-data:/old/relay:ro \
      -v "$PWD/../sync-server/relay.yaml":/old/relay.yaml:ro \
-     server migrate --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
+     server import-legacy --sync-data /old/sync --relay-data /old/relay --relay-config /old/relay.yaml
    ```
 
    - If you set `TALKLOFT_RELAY_CONFIG_FILE`, mount that file instead.
@@ -345,7 +347,7 @@ The old relay commands are replaced: `token create` by `device create`, `token l
 ### If the move fails
 
 - **`the old server is still running`**: stop the old containers and run the command again.
-- **The command refuses because the new data folder is already in use**: if an earlier `migrate` succeeded, or any device has used this server, **do nothing**. The data is already there. Moving again from the old volumes would roll the server back: devices miss changes, and revoked devices return.
+- **The command refuses because the new data folder is already in use**: if an earlier `import-legacy` succeeded, or any device has used this server, **do nothing**. The data is already there. Moving again from the old volumes would roll the server back: devices miss changes, and revoked devices return.
 
   Only if you have never completed a move and no device has used this server (you started it before you moved), run `docker compose down`, then `docker volume rm server_data`, and move again. This also deletes API keys entered in the console, `relay.yaml`, the admin key, and invites. Check the name with `docker volume ls`; do not remove the `sync-server_` volumes.
 - **The server does not start, and `docker compose logs server` says `did not finish or is still running`**: an earlier move was interrupted. Do not empty the volume. Make sure no other move is running. Stop the server first: it keeps restarting, and once the leftover is gone it would create an empty `server.db`, so the move would be refused.
@@ -445,8 +447,9 @@ Run them with `docker compose exec server talkloft-server <command>`. `--help` l
 | `account list`, `account create`, `account rename`, `account relay <id> on\|off`, `account delete <id> --yes` | Manage accounts. |
 | `device list`, `device create`, `device move`, `device revoke` | Manage devices. |
 | `admin-key create` | Create the console key. |
-| `check-config` | Check `relay.yaml`. |
-| `migrate` | Move data from the two old servers. |
+| `config check` | Check the settings and `relay.yaml`, and show the values in use. |
+| `import-legacy` | Move data from the two old servers. |
+| `migrate`, `migrate status` | Upgrade the database, or show its version. The server upgrades it when it starts, so you need this only if you set `MIGRATE_ON_START=false`. |
 | `health` | Check that the server answers. |
 
 ## Next steps

@@ -162,7 +162,7 @@ test("계정: 꺼진 역할과 없는 공개 주소는 링크 단추를 막고 �
   const noUrl = render("ko", accountsView({ overview: { ...data, public_url: null } }));
   for (const label of ["초대 만들기", "복구 초대", "릴레이 기기 만들기"])
     assert.match(noUrl, new RegExp(`<button[^>]* disabled=""[^>]*><span[^>]*>${label}`));
-  assert.ok(noUrl.includes("TALKLOFT_PUBLIC_URL"));
+  assert.ok(noUrl.includes("PUBLIC_URL"));
   assert.doesNotMatch(noUrl, /<button[^>]* disabled=""[^>]*><span[^>]*>계정 만들기/);
 });
 

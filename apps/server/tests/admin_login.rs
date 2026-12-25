@@ -672,6 +672,10 @@ fn binary(data_dir: &Path) -> Command {
         "TALKLOFT_ROLES",
         "TALKLOFT_ADMIN_LISTEN",
         "TALKLOFT_ADMIN_PUBLIC_URL",
+        "PUBLIC_URL",
+        "HOST",
+        "PORT",
+        "MIGRATE_ON_START",
     ] {
         command.env_remove(name);
     }

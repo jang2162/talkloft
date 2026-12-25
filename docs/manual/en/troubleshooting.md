@@ -61,7 +61,7 @@ Find the symptom you see, then follow the fix. This page is for people whose dic
 
 ## The server shows no invite link or QR code
 
-**Cause:** `TALKLOFT_PUBLIC_URL` is not set on the server.
+**Cause:** `PUBLIC_URL` is not set on the server.
 
 **Fix:** Set it in `apps/server/.env` to the address your devices use, run `docker compose up -d`, and create the link again.
 

@@ -109,8 +109,8 @@ export const relay = {
     /** 「릴레이 주소 쓰기」가 이미 있는 주소를 덮기 전에 한 번 묻는다. */
     replace: (current: string, next: string) =>
       `주소(${current})와 키를 릴레이 게이트웨이(${next})와 릴레이 토큰으로 변경합니다. 이전 주소로 되돌릴 수 없습니다.`,
+    confirm: "릴레이 주소를 사용할까요?",
     yes: "변경",
-    no: "취소",
   },
   disconnect: {
     title: "연결 해제",

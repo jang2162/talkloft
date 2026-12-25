@@ -17,7 +17,7 @@ export const sync = {
   },
   recover: {
     title: "Recover with a recovery invite",
-    hint: "If you lost every device, ask your admin for this account's recovery invite, paste it here and enter the recovery passphrase you set when you first connected.",
+    hint: "Enter the recovery invite link from your admin and your recovery passphrase.",
     linkLabel: "Recovery invite link",
     linkPlaceholder: "https://…/recover/…",
     passphraseLabel: "Recovery passphrase",

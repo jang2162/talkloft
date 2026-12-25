@@ -7,7 +7,7 @@ import { common } from "../common.ts";
 export const relay = {
   title: "Relay",
   intro:
-    "Let a model relay you run handle each dictation in one go (integrated processing). If the relay can't be reached, this device redoes that utterance step by step, as it does now.",
+    "A relay you run handles each dictation from speech recognition to cleanup in one go. If it can\'t be reached, this device processes the dictation.",
   connect: {
     title: "Connect to a relay",
     hint: "Paste the connection link that the server operator created in the admin console or with `talkloft-server device create --account <account ID> --name <device name>` (a link is shown only if the server has a public address). The token stays only in the keychain.",
@@ -99,8 +99,8 @@ export const relay = {
     parts: { stt: "speech", llm: "cleanup" },
     replace: (current: string, next: string) =>
       `Replaces the current address (${current}) with the relay gateway (${next}) and its key with the relay token. The old address can't be restored.`,
+    confirm: "Use the relay address?",
     yes: "Replace",
-    no: "Keep it",
   },
   disconnect: {
     title: "Disconnect",

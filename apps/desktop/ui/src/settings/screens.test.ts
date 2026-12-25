@@ -110,13 +110,13 @@ test("기록 한 줄: 상태 칩·고침·기본 프로필 이름은 화면 언�
   const profiles = [{ id: "messenger", name: "메신저", name_is_default: true, color: null }];
   both(
     createElement(HistoryRow, { item, appName: "Slack", profiles, now: Date.now() }),
-    ["클립보드에만 복사됨", "수정됨", "프로필 메신저", "복사"],
-    ["Left on the clipboard", "Corrected", "Profile Messenger", "Copy"],
+    ["클립보드에만 복사됨", "수정됨", "메신저", "복사"],
+    ["Left on the clipboard", "Corrected", "Messenger", "Copy"],
     ["안녕하세요"],
   );
   // 사용자가 이름을 고쳤으면 화면 언어와 무관하게 저장된 이름이다.
   const renamed = [{ id: "messenger", name: "팀 메신저", name_is_default: false, color: null }];
-  assert.ok(text("en", createElement(HistoryRow, { item, appName: "Slack", profiles: renamed, now: Date.now() })).includes("Profile 팀 메신저"));
+  assert.ok(text("en", createElement(HistoryRow, { item, appName: "Slack", profiles: renamed, now: Date.now() })).includes("팀 메신저"));
 });
 
 test("설정 도우미: 단계 이름·첫 화면 언어 고르기·권한 단계", () => {

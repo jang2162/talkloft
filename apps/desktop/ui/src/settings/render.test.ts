@@ -14,7 +14,8 @@ const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
 const { HotkeyGroups, HotkeyRow, MediaGroup } = await import("./Preferences.tsx");
 const { KeycapRow } = await import("./HotkeyRecorder.tsx");
-const { ConfirmStep, Toast } = await import("./ui.tsx");
+const { Ask } = await import("./uikit.tsx");
+const { uiLabels } = await import("../i18n/uiLabels.ts");
 const { reloadToast } = await import("./frame.ts");
 const { Disclosure, GatewayButton, Integrated, RelayScreen } = await import("./Relay.tsx");
 const { DisconnectBlocked, DisconnectConfirm, RelayOfferChoice, SharedRelayNote, SyncScreen } = await import("./Sync.tsx");
@@ -33,6 +34,13 @@ function render(lang: "ko" | "en", element: unknown): string {
   }
 }
 
+/** 고르는 칸(`role="radio"`)에서 고른 것의 이름. 하나가 아니면 실패한다. */
+function picked(html: string): string {
+  const names = [...html.matchAll(/role="radio" aria-checked="true"[^>]*><span[^>]*>([^<]*)</g)].map((m) => m[1]);
+  assert.equal(names.length, 1, html);
+  return names[0];
+}
+
 const notReady = { ready: false, todos: [{ item: { kind: "accessibility_missing" }, step: "permissions" }] };
 
 test("내비: 한국어와 영어로 묶음 이름·준비 상태·녹음 단축키를 그린다", () => {
@@ -48,7 +56,7 @@ test("내비: 한국어와 영어로 묶음 이름·준비 상태·녹음 단축
 
 test("내비 머리의 로고는 장식이다: 옆 글자가 앱 이름이라 두 번 읽지 않는다", () => {
   const html = render("ko", createElement(Sidebar, { section: "home", readiness: null, attention: null, recordKeys: null }));
-  assert.match(html, /<p class="brand"><img class="brand-mark" src="\/favicon\.svg" alt=""\/>talkloft<\/p>/);
+  assert.match(html, /<span class="brand"><img class="brand-mark" src="\/favicon\.svg" alt=""\/>talkloft<\/span>/);
 });
 
 test("홈의 화면 언어 칸: 시스템·한국어·English, 언어 이름은 그 언어로 쓴다", () => {
@@ -57,7 +65,7 @@ test("홈의 화면 언어 칸: 시스템·한국어·English, 언어 이름은 
   for (const text of ["화면 언어", "시스템 언어", "한국어", "English"]) assert.ok(ko.includes(text), text);
   const en = render("en", group);
   for (const text of ["App language", "System", "한국어", "English"]) assert.ok(en.includes(text), text);
-  assert.match(en, /aria-checked="true" tabindex="0">English</, "고른 값");
+  assert.equal(picked(en), "English", "고른 값");
 });
 
 test("녹음 중 미디어: 세 방식 가운데 저장된 값이 골라져 있고, 볼륨 낮추기는 통화 소리도 작아진다고 알린다", () => {
@@ -66,9 +74,9 @@ test("녹음 중 미디어: 세 방식 가운데 저장된 값이 골라져 있�
     createElement(MediaGroup, { media: { value, origin }, store: async () => null, results } as never);
   const ko = render("ko", row("lower_volume", "stored"));
   for (const text of ["녹음 중 미디어", "그대로 두기", "일시 정지", "통화 소리도 작아집니다"]) assert.ok(ko.includes(text), text);
-  assert.match(ko, /aria-checked="true" tabindex="0">볼륨 낮추기</);
+  assert.equal(picked(ko), "볼륨 낮추기");
   const en = render("en", row("pause", "stored"));
-  assert.match(en, /aria-checked="true" tabindex="0">Pause</);
+  assert.equal(picked(en), "Pause");
   assert.ok(en.includes("Anything already paused stays paused"));
   assert.doesNotMatch(en, /\p{Script=Hangul}/u);
   // 되돌리기 아이콘은 저장한 값이 있을 때만 있다.
@@ -87,7 +95,7 @@ const hotkeyRow = (field: Record<string, unknown>, note: (...args: unknown[]) =>
 
 test("단축키 줄: 키가 있으면 제거 단추가 있고, 녹음 단축키와 키가 없는 줄에는 없다", () => {
   const ko = render("ko", hotkeyRow({ action: "finish_recording", keys: "enter" }));
-  assert.match(ko, /<button type="button" class="icon-button" aria-label="녹음 완료 단축키 제거"/);
+  assert.match(ko, /<button[^>]* aria-label="녹음 완료 단축키 제거"/);
   const en = render("en", hotkeyRow({ action: "preview_once", keys: "tab" }));
   assert.ok(en.includes('aria-label="Remove the shortcut for Preview this one"'), en);
   assert.doesNotMatch(en, /\p{Script=Hangul}/u);
@@ -122,7 +130,7 @@ test("단축키 탭: 미리보기 패널의 셋은 따로 묶고, 바꾸기·제
   };
   const results = { saved: () => null, note: () => null, set: () => {} };
   const groups = createElement(HotkeyGroups, { view, results, store: async () => null } as never);
-  const [common, panel] = render("ko", groups).split("<h2>미리보기 패널");
+  const [common, panel] = render("ko", groups).split(/<h2[^>]*>미리보기 패널/);
   assert.ok(common.includes("선택 텍스트 수정") && !common.includes("전체 내용 수정"));
   for (const text of ["전체 내용 수정", "선택영역 수정", "다시 녹음", "미리보기 패널에서만"]) assert.ok(panel.includes(text), text);
   assert.ok(panel.includes("마지막 결과 다시 붙여넣기와 같은 키라서 지금은 작동하지 않습니다"));
@@ -196,11 +204,12 @@ test("창 밖 변경 토스트를 두 언어로", () => {
     setLang(lang);
     const value = reloadToast({ applied: true, messages: [], source: "outside" });
     setLang("ko");
-    return render(lang, createElement(Toast, { toast: value, onClose: () => undefined }));
+    return value?.text ?? "";
   };
   assert.ok(toast("ko").includes("변경된 설정을 적용했습니다."));
   assert.ok(toast("en").includes("Applied the changed settings."));
-  assert.ok(toast("en").includes('aria-label="Dismiss"'));
+  // 닫기 버튼의 이름은 부품의 글이다. 영어를 빠뜨리면 한국어로 나온다.
+  assert.equal(uiLabels("en")?.close, "Close");
 });
 
 // D-74 작업 E: 데스크톱 받아쓰기가 통합 처리를 쓴다(음성 트랙 작업, 2026-12-01). 「아직 단계별」 경고는 걷었고 전송 표시는
@@ -231,10 +240,10 @@ test("릴레이 화면: 경고 없이 통합 처리 카드와 현재형 전송 �
   ]);
   const ko = render("ko", parts);
   assert.ok(ko.includes("선택 텍스트 수정은 항상 이 기기에서 단계별로 처리합니다."));
-  assert.ok(ko.includes("<p>음성, 사전과 말투·지시문이 릴레이(relay.home.ts.net)로 전송됩니다.</p>"), ko);
+  assert.ok(ko.includes(">음성, 사전과 말투·지시문이 릴레이(relay.home.ts.net)로 전송됩니다.</p>"), ko);
   assert.doesNotMatch(ko, /아직 단계별|통합 처리를 쓰는|통합 처리를 쓰면/u);
   const en = render("en", parts);
-  assert.ok(en.includes("<p>Your spoken audio, the dictionary and style and instructions are sent to the relay (relay.home.ts.net).</p>"), en);
+  assert.ok(en.includes(">Your spoken audio, the dictionary and style and instructions are sent to the relay (relay.home.ts.net).</p>"), en);
   assert.doesNotMatch(en, /still processes step by step|nothing goes to the relay|With integrated processing,|devices that use/u);
   assert.doesNotMatch(en, /\p{Script=Hangul}/u);
 });
@@ -331,9 +340,12 @@ test("동기화: 「복구 암호문구 없이 바꾸기」의 경고가 체크 
   ] as const;
   for (const [lang, warning] of cases) {
     const html = render(lang, syncScreen({}));
-    const id = html.match(/<input type="checkbox" aria-describedby="([^"]+)"/)?.[1];
-    assert.ok(id, `${lang}: 체크 칸에 aria-describedby 가 있다`);
-    assert.ok(html.includes(`<p class="hint" id="${id}">${warning}</p>`), `${lang}: 그 id 의 힌트가 경고다`);
+    // 스위치도 `type="checkbox"` 라 `role="switch"` 인 것은 뺀다.
+    const box = [...html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0]).filter((tag) => !tag.includes('role="switch"'));
+    assert.equal(box.length, 1, `${lang}: 체크 칸은 하나다`);
+    const ids = box[0].match(/aria-describedby="([^"]+)"/)?.[1].split(" ");
+    assert.ok(ids, `${lang}: 체크 칸에 aria-describedby 가 있다`);
+    assert.ok(ids.some((id) => html.includes(`id="${id}">${warning}</p>`)), `${lang}: 그 id 의 힌트가 경고다`);
   }
 });
 
@@ -343,7 +355,7 @@ test("동기화: 복구 초대의 암호문구 오류가 「동기화 키 되찾
     syncScreen({ view: { ...syncView, key_version: null, needs_key: true }, notice: { tone: "error", text: "복구 암호문구가 맞지 않아요" } }),
   );
   assert.ok(html.includes("동기화 키 복구"));
-  assert.match(html, /role="alert">복구 암호문구가 맞지 않아요</);
+  assert.match(html, /role="alert"(?:(?!role=)[\s\S])*복구 암호문구가 맞지 않아요</);
 });
 
 test("동기화: 연결을 끊은 뒤 「서버에 연결」 화면에 결과가 남는다", () => {
@@ -372,13 +384,19 @@ test("릴레이: 처음 연결한 뒤 연결 뒤 화면에 결과가 남는다",
   assert.ok(html.includes("연결했습니다. ‘연결 확인’으로 응답을 확인하세요."));
 });
 
-// 결함 14: 되돌릴 수 없는 동작의 확인 단계(`ConfirmStep`).
-test("확인 단계: 묻는 문장에 이름이 붙은 alertdialog, 빨간 동작 단추 다음에 「취소」", () => {
-  const step = createElement(ConfirmStep, { message: "릴레이 연결을 해제할까요?", confirm: "연결 해제", onConfirm: noop, onCancel: noop });
-  const ko = render("ko", step);
-  assert.match(ko, /role="alertdialog" aria-labelledby="([^"]+)-message"><span id="\1-message">릴레이 연결을 해제할까요\?<\/span>/);
-  assert.match(ko, /<button type="button" class="danger">연결 해제<\/button><button type="button" class="secondary">취소<\/button>/);
-  assert.ok(render("en", step).includes(">Cancel</button>"));
+// 결함 14: 되돌릴 수 없는 동작의 확인 창(`Ask`). 창은 서버에서 그려지지 않아 넘기는 값을 본다.
+test("확인 창: 묻는 말은 제목, 나머지는 설명이고 빨간 버튼과 「취소」가 있다", () => {
+  const ask = (message: string) => Ask({ isOpen: true, message, confirm: "연결 해제", onConfirm: noop, onClose: noop }).props as Record<string, unknown>;
+  const ko = ask("릴레이 연결을 해제할까요? 다시 연결해야 합니다.");
+  assert.equal(ko.title, "릴레이 연결을 해제할까요?");
+  assert.equal(ko.description, "다시 연결해야 합니다.");
+  assert.equal(ko.tone, "danger");
+  assert.equal(ko.confirmLabel, "연결 해제");
+  assert.equal(ko.cancelLabel, "취소");
+  assert.equal(ask("해제할까요?").description, undefined);
+  setLang("en");
+  assert.equal(ask("Disconnect?").cancelLabel, "Cancel");
+  setLang("ko");
 });
 
 // 위 시험은 `notice` 를 그리는 자리만 본다. 아래는 각 흐름이 `notice` 를 올리는 연결을 본다. `SyncScreen`·`RelayScreen` 은 훅이
@@ -493,7 +511,7 @@ test("릴레이 연결: 처음 연결 결과는 화면 알림으로, 다시 연�
 test("API 키 「지우기」: 바로 지우지 않고 확인 단계를 여는 단추다(aria-haspopup)", () => {
   const apiKey = { name: "anthropic", source: "keychain", providers: ["Anthropic"], state: { kind: "present" } };
   const html = render("ko", createElement(KeyRow, { apiKey, gate: commandGate(), onChanged: noop }));
-  assert.match(html, /<button type="button" class="secondary" aria-haspopup="dialog">삭제<\/button>/);
+  assert.match(html, /<button[^>]* aria-haspopup="dialog"[^>]*><span[^>]*>삭제<\/span><\/button>/);
 });
 
 const offerView = {
@@ -509,7 +527,7 @@ test("연결 흐름: 제안이 있을 때만 「이 서버의 릴레이도 쓰�
   const ko = render("ko", choice(offerView, true));
   assert.ok(ko.includes("이 서버의 릴레이도 사용"));
   assert.ok(ko.includes("릴레이(home.ts.net)로 전송됩니다"), ko);
-  assert.match(ko, /<input type="checkbox" checked=""/);
+  assert.match(ko, /<input[^>]*type="checkbox"[^>]* checked=""/);
   assert.match(ko, /통합 처리를 선택한 것은 연결하면 바로/);
   assert.doesNotMatch(render("ko", choice({ ...offerView, preselected: false }, false)), /checked=""/);
   for (const offer of [{ status: "none", code: "no_relay" }, { ...offerView, already_used: true }]) {
@@ -542,9 +560,11 @@ test("릴레이: 동기화에 연결했고 그 릴레이를 안 쓸 때만 「�
 
 test("동기화 끊기 확인: 함께 끊기는 릴레이를 읽기 전에는 「끊기」만 잠근다", () => {
   const confirm = (shared: { relays: string[]; keyless_providers: string[] } | null, error: string | null) =>
-    render("ko", createElement(DisconnectConfirm, { shared, error, busy: false, onConfirm: noop, onCancel: noop }));
-  assert.match(confirm(null, null), /class="danger" disabled="">연결 해제<\/button><button type="button" class="secondary">/);
-  for (const html of [confirm({ relays: [], keyless_providers: [] }, null), confirm(null, "오류")]) {
-    assert.match(html, /class="danger">연결 해제<\/button>/);
+    DisconnectConfirm({ shared, error, busy: false, onConfirm: noop, onCancel: noop }).props as Record<string, unknown>;
+  assert.equal(confirm(null, null).waiting, true);
+  assert.equal(confirm(null, null).busy, false, "취소는 눌린다");
+  for (const props of [confirm({ relays: [], keyless_providers: [] }, null), confirm(null, "오류")]) {
+    assert.equal(props.waiting, false);
+    assert.equal(props.confirm, "연결 해제");
   }
 });

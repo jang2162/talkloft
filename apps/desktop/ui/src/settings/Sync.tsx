@@ -1,3 +1,4 @@
+import { Alert, Button, Checkbox, Code, Radio, RadioGroup, Stack, Text } from "@develma/ui";
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   commands,
@@ -14,15 +15,7 @@ import { commandErrorText } from "../format";
 import { formatDateTime, t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { DisclosureBody } from "./Relay";
-import {
-  leaveScopes,
-  offerStatusLine,
-  offerVisible,
-  relayWanted,
-  settleDisconnect,
-  sharedRelayLine,
-} from "./relayLogic";
-import { ErrorState, Header, Loading } from "./shared";
+import { leaveScopes, offerStatusLine, offerVisible, relayWanted, settleDisconnect, sharedRelayLine } from "./relayLogic";
 import {
   type ConnectOrigin,
   connectInputOk,
@@ -40,7 +33,20 @@ import {
   statusSummary,
   stepAfterScopes,
 } from "./syncLogic";
-import { ConfirmButton, ConfirmStep, Group, type Notice, NoticeLine, Row, StatusDot, Switch } from "./ui";
+import {
+  Ask,
+  Check,
+  ConfirmButton,
+  ErrorState,
+  Group,
+  Header,
+  LabeledInput,
+  Loading,
+  type Notice,
+  NoticeLine,
+  Row,
+  Switch,
+} from "./uikit";
 
 /**
  * 「동기화」(D-71 「데스크톱에서 보이는 것」). 연결 전에는 「서버에 연결」 카드와 「복구 초대로 되찾기」(D-79), 붙은 뒤 연결
@@ -198,7 +204,9 @@ export function SyncScreen({
           onRecoverySaved={() => onNotice(null)}
         />
       )}
-      <p className="hint">{text.notBackup}</p>
+      <Text as="p" size="sm" color="muted" className="kit-foot-note">
+        {text.notBackup}
+      </Text>
     </section>
   );
 }
@@ -221,26 +229,24 @@ function ConnectCard({ onConnected }: { onConnected: (view: SyncView, origin: Co
     });
   };
   return (
-    <Group title={text.title} hint={text.hint}>
+    <Group bare title={text.title} hint={text.hint}>
       <form
-        className="inline-form"
+        className="kit-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <input
-          type="text"
+        <LabeledInput
           autoComplete="off"
-          spellCheck={false}
-          aria-label={text.label}
+          label={text.label}
           placeholder={text.placeholder}
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button type="submit" disabled={busy || !connectInputOk(input)}>
+        <Button type="submit" disabled={busy || !connectInputOk(input)}>
           {busy ? text.connecting : text.submit}
-        </button>
+        </Button>
       </form>
       {error && <ErrorState message={error} />}
     </Group>
@@ -283,34 +289,31 @@ function RecoverCard({
     });
   };
   return (
-    <Group title={text.title} hint={text.hint}>
+    <Group bare title={text.title} hint={text.hint}>
       <form
-        className="inline-form"
+        className="kit-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <input
-          type="text"
+        <LabeledInput
           autoComplete="off"
-          spellCheck={false}
-          aria-label={text.linkLabel}
+          label={text.linkLabel}
           placeholder={text.linkPlaceholder}
           value={link}
           onChange={(e) => setLink(e.target.value)}
         />
-        <input
+        <LabeledInput
           type="password"
           autoComplete="current-password"
-          spellCheck={false}
-          aria-label={text.passphraseLabel}
+          label={text.passphraseLabel}
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
         />
-        <button type="submit" disabled={busy || !recoveryLinkOk(link) || !passphraseOk(passphrase)}>
+        <Button type="submit" disabled={busy || !recoveryLinkOk(link) || !passphraseOk(passphrase)}>
           {busy ? text.working : text.submit}
-        </button>
+        </Button>
       </form>
       {error && <ErrorState message={error} />}
     </Group>
@@ -341,25 +344,24 @@ function UnlockCard({
     });
   };
   return (
-    <Group title={text.title} hint={trouble === "changed" ? text.hintChanged : text.hintMissing}>
+    <Group bare title={text.title} hint={trouble === "changed" ? text.hintChanged : text.hintMissing}>
       <form
-        className="inline-form"
+        className="kit-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <input
+        <LabeledInput
           type="password"
           autoComplete="current-password"
-          spellCheck={false}
-          aria-label={t().sync.recover.passphraseLabel}
+          label={t().sync.recover.passphraseLabel}
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
         />
-        <button type="submit" disabled={busy || !passphraseOk(passphrase)}>
+        <Button type="submit" disabled={busy || !passphraseOk(passphrase)}>
           {busy ? text.working : text.submit}
-        </button>
+        </Button>
       </form>
       {error && <ErrorState message={error} />}
     </Group>
@@ -410,20 +412,25 @@ function ConnectFlow({
       <>
         <ScopeList view={view} onView={onView} title={text.scopes} />
         <RelayOfferChoice offer={offer} checked={relayWanted(offer, choice)} onChange={setChoice} />
-        <div className="actions">
-          <button type="button" disabled={busy} onClick={next}>
+        <div className="kit-form kit-actions">
+          <Button disabled={busy} onClick={next}>
             {busy ? t().relay.syncRelay.using : text.next}
-          </button>
+          </Button>
         </div>
       </>
     );
   }
   if (step === "recovery") {
-    return (
-      <RecoveryForm title={text.recovery} hint={text.recoveryHint} onDone={(notice) => onStep("first", notice)} skippable />
-    );
+    return <RecoveryForm title={text.recovery} hint={text.recoveryHint} onDone={(notice) => onStep("first", notice)} skippable />;
   }
-  return <FirstSync onDone={(data) => { onView(data); onStep(null); }} />;
+  return (
+    <FirstSync
+      onDone={(data) => {
+        onView(data);
+        onStep(null);
+      }}
+    />
+  );
 }
 
 /** 연결 흐름의 「이 서버의 릴레이도 쓰기」와 전송 표시. 제안이 없으면 묻는 중이나 실패의 한 줄만 보인다. */
@@ -439,19 +446,17 @@ export function RelayOfferChoice({
   if (!offerVisible(offer)) {
     const line = offerStatusLine(offer);
     return line ? (
-      <p className="hint" role="status">
+      <p className="kit-hint" role="status">
         {line}
       </p>
     ) : null;
   }
   const text = t().relay.syncRelay;
   return (
-    <Group title={text.title}>
-      <label className="check">
-        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span>{text.choose}</span>
-      </label>
-      <p className="hint">{t().relay.integrated.profilesBeforeConnect}</p>
+    <Group bare title={text.title}>
+      <Check checked={checked} onChange={onChange} hint={t().relay.integrated.profilesBeforeConnect}>
+        {text.choose}
+      </Check>
       <DisclosureBody disclosure={offer.disclosure} />
     </Group>
   );
@@ -480,33 +485,28 @@ function FirstSync({ onDone }: { onDone: (view: SyncView) => void }) {
   const data = preview.data;
   const empty = data.server_rows === 0;
   return (
-    <Group title={text.first} hint={empty ? text.firstEmpty : text.firstHint}>
+    <Group bare title={text.first} hint={empty ? text.firstEmpty : text.firstHint}>
       {!empty && (
-        <fieldset className="sync-choices">
+        <RadioGroup aria-label={text.first} value={mode} onChange={(next) => setMode(next === "replace" ? "replace" : "merge")}>
           {(["merge", "replace"] as const).map((choice) => (
-            <label key={choice} className="check">
-              <input type="radio" name="first-sync" checked={mode === choice} onChange={() => setMode(choice)} />
-              <span>
-                {choice === "merge" ? text.merge : text.replace}
-                <ul className="hint">
-                  <li>{choice === "merge" ? text.mergeHint : text.replaceHint}</li>
-                  {(choice === "merge" ? data.merge : data.replace).map((scope) => (
-                    <li key={scope.scope}>{firstSyncLine(scope)}</li>
-                  ))}
-                  {choice === "replace" && <li>{text.replaceKeepsLanguage}</li>}
-                </ul>
-                {choice === "merge" && data.language_hide_at_risk && (
-                  <p className="callout tone-warn">{text.languageHideAtRisk}</p>
-                )}
-              </span>
-            </label>
+            <div key={choice}>
+              <Radio value={choice}>{choice === "merge" ? text.merge : text.replace}</Radio>
+              <ul className="kit-hint kit-bullets">
+                <li>{choice === "merge" ? text.mergeHint : text.replaceHint}</li>
+                {(choice === "merge" ? data.merge : data.replace).map((scope) => (
+                  <li key={scope.scope}>{firstSyncLine(scope)}</li>
+                ))}
+                {choice === "replace" && <li>{text.replaceKeepsLanguage}</li>}
+              </ul>
+              {choice === "merge" && data.language_hide_at_risk && <Alert color="warn">{text.languageHideAtRisk}</Alert>}
+            </div>
           ))}
-        </fieldset>
+        </RadioGroup>
       )}
-      <div className="actions">
-        <button type="button" disabled={busy} onClick={start}>
+      <div className="kit-form kit-actions">
+        <Button disabled={busy} onClick={start}>
           {text.start}
-        </button>
+        </Button>
       </div>
       {error && <ErrorState message={error} />}
     </Group>
@@ -535,22 +535,26 @@ function ScopeList({
     });
   };
   return (
-    <Group title={title} hint={hint}>
-      {view.scopes.map((scope) => {
-        return (
-          <Row
-            key={scope.scope}
-            label={scopeName(scope.scope)}
-            hint={text.scopeHints[scope.scope]}
-            note={scopeNote(scope)}
-          >
-            <Switch checked={scope.enabled} onChange={(next) => toggle(scope.scope, next)} label={scopeName(scope.scope)} />
-          </Row>
-        );
-      })}
-      <p className="hint">{text.notSynced}</p>
-      {error && <ErrorState message={error} />}
-    </Group>
+    <>
+      <Group title={title} hint={hint}>
+        {view.scopes.map((scope) => {
+          return (
+            <Row key={scope.scope} label={scopeName(scope.scope)} hint={text.scopeHints[scope.scope]} note={scopeNote(scope)}>
+              <Switch
+                hideLabel
+                checked={scope.enabled}
+                onChange={(next) => toggle(scope.scope, next)}
+                label={scopeName(scope.scope)}
+              />
+            </Row>
+          );
+        })}
+      </Group>
+      <Stack gap="sm" className="kit-after">
+        <p className="kit-hint">{text.notSynced}</p>
+        {error && <ErrorState message={error} />}
+      </Stack>
+    </>
   );
 }
 
@@ -605,51 +609,44 @@ function RecoveryForm({
     else setConfirming(true);
   };
   return (
-    <Group title={title} hint={hint}>
+    <Group bare title={title} hint={hint}>
       <form
-        className="inline-form"
+        className="kit-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <input
+        <LabeledInput
           ref={input}
           type="password"
           autoComplete="new-password"
-          spellCheck={false}
-          aria-label={text.recoveryLabel}
+          label={text.recoveryLabel}
           disabled={confirming}
           value={value}
           onChange={(e) => setValue(e.target.value)}
         />
         {!confirming && (
-          <button type="submit" disabled={busy || !ok}>
+          <Button type="submit" disabled={busy || !ok}>
             {text.recoverySave}
-          </button>
+          </Button>
         )}
         {skippable && (
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => finish({ tone: "warn", text: text.recoverySkipped })}
-          >
+          <Button color="neutral" disabled={busy} onClick={() => finish({ tone: "warn", text: text.recoverySkipped })}>
             {text.recoverySkip}
-          </button>
+          </Button>
         )}
       </form>
-      {confirming && (
-        <ConfirmStep
-          message={t().sync.recovery.confirm}
-          confirm={t().sync.recovery.yes}
-          busy={busy}
-          returnFocus={input}
-          onConfirm={save}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
-      {value && !ok && <p className="hint">{text.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>}
+      <Ask
+        isOpen={confirming}
+        message={t().sync.recovery.confirm}
+        confirm={t().sync.recovery.yes}
+        busy={busy}
+        returnFocus={input}
+        onConfirm={save}
+        onClose={() => setConfirming(false)}
+      />
+      {value && !ok && <p className="kit-hint">{text.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>}
       <NoticeLine notice={done} />
       {error && <ErrorState message={error} />}
     </Group>
@@ -694,31 +691,27 @@ function Connected({
       {trouble && <UnlockCard trouble={trouble} onUnlocked={onUnlocked} />}
       <Group title={text.status.title}>
         <Row label={text.status.server}>
-          <code>{view.connection?.server_url}</code>
+          <Code>{view.connection?.server_url}</Code>
         </Row>
-        <Row label={text.status.lastSynced}>
-          <StatusDot tone={summary.tone} /> {summary.lastSynced}
-        </Row>
-        <Row label={text.status.pending}>{summary.pending}</Row>
+        <Row label={text.status.lastSynced}>{summary.lastSynced}</Row>
+        {summary.pending > 0 && <Row label={text.status.pending}>{summary.pending}</Row>}
         {summary.held > 0 && <Row label={text.status.held}>{summary.held}</Row>}
-        {overwritten && <p className="callout tone-info">{overwritten}</p>}
-        {view.rotating && <p className="callout tone-warn">{text.rotate.rotating}</p>}
-        {view.last_error && (
-          <p className="callout tone-error" role="alert">
-            {text.lastError(commandErrorText({ kind: "sync", problem: view.last_error.problem }))}
-          </p>
-        )}
-        <div className="actions">
-          <button type="button" disabled={busy || view.running} onClick={syncNow}>
-            {busy || view.running ? text.status.running : text.status.syncNow}
-          </button>
-        </div>
-        {message && (
-          <p className={`callout tone-${message.tone}`} role="status">
-            {message.text}
-          </p>
-        )}
       </Group>
+      <Stack gap="sm" className="kit-after">
+        {overwritten && <Alert color="info">{overwritten}</Alert>}
+        {view.rotating && <Alert color="warn">{text.rotate.rotating}</Alert>}
+        {view.last_error && (
+          <Alert color="danger" live="assertive">
+            {text.lastError(commandErrorText({ kind: "sync", problem: view.last_error.problem }))}
+          </Alert>
+        )}
+        <div className="kit-form kit-actions">
+          <Button disabled={busy || view.running} onClick={syncNow}>
+            {busy || view.running ? text.status.running : text.status.syncNow}
+          </Button>
+        </div>
+        {message && <NoticeLine notice={message} />}
+      </Stack>
       <ScopeList view={view} onView={onView} title={text.steps.scopes} />
       <Devices />
       <LinkDevice />
@@ -746,45 +739,52 @@ function Devices() {
     });
   };
   return (
-    <Group title={text.title} hint={text.revokeHint}>
-      {devices === null ? (
-        <div className="actions">
-          <button type="button" className="secondary" onClick={read}>
-            {text.load}
-          </button>
-        </div>
-      ) : devices.state === "loading" ? (
-        <Loading />
-      ) : devices.state === "error" ? (
-        <ErrorState message={devices.message} onRetry={read} />
-      ) : devices.data.devices.length === 0 ? (
-        <p className="hint">{text.empty}</p>
-      ) : (
-        devices.data.devices.map((device) => (
-          <Row
-            key={device.device_id}
-            label={device.this_device ? `${device.name} (${text.thisDevice})` : device.name}
-            hint={device.last_seen_at == null ? undefined : text.lastSeen(formatDateTime(device.last_seen_at, { dateStyle: "medium", timeStyle: "short" }))}
-          >
-            {!device.this_device && (
-              <ConfirmButton
-                label={text.revoke}
-                message={text.revokeConfirm(device.name)}
-                confirm={text.revoke}
-                onConfirm={() => revoke(device.device_id)}
-              />
-            )}
-          </Row>
-        ))
-      )}
-      <p className="hint">{text.relayNote}</p>
-      {devices?.state === "ready" && devices.data.revoked_since_key_change > 0 && (
-        <p className="callout tone-warn" role="status">
-          {text.rotateAdvice(devices.data.revoked_since_key_change)}
-        </p>
-      )}
-      {error && <ErrorState message={error} />}
-    </Group>
+    <>
+      <Group title={text.title} hint={text.revokeHint} bare={devices?.state !== "ready"}>
+        {devices === null ? (
+          <div className="kit-form kit-actions">
+            <Button color="neutral" onClick={read}>
+              {text.load}
+            </Button>
+          </div>
+        ) : devices.state === "loading" ? (
+          <Loading />
+        ) : devices.state === "error" ? (
+          <ErrorState message={devices.message} onRetry={read} />
+        ) : devices.data.devices.length === 0 ? (
+          <p className="kit-hint">{text.empty}</p>
+        ) : (
+          devices.data.devices.map((device) => (
+            <Row
+              key={device.device_id}
+              label={device.this_device ? `${device.name} (${text.thisDevice})` : device.name}
+              hint={
+                device.last_seen_at == null
+                  ? undefined
+                  : text.lastSeen(formatDateTime(device.last_seen_at, { dateStyle: "medium", timeStyle: "short" }))
+              }
+            >
+              {!device.this_device && (
+                <ConfirmButton
+                  size="sm"
+                  label={text.revoke}
+                  message={text.revokeConfirm(device.name)}
+                  confirm={text.revoke}
+                  onConfirm={() => revoke(device.device_id)}
+                />
+              )}
+            </Row>
+          ))
+        )}
+      </Group>
+      <Stack gap="sm" className="kit-after">
+        <p className="kit-hint">{text.relayNote}</p>
+        {devices?.state === "ready" && devices.data.revoked_since_key_change > 0 && (
+          <Alert color="warn">{text.rotateAdvice(devices.data.revoked_since_key_change)}</Alert>
+        )}
+        {error && <ErrorState message={error} />}
+      </Stack>
+    </>
   );
 }
 
@@ -825,64 +825,53 @@ function RotateKey({ onView }: { onView: (view: SyncView) => void }) {
     });
   };
   return (
-    <Group title={text.title} hint={text.hint}>
-      <p className="callout tone-warn">{text.warn}</p>
+    <Group bare title={text.title} hint={text.hint}>
+      <Alert color="warn">{text.warn}</Alert>
       <form
-        className="inline-form"
+        className="kit-form"
         onSubmit={(e) => {
           e.preventDefault();
           // 칸의 Enter 도 단추와 같은 검사를 거친다. 이 폼에는 제출 단추가 없어 Enter 가 늘 여기로 온다.
           if (ready) setConfirming(true);
         }}
       >
-        <input
+        <LabeledInput
           type="password"
           autoComplete="new-password"
-          spellCheck={false}
-          aria-label={text.passphraseLabel}
+          label={text.passphraseLabel}
           disabled={noRecovery || confirming}
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
         />
       </form>
-      <p className="hint">{text.passphraseHint}</p>
+      <p className="kit-hint">{text.passphraseHint}</p>
       {!noRecovery && passphrase && !passphraseOk(passphrase) && (
-        <p className="hint">{t().sync.steps.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>
+        <p className="kit-hint">{t().sync.steps.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>
       )}
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={noRecovery}
-          disabled={confirming}
-          aria-describedby={noRecoveryHint}
-          onChange={(e) => setNoRecovery(e.target.checked)}
-        />
-        <span>{text.noRecovery}</span>
-      </label>
-      <p className="hint" id={noRecoveryHint}>
+      <Checkbox isSelected={noRecovery} isDisabled={confirming} aria-describedby={noRecoveryHint} onChange={setNoRecovery}>
+        {text.noRecovery}
+      </Checkbox>
+      <p className="kit-hint" id={noRecoveryHint}>
         {text.noRecoveryHint}
       </p>
-      {confirming ? (
-        <ConfirmStep
-          message={text.confirm}
-          confirm={busy ? text.working : text.yes}
-          cancel={text.no}
-          busy={busy}
-          returnFocus={button}
-          onConfirm={rotate}
-          onCancel={() => setConfirming(false)}
-        />
-      ) : (
-        <div className="actions">
-          <button ref={button} type="button" className="secondary" disabled={!ready} onClick={() => setConfirming(true)}>
-            {text.button}
-          </button>
-        </div>
-      )}
+      <Ask
+        isOpen={confirming}
+        message={text.confirm}
+        confirm={busy ? text.working : text.yes}
+        busy={busy}
+        returnFocus={button}
+        onConfirm={rotate}
+        onClose={() => setConfirming(false)}
+      />
+      <div className="kit-form kit-actions">
+        <Button ref={button} color="neutral" disabled={!ready} onClick={() => setConfirming(true)}>
+          {text.button}
+        </Button>
+      </div>
       {done?.map((line) => (
-        <p key={line} className="callout tone-ok" role="status">
+        <Alert key={line} color="success" live="polite">
           {line}
-        </p>
+        </Alert>
       ))}
       {error && <ErrorState message={error} />}
     </Group>
@@ -907,7 +896,7 @@ function LinkDevice() {
     });
   };
   return (
-    <Group title={text.title} hint={text.hint}>
+    <Group bare title={text.title} hint={text.hint}>
       {code && (
         <div className="link-code">
           <svg
@@ -920,20 +909,19 @@ function LinkDevice() {
             <rect x={-4} y={-4} width={code.size + 8} height={code.size + 8} fill="#fff" />
             <path d={code.path} fill="#000" />
           </svg>
-          <code className="link-text">{code.text}</code>
-          <p className="hint">
+          <Code className="link-text">{code.text}</Code>
+          <p className="kit-hint">
             {code.expires_at != null && text.expires(formatDateTime(code.expires_at, { timeStyle: "short" }))}
           </p>
         </div>
       )}
-      <div className="actions">
-        <button type="button" disabled={busy} onClick={create}>
+      <div className="kit-form kit-actions">
+        <Button disabled={busy} onClick={create}>
           {text.create}
-        </button>
+        </Button>
         {code && (
-          <button
-            type="button"
-            className="secondary"
+          <Button
+            color="neutral"
             onClick={() =>
               void commands.syncCopyLinkCode(code.text).then((r) => {
                 if (r.status === "ok") setCopied(true);
@@ -942,7 +930,7 @@ function LinkDevice() {
             }
           >
             {copied ? text.copied : text.copy}
-          </button>
+          </Button>
         )}
       </div>
       {error && <ErrorState message={error} />}
@@ -1006,29 +994,37 @@ function Disconnect({
     });
   };
   return (
-    <Group title={text.title} hint={text.hint}>
+    <Group bare title={text.title} hint={text.hint}>
       {blocked !== null ? (
-        <DisconnectBlocked reason={blocked.text} keys={blocked.keys} busy={busy} onForce={() => disconnect(true)} onCancel={() => setBlocked(null)} />
-      ) : confirming ? (
-        <DisconnectConfirm
-          shared={shared}
-          error={sharedError}
+        <DisconnectBlocked
+          reason={blocked.text}
+          keys={blocked.keys}
           busy={busy}
-          returnFocus={button}
-          onConfirm={() => disconnect(false)}
-          onCancel={() => setConfirming(false)}
+          onForce={() => disconnect(true)}
+          onCancel={() => setBlocked(null)}
         />
       ) : (
-        <div className="actions">
-          <button ref={button} type="button" className="secondary" onClick={ask}>
-            {text.button}
-          </button>
-        </div>
+        <>
+          <DisconnectConfirm
+            isOpen={confirming}
+            shared={shared}
+            error={sharedError}
+            busy={busy}
+            returnFocus={button}
+            onConfirm={() => disconnect(false)}
+            onCancel={() => setConfirming(false)}
+          />
+          <div className="kit-form kit-actions">
+            <Button ref={button} color="danger" onClick={ask}>
+              {text.button}
+            </Button>
+          </div>
+        </>
       )}
       {done && (
-        <p className="callout tone-ok" role="status">
+        <Alert color="success" live="polite">
           {done}
-        </p>
+        </Alert>
       )}
       {error && <ErrorState message={error} />}
     </Group>
@@ -1037,6 +1033,7 @@ function Disconnect({
 
 /** 끊기 확인. 함께 끊기는 릴레이의 목록이나 그 오류가 올 때까지 「끊기」를 잠근다. */
 export function DisconnectConfirm({
+  isOpen = true,
   shared,
   error,
   busy,
@@ -1044,6 +1041,7 @@ export function DisconnectConfirm({
   onConfirm,
   onCancel,
 }: {
+  isOpen?: boolean;
   shared: SharedRelaysView | null;
   error: string | null;
   busy: boolean;
@@ -1053,26 +1051,26 @@ export function DisconnectConfirm({
 }) {
   const text = t().sync.disconnect;
   return (
-    <>
+    <Ask
+      isOpen={isOpen}
+      message={text.confirm}
+      confirm={text.yes}
+
+      busy={busy}
+      waiting={shared === null && error === null}
+      returnFocus={returnFocus}
+      onConfirm={onConfirm}
+      onClose={onCancel}
+    >
       <SharedRelayNote shared={shared} error={error} />
-      <ConfirmStep
-        message={text.confirm}
-        confirm={text.yes}
-        cancel={text.no}
-        busy={busy}
-        waiting={shared === null && error === null}
-        returnFocus={returnFocus}
-        onConfirm={onConfirm}
-        onCancel={onCancel}
-      />
-    </>
+    </Ask>
   );
 }
 
 /** 끊기 확인 앞의 「함께 끊기는 릴레이」. */
 export function SharedRelayNote({ shared, error }: { shared: SharedRelaysView | null; error: string | null }) {
   const line = error ? t().sync.disconnect.sharedUnknown(error) : shared && sharedRelayLine(shared);
-  return line ? <p className="callout tone-warn">{line}</p> : null;
+  return line ? <Alert color="warn">{line}</Alert> : null;
 }
 
 /** 릴레이를 끊지 못해 동기화를 두었다. */
@@ -1093,18 +1091,18 @@ export function DisconnectBlocked({
   const text = t().sync.disconnect;
   return (
     <>
-      <p className="callout tone-error" role="alert">
+      <Alert color="danger" live="assertive">
         {text.blocked(reason)}
-      </p>
-      {keys && <p className="callout tone-warn">{keys}</p>}
-      <p className="hint">{text.blockedHint}</p>
-      <div className="actions">
-        <button type="button" className="danger" disabled={busy} onClick={onForce}>
+      </Alert>
+      {keys && <Alert color="warn">{keys}</Alert>}
+      <p className="kit-hint">{text.blockedHint}</p>
+      <div className="kit-form kit-actions">
+        <Button color="danger" disabled={busy} onClick={onForce}>
           {text.force}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+        </Button>
+        <Button color="neutral" disabled={busy} onClick={onCancel}>
           {text.no}
-        </button>
+        </Button>
       </div>
     </>
   );

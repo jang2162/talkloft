@@ -1,3 +1,4 @@
+import { Button, TextInput } from "@develma/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   commands,
@@ -24,9 +25,25 @@ import {
   relayConnectedLines,
   showSyncRelayButton,
 } from "./relayLogic";
-import { ErrorState, Header, Loading } from "./shared";
 import { type SaveResult, SaveNote } from "./useScreen";
-import { ConfirmStep, Group, type Notice, NoticeLine, Row, StatusDot, Switch } from "./ui";
+import {
+  Actions,
+  Ask,
+  Callout,
+  Codes,
+  ErrorState,
+  Group,
+  Header,
+  Hint,
+  Loading,
+  type Notice,
+  NoticeLine,
+  Row,
+  Rows,
+  StatusDot,
+  Switch,
+  ToneText,
+} from "./uikit";
 
 /**
  * 「릴레이」(D-74 「기기 쪽 설정과 화면」). 연결 전에는 「릴레이에 연결」 카드(연결 링크 붙여넣기), 연결 뒤에는 연결 상태와
@@ -217,15 +234,15 @@ function ConnectCard({
     });
   };
   return (
-    <Group title={title} hint={hint}>
+    <Group bare title={title} hint={<Codes text={hint} />}>
       <form
-        className="inline-form"
+        className="kit-form"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <input
+        <TextInput
           type="password"
           autoComplete="off"
           spellCheck={false}
@@ -234,21 +251,17 @@ function ConnectCard({
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button type="submit" disabled={busy || !connectInputOk(input)}>
+        <Button type="submit" disabled={busy || !connectInputOk(input)}>
           {busy ? text.connecting : text.submit}
-        </button>
+        </Button>
       </form>
-      {note && <p className="hint">{note}</p>}
+      {note && <Hint>{note}</Hint>}
       {done && (
-        <p className="callout tone-ok" role="status">
+        <Callout tone="ok" live>
           {done}
-        </p>
+        </Callout>
       )}
-      {error && (
-        <div className="callout tone-error" role="alert">
-          <pre>{error.join("\n")}</pre>
-        </div>
-      )}
+      {error && <Callout tone="error" live details={error} />}
     </Group>
   );
 }
@@ -281,23 +294,27 @@ function Status({
   };
   const line = check ? checkLine(check, synced) : null;
   return (
-    <Group title={text.title}>
-      <Row label={text.address} hint={relay.base_url}>
-        <button type="button" className="secondary" disabled={busy} onClick={run}>
-          {busy ? text.checking : text.check}
-        </button>
-      </Row>
+    <Group bare title={text.title}>
+      <Rows>
+        <Row label={text.address} hint={relay.base_url}>
+          <Button color="neutral" disabled={busy} onClick={run}>
+            {busy ? text.checking : text.check}
+          </Button>
+        </Row>
+      </Rows>
       {line && (
-        <p className={`tone-text tone-${line.tone}`} role="status">
-          <StatusDot tone={line.tone} /> {line.text}
-        </p>
+        <ToneText tone={line.tone} live>
+          <span className="kit-meta">
+            <StatusDot tone={line.tone} /> {line.text}
+          </span>
+        </ToneText>
       )}
       {line?.warning && (
-        <p className="callout tone-warn" role="status">
+        <Callout tone="warn" live>
           {line.warning}
-        </p>
+        </Callout>
       )}
-      {!relay.in_use && <p className="callout tone-warn">{text.notInUse}</p>}
+      {!relay.in_use && <Callout tone="warn">{text.notInUse}</Callout>}
       {error && <ErrorState message={error} />}
     </Group>
   );
@@ -316,12 +333,14 @@ export function Integrated({ view, onView }: { view: RelayScreenView; onView: (v
   };
   const profiles = integratedProfilesLine(view);
   return (
-    <Group title={text.title} hint={text.hint}>
-      <Row label={text.label}>
-        <Switch checked={view.integrated} onChange={toggle} label={text.label} />
-      </Row>
+    <Group bare title={text.title} hint={text.hint}>
+      <Rows>
+        <Row label={text.label}>
+          <Switch hideLabel checked={view.integrated} onChange={toggle} label={text.label} />
+        </Row>
+      </Rows>
       <SaveNote result={result} />
-      {profiles && <p className="callout tone-warn">{profiles}</p>}
+      {profiles && <Callout tone="warn">{profiles}</Callout>}
     </Group>
   );
 }
@@ -331,7 +350,7 @@ export function Disclosure({ view, check }: { view: RelayScreenView; check: Rela
   const disclosure = check?.status === "ok" && check.disclosure ? check.disclosure : view.disclosure;
   if (!disclosure) return null;
   return (
-    <Group title={t().relay.disclosure.title}>
+    <Group bare title={t().relay.disclosure.title}>
       <DisclosureBody disclosure={disclosure} />
     </Group>
   );
@@ -343,15 +362,21 @@ export function DisclosureBody({ disclosure }: { disclosure: PipelineDisclosureV
   return (
     <>
       {disclosureLines(disclosure).map((line) => (
-        <p key={line}>{line}</p>
+        <p key={line} className="kit-line">
+          {line}
+        </p>
       ))}
-      {disclosure.upstreams?.map((u) => (
-        <Row key={`${u.role}-${u.id}`} label={`${text.roles[u.role]} · ${u.id}`} hint={u.host}>
-          <span className="tone-text">
-            <StatusDot tone={u.status === "up" ? "ok" : u.status === "down" ? "error" : "info"} /> {text.statuses[u.status]}
-          </span>
-        </Row>
-      ))}
+      {!!disclosure.upstreams?.length && (
+        <Rows>
+          {disclosure.upstreams.map((u) => (
+            <Row key={`${u.role}-${u.id}`} label={`${text.roles[u.role]} · ${u.id}`} hint={u.host}>
+              <span className="kit-meta">
+                <StatusDot tone={u.status === "up" ? "ok" : u.status === "down" ? "error" : "info"} /> {text.statuses[u.status]}
+              </span>
+            </Row>
+          ))}
+        </Rows>
+      )}
     </>
   );
 }
@@ -403,30 +428,30 @@ function SyncRelayCard({
     });
   };
   return (
-    <Group title={text.title} hint={text.hint}>
+    <Group bare title={text.title} hint={text.hint}>
       {offer?.status === "offer" && !offer.already_used ? (
         <>
           <DisclosureBody disclosure={offer.disclosure} />
-          <div className="actions">
-            <button type="button" disabled={busy !== null} onClick={use}>
+          <Actions>
+            <Button disabled={busy !== null} onClick={use}>
               {busy === "using" ? text.using : text.use}
-            </button>
-            <button type="button" className="secondary" disabled={busy !== null} onClick={() => setOffer(null)}>
+            </Button>
+            <Button color="neutral" disabled={busy !== null} onClick={() => setOffer(null)}>
               {text.cancel}
-            </button>
-          </div>
+            </Button>
+          </Actions>
         </>
       ) : (
-        <div className="actions">
-          <button type="button" disabled={busy !== null} onClick={ask}>
+        <Actions>
+          <Button disabled={busy !== null} onClick={ask}>
             {busy === "asking" ? text.asking : text.ask}
-          </button>
-        </div>
+          </Button>
+        </Actions>
       )}
       {offer && (offer.status === "none" || offer.already_used) && (
-        <p className="callout tone-warn" role="status">
+        <Callout tone="warn" live>
           {offer.status === "none" ? offerNoneText(offer.code) : text.alreadyUsed}
-        </p>
+        </Callout>
       )}
       {error && <ErrorState message={error} />}
     </Group>
@@ -460,30 +485,27 @@ function Disconnect({
   };
   const gateway = gatewayUsersLine(view.gateway_users);
   return (
-    <Group title={text.title} hint={text.hint}>
+    <Group bare title={text.title} hint={text.hint}>
       {disconnectNotes(view, shared).map((note) => (
-        <p className="hint" key={note}>
-          {note}
-        </p>
+        <Hint key={note}>
+          <Codes text={note} />
+        </Hint>
       ))}
-      {gateway && <p className="callout tone-warn">{gateway}</p>}
-      {confirming ? (
-        <ConfirmStep
-          message={text.confirm}
-          confirm={text.yes}
-          cancel={text.no}
-          busy={busy}
-          returnFocus={button}
-          onConfirm={disconnect}
-          onCancel={() => setConfirming(false)}
-        />
-      ) : (
-        <div className="actions">
-          <button ref={button} type="button" className="secondary" onClick={() => setConfirming(true)}>
-            {text.button}
-          </button>
-        </div>
-      )}
+      {gateway && <Callout tone="warn">{gateway}</Callout>}
+      <Actions>
+        <Button ref={button} color="danger" aria-haspopup="dialog" onClick={() => setConfirming(true)}>
+          {text.button}
+        </Button>
+      </Actions>
+      <Ask
+        isOpen={confirming}
+        message={text.confirm}
+        confirm={text.yes}
+        busy={busy}
+        returnFocus={button}
+        onConfirm={disconnect}
+        onClose={() => setConfirming(false)}
+      />
       {error && <ErrorState message={error} />}
     </Group>
   );
@@ -491,35 +513,43 @@ function Disconnect({
 
 /**
  * 「릴레이 주소 쓰기」 단추(음성 인식 「내 서버」·정리 자체 서버 칸). 이미 다른 주소가 있으면 무엇을 덮는지 보이고 한 번 더
- * 묻는다(`gatewayReplaceText`) — 앞 주소는 되돌릴 길이 없다. 쓰기는 `write` 가 한다(셸의 한 쓰기).
+ * 묻는다(`gatewayReplaceText`). 앞 주소는 되돌릴 길이 없다. 쓰기는 `write` 가 한다(셸의 한 쓰기).
  */
-export function GatewayButton({ label, current, gateway, write }: { label: string; current: string | null | undefined; gateway: string; write: () => void }) {
+export function GatewayButton({
+  label,
+  current,
+  gateway,
+  write,
+}: {
+  label: string;
+  current: string | null | undefined;
+  gateway: string;
+  write: () => void;
+}) {
   const text = t().relay.gateway;
   const [confirming, setConfirming] = useState(false);
   const replace = gatewayReplaceText(current, gateway);
-  if (confirming && replace) {
-    return (
-      <span className="actions">
-        <span>{replace}</span>
-        <button
-          type="button"
-          className="danger"
-          onClick={() => {
+  return (
+    <>
+      <Button
+        color="neutral"
+        aria-haspopup={replace ? "dialog" : undefined}
+        onClick={() => (replace ? setConfirming(true) : write())}
+      >
+        {label}
+      </Button>
+      {replace && (
+        <Ask
+          isOpen={confirming}
+          message={`${text.confirm} ${replace}`}
+          confirm={text.yes}
+          onConfirm={() => {
             setConfirming(false);
             write();
           }}
-        >
-          {text.yes}
-        </button>
-        <button type="button" className="secondary" onClick={() => setConfirming(false)}>
-          {text.no}
-        </button>
-      </span>
-    );
-  }
-  return (
-    <button type="button" className="secondary" onClick={() => (replace ? setConfirming(true) : write())}>
-      {label}
-    </button>
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </>
   );
 }

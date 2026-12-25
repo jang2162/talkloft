@@ -12,25 +12,11 @@ use talkloft_relay_proto::{
 };
 use talkloft_sync_server::db::DB_FILE;
 
-/// 본문을 다 읽기 전에 거절될 요청. 서버가 답을 쓰고 연결을 닫으면 클라이언트가 아직 본문을 쓰는 중이라 쓰기가 RST 에
-/// 막힐 수 있다(동기화 서버 판단 기록 「시험이 가끔 실패함」과 같은 경합). 기대한 상태 또는 끊긴 연결 둘 다 「거절됨」이다.
+/// 본문을 다 읽기 전에 거절될 요청. 기대한 상태이거나, 본문을 보내는 도중 끊긴 연결([`support::connection_dropped`])이다.
 async fn rejected_before_reading(request: reqwest::RequestBuilder, status: u16) {
     match request.send().await {
         Ok(response) => assert_eq!(response.status().as_u16(), status),
-        Err(e) => {
-            let mut source: Option<&dyn std::error::Error> = Some(&e);
-            let mut reset = false;
-            while let Some(err) = source {
-                if let Some(io) = err.downcast_ref::<std::io::Error>() {
-                    reset |= matches!(
-                        io.kind(),
-                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
-                    );
-                }
-                source = err.source();
-            }
-            assert!(reset, "unexpected error: {e:?}");
-        }
+        Err(e) => assert!(support::connection_dropped(&e), "unexpected error: {e:?}"),
     }
 }
 
@@ -113,6 +99,23 @@ async fn only_authenticated_requests_may_send_large_bodies() {
         401,
     )
     .await;
+    // 끊긴 연결로만 보였을 수 있으니, 같은 두 요청이 작은 본문이면 답이 정확히 401 인 것도 본다.
+    for (route, token) in [
+        (path::chunk("01JABCDEFGHJKMNPQRSTVWXYZ0", 0), None),
+        (
+            path::SESSIONS.to_owned(),
+            Some("wrong-token-wrong-token-0000"),
+        ),
+    ] {
+        let mut request = http
+            .post(format!("{}{route}", relay.url))
+            .header(PROTOCOL_HEADER, "1")
+            .body("x");
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        assert_eq!(request.send().await.unwrap().status().as_u16(), 401);
+    }
     // 인증됐어도 작은 상한의 주소(`finish`)는 16 KiB 를 넘는 본문을 413 으로 끊는다.
     let client = relay.client(&relay.token("laptop"));
     let session = client.open_ok(&bundle()).await;

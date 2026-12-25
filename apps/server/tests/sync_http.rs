@@ -526,7 +526,7 @@ async fn raw(server: &TestServer, path: &str, token: Option<&str>, body: &str) -
 
 /// 서버가 본문을 다 읽기 전에 거절할 요청을 보낸다. 서버는 답(`status`·`code`)을 쓰고 남은 본문을 읽지 않은 채
 /// 연결을 닫으므로, 클라이언트가 아직 본문을 보내는 중이면 커널이 RST 를 보내 답보다 연결 끊김(ECONNRESET·EPIPE)을
-/// 먼저 보게 된다. 둘 다 「읽기 전에 거절됨」으로 인정한다. 서버가 본문을 받아들였는지는 부르는 쪽이 서버 상태로 본다.
+/// 먼저 보게 된다([`support::connection_dropped`]). 둘 다 「읽기 전에 거절됨」으로 인정한다. 서버가 본문을 받아들였는지는 부르는 쪽이 서버 상태로 본다.
 async fn rejected_before_reading(
     server: &TestServer,
     path: &str,
@@ -548,25 +548,8 @@ async fn rejected_before_reading(
     };
     match answer {
         Ok((s, Ok(b))) => assert_eq!((s, error_of(&b).error), (status, code), "{path}"),
-        Ok((_, Err(e))) | Err(e) => assert!(connection_dropped(&e), "{path}: {e:?}"),
+        Ok((_, Err(e))) | Err(e) => assert!(support::connection_dropped(&e), "{path}: {e:?}"),
     }
-}
-
-/// 오류 사슬 어딘가에 상대가 연결을 끊었다는 입출력 오류가 있는지.
-fn connection_dropped(e: &reqwest::Error) -> bool {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
-    while let Some(err) = source {
-        if let Some(io) = err.downcast_ref::<std::io::Error>()
-            && matches!(
-                io.kind(),
-                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
-            )
-        {
-            return true;
-        }
-        source = err.source();
-    }
-    false
 }
 
 fn error_of(body: &str) -> ErrorResponse {

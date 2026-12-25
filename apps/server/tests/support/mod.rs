@@ -34,3 +34,25 @@ pub fn write_relay_yaml(data_dir: &Path, yaml: &str) -> std::path::PathBuf {
     std::fs::write(&path, yaml).unwrap();
     path
 }
+
+/// 상대가 답을 마치기 전에 연결을 끊었는가. 서버가 본문을 다 읽지 않고 답한 뒤 닫으면, 아직 본문을 보내던 클라이언트는 답
+/// 대신 이것을 볼 수 있다. 커널이 먼저 알리면 입출력 오류(ECONNRESET·EPIPE)이고, hyper 가 닫힌 것을 먼저 읽으면
+/// `IncompleteMessage` 다. 연결 실패와 시간 초과는 여기에 들지 않는다.
+pub fn connection_dropped(error: &reqwest::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<std::io::Error>()
+            && matches!(io.kind(), ConnectionReset | BrokenPipe)
+        {
+            return true;
+        }
+        if let Some(http) = err.downcast_ref::<hyper::Error>()
+            && http.is_incomplete_message()
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
+}

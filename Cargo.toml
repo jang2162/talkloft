@@ -141,6 +141,8 @@ getrandom = "0.3.4"
 base64 = "0.22.1"
 zeroize = { version = "1.8", features = ["zeroize_derive"] }
 
+# 서버 시험만: 답을 다 받기 전에 끊긴 연결을 hyper 의 오류로 알아본다. reqwest 가 쓰는 것과 같은 hyper 1 이다.
+hyper = { version = "1", default-features = false }
 # talkloft-sync-server (D-71 작업 B). HTTP 서버. hyper 1 세대라 wiremock·reqwest 와 같은 hyper 를 쓴다.
 axum = "0.8.9"
 # talkloft-server (D-91): 한 포트의 요청을 두 라우터로 넘긴다(`ServiceExt::oneshot`). axum 이 쓰는 판이다.

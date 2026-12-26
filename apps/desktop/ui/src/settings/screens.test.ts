@@ -278,6 +278,7 @@ test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세
     current_version: "0.1.1",
     configured: true,
     auto_check: false,
+    channel: "stable",
     last_checked_ms: null,
     phase: { kind: "idle" },
     restart_offer: false,
@@ -291,6 +292,32 @@ test("정보·안내 9단계: 업데이트 설명은 한 문장이고 구현 세
   }
   both(about, ["녹음, 처리, 미리보기가 끝나면 다시 시작할 수 있습니다."], ["You can restart once recording, processing, and the preview are done."]);
   for (const lang of ["ko", "en"] as const) assert.doesNotMatch(text(lang, about), /다시 열 때도|next time the app opens/);
+});
+
+test("정보: 「업데이트 채널」은 「업데이트 자동 확인」 바로 아래 한 줄이고, 고르면 그 채널을 저장한다", () => {
+  const update = {
+    current_version: "0.6.0-preview.1",
+    configured: true,
+    auto_check: true,
+    channel: "preview",
+    last_checked_ms: null,
+    phase: { kind: "idle" },
+    restart_offer: false,
+    restart_waiting: false,
+  };
+  const about = createElement(UpdatesBody, { view: update, onChanged: () => undefined });
+  both(
+    about,
+    [
+      "업데이트 채널",
+      "정식",
+      "시험",
+      "시험을 선택하면 출시 전 버전도 받습니다. 정식으로 바꾸면 더 높은 정식 버전이 나올 때까지 지금 버전을 사용합니다.",
+    ],
+    ["Update channel", "Stable", "Preview", "Talkloft stays on this version until a newer stable version is released."],
+  );
+  const ko = text("ko", about);
+  assert.ok(ko.indexOf("업데이트 자동 확인") < ko.indexOf("업데이트 채널"));
 });
 
 test("정보: 판 줄과 「오픈소스 라이선스」 줄 하나를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {

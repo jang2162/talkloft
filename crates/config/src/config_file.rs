@@ -618,6 +618,31 @@ impl Default for LoggingConfig {
 pub struct UpdatesConfig {
     /// 첫 실행 안내에서 사용자가 정한다(D-25).
     pub auto_check: bool,
+    /// 어느 버전까지 받을지. 기기 설정이라 동기화하지 않는다.
+    pub channel: UpdateChannel,
+}
+
+/// 업데이트 채널(distribution.md 「업데이트 채널」).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    /// 정식 버전만.
+    #[default]
+    Stable,
+    /// 시험 버전(`X.Y.Z-preview.N`)과 정식 버전 가운데 가장 높은 것.
+    Preview,
+}
+
+/// 모르는 값은 오류가 아니라 `stable` 이다. 고른 적 없는 사람에게 시험 버전이 가지 않고, 뒤에 채널이 늘어도 이 버전이 설정을
+/// 읽지 못하게 되지 않는다.
+impl<'de> Deserialize<'de> for UpdateChannel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("preview") => Self::Preview,
+            _ => Self::Stable,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

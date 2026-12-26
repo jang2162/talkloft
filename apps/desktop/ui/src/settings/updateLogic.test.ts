@@ -10,6 +10,7 @@ function view(over: Partial<UpdateView>): UpdateView {
     current_version: "0.1.0",
     configured: true,
     auto_check: false,
+    channel: "stable",
     last_checked_ms: null,
     phase: { kind: "idle" },
     restart_offer: false,

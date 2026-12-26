@@ -102,6 +102,7 @@ logging:                   # 로그 (D-24)
 
 updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
   auto_check: false        # 첫 실행 안내 9단계·설정 창 「정보」에서 사용자가 정함. 켜면 하루 한 번 latest.json 확인
+  channel: stable          # stable(정식) | preview(시험). 모르는 값은 stable
 
 ui:                        # 데스크톱 앱 화면 (D-70)
   language: system         # system | ko | en. system 이면 OS 선호 언어에서 ko·en 중 앞의 것, 둘 다 없으면 en
@@ -188,6 +189,7 @@ stats:                     # 통계 대시보드 (D-18)
 - `stats.typing_cpm`은 1 이상이어야 한다(절약 시간 식이 이 값으로 나눈다). `stats.prices`의 `input_per_mtok`·`output_per_mtok`는 0 이상의 수여야 한다. 어기면 오류다([통계](stats-dashboard.md) 「설정」).
 - `vad.pause_ms`와 `vad.max_chunk_ms`는 1 이상이어야 한다. 0이면 설정 검증이 오류로 거부한다(녹음을 열 때 `talkloft-audio`도 거부한다). 쉼은 VAD 프레임(Silero 30 ms, Earshot 16 ms) 단위로 재므로 실제로 자르는 쉼은 `pause_ms`보다 한 프레임까지 길 수 있다. `max_chunk_ms`에 닿으면 조각 뒤쪽 절반에서 가장 조용한 30 ms 지점을 자른다. 자른 조각 중 가장 큰 30 ms RMS가 -60 dBFS 미만인 약한 조각은 STT에 보내지 않는다([D-67](../../adr/d-67-drop-weak-chunks.md)). 이 기준값은 설정 키가 아니라 앱 내장값이다(D-29처럼 기준값은 내장값만 둔다).
 - `logging.content_debug_until`은 RFC 3339 시각이다(`talkloft-runtime`과 같은 해석, `jiff::Timestamp`). 읽을 수 없으면 설정 검증이 경고한다. 오류로 거부하지 않는 것은 앱이 그 값을 꺼진 것으로 보고 계속 돌 수 있기 때문이다([로그](logging.md) 「내용 디버그 모드」).
+- `updates.channel` 은 `stable`·`preview` 다. 그 밖의 값은 오류가 아니라 `stable` 로 읽는다: 고른 적 없는 사람에게 시험 버전이 가지 않고, 뒤에 채널이 늘어도 옛 앱이 설정을 읽지 못하게 되지 않는다. 기기 설정이라 동기화하지 않는다. 0.5.0 이하는 이 키를 모르는 키로 경고하고 무시한다([배포](distribution.md) 「업데이트 채널」).
 - `ui.language`는 `system`·`ko`·`en` 중 하나다(그 밖의 값은 오류). 데스크톱 앱 셸과 UI 만 읽는다. runtime 이 설정을 읽은 직후 이 칸을 떼어 내므로(`LoadedSettings::check` 가 `ui` 로 따로 쥔다) 받아쓰기 흐름(`Assembly`)이 받는 설정 구조체는 이 값과 무관하게 같다 — STT 언어(`stt.language`)·정리 프롬프트·말투·출력 검사·`replay`·평가는 화면 언어를 모른다([D-70](../../adr/d-70-desktop-ui-languages.md) 「화면 언어와 받아쓰기 결과 언어를 가른다」). 기기 설정이라 동기화하지 않는다. 고르는 자리와 `system` 의 판정은 [저장소와 크레이트 구조](workspace.md) 「화면 언어」.
 
 ## profiles.yaml

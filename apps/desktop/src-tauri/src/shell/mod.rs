@@ -313,6 +313,11 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         }),
         data_dir: runtime.paths().data_dir.clone(),
         make: crate::updater::make_updater(app.clone()),
+        releases_api: crate::updater::RELEASES_API.to_owned(),
+        channel: {
+            let runtime = Arc::clone(&runtime);
+            Box::new(move || runtime.assembly().config().config.updates.channel.into())
+        },
         // 녹음·처리·미리보기 패널·플레이그라운드 녹음 중에는 재시작을 묻지 않는다.
         busy: {
             let dictation = Arc::downgrade(&dictation);
@@ -639,10 +644,24 @@ impl Services {
             source,
         };
         self.refresh_ui_language();
+        self.follow_update_channel();
         let _ = event.clone().emit(&self.app);
         self.refresh_readiness();
         self.refresh_content_debug();
         event
+    }
+
+    /// 업데이트 채널이 바뀌었으면 받아 둔 것을 버리고, 자동 확인을 켰으면 새 채널로 바로 확인한다. 바뀌지 않았으면 아무
+    /// 요청도 하지 않는다.
+    fn follow_update_channel(&self) {
+        if !self.updater.follow_channel() {
+            return;
+        }
+        let auto_check = self.runtime.assembly().config().config.updates.auto_check;
+        let updater = Arc::clone(&self.updater);
+        tauri::async_runtime::spawn(async move {
+            updater.tick(auto_check, crate::updater::now_ms()).await;
+        });
     }
 
     /// 화면 언어를 지금 설정으로 다시 정하고, 바뀌었으면 트레이를 다시 쓰고 창에 알린다(D-70: 다시 시작하지 않는다).

@@ -7,6 +7,10 @@
 //! - 새 판이 있으면 업데이트 파일을 백그라운드로 받아 서명을 확인한 뒤 메모리에 들고 있다가, 앱이 끝날 때(트레이
 //!   「종료」·「지금 재시작」) 설치한다. 실행 중에 번들을 바꾸지 않는 까닭은 엔진 워커를 같은 실행 파일로 다시 띄우기
 //!   때문이다 — 바꾼 뒤 띄운 워커가 새 판이 되어 옛 판 앱과 말을 맞추지 못한다.
+//! - 채널([`UpdateChannel`])은 확인 직전에 읽는다. 정식은 `tauri.conf.json` 의 주소(`releases/latest`, prerelease 를 건너뛴다)를
+//!   그대로 보고, 시험은 릴리스 목록에서 가장 높은 버전(정식 포함)의 `latest.json` 을 본다([`newest_manifest`]). 그다음의 판
+//!   비교, 받기, 서명 확인은 두 채널이 같다. 채널을 바꾸면 앞 채널에서 찾은 것을 버린다. 판을 내리지는 않는다 — 플러그인의
+//!   기본 비교(더 높을 때만)를 그대로 쓴다. 낮은 판은 새 판이 바꾼 자료를 열지 못할 수 있다.
 //! - 서명이 맞지 않는 파일은 설치하지 않고 그 이유를 화면에 보인다(플러그인 `Update::download` 가 받은 바이트를 공개키로
 //!   확인하고, 설치 직전 `Update::install` 이 다시 확인한다).
 //! - 개발 빌드와 앱 번들 밖의 실행은 확인도 설치도 하지 않는다([`installable`]).
@@ -20,10 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
-use tauri_plugin_updater::{Error as PluginError, Update, Updater, UpdaterBuilder, UpdaterExt};
+use tauri_plugin_updater::{Error as PluginError, Update, UpdaterBuilder, UpdaterExt};
 use tauri_specta::Event;
 
 use crate::commands::{CommandError, CommandResult};
@@ -44,6 +49,33 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
 /// [`UpdaterCore::check`] 의 잠금이 풀리지 않아 앱을 다시 켤 때까지 업데이트 확인도 막힌다. 받기 전체에는 제한을 두지
 /// 않는다 — 느린 망에서 늘 실패한다.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 이 저장소의 릴리스 목록(GitHub REST API). 다른 주소는 로컬 시험(distribution.md 「업데이트를 로컬에서 끝까지 돌리기」)의
+/// 빌드에서만 넣는다 — 실행할 때 바꾸는 길은 없다.
+pub const RELEASES_API: &str = match option_env!("TALKLOFT_UPDATE_RELEASES_API") {
+    Some(url) => url,
+    None => "https://api.github.com/repos/jang2162/talkloft/releases?per_page=30",
+};
+
+/// 업데이트 채널(설정 `updates.channel`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    /// 정식.
+    Stable,
+    /// 시험.
+    Preview,
+}
+
+impl From<talkloft_config::config_file::UpdateChannel> for UpdateChannel {
+    fn from(channel: talkloft_config::config_file::UpdateChannel) -> Self {
+        use talkloft_config::config_file::UpdateChannel as Config;
+        match channel {
+            Config::Stable => Self::Stable,
+            Config::Preview => Self::Preview,
+        }
+    }
+}
 
 /// 화면이 보는 업데이트 상태.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -82,6 +114,8 @@ pub enum UpdateFailure {
     NotConfigured,
     /// 서버에 닿지 못했거나 오류로 답했다.
     Network,
+    /// 릴리스 목록의 요청 한도를 넘었다(GitHub 는 로그인하지 않은 요청을 IP 마다 시간당 60번 받는다). 시험 채널에서만 난다.
+    RateLimited,
     /// 받은 업데이트 파일의 서명이 앱에 든 공개키와 맞지 않거나(변조·다른 키), 서명한 판이 알린 판과 다르다.
     BadSignature,
     /// 새 판 정보(`latest.json`)를 읽지 못했다.
@@ -104,6 +138,7 @@ impl UpdateFailure {
         match self {
             Self::NotConfigured => "not_configured",
             Self::Network => "network",
+            Self::RateLimited => "rate_limited",
             Self::BadSignature => "bad_signature",
             Self::BadManifest => "bad_manifest",
             Self::NoRelease => "no_release",
@@ -152,6 +187,8 @@ pub struct UpdateView {
     pub configured: bool,
     /// 설정 `updates.auto_check`.
     pub auto_check: bool,
+    /// 설정 `updates.channel`.
+    pub channel: UpdateChannel,
     /// 마지막으로 확인에 성공한 UTC 밀리초.
     pub last_checked_ms: Option<f64>,
     pub phase: UpdatePhase,
@@ -299,9 +336,76 @@ pub fn on_read_only_volume(_path: &Path) -> bool {
     false
 }
 
+// ---- 시험 채널의 릴리스 목록 ----
+
+const MANIFEST: &str = "latest.json";
+
+#[derive(Debug, Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+
+/// 가장 높은 버전의 `latest.json` 주소. 정식도 후보라, 시험 버전은 그것이 정식으로 나오면 저절로 옮겨 간다. 초안, 버전으로
+/// 읽히지 않는 태그, `latest.json` 이 없는 릴리스(올리는 중이거나 서명하지 않은 것)는 건너뛴다. 목록의 순서나 글자로
+/// 비교하지 않는다 — `preview.10` 이 `preview.9` 보다 낮아진다.
+fn newest_manifest(releases: &[Release]) -> Option<&str> {
+    releases
+        .iter()
+        .filter(|release| !release.draft)
+        .filter_map(|release| {
+            let version = Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+            let asset = release.assets.iter().find(|a| a.name == MANIFEST)?;
+            Some((version, asset.browser_download_url.as_str()))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, url)| url)
+}
+
+/// 확인하지 못한 까닭.
+enum CheckError {
+    Plugin(PluginError),
+    /// 릴리스 목록이 요청을 거절했다(403·429).
+    RateLimited,
+}
+
+impl<E: Into<PluginError>> From<E> for CheckError {
+    fn from(error: E) -> Self {
+        Self::Plugin(error.into())
+    }
+}
+
+async fn releases(url: &str) -> Result<Vec<Release>, CheckError> {
+    let response = reqwest::Client::builder()
+        .timeout(CHECK_TIMEOUT)
+        .read_timeout(STALL_TIMEOUT)
+        // GitHub 는 User-Agent 가 없는 요청을 거절한다. 판은 넣지 않는다(필요 없는 것을 보내지 않는다).
+        .user_agent("talkloft")
+        .build()?
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?;
+    if matches!(response.status().as_u16(), 403 | 429) {
+        return Err(CheckError::RateLimited);
+    }
+    let body = response.error_for_status()?.bytes().await?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
 // ---- 상태 기계 ----
 
-type MakeUpdater = Box<dyn Fn() -> Result<Updater, PluginError> + Send + Sync>;
+/// 정식 채널의 주소가 든 업데이터를 만든다. 시험 채널은 여기에 주소만 바꿔 넣는다 — 공개키와 `requireSignedVersion` 은 같다.
+type MakeUpdater = Box<dyn Fn() -> Result<UpdaterBuilder, PluginError> + Send + Sync>;
 
 /// 받아 두고 서명을 확인한 업데이트. 앱이 끝날 때 설치한다.
 struct Pending {
@@ -311,7 +415,12 @@ struct Pending {
 
 struct Inner {
     phase: UpdatePhase,
+    /// `channel` 에서 찾은 것이다. 채널이 바뀌면 버린다([`UpdaterCore::follow_channel`]).
     pending: Option<Pending>,
+    /// 지금까지 본 채널.
+    channel: UpdateChannel,
+    /// 채널이 바뀐 뒤 아직 확인하지 않았다. 자동 확인은 하루가 지나지 않았어도 한 번 한다.
+    recheck: bool,
 }
 
 /// 앱 쪽 업데이트 상태. Tauri 와는 업데이터를 만드는 함수·바쁨 판정·변경 알림으로만 이어져 가짜 앱으로 시험한다.
@@ -322,6 +431,8 @@ pub struct UpdaterCore {
     read_only: Box<dyn Fn() -> bool + Send + Sync>,
     store: UpdaterStore,
     make: MakeUpdater,
+    releases_api: String,
+    channel: Box<dyn Fn() -> UpdateChannel + Send + Sync>,
     busy: Box<dyn Fn() -> bool + Send + Sync>,
     changed: Box<dyn Fn() + Send + Sync>,
     inner: Mutex<Inner>,
@@ -339,6 +450,10 @@ pub struct CoreParts {
     pub read_only: Box<dyn Fn() -> bool + Send + Sync>,
     pub data_dir: PathBuf,
     pub make: MakeUpdater,
+    /// 시험 채널이 보는 릴리스 목록([`RELEASES_API`]).
+    pub releases_api: String,
+    /// 지금 설정의 채널.
+    pub channel: Box<dyn Fn() -> UpdateChannel + Send + Sync>,
     pub busy: Box<dyn Fn() -> bool + Send + Sync>,
     pub changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -352,6 +467,7 @@ impl UpdaterCore {
                 reason: f.reason,
             })
             .unwrap_or(UpdatePhase::Idle);
+        let channel = (parts.channel)();
         Arc::new(Self {
             current_version: parts.current_version,
             configured: parts.configured,
@@ -359,11 +475,15 @@ impl UpdaterCore {
             read_only: parts.read_only,
             store,
             make: parts.make,
+            releases_api: parts.releases_api,
+            channel: parts.channel,
             busy: parts.busy,
             changed: parts.changed,
             inner: Mutex::new(Inner {
                 phase,
                 pending: None,
+                channel,
+                recheck: false,
             }),
             running: tokio::sync::Mutex::new(()),
         })
@@ -389,7 +509,35 @@ impl UpdaterCore {
         self.lock().phase.clone()
     }
 
+    /// 설정의 채널을 다시 읽는다. 바뀌었으면 앞 채널에서 찾은 것을 버리고 `true` 를 돌려준다. 받아 둔 것은 앱이 끝날 때
+    /// 설치하므로, 버리지 않으면 정식으로 바꾼 뒤에도 시험 버전이 설치된다. 확인하는 중이면 그 확인이 끝에서 채널을 다시
+    /// 보고 새 채널로 한 번 더 한다([`Self::check`]).
+    pub fn follow_channel(&self) -> bool {
+        let channel = (self.channel)();
+        {
+            let mut inner = self.lock();
+            if inner.channel == channel {
+                return false;
+            }
+            inner.channel = channel;
+            inner.pending = None;
+            inner.recheck = true;
+            if !matches!(
+                inner.phase,
+                UpdatePhase::Checking | UpdatePhase::Downloading { .. }
+            ) {
+                inner.phase = UpdatePhase::Idle;
+            }
+        }
+        // 앞 채널의 판을 설치하지 못했다는 줄도 다음 실행에 다시 나오지 않게 한다.
+        self.store.update(|f| f.install_failure = None);
+        tracing::info!(?channel, "update channel changed");
+        (self.changed)();
+        true
+    }
+
     pub fn view(&self, auto_check: bool) -> UpdateView {
+        self.follow_channel();
         let busy = (self.busy)();
         let inner = self.lock();
         let ready = inner.pending.is_some();
@@ -397,6 +545,7 @@ impl UpdaterCore {
             current_version: self.current_version.clone(),
             configured: self.configured,
             auto_check,
+            channel: inner.channel,
             last_checked_ms: self.store.load().last_success_ms.map(|ms| ms as f64),
             phase: inner.phase.clone(),
             restart_offer: ready && !busy,
@@ -406,6 +555,7 @@ impl UpdaterCore {
 
     /// 「지금 재시작」을 해도 되는가. 녹음·처리·미리보기 중이면 [`RestartRefused::Busy`].
     pub fn restart_check(&self) -> Result<(), RestartRefused> {
+        self.follow_channel();
         if self.lock().pending.is_none() {
             return Err(RestartRefused::NothingReady);
         }
@@ -417,10 +567,17 @@ impl UpdaterCore {
 
     /// 자동 확인 판정 한 번. 할 때가 아니면 아무 요청도 하지 않는다. 확인했으면 `true`.
     pub async fn tick(&self, auto_check: bool, now_ms: i64) -> bool {
-        if !self.configured || !self.installable || self.lock().pending.is_some() {
-            return false;
-        }
-        if !auto_check_due(auto_check, self.store.load().last_attempt_ms, now_ms) {
+        self.follow_channel();
+        let recheck = {
+            let inner = self.lock();
+            if !self.configured || !self.installable || inner.pending.is_some() {
+                return false;
+            }
+            inner.recheck
+        };
+        // 채널을 바꾼 뒤의 첫 확인은 하루를 기다리지 않는다. 자동 확인을 껐으면 그때도 요청하지 않는다.
+        let due = auto_check_due(auto_check, self.store.load().last_attempt_ms, now_ms);
+        if !(due || auto_check && recheck) {
             return false;
         }
         self.check(Trigger::Auto, now_ms).await;
@@ -445,40 +602,70 @@ impl UpdaterCore {
         let Ok(_running) = self.running.try_lock() else {
             return self.phase();
         };
-        // 이미 받아 둔 판이 있으면 다시 받지 않는다(재시작하면 적용된다).
-        if self.lock().pending.is_some() {
-            return self.phase();
+        loop {
+            self.follow_channel();
+            let channel = {
+                let mut inner = self.lock();
+                // 이미 받아 둔 판이 있으면 다시 받지 않는다(재시작하면 적용된다).
+                if inner.pending.is_some() {
+                    return inner.phase.clone();
+                }
+                inner.recheck = false;
+                inner.channel
+            };
+            // 그사이 채널이 바뀌었으면 앞 채널의 답을 버리고 새 채널로 다시 한다.
+            if let Some(phase) = self.check_channel(channel, trigger, now_ms).await {
+                return phase;
+            }
         }
+    }
+
+    /// `channel` 로 한 번 확인하고 받는다. 도중에 채널이 바뀌었으면 찾은 것을 버리고 `None`.
+    async fn check_channel(
+        &self,
+        channel: UpdateChannel,
+        trigger: Trigger,
+        now_ms: i64,
+    ) -> Option<UpdatePhase> {
+        let moved = || (self.channel)() != channel;
         self.set_phase(UpdatePhase::Checking);
         self.store.update(|f| {
             f.last_attempt_ms = Some(now_ms);
             f.install_failure = None;
         });
-        let found = match (self.make)() {
-            Ok(updater) => updater.check().await,
-            Err(error) => Err(error),
-        };
+        let found = self.find(channel).await;
+        if moved() {
+            return None;
+        }
         let update = match found {
             Ok(None) => {
                 self.store.update(|f| f.last_success_ms = Some(now_ms));
-                tracing::info!(?trigger, "update check: up to date");
+                tracing::info!(?trigger, ?channel, "update check: up to date");
                 self.set_phase(UpdatePhase::UpToDate);
-                return self.phase();
+                return Some(self.phase());
             }
             Ok(Some(update)) => {
                 self.store.update(|f| f.last_success_ms = Some(now_ms));
                 update
             }
-            Err(error) => return self.fail(&error, "update check failed"),
+            Err(CheckError::Plugin(error)) => {
+                return Some(self.fail(&error, "update check failed"));
+            }
+            Err(CheckError::RateLimited) => {
+                let reason = UpdateFailure::RateLimited;
+                tracing::warn!(reason = reason.kind(), "update check failed");
+                self.set_phase(UpdatePhase::Failed { reason });
+                return Some(self.phase());
+            }
         };
         let version = update.version.clone();
-        tracing::info!(?trigger, %version, "update found");
+        tracing::info!(?trigger, ?channel, %version, "update found");
         if (self.read_only)() {
             tracing::info!("update not downloaded: the app is on a read-only volume");
             self.set_phase(UpdatePhase::Failed {
                 reason: UpdateFailure::ReadOnlyLocation,
             });
-            return self.phase();
+            return Some(self.phase());
         }
         self.set_phase(UpdatePhase::Downloading {
             version: version.clone(),
@@ -504,15 +691,37 @@ impl UpdaterCore {
                 || {},
             )
             .await;
+        if moved() {
+            return None;
+        }
         match downloaded {
             Ok(bytes) => {
                 tracing::info!(%version, size = bytes.len(), "update downloaded and verified");
-                self.lock().pending = Some(Pending { update, bytes });
+                let mut inner = self.lock();
+                // 채널이 위의 확인과 이 줄 사이에 바뀌고 그 변경을 이미 따라갔으면 앞 채널의 것이다.
+                if inner.channel != channel {
+                    return None;
+                }
+                inner.pending = Some(Pending { update, bytes });
+                drop(inner);
                 self.set_phase(UpdatePhase::Ready { version });
+                Some(self.phase())
             }
-            Err(error) => return self.fail(&error, "update download rejected"),
+            Err(error) => Some(self.fail(&error, "update download rejected")),
         }
-        self.phase()
+    }
+
+    /// `channel` 의 새 판. 받지는 않는다.
+    async fn find(&self, channel: UpdateChannel) -> Result<Option<Update>, CheckError> {
+        let mut builder = (self.make)()?;
+        if channel == UpdateChannel::Preview {
+            let releases = releases(&self.releases_api).await?;
+            let Some(manifest) = newest_manifest(&releases) else {
+                return Err(PluginError::ReleaseNotFound.into());
+            };
+            builder = builder.endpoints(vec![manifest.parse().map_err(PluginError::from)?])?;
+        }
+        Ok(builder.build()?.check().await?)
     }
 
     fn fail(&self, error: &PluginError, what: &'static str) -> UpdatePhase {
@@ -530,6 +739,7 @@ impl UpdaterCore {
 
     /// 앱이 끝날 때 받아 둔 업데이트를 설치한다(서명을 한 번 더 확인한다). 설치할 것이 없으면 `None`.
     pub fn install_pending(&self) -> Option<Result<String, UpdateFailure>> {
+        self.follow_channel();
         let pending = self.lock().pending.take()?;
         let version = pending.update.version.clone();
         let result = pending
@@ -605,7 +815,7 @@ pub fn configured_pubkey<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 
 /// 앱의 업데이터. 시간 제한만 더하고 주소·공개키는 플러그인 설정을 쓴다.
 pub fn make_updater<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> MakeUpdater {
-    Box::new(move || limited(app.updater_builder(), STALL_TIMEOUT).build())
+    Box::new(move || Ok(limited(app.updater_builder(), STALL_TIMEOUT)))
 }
 
 fn limited(builder: UpdaterBuilder, stall: Duration) -> UpdaterBuilder {

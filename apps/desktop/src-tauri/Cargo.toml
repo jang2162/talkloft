@@ -40,6 +40,8 @@ tauri-plugin-dialog.workspace = true
 # 자동 업데이트(distribution.md 「자동 업데이트」, `updater` 모듈). 화면은 앱 명령으로만 부른다.
 tauri-plugin-updater.workspace = true
 semver.workspace = true
+# 시험 채널의 릴리스 목록(GitHub REST API). 업데이터 플러그인과 같은 reqwest 다.
+reqwest.workspace = true
 # 내용 디버그 모드의 끝 시각을 사용자 시간대로 보이고, 진단 zip 의 오늘 날짜를 정한다.
 jiff.workspace = true
 serde.workspace = true

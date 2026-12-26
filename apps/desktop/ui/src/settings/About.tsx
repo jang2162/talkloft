@@ -1,12 +1,12 @@
 import { Button, CodeBlock, Text } from "@develma/ui";
 import { useEffect, useState } from "react";
-import { type AboutView, commands, events, type NoticeId, type UpdateView } from "../bindings";
+import { type AboutView, commands, events, type NoticeId, type ScreenEdit, type UpdateView } from "../bindings";
 import { commandErrorText } from "../format";
 import { t } from "../i18n/index.ts";
 import { loadNotices } from "./aboutLogic";
 import { savedMessage } from "./screen";
-import { ErrorState, Group, Header, Hint, Loading, Row, Switch, ToneText } from "./uikit";
-import { checkDisabled, lastCheckedText, restartPrompt, updateStatus } from "./updateLogic";
+import { ErrorState, Group, Header, Hint, Loading, Row, Split, Switch, ToneText } from "./uikit";
+import { checkDisabled, lastCheckedText, restartPrompt, updateChannelOptions, updateStatus } from "./updateLogic";
 
 /**
  * 「정보」(distribution.md 「라이선스 고지」): 앱 판과, 번들에 실린 라이선스 고지. 고지는 크므로(다섯 개 합쳐 약 740 KB) 「보기」를
@@ -64,9 +64,9 @@ export function UpdatesBody({ view, onChanged }: { view: UpdateView; onChanged: 
     setError(null);
     void commands.updateCheck().then((r) => (r.status === "ok" ? onChanged() : setError(commandErrorText(r.error))));
   };
-  const toggle = (on: boolean) => {
+  const save = (edit: ScreenEdit) => {
     setError(null);
-    void commands.saveSetting({ kind: "set_auto_update_check", on }).then((r) => {
+    void commands.saveSetting(edit).then((r) => {
       const shown = savedMessage(r.status === "ok" ? r.data : r);
       if (shown.tone === "error") setError(shown.text);
       onChanged();
@@ -110,7 +110,15 @@ export function UpdatesBody({ view, onChanged }: { view: UpdateView; onChanged: 
         )}
       </Row>
       <Row label={text.auto} hint={text.autoHint}>
-        <Switch hideLabel label={text.auto} checked={view.auto_check} onChange={toggle} />
+        <Switch hideLabel label={text.auto} checked={view.auto_check} onChange={(on) => save({ kind: "set_auto_update_check", on })} />
+      </Row>
+      <Row label={text.channel} hint={text.channelHint}>
+        <Split
+          label={text.channel}
+          options={updateChannelOptions()}
+          value={view.channel}
+          onChange={(channel) => save({ kind: "set_update_channel", channel })}
+        />
       </Row>
     </Group>
   );

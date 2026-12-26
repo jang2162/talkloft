@@ -14,6 +14,9 @@ export const about = {
     checking: "Checking…",
     auto: "Check for updates automatically",
     autoHint: "When on, checks once a day and downloads any new version.",
+    channel: "Update channel",
+    channelHint: "Preview also gets versions that aren't released yet. If you switch back to Stable, Talkloft stays on this version until a newer stable version is released.",
+    channels: { stable: "Stable", preview: "Preview" },
     status: {
       idle: "Not checked during this run yet",
       checking: "Checking for a new version",
@@ -26,6 +29,7 @@ export const about = {
     failed: {
       not_configured: "This build has no update signing key, so it can't check. Get new versions from GitHub Releases",
       network: "Couldn't connect to GitHub. Check your network and try again",
+      rate_limited: "GitHub's request limit was reached, so Talkloft couldn't check. Try again in an hour",
       bad_signature: "The downloaded update's signature doesn't match Talkloft's, so it wasn't installed. The file may have been altered",
       bad_manifest: "Couldn't read the new-version info. Try again in a moment",
       no_release: "GitHub has no auto-update info. Download new versions from GitHub Releases",

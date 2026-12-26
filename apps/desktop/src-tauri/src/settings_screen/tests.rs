@@ -2413,6 +2413,29 @@ fn auto_update_check_starts_off_and_writes_one_key() {
     assert!(!runtime.assembly().config().config.updates.auto_check);
 }
 
+/// 업데이트 채널(distribution.md 「업데이트 채널」): 처음에는 정식이고, 시험을 고르면 키 하나를 쓰고, 정식은 그 키를 지운다.
+#[test]
+fn the_update_channel_starts_stable_and_writes_one_key() {
+    use crate::updater::UpdateChannel;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let channel = || UpdateChannel::from(runtime.assembly().config().config.updates.channel);
+    assert_eq!(channel(), UpdateChannel::Stable);
+
+    let pick = |channel| saved(edit(&runtime, ScreenEdit::SetUpdateChannel { channel }));
+    pick(UpdateChannel::Preview);
+    assert_eq!(
+        stored(&runtime),
+        with_key(&before, "updates.channel", Some(json!("preview")))
+    );
+    assert_eq!(channel(), UpdateChannel::Preview);
+
+    pick(UpdateChannel::Stable);
+    assert_eq!(stored(&runtime), before, "정식: 키를 지운다");
+    assert_eq!(channel(), UpdateChannel::Stable);
+}
+
 /// 저장은 했지만 실행 중 구성을 만들지 못했으면 그 이유가 경고 줄로 실린다(설정 화면과 첫 실행 안내가 같이 쓴다).
 #[test]
 fn an_assembly_error_after_saving_is_a_warning_line() {

@@ -782,6 +782,10 @@ pub enum ScreenEdit {
     SetAutoUpdateCheck {
         on: bool,
     },
+    /// 「업데이트 채널」(`updates.channel`). 정식은 키를 지운다 — 내장 기본값이 정식이다.
+    SetUpdateChannel {
+        channel: crate::updater::UpdateChannel,
+    },
     /// 「받아쓰기 언어」: 주 언어 팩(D-76). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다.
     SetPrimaryPack {
         id: String,
@@ -1139,6 +1143,10 @@ pub fn change_for(
                 remove(AUTO_UPDATE_CHECK_KEY)
             }
         }
+        ScreenEdit::SetUpdateChannel { channel } => match channel {
+            crate::updater::UpdateChannel::Stable => remove(UPDATE_CHANNEL_KEY),
+            crate::updater::UpdateChannel::Preview => set(UPDATE_CHANNEL_KEY, json!("preview")),
+        },
         ScreenEdit::SetPrimaryPack { id } => language::set_primary(&loaded.set, id)?,
         ScreenEdit::SetMixedLanguages { codes } => language::set_mixed(&loaded.set, codes)?,
         ScreenEdit::SetAutoDetect { on } => language::set_auto_detect(*on),
@@ -1195,6 +1203,7 @@ const TYPING_CPM_KEY: &str = "stats.typing_cpm";
 /// 홈의 「화면 언어」 칸.
 const UI_LANGUAGE_KEY: &str = "ui.language";
 const AUTO_UPDATE_CHECK_KEY: &str = "updates.auto_check";
+const UPDATE_CHANNEL_KEY: &str = "updates.channel";
 
 fn hotkey_path(action: HotkeyName) -> String {
     match action {

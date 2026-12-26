@@ -2612,6 +2612,8 @@ export type ScreenEdit =
  *  쓴다. 끄기는 키를 지운다 — 내장 기본값이 꺼짐이다.
  */
 { kind: "set_auto_update_check"; on: boolean } | 
+/**  「업데이트 채널」(`updates.channel`). 정식은 키를 지운다 — 내장 기본값이 정식이다. */
+{ kind: "set_update_channel"; channel: UpdateChannel } | 
 /**  「받아쓰기 언어」: 주 언어 팩(D-76). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다. */
 { kind: "set_primary_pack"; id: string } | 
 /**  「섞어 쓰는 언어」: 고른 것 전부, 고른 순서(0~2개). */
@@ -2969,12 +2971,21 @@ export type UndoPreview = {
 /**  업데이트 상태가 바뀌었다. 「정보」와 홈이 [`UpdateView`] 를 다시 읽는다. */
 export type UpdateChanged = null;
 
+/**  업데이트 채널(설정 `updates.channel`). */
+export type UpdateChannel = 
+/**  정식. */
+"stable" | 
+/**  시험. */
+"preview";
+
 /**  실패 까닭. 화면이 `kind` 로 문구를 고른다. 오류 원문은 로그에만 남긴다. */
 export type UpdateFailure = 
 /**  이 빌드에는 업데이터 공개키가 없다(직접 빌드한 앱). 확인하지 않는다. */
 { kind: "not_configured" } | 
 /**  서버에 닿지 못했거나 오류로 답했다. */
 { kind: "network" } | 
+/**  릴리스 목록의 요청 한도를 넘었다(GitHub 는 로그인하지 않은 요청을 IP 마다 시간당 60번 받는다). 시험 채널에서만 난다. */
+{ kind: "rate_limited" } | 
 /**  받은 업데이트 파일의 서명이 앱에 든 공개키와 맞지 않거나(변조·다른 키), 서명한 판이 알린 판과 다르다. */
 { kind: "bad_signature" } | 
 /**  새 판 정보(`latest.json`)를 읽지 못했다. */
@@ -3016,6 +3027,8 @@ export type UpdateView = {
 	configured: boolean,
 	/**  설정 `updates.auto_check`. */
 	auto_check: boolean,
+	/**  설정 `updates.channel`. */
+	channel: UpdateChannel,
 	/**  마지막으로 확인에 성공한 UTC 밀리초. */
 	last_checked_ms: number | null,
 	phase: UpdatePhase,

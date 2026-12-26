@@ -1319,6 +1319,34 @@ fn ui_language_reads_three_values_and_rejects_others() {
     );
 }
 
+/// `updates.channel` 의 모르는 값은 오류가 아니라 정식이다: 고른 적 없는 사람에게 시험 버전이 가지 않고, 뒤에 채널이 늘어도
+/// 옛 앱이 설정을 읽지 못하게 되지 않는다. 새 DB 에는 저장하지 않는다.
+#[test]
+fn an_unknown_update_channel_is_stable_and_not_an_error() {
+    use talkloft_config::config_file::UpdateChannel;
+    let initial = initial_settings(Platform::MacOs);
+    assert!(!initial.config.contains_key("updates"));
+    assert_eq!(read(&initial).config.updates.channel, UpdateChannel::Stable);
+
+    for (value, expected) in [
+        (json!("stable"), UpdateChannel::Stable),
+        (json!("preview"), UpdateChannel::Preview),
+        (json!("nightly"), UpdateChannel::Stable),
+        (json!("Preview"), UpdateChannel::Stable),
+        (json!(null), UpdateChannel::Stable),
+        (json!(3), UpdateChannel::Stable),
+    ] {
+        let mut settings = initial.clone();
+        settings.config.insert(
+            "updates".into(),
+            json!({ "auto_check": true, "channel": value }),
+        );
+        let updates = &read(&settings).config.updates;
+        assert_eq!(updates.channel, expected, "{value}");
+        assert!(updates.auto_check, "{value}");
+    }
+}
+
 /// 동기화(D-71)는 프로필 몫을 나르고 제공자 정의(config 문서)는 나르지 않는다. 다른 기기에서 온 프로필이 이 기기에 없는
 /// 원격 STT 제공자를 `stt.remote` 로 가리키면, 그 프로필 몫을 이 기기 config 에 얹은 값이 검증에서 거부된다 — D-71
 /// 「합친 결과가 이 기기에서 틀릴 때」가 그 몫을 보류하는 근거다(D-73 작업 H). 이 기기가 그 제공자를 더하면 같은 몫이

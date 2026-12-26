@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Update channel** in **Settings > About** sets which versions Talkloft gets. **Stable**, the default, gets released versions only. **Preview** also gets versions that are not released yet. If you switch back to **Stable**, Talkloft stays on the current version until a newer stable version is released. The choice applies to this Mac only and does not sync. See [Updates](docs/manual/en/getting-started.md#updates).
+
 ## [0.5.0] - 2026-12-26
 
 **The keys in the preview panel changed. ⌘Enter now inserts the text and does not send it.** To insert and send, press **⌘⇧Enter**. **Enter** starts a new line. The single-key shortcuts, such as **E**, **R**, and **I**, are gone.

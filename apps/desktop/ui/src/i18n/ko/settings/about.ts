@@ -16,6 +16,9 @@ export const about = {
     checking: "확인 중",
     auto: "업데이트 자동 확인",
     autoHint: "켜면 하루에 한 번 확인하고 새 버전을 다운로드합니다.",
+    channel: "업데이트 채널",
+    channelHint: "시험을 선택하면 출시 전 버전도 받습니다. 정식으로 바꾸면 더 높은 정식 버전이 나올 때까지 지금 버전을 사용합니다.",
+    channels: { stable: "정식", preview: "시험" },
     status: {
       idle: "확인 기록 없음",
       checking: "새 버전 확인 중",
@@ -28,6 +31,7 @@ export const about = {
     failed: {
       not_configured: "이 빌드에서는 업데이트를 확인할 수 없습니다. 새 버전은 GitHub Releases에서 다운로드하세요",
       network: "GitHub에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요",
+      rate_limited: "GitHub의 요청 한도를 초과해 확인하지 못했습니다. 1시간 뒤에 다시 시도하세요",
       bad_signature: "다운로드한 파일의 서명이 올바르지 않아 설치하지 않았습니다. 파일이 변조되었을 수 있습니다",
       bad_manifest: "새 버전 정보를 읽지 못했습니다. 잠시 후 다시 시도하세요",
       no_release: "자동 업데이트 정보가 없습니다. 새 버전은 GitHub Releases에서 다운로드하세요",

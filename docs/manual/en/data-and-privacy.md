@@ -41,7 +41,7 @@ Talkloft does not send usage data or analytics. It does not check in the backgro
 | Cloud speech recognition: ElevenLabs | Audio of each spoken chunk. Dictionary terms too, if `vocabulary: true` is set. | ElevenLabs. No-retention mode is available only on ElevenLabs enterprise plans. |
 | Model relay | Audio, transcribed text, dictionary, profile tone and instructions, your prompt rules, and selected text used as context | Your Talkloft server. Its relay keeps them in memory only and passes them to the inference servers in its settings. Whoever controls its admin console can change those servers. |
 | Sync server | Encrypted profiles, dictionary, and prompt rules. Dictation history only if you turn it on. | Your Talkloft server. For sync, it stores only ciphertext and cannot read the content or the item names. |
-| Update check | A request for `latest.json`, and for the update file when there is a new version. No settings, history, or usage data. GitHub sees your Mac's IP address. | GitHub Releases (`github.com/jang2162/talkloft`). Off unless you turn on **Check for updates automatically** or press **Check for Updates**. |
+| Update check | A request for `latest.json`, and for the update file when there is a new version. With **Update channel** set to **Preview**, also a request for the list of releases. No settings, history, or usage data. GitHub sees your Mac's IP address. | GitHub Releases (`github.com/jang2162/talkloft`, and `api.github.com` for the list). Off unless you turn on **Check for updates automatically** or press **Check for Updates**. |
 
 The settings screens show the same information next to each choice. For example, the **Cleanup** tab names the host that receives the transcribed text.
 

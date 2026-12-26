@@ -55,6 +55,13 @@ Talkloft checks for a new version only when you ask it to:
 
 You can change the choice in the **Updates** setup step or in **Settings > About**.
 
+**Update channel** in **Settings > About** sets which versions Talkloft gets. The choice applies to this Mac only and does not sync.
+
+- **Stable** (the default): released versions only.
+- **Preview**: also versions that are not released yet, which can have more problems. To find them, Talkloft asks GitHub for the list of releases (`api.github.com`). When a preview version is released, Talkloft moves on to the released version by itself.
+
+If you switch back to **Stable**, Talkloft stays on the current version until a newer stable version is released. To go back sooner, install the `.dmg` of the [latest release](https://github.com/jang2162/talkloft/releases/latest).
+
 When a new version is found, Talkloft downloads it in the background and checks its signature. A file whose signature does not match is not installed, and **Settings > About** shows the reason. The new version is applied the next time Talkloft starts. Press **Restart Now** in **Settings > About**, or quit Talkloft from the menu bar and open it again. Talkloft does not offer **Restart Now** while you are recording, while a dictation is being processed, or while the preview panel is open.
 
 Expected result: after the restart, **Settings > About** shows the new version.

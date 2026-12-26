@@ -1,4 +1,4 @@
-import type { UpdateFailure, UpdatePhase, UpdateView } from "../bindings";
+import type { UpdateChannel, UpdateFailure, UpdatePhase, UpdateView } from "../bindings";
 import type { Tone } from "../format";
 import { formatDateTime, t } from "../i18n/index.ts";
 
@@ -32,6 +32,15 @@ export function updateFailureText(reason: UpdateFailure): string {
 
 export function lastCheckedText(ms: number | null): string {
   return ms == null ? t().about.update.never : formatDateTime(ms, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** 「업데이트 채널」의 두 값(distribution.md 「업데이트 채널」). */
+export function updateChannelOptions(): { value: UpdateChannel; label: string }[] {
+  const text = t().about.update.channels;
+  return [
+    { value: "stable", label: text.stable },
+    { value: "preview", label: text.preview },
+  ];
 }
 
 /** 확인 단추를 막는 동안(확인·받는 중, 받아 둔 판이 있음). */

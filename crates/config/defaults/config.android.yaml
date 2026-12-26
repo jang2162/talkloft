@@ -55,6 +55,7 @@ logging:
 
 updates:
   auto_check: false
+  channel: stable
 
 ui:
   language: system         # 앱별 언어는 Android 설정이 고른다(D-75 「언어」)

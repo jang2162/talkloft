@@ -29,6 +29,19 @@ fn used(relay: &TestRelay) -> UsageCounts {
     rows.first().map(|(_, counts)| *counts).unwrap_or_default()
 }
 
+/// 버려진 세션의 사용량. 세션은 목록에서 먼저 빠지고 사용량은 그 바로 뒤에 적히므로, 목록이 빈 것만 보고 읽으면 적히기 전일 수
+/// 있다. 발화 수가 `utterances` 가 될 때까지 기다렸다 돌려준다. 끝내 되지 않으면 마지막 값을 돌려주어 견주는 쪽이 떨어진다.
+async fn used_after_sweep(relay: &TestRelay, utterances: u64) -> UsageCounts {
+    let started = Instant::now();
+    loop {
+        let counts = used(relay);
+        if counts.utterances >= utterances || started.elapsed() > Duration::from_secs(5) {
+            return counts;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// 업스트림 하나의 원가.
 fn cost(relay: &TestRelay, role: &str, upstream: &str) -> UpstreamCounts {
     assert!(relay.usage.flush());
@@ -247,7 +260,7 @@ async fn cancelled_abandoned_and_closed_sessions_count_what_was_transcribed() {
         assert!(started.elapsed() < Duration::from_secs(20));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let both = used(&relay);
+    let both = used_after_sweep(&relay, 2).await;
     assert_eq!((both.utterances, both.audio_ms), (2, 2 * HALF));
 
     // 서버가 멈춘다.
@@ -286,7 +299,10 @@ async fn a_device_that_hangs_up_during_finish_is_counted_once() {
         assert!(started.elapsed() < Duration::from_secs(20));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(used(&relay), utterance(HALF, TokenCounts::default()));
+    assert_eq!(
+        used_after_sweep(&relay, 1).await,
+        utterance(HALF, TokenCounts::default())
+    );
     let call = cost(&relay, "llm", "slow");
     assert_eq!((call.calls, call.unknown_token_calls), (1, 1));
 }

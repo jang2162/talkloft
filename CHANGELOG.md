@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
+This release adds an update channel to the Mac app.
+
+**Coming from 0.4.0 or earlier? The keys in the preview panel changed in 0.5.0.** **⌘Enter** now only inserts the text. To insert and send, press **⌘⇧Enter**. See the [0.5.0 notes](https://github.com/jang2162/talkloft/releases/tag/v0.5.0) for this and the other changes.
+
+**The server has not changed since 0.5.0.** If you run a 0.5.0 server, you do not need to update it.
+
 ### Added
 
 - **Update channel** in **Settings > About** sets which versions Talkloft gets. **Stable**, the default, gets released versions only. **Preview** also gets versions that are not released yet. If you switch back to **Stable**, Talkloft stays on the current version until a newer stable version is released. The choice applies to this Mac only and does not sync. See [Updates](docs/manual/en/getting-started.md#updates).
@@ -181,6 +189,7 @@ Built as a release draft on 2026-12-04 and not published. Everything here ships 
 - Opt-in update checks through GitHub Releases. Updates are signature-checked and applied when Talkloft restarts.
 - The `talkloft` command-line tool for settings, history, the dictionary, prompts, stats, and evaluation, and an MCP server for agents.
 
+[0.5.1]: https://github.com/jang2162/talkloft/releases/tag/v0.5.1
 [0.5.0]: https://github.com/jang2162/talkloft/releases/tag/v0.5.0
 [0.4.0]: https://github.com/jang2162/talkloft/releases/tag/v0.4.0
 [0.3.0]: https://github.com/jang2162/talkloft/releases/tag/v0.3.0

@@ -1,4 +1,4 @@
-<!-- source: docs/manual/en/data-and-privacy.md @ v0.4.0 -->
+<!-- source: docs/manual/en/data-and-privacy.md @ v0.5.1 -->
 # 데이터가 가는 곳
 
 고를 수 있는 구성마다 Talkloft 가 Mac 에 무엇을 남기고 무엇을 보내는지 적습니다. 앱에 말하기 전에 확인하고 싶은 사람을 위한 문서입니다.

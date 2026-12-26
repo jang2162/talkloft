@@ -5366,7 +5366,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -5396,7 +5396,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-app"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5443,7 +5443,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-audio"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "cpal",
  "earshot",
@@ -5460,7 +5460,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-config"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jiff",
  "jsonschema",
@@ -5477,7 +5477,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "jiff",
@@ -5499,7 +5499,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-engine"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fs4",
  "hound",
@@ -5522,7 +5522,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-eval"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hound",
  "serde",
@@ -5543,7 +5543,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-ffi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jni 0.22.4",
  "rusqlite",
@@ -5570,7 +5570,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-host"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "rusqlite",
@@ -5595,7 +5595,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-llm"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "flate2",
  "reqwest",
@@ -5613,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-mcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde_json",
  "talkloft-core",
@@ -5622,7 +5622,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-opus"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "opus",
  "opus-rs",
@@ -5631,7 +5631,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-platform"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "block2",
  "core-foundation 0.10.1",
@@ -5651,7 +5651,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-relay"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -5678,7 +5678,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-relay-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5686,7 +5686,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-runtime"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "gethostname",
@@ -5720,7 +5720,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-server"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -5760,7 +5760,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-store"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jiff",
  "rusqlite",
@@ -5774,7 +5774,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-sync"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -5797,7 +5797,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-sync-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5805,7 +5805,7 @@ dependencies = [
 
 [[package]]
 name = "talkloft-sync-server"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "axum",
  "base64 0.22.1",

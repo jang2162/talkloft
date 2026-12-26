@@ -1,7 +1,7 @@
 {
   "version": 3,
   "revisions": {
-    "default": 64
+    "default": 67
   },
   "sources": {
     "default:mcp/codegraph": "8ac143155467a0e5d254026b1543abed9100c46229b0172102d16ef1d746e041",
@@ -58,7 +58,8 @@
     "default:rules/github-release/macos/tauri/00-bundler.md": "91856068b76cb251a1c3f4118903fa211d6785f4aae1c096c09482a38bfd7eef",
     "default:rules/github-release/macos/tauri/01-updater.md": "4972d9124093b8215bf7eacaa25d9d458e23c6a870ec64cdf0768016ccf73e83",
     "default:rules/github-release/macos/tauri/02-app-update.md": "4c9b9822c887410f5cb8ff9eb5266db6fa34cca189ddbe9dcb6b3da81fd7c300",
-    "default:rules/github-release/macos/tauri/SETUP.md": "a0de607e4b4be58c8fd1a72566a658aa8d75673552ed849f47654ecc17775102",
+    "default:rules/github-release/macos/tauri/03-channels.md": "4c5aabbac9d865798479ed4e781196145ea0922adab4dcf886101561d3637dcd",
+    "default:rules/github-release/macos/tauri/SETUP.md": "4d47ff937ecaea42d6cda7ce7d5e44f78e50cce8328e566a1b5dd22c82f54421",
     "default:rules/lefthook/00-toolchain.md": "b223b18adf7298ad28212e27db517bc9735a47de62fe66d8a735bc36a8cd46c8",
     "default:rules/lefthook/01-pre-push.md": "361009804ad9d897de28aaf2fcbf982ab2d2bb6c1c87f27329cc8977aff0e565",
     "default:rules/lefthook/02-post-checkout.md": "169934a65474ff98bd9e2923034e7dc2568cff496632ac34ab439a56c44347b9",
@@ -87,7 +88,7 @@
     "default:rules/rust/01-toolchain.md": "2d13a448c624eda5bc7ab1dddbfc536707bc9d021b44a1cc982828a0d3681b88",
     "default:rules/web/00-llms-txt.md": "c80b61d7636a5140b0a037a41360ae073d62b85a42ae23f650d1c5ae9ef48ddb",
     "default:rules/wording/00-copy.md": "5685e70d283d8017840d71df18ce1811d48527d05f7a7cf7eff9dd6d2795ef17",
-    "default:rules/wording/01-terms.md": "afa0f0793d1cf53beeb964a5b57659a219fcd1d3c1d21475f81c41962dcab4cd",
+    "default:rules/wording/01-terms.md": "c7cde43c19817e6da360b85a1a1dd6e78acac346cc2937ed70ddd95b5af4d631",
     "default:rules/wording/SETUP.md": "44a9d7e1ac7ec3feed8a7b99d4aae4c658596591dc6116d50b416d0524ece692",
     "default:skills/guideline-export": "fd4aeda4408aaf53d2e3b0438c850f61ab7a4ff7e8a1fccf103ddfdb1a09007a",
     "default:skills/guideline-sync": "4e2de69051845cb3ede5124963051ad6754558e5c5da9dc6b3f1d027a71f590a",
@@ -487,11 +488,18 @@
       "hash": "4c9b9822c887410f5cb8ff9eb5266db6fa34cca189ddbe9dcb6b3da81fd7c300"
     },
     {
+      "path": ".guideline/rules/github-release/macos/tauri/03-channels.md",
+      "items": [
+        "default:rules/github-release/macos/tauri/03-channels.md"
+      ],
+      "hash": "4c5aabbac9d865798479ed4e781196145ea0922adab4dcf886101561d3637dcd"
+    },
+    {
       "path": ".guideline/rules/github-release/macos/tauri/SETUP.md",
       "items": [
         "default:rules/github-release/macos/tauri/SETUP.md"
       ],
-      "hash": "a0de607e4b4be58c8fd1a72566a658aa8d75673552ed849f47654ecc17775102"
+      "hash": "4d47ff937ecaea42d6cda7ce7d5e44f78e50cce8328e566a1b5dd22c82f54421"
     },
     {
       "path": ".guideline/rules/lefthook/00-toolchain.md",
@@ -694,7 +702,7 @@
       "items": [
         "default:rules/wording/01-terms.md"
       ],
-      "hash": "afa0f0793d1cf53beeb964a5b57659a219fcd1d3c1d21475f81c41962dcab4cd"
+      "hash": "c7cde43c19817e6da360b85a1a1dd6e78acac346cc2937ed70ddd95b5af4d631"
     },
     {
       "path": ".guideline/rules/wording/SETUP.md",

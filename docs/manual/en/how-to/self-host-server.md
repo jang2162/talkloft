@@ -21,7 +21,7 @@ If you run the earlier sync server or model relay, go to [Move from the two old 
 ## What you need
 
 - A machine with Docker and Docker Compose, such as a home server, a NAS, or a small VPS. For the relay, the same machine or network as your inference servers.
-- A clone of this repository on that machine. The image is built from the repository.
+- A clone of this repository on that machine, at the tag of the [latest release](https://github.com/jang2162/talkloft/releases/latest). The image is built from the repository. After cloning, run `git checkout <tag>` with the tag shown on that page. Do not use a tag that ends in `-preview` and a number: those are for trying the app before a release.
 - A way for your Macs to reach the server: a private network such as Tailscale, or a reverse proxy with HTTPS. Talkloft accepts plain `http` only for the same computer and private network IP addresses.
 
 Run every command in this guide in `apps/server`.

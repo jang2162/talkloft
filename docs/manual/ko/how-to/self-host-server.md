@@ -22,7 +22,7 @@
 ## 필요한 것
 
 - Docker 와 Docker Compose 가 있는 기계. 홈 서버, NAS, 작은 VPS 등. 릴레이를 쓰면 추론 서버와 같은 기계나 같은 망이 좋습니다.
-- 그 기계에 이 저장소를 클론한 것. 이미지는 저장소에서 빌드합니다.
+- 그 기계에 이 저장소를 [최신 릴리스](https://github.com/jang2162/talkloft/releases/latest)의 태그로 클론한 것. 이미지는 저장소에서 빌드합니다. 클론한 뒤 그 페이지에 보이는 태그로 `git checkout <태그>` 를 실행하세요. `-preview` 와 숫자로 끝나는 태그는 쓰지 마세요. 출시 전에 앱을 시험하려는 것입니다.
 - Mac 이 서버에 닿는 길: Tailscale 같은 사설망, 또는 HTTPS 를 붙인 리버스 프록시. Talkloft 는 `http` 를 같은 컴퓨터와 사설망 IP 주소에만 받습니다.
 
 이 문서의 명령은 모두 `apps/server` 에서 실행합니다.

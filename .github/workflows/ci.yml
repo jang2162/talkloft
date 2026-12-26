@@ -243,3 +243,5 @@ jobs:
       # 출시의 자동 업데이트 갈래: 비밀값이 없으면 건너뛰고, 일부만이면 실패하고, 시험 키로는 업데이터가 읽는 꼴의
       # .app.tar.gz·.sig·latest.json 을 만드는지(distribution.md 「출시 빌드 과정」).
       - run: scripts/tests/macos-updater-artifacts.sh
+      # 시험 버전(-preview.N)이 releases/latest 를 가져가지 않는지.
+      - run: scripts/tests/release-channels.sh

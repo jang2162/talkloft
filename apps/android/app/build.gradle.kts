@@ -16,11 +16,12 @@ val workspaceVersion: String = run {
 
 /**
  * versionCode = major·1_000_000 + minor·1_000 + patch. 판마다 커지고 사람이 따로 올리지 않는다.
- * minor·patch 는 999 까지, 꼬리표(-rc.1 등)는 받지 않는다 — 같은 판의 꼬리표끼리 순서를 셈할 수 없다.
+ * minor·patch 는 999 까지. 데스크톱의 시험 버전(`-preview.N`)은 그것이 될 정식 버전과 같은 수다 — Android 는 시험 버전을 내지
+ * 않으므로 꼬리표끼리 순서를 셈하지 않는다. 그 밖의 꼬리표는 받지 않는다.
  */
 fun versionCodeOf(version: String): Int {
-    val m = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(version)
-        ?: error("versionCode 를 셈할 수 없는 판: $version (major.minor.patch 만)")
+    val m = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-preview\.\d+)?$""").matchEntire(version)
+        ?: error("versionCode 를 셈할 수 없는 판: $version (major.minor.patch 나 그 -preview.N 만)")
     val (major, minor, patch) = m.destructured.toList().map { it.toInt() }
     require(minor < 1000 && patch < 1000 && major < 2100) { "판 칸이 범위를 넘는다: $version" }
     return major * 1_000_000 + minor * 1_000 + patch
